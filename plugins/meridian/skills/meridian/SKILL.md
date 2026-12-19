@@ -11,11 +11,11 @@ Meridian is a 3D engine you drive with JSON commands. One set of commands models
 
 | Task | Skill |
 | --- | --- |
-| Shapes, polygon modeling, modifiers, curves, text, remeshing, UVs, recipes, trees, scatters, textures, materials, HDR skies | `meridian-modeling` |
-| Sculpting, skin graphs, multires, dynamic topology, retopology, detail baking, layered 3D painting | `meridian-sculpting` |
-| Skeletons, skinning, poses, walk cycles, routes, property curves | `meridian-animation` |
-| Rigid bodies, colliders, joints, ragdolls, cloth, rope, water, contact sound | `meridian-physics` |
-| Cameras, shots, edits, path-traced frames, movies, simulation caches, USD | `meridian-film` |
+| Shapes, polygon modeling, modifiers, curves, text, remeshing, UVs, recipes, trees, scatters, textures, principled materials, area lights, HDR skies | `meridian-modeling` |
+| Sculpting, skin graphs, multires, dynamic topology, retopology, detail baking, layered 3D painting, hair grooming | `meridian-sculpting` |
+| Skeletons, skinning, poses, constraints, space switching, property drivers, walk cycles, routes, property curves | `meridian-animation` |
+| Rigid bodies, colliders, joints, ragdolls, cloth, rope, soft bodies, Voronoi fracture, force fields, smoke and fire, water, contact sound | `meridian-physics` |
+| Cameras, shots, edits, color grading, AgX compositing, path-traced frames, movies, simulation caches, USD | `meridian-film` |
 | Player, missions, triggers, navigation, sound, packaging a playable game | `meridian-game` |
 
 ## Call operations

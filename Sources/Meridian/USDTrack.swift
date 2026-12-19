@@ -20,6 +20,8 @@ struct USDTrack {
     var parts: [[(Int, USDMeshSample)]] = []
     var deforms = false
     var light: PointLight?
+    var areaLight: AreaLight?
+    var areaTransform: USDAffine?
     var visualMaterial: String?
     /// Exports that sample every channel animate the light and material factors.
     var lightCurves: USDLightCurves?

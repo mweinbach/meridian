@@ -52,10 +52,88 @@ struct QuadFactor {
         let levels: [[Int]]
         let pointCount: Int
 
-        init(active: [Int32], points: [D3], neighbors: (start: [Int32], column: [Int32])) {
+        init(active: [Int32], points: [D3], neighbors: (start: [Int32], column: [Int32]), threads: Int = 1) {
             pointCount = points.count
+            guard !active.isEmpty else { nodes = []; levels = []; return }
+            if threads > 1 && active.count >= 8192 {
+                // Split the top 3 levels flat (no nested concurrentPerform) into up to 8 independent
+                // subtrees, run each subtree's serial dissection in parallel, then stitch nodes in
+                // exact post-order so the resulting ordering matches serial execution bit for bit.
+                struct Split { var wall: [Int32]; var left: [Int32]; var right: [Int32] }
+                let maxDepth = (active.count >= 16384 && threads >= 8) ? 4 : 3
+                var walls = [[Int32]](repeating: [], count: 1 << maxDepth) // 1-indexed binary heap for depths 0..<maxDepth
+                var frontier: [(slot: Int, list: [Int32])] = [(1, active)]
+                var leaves: [(slot: Int, depth: Int, list: [Int32])] = []
+                for depth in 0..<maxDepth {
+                    guard !frontier.isEmpty else { break }
+                    let cur = frontier
+                    let splits = formParallelMap(cur.count, threads: min(threads, cur.count)) { i -> Split? in
+                        let list = cur[i].list
+                        guard list.count > 40 else { return nil }
+                        var side = [Int32](repeating: 0, count: points.count)
+                        var stamp: Int32 = 0
+                        let (wall, first, second) = Dissection.partition(list, points: points, neighbors: neighbors, side: &side, stamp: &stamp)
+                        return Split(wall: wall, left: first, right: second)
+                    }
+                    frontier.removeAll(keepingCapacity: true)
+                    for (i, item) in cur.enumerated() {
+                        if let sp = splits[i] {
+                            walls[item.slot] = sp.wall
+                            if !sp.left.isEmpty { frontier.append((item.slot * 2, sp.left)) }
+                            if !sp.right.isEmpty { frontier.append((item.slot * 2 + 1, sp.right)) }
+                        } else {
+                            leaves.append((item.slot, depth, item.list))
+                        }
+                    }
+                }
+                for item in frontier { leaves.append((item.slot, maxDepth, item.list)) }
+                let allLeaves = leaves
+                let leafTrees = formParallelMap(allLeaves.count, threads: min(threads, allLeaves.count)) { i -> ([Node], [Int]) in
+                    var tree = Dissection(points: points, neighbors: neighbors)
+                    tree.cut(allLeaves[i].list, depth: allLeaves[i].depth)
+                    var depths = [Int](repeating: 0, count: tree.nodes.count)
+                    for (d, idxs) in tree.levels.enumerated() {
+                        for idx in idxs { depths[idx] = d }
+                    }
+                    return (tree.nodes, depths)
+                }
+                var leafBySlot = [Int: Int]()
+                for (i, lf) in leaves.enumerated() { leafBySlot[lf.slot] = i }
+                var outNodes: [Node] = []
+                var outLevels: [[Int]] = []
+                func appendNode(_ node: Node, depth: Int) -> Int {
+                    while outLevels.count <= depth { outLevels.append([]) }
+                    let id = outNodes.count
+                    outNodes.append(node)
+                    outLevels[depth].append(id)
+                    return id
+                }
+                func emit(slot: Int, depth: Int) -> Int? {
+                    if let li = leafBySlot[slot] {
+                        let (sn, sd) = leafTrees[li]
+                        guard !sn.isEmpty else { return nil }
+                        let off = outNodes.count
+                        for k in sn.indices {
+                            var nd = sn[k]
+                            for ci in nd.children.indices { nd.children[ci] += off }
+                            _ = appendNode(nd, depth: sd[k])
+                        }
+                        return outNodes.count - 1
+                    }
+                    guard depth < maxDepth else { return nil }
+                    let w = walls[slot]
+                    var children: [Int] = []
+                    if let lc = emit(slot: slot * 2, depth: depth + 1) { children.append(lc) }
+                    if let rc = emit(slot: slot * 2 + 1, depth: depth + 1) { children.append(rc) }
+                    return appendNode(Node(own: w, children: children), depth: depth)
+                }
+                _ = emit(slot: 1, depth: 0)
+                nodes = outNodes
+                levels = outLevels
+                return
+            }
             var tree = Dissection(points: points, neighbors: neighbors)
-            if !active.isEmpty { tree.cut(active) }
+            tree.cut(active)
             nodes = tree.nodes
             levels = tree.levels
         }
@@ -193,11 +271,18 @@ struct QuadFactor {
         }
     }
 
-    private struct Front {
+    struct Front: Sendable {
         var first = 0, own = 0
         var boundary: [Int32] = []
         /// Column-major lower trapezoid: `own` columns of `own + boundary` rows.
         var factor: [Double] = []
+    }
+
+    /// Reusable buffers for repeated `solve` calls against factors of comparable size.
+    struct SolveWorkspace {
+        var x: [Double] = []
+        var local: [Double] = []
+        init() {}
     }
 
     private let count: Int, tail: Int
@@ -221,7 +306,7 @@ struct QuadFactor {
         var held = [Int32](repeating: 0, count: points.count)
         for p in owner { held[Int(p)] += 1 }
         let active = owner.isEmpty ? [] : (0..<Int32(points.count)).filter { held[Int($0)] > 0 }
-        let ordering = Ordering(active: active, points: points, neighbors: neighbors)
+        let ordering = Ordering(active: active, points: points, neighbors: neighbors, threads: threads)
         let symbolic = Symbolic(owner: owner, ordering: ordering, entries: entries, tail: tail, threads: threads)
         self.init(symbolic: symbolic, values: entries.value, threads: threads)
     }
@@ -310,7 +395,9 @@ struct QuadFactor {
             let factor = Array(matrix[0..<size * shape.own])
             return (Front(first: shape.first, own: shape.own, boundary: shape.boundary, factor: factor), update)
         }
+        var workerMatrices = [[Double]](repeating: [], count: self.threads)
         for level in symbolic.levels.reversed() {
+            guard !level.isEmpty else { continue }
             let pieces = updates
             // On the top levels a handful of huge fronts exist: keep all threads busy inside each front.
             let maxSize = level.reduce(0) { max($0, shapes[$1].own + shapes[$1].boundary.count) }
@@ -326,28 +413,28 @@ struct QuadFactor {
                 let done = [(Front, [Double])](unsafeUninitializedCapacity: jobCount) { buf, initialized in
                     nonisolated(unsafe) let dst = buf.baseAddress!
                     #if canImport(Dispatch)
-                    let workers = max(1, min(threads, jobCount))
+                    let workers = max(1, min(self.threads, jobCount))
                     if workers > 1 {
-                        DispatchQueue.concurrentPerform(iterations: workers) { worker in
-                            var localMatrix: [Double] = []
-                            // Stride by worker so large and small fronts spread evenly without a shared lock.
-                            var job = worker
-                            while job < jobCount {
-                                let index = level[job]
-                                dst.advanced(by: job).initialize(to: factorFront(shapes[index], pieces, values, 1, matrix: &localMatrix))
-                                job += workers
+                        workerMatrices.withUnsafeMutableBufferPointer { wmBuf in
+                            nonisolated(unsafe) let wm = wmBuf.baseAddress!
+                            DispatchQueue.concurrentPerform(iterations: workers) { worker in
+                                // Stride by worker so large and small fronts spread evenly without a shared lock.
+                                var job = worker
+                                while job < jobCount {
+                                    let index = level[job]
+                                    dst.advanced(by: job).initialize(to: factorFront(shapes[index], pieces, values, 1, matrix: &wm[worker]))
+                                    job += workers
+                                }
                             }
                         }
                     } else {
-                        var localMatrix: [Double] = []
                         for job in 0..<jobCount {
-                            dst.advanced(by: job).initialize(to: factorFront(shapes[level[job]], pieces, values, 1, matrix: &localMatrix))
+                            dst.advanced(by: job).initialize(to: factorFront(shapes[level[job]], pieces, values, 1, matrix: &workerMatrices[0]))
                         }
                     }
                     #else
-                    var localMatrix: [Double] = []
                     for job in 0..<jobCount {
-                        dst.advanced(by: job).initialize(to: factorFront(shapes[level[job]], pieces, values, 1, matrix: &localMatrix))
+                        dst.advanced(by: job).initialize(to: factorFront(shapes[level[job]], pieces, values, 1, matrix: &workerMatrices[0]))
                     }
                     #endif
                     initialized = jobCount
@@ -392,15 +479,10 @@ struct QuadFactor {
             side = [Int32](repeating: 0, count: points.count)
         }
 
-        @discardableResult
-        mutating func cut(_ list: [Int32], depth: Int = 0) -> Int {
-            while levels.count <= depth { levels.append([]) }
-            func finish(_ own: [Int32], _ children: [Int]) -> Int {
-                nodes.append(Ordering.Node(own: own, children: children))
-                levels[depth].append(nodes.count - 1)
-                return nodes.count - 1
-            }
-            guard list.count > 40, depth < 60 else { return finish(list, []) }
+        static func partition(
+            _ list: [Int32], points: [D3], neighbors: (start: [Int32], column: [Int32]),
+            side: inout [Int32], stamp: inout Int32
+        ) -> (wall: [Int32], first: [Int32], second: [Int32]) {
             var low = D3(repeating: .infinity), high = -low
             for p in list {
                 low = pointwiseMin(low, points[Int(p)])
@@ -431,6 +513,19 @@ struct QuadFactor {
             second.reserveCapacity(keyed.count - half)
             for i in 0..<half { let p = keyed[i].1; if side[Int(p)] == left { first.append(p) } }
             for i in half..<keyed.count { let p = keyed[i].1; if side[Int(p)] == right { second.append(p) } }
+            return (wall, first, second)
+        }
+
+        @discardableResult
+        mutating func cut(_ list: [Int32], depth: Int = 0) -> Int {
+            while levels.count <= depth { levels.append([]) }
+            func finish(_ own: [Int32], _ children: [Int]) -> Int {
+                nodes.append(Ordering.Node(own: own, children: children))
+                levels[depth].append(nodes.count - 1)
+                return nodes.count - 1
+            }
+            guard list.count > 40, depth < 60 else { return finish(list, []) }
+            let (wall, first, second) = Self.partition(list, points: points, neighbors: neighbors, side: &side, stamp: &stamp)
             var children: [Int] = []
             if !first.isEmpty { children.append(cut(first, depth: depth + 1)) }
             if !second.isEmpty { children.append(cut(second, depth: depth + 1)) }
@@ -516,14 +611,10 @@ struct QuadFactor {
         }
     }
 
-    /// Carry a right side over all unknowns through the elimination. The
-    /// last `tail` values become the right side of the reduced system.
-    func forward(_ right: [Double]) -> [Double] {
-        guard count + tail > 0 else { return [] }
-        var x = [Double](repeating: 0, count: count + tail)
-        for i in x.indices { x[Int(place[i])] = right[i] }
+    private func forwardInPlace(_ x: inout [Double], local: inout [Double]) {
         let useParallel = threads > 1
-        var local = [Double](repeating: 0, count: max(1, useParallel ? max(maxBoundary, maxLevelBoundary) : maxBoundary))
+        let neededLocal = max(1, useParallel ? max(maxBoundary, maxLevelBoundary) : maxBoundary)
+        if local.count < neededLocal { local = [Double](repeating: 0, count: neededLocal) }
         let fronts = self.fronts, threads = self.threads
         x.withUnsafeMutableBufferPointer { xBuf in
             local.withUnsafeMutableBufferPointer { loc in
@@ -531,7 +622,7 @@ struct QuadFactor {
                 nonisolated(unsafe) let lp = loc.baseAddress!
                 for li in stride(from: levels.count - 1, through: 0, by: -1) {
                     let level = levels[li]
-                    if useParallel && level.count >= 4 && levelOwn[li] >= 256 {
+                    if useParallel && level.count >= 4 && levelOwn[li] >= 1024 {
                         let offs = levelOffsets[li]
                         quadParallelFor(level.count, threads: threads) { j in
                             let front = fronts[level[j]]
@@ -561,16 +652,12 @@ struct QuadFactor {
                 }
             }
         }
-        return x
     }
 
-    /// Finish a solve begun by `forward`, with the trailing unknowns set to `values`.
-    func backward(_ carried: [Double], tail values: [Double] = []) -> [Double] {
-        guard !carried.isEmpty else { return [] }
-        var x = carried
-        for i in 0..<tail { x[count + i] = values[i] }
+    private func backwardInPlace(_ x: inout [Double], local: inout [Double]) {
         let useParallel = threads > 1
-        var local = [Double](repeating: 0, count: max(1, useParallel ? max(maxBoundary, maxLevelBoundary) : maxBoundary))
+        let neededLocal = max(1, useParallel ? max(maxBoundary, maxLevelBoundary) : maxBoundary)
+        if local.count < neededLocal { local = [Double](repeating: 0, count: neededLocal) }
         let fronts = self.fronts, threads = self.threads
         x.withUnsafeMutableBufferPointer { xBuf in
             local.withUnsafeMutableBufferPointer { loc in
@@ -578,7 +665,7 @@ struct QuadFactor {
                 nonisolated(unsafe) let lp = loc.baseAddress!
                 for li in levels.indices {
                     let level = levels[li]
-                    if useParallel && level.count >= 4 && levelOwn[li] >= 256 {
+                    if useParallel && level.count >= 4 && levelOwn[li] >= 1024 {
                         let offs = levelOffsets[li]
                         quadParallelFor(level.count, threads: threads) { j in
                             let front = fronts[level[j]]
@@ -593,10 +680,47 @@ struct QuadFactor {
                 }
             }
         }
+    }
+
+    /// Carry a right side over all unknowns through the elimination. The
+    /// last `tail` values become the right side of the reduced system.
+    func forward(_ right: [Double]) -> [Double] {
+        guard count + tail > 0 else { return [] }
+        var x = [Double](repeating: 0, count: count + tail)
+        for i in x.indices { x[Int(place[i])] = right[i] }
+        var local: [Double] = []
+        forwardInPlace(&x, local: &local)
+        return x
+    }
+
+    /// Finish a solve begun by `forward`, with the trailing unknowns set to `values`.
+    func backward(_ carried: [Double], tail values: [Double] = []) -> [Double] {
+        guard !carried.isEmpty else { return [] }
+        var x = carried
+        for i in 0..<tail { x[count + i] = values[i] }
+        var local: [Double] = []
+        backwardInPlace(&x, local: &local)
         return (0..<count + tail).map { x[Int(place[$0])] }
     }
 
-    func solve(_ right: [Double]) -> [Double] { backward(forward(right)) }
+    func solve(_ right: [Double]) -> [Double] {
+        var workspace = SolveWorkspace()
+        var out = [Double](repeating: 0, count: count + tail)
+        solve(right, into: &out, workspace: &workspace)
+        return out
+    }
+
+    /// Solve into caller-owned storage, reusing `workspace` across repeated right-hand sides.
+    func solve(_ right: [Double], into out: inout [Double], workspace: inout SolveWorkspace) {
+        let total = count + tail
+        if out.count != total { out = [Double](repeating: 0, count: total) }
+        guard total > 0 else { return }
+        if workspace.x.count < total { workspace.x = [Double](repeating: 0, count: total) }
+        for i in 0..<total { workspace.x[Int(place[i])] = right[i] }
+        forwardInPlace(&workspace.x, local: &workspace.local)
+        backwardInPlace(&workspace.x, local: &workspace.local)
+        for i in 0..<total { out[i] = workspace.x[Int(place[i])] }
+    }
 }
 
 /// Dense symmetric elimination on column-major lower triangles.

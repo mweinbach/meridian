@@ -95,6 +95,27 @@ The cushion is a 590 kg rounded box of 56 particles. A 40 kg slab dropped on it 
 
 `pressure` above 1 inflates a soft body to that multiple of its rest volume, and `volumeCompliance` above 0 lets the volume give.
 
+### Mass-independent compliance and damping
+
+`stiffness` moves each particle a share of the way back each tick regardless of mass, so a heavier soft body behaves stiffer. Set `shapeCompliance` (m/N, `0...1e6`) instead to replace `stiffness` with mass- and substep-independent XPBD shape matching (`fraction = h² / (h² + alpha · M)`). `wobbleDamping` (`0...100` /s, default `4`), `rollResistance` (`0...2` × weight, default `0.05`) and `slideGrip` (`0...2` × weight, default `0.1`) tune the soft body's internal damping and rolling/sliding resistance where it touches a collider.
+
+```jsonl
+{"op":"reset","terrain":false}
+{"op":"put","name":"floor","solid":true,"position":[0,-0.5,0],"scale":[30,1,30]}
+{"op":"shape","name":"v2pad","kind":"roundedBox","radius":0.7,"height":0.8,"thickness":0.15,"segments":8}
+{"op":"put","name":"lightPad","mesh":"v2pad","position":[-3,0.41,0]}
+{"op":"softBody","name":"lightPad","density":40,"stretchCompliance":0.002,"bendCompliance":0.002,"volumeCompliance":0.005,"gravity":0,"shapeCompliance":0.001,"wobbleDamping":12}
+{"op":"put","name":"heavyPad","mesh":"v2pad","position":[3,0.41,0]}
+{"op":"softBody","name":"heavyPad","density":400,"stretchCompliance":0.002,"bendCompliance":0.002,"volumeCompliance":0.005,"gravity":0,"shapeCompliance":0.001,"wobbleDamping":12}
+{"op":"put","name":"slabL","body":"dynamic","mass":40,"position":[-3,0.93,0],"scale":[1.8,0.2,1.8]}
+{"op":"put","name":"slabH","body":"dynamic","mass":40,"position":[3,0.93,0],"scale":[1.8,0.2,1.8]}
+{"op":"step","ticks":300}
+{"id":"v2_light","op":"deformableReport","name":"lightPad"}
+{"id":"v2_heavy","op":"deformableReport","name":"heavyPad"}
+```
+
+With the same `shapeCompliance` of `0.001` m/N, a 40 kg slab settles to `0.573 m` on the 59 kg pad and `0.573 m` on the 592 kg pad — within 1% across a 10× mass difference (and within 2% between 8 and 16 substeps).
+
 ## Collision
 
 A deformable collides with every collider shape (box, sphere, capsule, hull and triangle mesh), with solids, with kinematic bodies along the path they took this tick, with dynamic bodies and with terrain. `friction` is combined with the collider's.
@@ -109,6 +130,64 @@ Contact with a dynamic body goes both ways. The particles are pushed out of the 
 
 `selfCollision: true` keeps a deformable out of itself. Each particle of a cloth or soft body is kept its `thickness` from every triangle it is not a corner of, on the side it is on, and each link of a rope from every link it does not join. The distance kept is never more than 0.4 of the spacing between particles, so the mesh's own neighbours are not pushed apart. It is off by default, because a draped cloth rarely needs it and it adds to the cost (see the table below). Turn it on for cloth that folds onto itself or rope that piles up.
 
+### Collision between deformables
+
+`collideOthers: true` enables two-way collision and Coulomb friction with every other deformable that also turns it on. Overlapping opt-in deformables are grouped into connected components in sorted entity-ID order, woken when a moving neighbour enters their padded bounds, and stepped together substep-by-substep at the group's highest substep count. Deformables without `collideOthers` keep stepping independently at zero extra cost.
+
+```jsonl
+{"op":"reset","terrain":false}
+{"op":"put","name":"floor","solid":true,"position":[0,-0.5,0],"scale":[30,1,30]}
+{"op":"put","name":"pillow","mesh":"sphere","position":[0,0.62,0],"scale":[0.6,0.6,0.6]}
+{"op":"softBody","name":"pillow","density":400,"stiffness":0.45,"collideOthers":true}
+{"op":"shape","name":"drape","kind":"plane","radius":1.0,"height":2.0,"segments":16}
+{"op":"put","name":"blanket","mesh":"drape","position":[0,1.55,0]}
+{"op":"clothBody","name":"blanket","collideOthers":true}
+{"op":"step","ticks":200}
+{"id":"v2_blanket","op":"deformableReport","name":"blanket"}
+{"id":"v2_pillow","op":"deformableReport","name":"pillow"}
+```
+
+The 2 m cloth rests cleanly over the 1.2 m soft-body sphere: its top sits at `1.196 m`, `0.021 m` above the pillow's top (`1.175 m`), matching the combined `thickness` of both bodies with zero pass-through.
+
+## Plasticity and tearing
+
+**Plasticity** (cloth and soft bodies): set `plasticYield` (`0...2`) to let strain beyond `|L - L0| / L0` turn permanent. Each 60 Hz tick, a fraction `plasticRate` (`0...1`, default `0.25`, substep-normalized) of the excess strain is absorbed into edge rest lengths (and, for soft bodies, the rest shape and volume), clamped within `plasticLimit` (`0...5`, default `0.5`) of the undeformed shape.
+
+```jsonl
+{"op":"reset","terrain":false}
+{"op":"put","name":"floor","solid":true,"position":[0,-0.5,0],"scale":[30,1,30]}
+{"op":"shape","name":"clay","kind":"roundedBox","radius":0.6,"height":0.9,"thickness":0.16,"segments":8}
+{"op":"put","name":"putty","mesh":"clay","position":[0,0.46,0]}
+{"op":"softBody","name":"putty","density":200,"stretchCompliance":0.001,"volumeCompliance":0.003,"stiffness":0.45,"plasticYield":0.03,"plasticRate":0.4,"plasticLimit":0.48}
+{"op":"put","name":"press","body":"kinematic","position":[0,1.25,0],"scale":[1.6,0.6,1.6]}
+{"op":"step","ticks":5}
+{"op":"put","name":"press","position":[0,0.95,0]}
+{"op":"step","ticks":30}
+{"op":"put","name":"press","position":[0,2.5,0]}
+{"op":"step","ticks":160}
+{"id":"v2_putty","op":"deformableReport","name":"putty"}
+```
+
+After the press lifts away, the clay stays permanently flattened at `0.511 m` (down from `0.91 m`) with `maxPlasticStrain` `0.456`, and comes to rest asleep.
+
+**Tearing** (cloth and ropes): set `tearStrain` (`0.01...10`) to break links whose tensile strain `(L - L0) / L0` passes the threshold. A torn rope snaps into separate capped tube runs and drops tethers crossing the break. A torn cloth splits the higher-stress vertex across the plane perpendicular to the stretched edge (conserving mass by rest triangle area, up to 20,000 particles, processed deterministically by descending strain then link index), duplicating only the split render vertices and isolating smooth normals across the rip.
+
+```jsonl
+{"op":"reset","terrain":false}
+{"op":"put","name":"floor","solid":true,"position":[0,-0.5,0],"scale":[30,1,30]}
+{"op":"put","name":"weight","body":"dynamic","mass":30,"position":[0,2.2,0],"scale":[0.5,0.5,0.5]}
+{"op":"rope","name":"cord","points":[[0,4.15,0],[0,2.45,0]],"segments":20,"stretchCompliance":0.002,"tearStrain":0.25,"pinStart":true,"endTo":"weight","endAttach":true}
+{"op":"shape","name":"screen","kind":"plane","radius":1.2,"height":2.4,"segments":16}
+{"op":"put","name":"curtain","mesh":"screen","position":[4,2.0,0],"pitch":1.5707963}
+{"op":"clothBody","name":"curtain","stretchCompliance":0.0001,"tearStrain":0.18,"pins":[{"box":[[2.7,3.1,-0.2],[5.3,3.35,0.2]]},{"box":[[2.7,0.65,-0.2],[5.3,0.9,0.2]]},{"box":[[2.7,0.92,-0.2],[2.9,3.08,0.2]]},{"box":[[5.1,0.92,-0.2],[5.3,3.08,0.2]]}]}
+{"op":"put","name":"shot","body":"dynamic","collider":"sphere","mass":15,"gravity":0,"position":[4,2.0,1.2],"scale":[0.85,0.85,0.85],"velocity":[0,0,-14]}
+{"op":"step","ticks":45}
+{"id":"v2_cord","op":"deformableReport","name":"cord"}
+{"id":"v2_curtain","op":"deformableReport","name":"curtain"}
+```
+
+The overloaded cord snaps (`tornCount` `1`), dropping the 30 kg weight while its pinned top stays at `4.15 m`. The 15 kg sphere punches through the curtain, opening a 32-split jagged hole (`321` particles, up from `289`). Resetting the deformable or stopping a physics preview restores the intact, elastic mesh.
+
 ## Settings
 
 Every field is optional. `null` returns a field to its default; a field left out keeps its value.
@@ -119,7 +198,11 @@ Every field is optional. `null` returns a field to its default; a field left out
 | `thickness` | 0.01 m, rope 0.02 m | Distance a particle keeps from a collider. A rope's is its `radius` |
 | `stretchCompliance` | 0, soft 0.0001 | Stretch along an edge per newton. 0 does not stretch |
 | `bendCompliance` | 0.5 cloth, 0.02 rope, 0.001 soft | Give across a fold. Larger folds more freely |
-| `stiffness` | 0.25 | Soft only: share of the way back to the rest shape each tick |
+| `stiffness` | 0.25 | Soft only: share of the way back to the rest shape each tick. Ignored while `shapeCompliance` is set |
+| `shapeCompliance` | none | Soft only: XPBD shape compliance in m/N, `0...1e6`. Replaces `stiffness` with mass- and substep-independent shape matching |
+| `wobbleDamping` | 4 /s | Soft only: internal wobble lost each second, `0...100` |
+| `rollResistance` | 0.05 | Soft only: rolling resistance as a multiple of weight where touching, `0...2` |
+| `slideGrip` | 0.1 | Soft only: sliding grip as a multiple of weight where touching, `0...2` |
 | `pressure` | 1 | Soft only: volume held, as a multiple of the rest volume |
 | `volumeCompliance` | 0 | Soft only: volume change per pascal |
 | `damping` | 0.6 cloth, 0.3 otherwise | Share of speed lost to the air each second |
@@ -129,6 +212,11 @@ Every field is optional. `null` returns a field to its default; a field left out
 | `substeps` | 8 | Solver steps per tick, 1...64. Cost is in proportion |
 | `collisions` | true | |
 | `selfCollision` | false | |
+| `collideOthers` | false | Two-way collision and friction with other deformables that also set this |
+| `plasticYield` | none | Cloth and soft only: strain threshold for permanent deformation, `0...2` |
+| `plasticRate` | 0.25 | Cloth and soft only: fraction of excess strain absorbed per 60 Hz tick, `0...1` |
+| `plasticLimit` | 0.5 | Cloth and soft only: maximum cumulative plastic strain, `0...5` |
+| `tearStrain` | none | Cloth and rope only: tensile strain `(L - L0) / L0` above which a link tears, `0.01...10` |
 | `pins` | none | Up to 64 pins |
 
 `clothBody`, `rope` and `softBody` change an existing deformable when called again: the fields given change and the particles stay where they are. Changing the mesh, the kind, a rope's path, or the entity's place, turn or scale starts the particles again from the rest shape at the entity's place. `"remove":true` makes the entity an ordinary one again.
@@ -159,12 +247,14 @@ Workers in a [parallel session](ParallelAuthoring.md) may use `clothBody`, `rope
 | `area`, `restArea` | Cloth and soft, m² |
 | `length`, `restLength` | Rope, m |
 | `volume`, `restVolume` | Soft, m³ |
+| `tornCount` | Torn rope segments or cloth vertex splits (`0` when intact) |
+| `maxPlasticStrain`, `meanPlasticStrain` | Largest and mean permanent strain relative to the undeformed rest shape (`0` when elastic) |
 
 `"points":true` adds every particle's world position. A mesh that cannot be a deformable is refused with the reason: a model instead of a single mesh, a soft body whose mesh is open, more than 20,000 particles, a pin on a vertex that does not exist, an `attach` to something that is not a dynamic body.
 
 ## In Studio
 
-Select an object with a single mesh and no body. The inspector has a section **Cloth and soft body** (for a rope, **Rope**) with a **Simulate as** menu: plain object, cloth, or soft body. A rope's menu offers rope or plain object. Under it are only the settings the kind takes, each with its unit: density, thickness (a rope's radius), stretch, bend give, and for a soft body firmness, volume held and volume give, then air damping, friction, gravity, wind response, substeps, and switches for **Collide with the world** and **Collide with itself**. A setting left alone shows the engine's default in grey; once set, a small arrow beside it puts it back. A value equal to the default is saved as absent. Each change is one undo step, and quick changes of one field, or a drag of the firmness slider, are one step together.
+Select an object with a single mesh and no body. The inspector has a section **Cloth and soft body** (for a rope, **Rope**) with a **Simulate as** menu: plain object, cloth, or soft body. A rope's menu offers rope or plain object. Under it are only the settings the kind takes, each with its unit: density, thickness (a rope's radius), stretch, bend give, and for a soft body firmness, volume held and volume give, then air damping, friction, gravity, wind response, substeps, and switches for **Collide with the world**, **Collide with itself** and **Collide with other deformables**, plus collapsible **Soft-body damping** (mass-independent shape compliance, wobble damping, roll resist, slide grip) and **Plasticity & tearing** sections. A setting left alone shows the engine's default in grey; once set, a small arrow beside it puts it back. A value equal to the default is saved as absent. Each change is one undo step, and quick changes of one field, or a drag of the firmness slider, are one step together.
 
 When the engine would refuse a change, nothing changes and the reason appears under the menu in words: a soft body made from an open mesh, an object that still has a body or is solid (Motion & collision is hidden for a deformable, so set Body to None first), an attachment to something that is not a dynamic body, more than 64 pins. Editing the mesh of a shape a deformable is made from, in the Geometry fields or in mesh edit mode, is refused the same way when the deformable could not follow, for instance when a pinned vertex would go: the message says which object it is and that nothing was changed.
 
@@ -196,7 +286,7 @@ A scene with no deformable saves exactly the bytes it did before. Each field is 
 | Where | Field | Contents |
 | --- | --- | --- |
 | entity | `deformable` | `kind` and the settings above that are not at their defaults; `pins` with `vertices`, `to`, `joint`, `attach`, `offsets`; a rope's `rope` with `points`, `segments`, `length`, `sides` |
-| scene | `deformableStates` | Per entity: `points` and `velocities` in world space, and `calm` and `asleep` while it is settling or asleep. Absent until the first tick |
+| scene | `deformableStates` | Per entity: `points` and `velocities` in world space, `calm` and `asleep` while settling or asleep, and optional `stretchRest`, `bendRest`, `restShape`, `tornLinks` and `splits` only when plasticity or tearing has occurred. Absent until the first tick |
 
 Both are validated on load: a state must have one point and one velocity per particle of the mesh as it compiles now, all finite and in the world. The rest shape is not saved; it is rebuilt from the mesh, which gives the same particles in the same order every time.
 
@@ -219,6 +309,8 @@ Simulation time per 60 Hz tick from `Examples/DeformableBenchmark.jsonl` (the `s
 | The same cloth asleep | 1,681 | 0.02 ms | 0.8 ms |
 | 100-segment rope swinging a 5 kg box | 101 | 0.05 ms | 1.7 ms |
 | Soft ball landing on a floor | 926 | 0.71 ms | 36 ms |
+| 20×20 cloth draping over a soft-body sphere (`collideOthers`) | 441 + 482 | 2.07 ms | — |
+| 16×16 cloth curtain tearing under a projectile | 289 | 0.19 ms | — |
 
 A tick is 16.7 ms. Cost grows in proportion to particles and to `substeps`. Debug builds are 30 to 50 times slower than release for this code, so use a release build for anything but a small deformable.
 
@@ -227,12 +319,11 @@ A tick is 16.7 ms. Cost grows in proportion to particles and to `substeps`. Debu
 - **Only particles collide.** A deformable's triangles and links do not: something smaller than the gap between particles can pass between them. The built-in cube has 8 particles, so a small box dropped on a soft cube falls through its top. Give meshes that carry things enough vertices, as the cushion above does.
 - **A thin, light, fast body can pass through.** Against static and kinematic colliders and heavy bodies a particle is put outside at once. Against a body much lighter than the particles it meets, the particles give way slowly and the body is pushed off them over a few ticks, since a body only moves between ticks. A light body thinner than twice the distance it travels in a substep can end up on the far side.
 - **A light body sinks a few millimetres into what carries it.** It is held by being pushed off the particles a little each tick, so it rests slightly inside their `thickness`: 1 mm for the slab above, 6 mm for a 600 kg slab on a soft cube.
-- **Soft bodies are as stiff as they are heavy.** A constraint moves a particle a share of the way each substep whatever its mass, so a 40 kg slab barely dents a 590 kg cushion however low its `stiffness`. Lower `density` to make a body that gives under a load.
-- **A taut rope pulls in a straight line between its held ends.** A rope that does not stretch, bent round an obstacle between two holders, lies on the obstacle but pulls on its holders along the straight line between them, as if the obstacle were not there. Give such a rope a small `stretchCompliance`: the links then carry the load round the obstacle, and a heavy load stretches it. This case is not tested.
+- **Default `stiffness` is mass-dependent.** When `shapeCompliance` is left unset, `stiffness` keeps its legacy ratio-per-tick behaviour for backward compatibility with existing scenes; set `shapeCompliance` when stiffness must be independent of mass and substep count.
+- **A taut rope pulls in a straight line between its held ends.** A rope that does not stretch, bent round an obstacle between two holders, lies on the obstacle but pulls on its holders along the straight line between them, as if the obstacle were not there. Give such a rope a small `stretchCompliance`: the links then carry the load round the obstacle, and a heavy load stretches it (and is also required for a static hanging load to stretch a rope past `tearStrain`).
 - **Ropes stretch a little under a heavy swinging load**: 0.3% in the example, with one link at the body up to 3%.
-- **Soft-body damping is built in.** A soft body loses its wobble at about 4 per second, and resists rolling and sliding where it touches with 5% and 10% of its weight, so that it comes to rest. A soft ball will not roll far, and these are not settings.
 - **A nearly still deformable is brought to rest.** Once nothing in it moves faster than 0.08 m/s it loses 5% of its speed each tick, so the creep of a draped cloth dies in about a second instead of carrying on for ten. A steady slide slower than that, driven by less than about a hundredth of gravity, is stopped by it too.
-- **No tearing, no plasticity, and no collision between two deformables.** Two deformables pass through each other.
+- **Tearing and inter-deformable scope.** Soft bodies do not tear (only cloth and ropes); ropes do not yield plastically (only cloth and soft bodies). Cloth tearing splits existing vertices (at most 16 per substep, capped at 20,000 total particles) rather than bisecting triangles. Inter-deformable collision runs on one thread only between deformables that both set `collideOthers: true`, using particle-vs-triangle and rope-segment-vs-segment contacts.
 - **Sizes.** At most 20,000 particles and 64 pins per deformable, and 2,048 links in a rope.
 - **Studio picks points on screen.** A click or box picks every particle that projects there, those hidden behind the surface too. Points are picked on the rest shape, or on a saved scene's particles, never mid-test.
 
@@ -243,7 +334,8 @@ A tick is 16.7 ms. Cost grows in proportion to particles and to `substeps`. Debu
 | `Deformable.swift` | Settings, pins, saved state |
 | `DeformableRig.swift`, `DeformableMesh.swift`, `DeformableRope.swift` | Compiling a mesh or a path into particles and constraints; drawing |
 | `DeformableSolver.swift`, `DeformableDistance.swift`, `DeformableSolid.swift` | The step, edge and bend constraints, volume and shape |
-| `DeformableContact.swift`, `DeformableStrike.swift`, `DeformableSelf.swift` | Colliders and terrain, contact with dynamic bodies, self collision |
+| `DeformableContact.swift`, `DeformableStrike.swift`, `DeformableSelf.swift`, `DeformablePairContact.swift` | Colliders and terrain, contact with dynamic bodies, self collision, inter-deformable collision |
+| `DeformablePlasticity.swift`, `DeformableTear.swift` | Plastic yielding of rest lengths and shapes; deterministic cloth and rope tearing |
 | `DeformableTies.swift`, `DeformableBind.swift` | Attachments, tethers, pins |
 | `DeformableAdvance.swift`, `DeformableScene.swift`, `DeformableReport.swift` | Stepping inside the game, sleeping, validation, reports |
 | `DeformableLayout.swift` | The vertex-to-particle map, constraint counts and reset an editor uses |

@@ -35,7 +35,7 @@ final class DeformableDocTests: XCTestCase {
             XCTAssertTrue(response.ok, "\(line)\n" + String(decoding: response.response.prefix(600), as: UTF8.self))
             blocks[blocks.count - 1].append(try XCTUnwrap(JSONDecoder().decode(JSON.self, from: response.response).at("/result")))
         }
-        XCTAssertEqual(blocks.map(\.count), [8, 8, 10, 15])
+        XCTAssertEqual(blocks.map(\.count), [8, 8, 10, 15, 12, 10, 12, 11])
         let script = try String(contentsOf: Self.repository.appendingPathComponent("Examples/Deformables.jsonl"), encoding: .utf8)
         XCTAssertEqual(script.split(separator: "\n").map(String.init), commands, "the example script is the document's commands")
 
@@ -89,5 +89,17 @@ final class DeformableDocTests: XCTestCase {
         XCTAssertEqual(try soft[13].at("/state/atRest"), .bool(true))
         XCTAssertEqual(try soft[14].at("/state/atRest"), .bool(false))
         XCTAssertLessThan(try number(soft[14], "/state/high/0") - 3, 0.5)
+
+        // Deformables v2: mass-independent compliance, inter-deformable drape, plasticity, tearing.
+        XCTAssertEqual(try number(blocks[4][10], "/state/high/1"), 0.573, accuracy: 0.005)
+        XCTAssertEqual(try number(blocks[4][11], "/state/high/1"), 0.573, accuracy: 0.005)
+        XCTAssertEqual(try number(blocks[5][8], "/state/high/1"), 1.196, accuracy: 0.005)
+        XCTAssertEqual(try number(blocks[5][9], "/state/high/1"), 1.175, accuracy: 0.005)
+        XCTAssertEqual(try number(blocks[6][11], "/state/high/1"), 0.511, accuracy: 0.005)
+        XCTAssertEqual(try number(blocks[6][11], "/state/maxPlasticStrain"), 0.456, accuracy: 0.005)
+        XCTAssertEqual(try blocks[6][11].at("/state/atRest"), .bool(true))
+        XCTAssertEqual(try number(blocks[7][9], "/state/tornCount"), 1)
+        XCTAssertEqual(try number(blocks[7][10], "/state/tornCount"), 32)
+        XCTAssertEqual(try number(blocks[7][10], "/state/particles"), 321)
     }
 }

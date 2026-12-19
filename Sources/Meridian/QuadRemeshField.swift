@@ -10,20 +10,28 @@ struct QuadFrames {
     let angle: [Double]
 
     init(_ mesh: QuadSurface) {
+        let tCount = mesh.triangleCount
         var normal: [D3] = [], axis: [D3] = [], side: [D3] = [], area: [Double] = []
+        normal.reserveCapacity(tCount)
+        axis.reserveCapacity(tCount)
+        side.reserveCapacity(tCount)
+        area.reserveCapacity(tCount)
         var angle = [Double](repeating: 0, count: mesh.corner.count)
-        for t in 0..<mesh.triangleCount {
+        for t in 0..<tCount {
             let doubled = mesh.doubledNormal(t), n = QuadMath.unit(doubled)
-            let p = (0..<3).map { mesh.position[Int(mesh.corner[3 * t + $0])] }
-            let x = QuadMath.unit(p[1] - p[0]), y = QuadMath.cross(n, x)
+            let p0 = mesh.position[Int(mesh.corner[3 * t])]
+            let p1 = mesh.position[Int(mesh.corner[3 * t + 1])]
+            let p2 = mesh.position[Int(mesh.corner[3 * t + 2])]
+            let x = QuadMath.unit(p1 - p0), y = QuadMath.cross(n, x)
             normal.append(n)
             axis.append(x)
             side.append(y)
             area.append(QuadMath.length(doubled) / 2)
-            for i in 0..<3 {
-                let e = p[(i + 1) % 3] - p[i]
-                angle[3 * t + i] = i == 0 ? 0 : atan2(QuadMath.dot(e, y), QuadMath.dot(e, x))
-            }
+            angle[3 * t] = 0
+            let e1 = p2 - p1
+            angle[3 * t + 1] = atan2(QuadMath.dot(e1, y), QuadMath.dot(e1, x))
+            let e2 = p0 - p2
+            angle[3 * t + 2] = atan2(QuadMath.dot(e2, y), QuadMath.dot(e2, x))
         }
         (self.normal, self.axis, self.side, self.area, self.angle) = (normal, axis, side, area, angle)
     }
@@ -190,10 +198,15 @@ struct QuadField {
         }
         // Dual graph of the free triangles.
         var start = [Int32](repeating: 0, count: count + 1), column: [Int32] = [], centers: [D3] = []
+        column.reserveCapacity(count * 3)
+        centers.reserveCapacity(count)
         for t in 0..<count {
             for h in 3 * t..<3 * t + 3 where mesh.twin[h] >= 0 { column.append(mesh.twin[h] / 3) }
             start[t + 1] = Int32(column.count)
-            centers.append((0..<3).reduce(D3.zero) { $0 + mesh.position[Int(mesh.corner[3 * t + $1])] } / 3)
+            let c0 = mesh.position[Int(mesh.corner[3 * t])]
+            let c1 = mesh.position[Int(mesh.corner[3 * t + 1])]
+            let c2 = mesh.position[Int(mesh.corner[3 * t + 2])]
+            centers.append((c0 + c1 + c2) / 3)
         }
         var place = [Int32](repeating: -1, count: count), owner: [Int32] = [], active: [Int32] = []
         for t in 0..<count where fixed[t] == nil {
@@ -202,7 +215,7 @@ struct QuadField {
             owner.append(Int32(t))
             owner.append(Int32(t))
         }
-        let ordering = QuadFactor.Ordering(active: active, points: centers, neighbors: (start, column))
+        let ordering = QuadFactor.Ordering(active: active, points: centers, neighbors: (start, column), threads: threads)
         var symbolic2: QuadFactor.Symbolic?
         var baseEntries: QuadEntries?, baseConstant: [Double] = [], diagIndex: [Int32] = [], diagMass: [Double] = []
         let bias = Self.axes(frames)
@@ -297,22 +310,28 @@ struct QuadField {
             }
             return (QuadFactor(symbolic: symbolic2!, values: vals, threads: threads), constant)
         }
+        var solveRight = [Double](repeating: 0, count: owner.count)
+        var solveOut = [Double](repeating: 0, count: owner.count)
+        var workspace = QuadFactor.SolveWorkspace()
         func round(_ system: (QuadFactor, [Double]), reach: Double, keepLength: Bool) {
-            var right = system.1
+            let base = system.1
+            let reach2 = reach * reach
+            for k in 0..<solveRight.count { solveRight[k] = base[k] }
             for t in 0..<count where place[t] >= 0 {
-                let i = Int(place[t]), mass = frames.area[t] / (reach * reach)
-                right[i] += mass * field[t].x
-                right[i + 1] += mass * field[t].y
+                let i = Int(place[t]), mass = frames.area[t] / reach2
+                solveRight[i] += mass * field[t].x
+                solveRight[i + 1] += mass * field[t].y
             }
-            let x = system.0.solve(right)
+            system.0.solve(solveRight, into: &solveOut, workspace: &workspace)
             var largest = 1e-300
             for t in 0..<count where place[t] >= 0 {
-                field[t] = D2(x[Int(place[t])], x[Int(place[t]) + 1])
+                field[t] = D2(solveOut[Int(place[t])], solveOut[Int(place[t]) + 1])
                 largest = max(largest, (field[t] * field[t]).sum())
             }
             let shared = keepLength ? 1 / largest.squareRoot() : 0
+            let minOwn = 1e-12 * max(largest.squareRoot(), 1e-12)
             for t in 0..<count where place[t] >= 0 {
-                let own = (field[t] * field[t]).sum().squareRoot(), minOwn = 1e-12 * max(largest.squareRoot(), 1e-12)
+                let own = (field[t] * field[t]).sum().squareRoot()
                 field[t] = keepLength ? field[t] * min(1 / max(own, 1e-300), shared * 4) : own > minOwn ? field[t] / own : field[t]
             }
         }
@@ -358,18 +377,18 @@ struct QuadField {
             entries.add(i, i, diagonal)
         }
         let symbolic1 = QuadFactor.Symbolic(owner: single, ordering: ordering, entries: entries, threads: threads)
-        let change = QuadFactor(symbolic: symbolic1, values: entries.value, threads: threads).solve(right)
+        var change: [Double] = []
+        QuadFactor(symbolic: symbolic1, values: entries.value, threads: threads).solve(right, into: &change, workspace: &workspace)
         for t in 0..<count where place[t] >= 0 { angle[t] += change[Int(place[t]) / 2] }
     }
 
     /// Quads missing around every vertex, from the turning of the cross across its fan.
     static func indices(_ mesh: QuadSurface, _ frames: QuadFrames, angle: [Double], turn: [Int8]) -> [Int8] {
         (0..<mesh.vertexCount).map { v in
-            let fan = mesh.outgoingList(v)
-            guard !fan.isEmpty, !mesh.isBorder(v) else { return 0 }
+            guard mesh.outgoing[v] >= 0, !mesh.isBorder(v) else { return 0 }
             // Walk the fan counterclockwise: from each triangle to the next across its last edge.
             var sum = 0.0
-            for h in fan {
+            mesh.forEachOutgoing(v) { h in
                 let p = QuadSurface.prev(h), t = h / 3, g = Int(mesh.twin[p]) / 3
                 let angleHere = cornerAngle(mesh, h)
                 var gap = angle[t] + frames.carry(mesh, p) - angle[g] - Double(turn[p]) * .pi / 2

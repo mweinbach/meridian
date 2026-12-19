@@ -19,6 +19,20 @@ enum DeformableRules {
         let whole: Bool
         let defaults: (Kind) -> Double
         let path: WritableKeyPath<Deformable, Double?>?
+        let clearAtDefault: Bool
+
+        init(key: String, label: String, help: String, range: ClosedRange<Double>, whole: Bool,
+             defaults: @escaping (Kind) -> Double, path: WritableKeyPath<Deformable, Double?>?,
+             clearAtDefault: Bool = true) {
+            self.key = key
+            self.label = label
+            self.help = help
+            self.range = range
+            self.whole = whole
+            self.defaults = defaults
+            self.path = path
+            self.clearAtDefault = clearAtDefault
+        }
 
         func value(_ settings: Deformable) -> Double? {
             if let path { return settings[keyPath: path] }
@@ -28,7 +42,7 @@ enum DeformableRules {
         func setting(_ settings: Deformable, to value: Double?) -> Deformable {
             var next = settings
             // A value equal to the default is stored as absent, so the saved scene stays small.
-            let stored = value == defaults(settings.kind) ? nil : value
+            let stored = (clearAtDefault && value == defaults(settings.kind)) ? nil : value
             if let path { next[keyPath: path] = stored } else { next.substeps = stored.map { Int($0) } }
             return next
         }
@@ -77,6 +91,30 @@ enum DeformableRules {
                             range: 0...10, whole: false, defaults: { _ in 1 }, path: \.windResponse) }
     static var substeps: Field { Field(key: "substeps", label: "Substeps per tick", help: "Solver steps in each 60 Hz tick. More holds shape better and costs more.",
                                 range: 1...64, whole: true, defaults: { _ in 8 }, path: nil) }
+    static var shapeCompliance: Field { Field(key: "shapeCompliance", label: "Shape give · m/N", help: "Mass- and substep-independent XPBD shape compliance. Replaces firmness while enabled.",
+                                       range: 0...1e6, whole: false, defaults: { _ in 1e-4 }, path: \.shapeCompliance, clearAtDefault: false) }
+    static var wobbleDamping: Field { Field(key: "wobbleDamping", label: "Wobble damping · /s", help: "Fraction of internal wobble lost each second.",
+                                     range: 0...100, whole: false, defaults: { _ in 4 }, path: \.wobbleDamping) }
+    static var rollResistance: Field { Field(key: "rollResistance", label: "Roll resist · ×", help: "Rolling resistance as a share of weight where touching.",
+                                      range: 0...2, whole: false, defaults: { _ in 0.05 }, path: \.rollResistance) }
+    static var slideGrip: Field { Field(key: "slideGrip", label: "Slide grip · ×", help: "Sliding grip as a share of weight where touching.",
+                                 range: 0...2, whole: false, defaults: { _ in 0.1 }, path: \.slideGrip) }
+    static var plasticYield: Field { Field(key: "plasticYield", label: "Yield strain", help: "Strain above which permanent deformation begins.",
+                                    range: 0...2, whole: false, defaults: { _ in 0.05 }, path: \.plasticYield, clearAtDefault: false) }
+    static var plasticRate: Field { Field(key: "plasticRate", label: "Yield rate · /tick", help: "Share of excess strain absorbed into the rest shape each 60 Hz tick.",
+                                   range: 0...1, whole: false, defaults: { _ in 0.25 }, path: \.plasticRate) }
+    static var plasticLimit: Field { Field(key: "plasticLimit", label: "Plastic limit", help: "Maximum cumulative permanent strain from the original rest shape.",
+                                    range: 0...5, whole: false, defaults: { _ in 0.5 }, path: \.plasticLimit) }
+    static var tearStrain: Field { Field(key: "tearStrain", label: "Tear strain", help: "Tensile strain above which stretched edges or rope links tear.",
+                                  range: 0.01...10, whole: false, defaults: { _ in 0.5 }, path: \.tearStrain, clearAtDefault: false) }
+
+    /// The soft-body damping settings shown in the collapsible damping group.
+    static var softDampingFields: [Field] { [wobbleDamping, rollResistance, slideGrip] }
+
+    /// The plasticity settings that apply to cloth and soft bodies.
+    static func plasticityFields(_ kind: Kind) -> [Field] {
+        kind == .rope ? [] : [plasticYield, plasticRate, plasticLimit]
+    }
 
     /// The number settings that apply to a kind, in the order the panel lists them.
     static func fields(_ kind: Kind) -> [Field] {
@@ -115,8 +153,23 @@ enum DeformableRules {
         guard old.kind != kind else { return next }
         var settings = old
         settings.kind = kind
-        if kind != .soft { settings.stiffness = nil; settings.pressure = nil; settings.volumeCompliance = nil }
-        if kind != .rope { settings.rope = nil }
+        if kind != .soft {
+            settings.stiffness = nil
+            settings.shapeCompliance = nil
+            settings.wobbleDamping = nil
+            settings.rollResistance = nil
+            settings.slideGrip = nil
+            settings.pressure = nil
+            settings.volumeCompliance = nil
+        }
+        if kind == .rope {
+            settings.plasticYield = nil
+            settings.plasticRate = nil
+            settings.plasticLimit = nil
+        } else {
+            settings.rope = nil
+        }
+        if kind == .soft { settings.tearStrain = nil }
         // Density, thickness and bending mean different amounts in another kind.
         settings.density = nil
         settings.thickness = nil
@@ -184,6 +237,14 @@ enum DeformableRules {
         if let area = report.area, let rest = report.restArea { lines.append(String(format: "Area %.4g m² · at rest %.4g m²", area, rest)) }
         if let length = report.length, let rest = report.restLength { lines.append(String(format: "Length %.4g m · at rest %.4g m", length, rest)) }
         if let volume = report.volume, let rest = report.restVolume { lines.append(String(format: "Volume %.4g m³ · at rest %.4g m³", volume, rest)) }
+        if report.tornCount > 0 {
+            let unit = report.kind == .rope ? (report.tornCount == 1 ? "segment" : "segments") : (report.tornCount == 1 ? "split" : "splits")
+            lines.append("Torn · \(report.tornCount.formatted()) \(unit)")
+        }
+        if report.maxPlasticStrain > 0 {
+            lines.append(String(format: "Permanent strain at most %.2f%% · mean %.2f%%",
+                                report.maxPlasticStrain * 100, report.meanPlasticStrain * 100))
+        }
         lines.append(report.atRest ? "Asleep: at rest, and not being stepped"
                      : report.peakSpeed < 1e-9 ? "Still" : String(format: "Moving · fastest point %.3g m/s", report.peakSpeed))
         return lines

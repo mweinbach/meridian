@@ -27,6 +27,42 @@ extension MCPServer {
         case "clips" where operation == "editEntry":
             return ["type": .string("array"), "items": .object(object(Catalog.editClip, "editClip")), "minItems": .integer(1),
                     "maxItems": .integer(1024)]
+        case "overlays" where operation == "editEntry":
+            return ["type": .string("array"), "items": .object(object(Catalog.editOverlay, "editOverlay")),
+                    "maxItems": .integer(EditOverlay.maximumCount)]
+        case "audioTracks" where operation == "editEntry":
+            return ["type": .string("array"), "items": .object(object(Catalog.editAudioClip, "editAudioClip")),
+                    "maxItems": .integer(EditAudioClip.maximumCount)]
+        case "grade" where operation == "editClip" || operation == "editEntry":
+            return ["type": .string("object")]
+        case "speed" where operation == "editClip": return number(0.1, 16)
+        case "kind" where operation == "editOverlay":
+            return ["type": .string("string"), "enum": .array(EditOverlayKind.allCases.map { .string($0.rawValue) })]
+        case "anchor" where operation == "editOverlay":
+            return ["type": .string("string"), "enum": .array(EditOverlayAnchor.allCases.map { .string($0.rawValue) })]
+        case "start" where operation == "editOverlay" || operation == "editAudioClip",
+             "fadeIn" where operation == "editOverlay" || operation == "editAudioClip",
+             "fadeOut" where operation == "editOverlay" || operation == "editAudioClip":
+            return number(0, 5_184_000, integer: true)
+        case "duration" where operation == "editOverlay" || operation == "editAudioClip":
+            return number(1, 5_184_000, integer: true)
+        case "opacity" where operation == "editOverlay", "backgroundOpacity" where operation == "editOverlay":
+            return number(0, 1)
+        case "position" where operation == "editOverlay":
+            return ["type": .string("array"), "items": .object(number(0, 1)), "minItems": .integer(2), "maxItems": .integer(2)]
+        case "color" where operation == "editOverlay", "background" where operation == "editOverlay":
+            return ["type": .string("array"), "items": .object(number(0, 1)), "minItems": .integer(3), "maxItems": .integer(3)]
+        case "fontSize" where operation == "editOverlay": return number(8, 256)
+        case "padding" where operation == "editOverlay": return number(0, 64)
+        case "scale" where operation == "editOverlay": return number(0.01, 4)
+        case "text" where operation == "editOverlay":
+            return ["type": .string("string"), "minLength": .integer(1), "maxLength": .integer(EditOverlay.maximumTextLength)]
+        case "trimStart" where operation == "editAudioClip": return number(0, 86_400)
+        case "gain" where operation == "editAudioClip": return number(0, 4)
+        case "gainCurve" where operation == "editAudioClip":
+            if case .object(let shape) = filmSchema(Catalog.curve, name: "curve") { return shape }
+            return ["type": .string("object")]
+        case "loop" where operation == "editAudioClip": return ["type": .string("boolean")]
         case "fps" where operation == "editEntry" || operation == "exportEdit":
             return ["type": .string("integer"), "enum": .array([24, 25, 30, 60].map(JSON.integer))]
         case "handles" where operation == "editEntry" || operation == "exportEdit" || item: return number(0, 216_000, integer: true)

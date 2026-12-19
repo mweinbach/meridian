@@ -1,9 +1,9 @@
 #if os(macOS)
-// Spliced into meridianRaySource: explicit sampling of emitting surfaces and
-// of bright image light, each weighed against the scattered ray that could
-// have found the same light. The lists come from RayEmitters and
-// RayEnvironment, the ones the CPU path tracer samples.
-let meridianRayLightSource = """
+// Spliced into meridianRaySource: explicit sampling of emitting surfaces,
+// analytic area lights, and bright image light, each weighed against the
+// scattered ray that could have found the same light. The lists come from
+// RayEmitters, RayEnvironment, and AreaLightUniforms, matching the CPU path tracer.
+let meridianRayLightSource = meridianAreaLightTypes + """
 struct PathPatch {
     uint draw, triangle, cell;
     float area, cumulative;
@@ -22,6 +22,316 @@ struct PathEnvironment {
 float powerWeight(float a, float b) {
     float r = b / max(a, 1e-20f);
     return 1 / (1 + r * r);
+}
+
+struct AreaSample {
+    float3 direction, emitted;
+    float distance, pdf;
+    bool valid, castsShadow;
+};
+
+bool intersectSingleArea(PackedAreaLight light, float3 origin, float3 dir, float tMin, float tMax,
+                         thread float &outT, thread float &outPDF, thread float &outCosL) {
+    float3 center = light.position.xyz;
+    int shape = int(light.position.w + 0.5f);
+    uint flags = uint(light.params.y);
+    if (shape == 0 || shape == 1) {
+        float3 nL = light.forward.xyz;
+        float denom = dot(nL, dir);
+        if (abs(denom) <= 1e-7f) return false;
+        float t = dot(center - origin, nL) / denom;
+        if (t <= tMin || t >= tMax || !isfinite(t)) return false;
+        float rawCos = -denom;
+        float cosL = (flags & 1u) != 0u ? abs(rawCos) : rawCos;
+        if (cosL <= 1e-6f) return false;
+        float3 rel = origin + dir * t - center;
+        float lx = dot(rel, light.right.xyz);
+        float ly = dot(rel, light.up.xyz);
+        if (shape == 0) {
+            if (abs(lx) > light.right.w || abs(ly) > light.up.w) return false;
+        } else {
+            float r = light.right.w;
+            if (lx * lx + ly * ly > r * r) return false;
+        }
+        float pdf = (t * t) / (light.params.x * cosL);
+        if (!isfinite(pdf)) return false;
+        outT = t; outPDF = pdf; outCosL = cosL;
+        return true;
+    }
+    if (shape == 2) {
+        float r = light.right.w;
+        float r2 = r * r;
+        float3 oc = origin - center;
+        float dc2 = dot(oc, oc);
+        float c = dc2 - r2;
+        if (c <= r2 * 0.0001f + 1e-8f) return false;
+        float b = dot(oc, dir);
+        float disc = b * b - c;
+        if (disc <= 0.0f) return false;
+        float t = -b - sqrt(disc);
+        if (t <= tMin || t >= tMax || !isfinite(t)) return false;
+        float sinMax2 = min(0.999999f, r2 / dc2);
+        float cosMax = sqrt(max(0.0f, 1.0f - sinMax2));
+        float oneMinus = max(1e-12f, sinMax2 / (1.0f + cosMax));
+        float pdf = 1.0f / (2.0f * M_PI_F * oneMinus);
+        if (!isfinite(pdf)) return false;
+        outT = t; outPDF = pdf; outCosL = 1.0f;
+        return true;
+    }
+    // Capsule aligned with local X: segment [-hl, +hl], radius r.
+    float hl = light.right.w;
+    float r = light.up.w;
+    float r2 = r * r;
+    float3 rel = origin - center;
+    float3 u = light.right.xyz, axV = light.up.xyz, axW = light.forward.xyz;
+    float3 o = float3(dot(rel, u), dot(rel, axV), dot(rel, axW));
+    float3 d = float3(dot(dir, u), dot(dir, axV), dot(dir, axW));
+    float px = clamp(o.x, -hl, hl);
+    float3 id = float3(o.x - px, o.y, o.z);
+    if (dot(id, id) <= r2 * 1.0001f + 1e-8f) return false;
+    float bestT = tMax;
+    float3 bestN = float3(0.0f);
+    bool found = false;
+    float a = d.y * d.y + d.z * d.z;
+    if (a > 1e-10f) {
+        float b = o.y * d.y + o.z * d.z;
+        float c = o.y * o.y + o.z * o.z - r2;
+        float disc = b * b - a * c;
+        if (disc >= 0.0f) {
+            float tc = (-b - sqrt(disc)) / a;
+            if (tc > tMin && tc < bestT) {
+                float hx = o.x + tc * d.x;
+                if (abs(hx) <= hl) {
+                    float2 nyz = float2(o.y + tc * d.y, o.z + tc * d.z);
+                    float nLen = max(1e-7f, length(nyz));
+                    bestT = tc;
+                    bestN = float3(0.0f, nyz.x / nLen, nyz.y / nLen);
+                    found = true;
+                }
+            }
+        }
+    }
+    for (int cap = 0; cap < 2; ++cap) {
+        float sx = cap == 0 ? -hl : hl;
+        float3 oc = float3(o.x - sx, o.y, o.z);
+        float b = dot(oc, d);
+        float c = dot(oc, oc) - r2;
+        float disc = b * b - c;
+        if (disc >= 0.0f) {
+            float ts = -b - sqrt(disc);
+            if (ts > tMin && ts < bestT) {
+                float3 nv = oc + ts * d;
+                float nLen = max(1e-7f, length(nv));
+                bestT = ts;
+                bestN = nv / nLen;
+                found = true;
+            }
+        }
+    }
+    if (!found) return false;
+    float cosL = -dot(bestN, d);
+    if (cosL <= 1e-6f) return false;
+    float pdf = (bestT * bestT) / (light.params.x * cosL);
+    if (!isfinite(pdf)) return false;
+    outT = bestT; outPDF = pdf; outCosL = cosL;
+    return true;
+}
+
+bool intersectAreaLights(float3 origin, float3 dir, float tMin, float tMax, bool primary, float previousPDF,
+                         constant AreaLights &areaLights, thread float &outT, thread float3 &outRadiance) {
+    uint count = min(areaLights.counts.x, 16u);
+    if (count == 0u) return false;
+    float bestT = tMax;
+    float3 bestRad = float3(0.0f);
+    bool hitAny = false;
+    for (uint i = 0u; i < count; ++i) {
+        PackedAreaLight light = areaLights.lights[i];
+        uint flags = uint(light.params.y);
+        if (primary && (flags & 2u) == 0u) continue;
+        float t = 0.0f, pdf = 0.0f, cosL = 0.0f;
+        if (!intersectSingleArea(light, origin, dir, tMin, bestT, t, pdf, cosL)) continue;
+        float fade = areaRangeFade(t * t, light.radiance.w);
+        if (fade <= 0.0f) continue;
+        int shape = int(light.position.w + 0.5f);
+        float spreadW = (shape == 0 || shape == 1) ? areaSpreadWeight(cosL, light.forward.w) : 1.0f;
+        if (spreadW <= 0.0f) continue;
+        float mis = (!primary && previousPDF > 0.0f && pdf > 0.0f) ? powerWeight(previousPDF, pdf) : 1.0f;
+        float3 rad = light.radiance.xyz * (spreadW * fade * mis);
+        if (all(isfinite(rad))) {
+            bestT = t;
+            bestRad = rad;
+            hitAny = true;
+        }
+    }
+    if (!hitAny) return false;
+    outT = bestT;
+    outRadiance = bestRad;
+    return true;
+}
+
+AreaSample sampleAreaCandidate(PackedAreaLight light, float3 p, float u1, float u2) {
+    AreaSample s;
+    s.direction = float3(0.0f);
+    s.emitted = float3(0.0f);
+    s.distance = 0.0f;
+    s.pdf = 0.0f;
+    s.valid = false;
+    uint flags = uint(light.params.y);
+    s.castsShadow = (flags & 4u) != 0u;
+    float3 center = light.position.xyz;
+    int shape = int(light.position.w + 0.5f);
+    if (shape == 0 || shape == 1) {
+        float3 target;
+        if (shape == 0) {
+            float lx = (2.0f * u1 - 1.0f) * light.right.w;
+            float ly = (2.0f * u2 - 1.0f) * light.up.w;
+            target = center + light.right.xyz * lx + light.up.xyz * ly;
+        } else {
+            float sx = 2.0f * u1 - 1.0f;
+            float sy = 2.0f * u2 - 1.0f;
+            float r = light.right.w;
+            float2 d = float2(0.0f);
+            if (sx != 0.0f || sy != 0.0f) {
+                float rad, theta;
+                if (abs(sx) > abs(sy)) {
+                    rad = sx * r;
+                    theta = (M_PI_F * 0.25f) * (sy / sx);
+                } else {
+                    rad = sy * r;
+                    theta = (M_PI_F * 0.5f) - (M_PI_F * 0.25f) * (sx / sy);
+                }
+                d = float2(rad * cos(theta), rad * sin(theta));
+            }
+            target = center + light.right.xyz * d.x + light.up.xyz * d.y;
+        }
+        float3 delta = target - p;
+        float d2 = dot(delta, delta);
+        if (d2 <= 1e-10f) return s;
+        float dist = sqrt(d2);
+        float3 l = delta / dist;
+        float rawCos = -dot(light.forward.xyz, l);
+        float cosL = (flags & 1u) != 0u ? abs(rawCos) : rawCos;
+        if (cosL <= 1e-6f) return s;
+        float spreadW = areaSpreadWeight(cosL, light.forward.w);
+        if (spreadW <= 0.0f) return s;
+        float fade = areaRangeFade(d2, light.radiance.w);
+        if (fade <= 0.0f) return s;
+        float pdf = d2 / (light.params.x * cosL);
+        if (pdf <= 0.0f || !isfinite(pdf)) return s;
+        s.direction = l;
+        s.distance = dist;
+        s.pdf = pdf;
+        s.emitted = light.radiance.xyz * (spreadW * fade);
+        s.valid = true;
+        return s;
+    }
+    if (shape == 2) {
+        float r = light.right.w;
+        float r2 = r * r;
+        float3 toCenter = center - p;
+        float dc2 = dot(toCenter, toCenter);
+        if (dc2 <= r2 * 1.0001f + 1e-8f) return s;
+        float dc = sqrt(dc2);
+        float3 wc = toCenter / dc;
+        float sinMax2 = min(0.999999f, r2 / dc2);
+        float cosMax = sqrt(max(0.0f, 1.0f - sinMax2));
+        float oneMinus = max(1e-12f, sinMax2 / (1.0f + cosMax));
+        float cosT = 1.0f - u1 * oneMinus;
+        float sinT2 = max(0.0f, 1.0f - cosT * cosT);
+        float sinT = sqrt(sinT2);
+        float phi = 2.0f * M_PI_F * u2;
+        float3x3 basis = pathBasis(wc);
+        float3 l = unit(basis * float3(sinT * cos(phi), sinT * sin(phi), cosT));
+        float ds = dc * cosT - sqrt(max(0.0f, r2 - dc2 * sinT2));
+        float dist = max(1e-5f, ds);
+        float fade = areaRangeFade(dist * dist, light.radiance.w);
+        if (fade <= 0.0f) return s;
+        float pdf = 1.0f / (2.0f * M_PI_F * oneMinus);
+        if (pdf <= 0.0f || !isfinite(pdf)) return s;
+        s.direction = l;
+        s.distance = dist;
+        s.pdf = pdf;
+        s.emitted = light.radiance.xyz * fade;
+        s.valid = true;
+        return s;
+    }
+    // Capsule uniform surface-area sampling.
+    float hl = light.right.w;
+    float r = light.up.w;
+    float3 u = light.right.xyz, axV = light.up.xyz, axW = light.forward.xyz;
+    float3 rel = p - center;
+    float3 o = float3(dot(rel, u), dot(rel, axV), dot(rel, axW));
+    float px = clamp(o.x, -hl, hl);
+    float3 id = float3(o.x - px, o.y, o.z);
+    if (dot(id, id) <= r * r * 1.0001f + 1e-8f) return s;
+    float pCyl = hl / max(1e-6f, hl + r);
+    float phi = 2.0f * M_PI_F * u2;
+    float3 radial = axV * cos(phi) + axW * sin(phi);
+    float3 target, nSurf;
+    if (u1 < pCyl) {
+        float v1 = u1 / max(1e-6f, pCyl);
+        float seg = (2.0f * v1 - 1.0f) * hl;
+        nSurf = radial;
+        target = center + u * seg + radial * r;
+    } else {
+        float v1 = (u1 - pCyl) / max(1e-6f, 1.0f - pCyl);
+        float cosT = 1.0f - 2.0f * v1;
+        float sinT = sqrt(max(0.0f, 1.0f - cosT * cosT));
+        nSurf = u * cosT + radial * sinT;
+        float3 cap = center + u * (cosT >= 0.0f ? hl : -hl);
+        target = cap + nSurf * r;
+    }
+    float3 delta = target - p;
+    float d2 = dot(delta, delta);
+    if (d2 <= 1e-10f) return s;
+    float dist = sqrt(d2);
+    float3 l = delta / dist;
+    float cosL = -dot(nSurf, l);
+    if (cosL <= 1e-6f) return s;
+    float fade = areaRangeFade(d2, light.radiance.w);
+    if (fade <= 0.0f) return s;
+    float pdf = d2 / (light.params.x * cosL);
+    if (pdf <= 0.0f || !isfinite(pdf)) return s;
+    s.direction = l;
+    s.distance = dist;
+    s.pdf = pdf;
+    s.emitted = light.radiance.xyz * fade;
+    s.valid = true;
+    return s;
+}
+
+float3 sampleAreaLightsStandard(Finish s, float3 p, float3 face, float3 v, bool leaf, bool continuation,
+                                instance_acceleration_structure world, device const PathObject *objects,
+                                constant AreaLights &areaLights, thread uint &state) {
+    uint count = min(areaLights.counts.x, 16u);
+    if (count == 0u) return float3(0.0f);
+    float3 sum = float3(0.0f);
+    float bias = offsetScale(p);
+    for (uint i = 0u; i < count; ++i) {
+        float u1 = variate(state);
+        float u2 = variate(state);
+        AreaSample sample = sampleAreaCandidate(areaLights.lights[i], p, u1, u2);
+        if (!sample.valid) continue;
+        float3 l = sample.direction;
+        float side = dot(face, l);
+        if (!leaf && s.kind < skinKind && (side <= 0.0f || dot(s.normal, l) <= 0.0f)) continue;
+        float3 brdf = direct(s, v, l, leaf);
+        if (!any(brdf > 0.0f)) continue;
+        float3 pass = float3(1.0f);
+        if (sample.castsShadow) {
+            float trim = min(sample.distance * 0.1f, max(2.0f * bias, 1e-4f));
+            float reach = sample.distance - trim;
+            if (reach > bias) {
+                pass = pathShadow(ray(p + face * copysign(bias, side), l, 0.0f, reach), world, objects);
+            }
+        }
+        if (max(pass.x, max(pass.y, pass.z)) <= 0.0f) continue;
+        float bpdf = pathPDF(s, v, l);
+        float w = (continuation && bpdf > 0.0f) ? powerWeight(sample.pdf, bpdf) : 1.0f;
+        float3 contrib = sample.emitted * brdf * pass * (w / sample.pdf);
+        if (all(isfinite(contrib))) sum += contrib;
+    }
+    return sum;
 }
 // Cells are (row * n + column) * 2, plus one for the upper half of a square.
 uint emitterCell(float2 bary, uint n) {
@@ -102,14 +412,23 @@ float environmentPDF(float3 direction, constant Frame &f, constant PathEnvironme
     uint j = min(e.height - 1, uint(max(0.0f, v * float(e.height))));
     return density[j * e.width + i] / (2 * M_PI_F * M_PI_F * max(1e-6f, sqrt(1 - y * y)));
 }
-// Emitted or environment light along a ray the last vertex scattered with
+// Emitted, analytic area, or environment light along a ray the last vertex scattered with
 // density `pdf`, weighted against the direct sample taken there. Like that
 // sample, the ray passes through glass, foam and water.
 float3 gatherLight(float3 origin, float3 l, float pdf, bool submerged, constant Frame &f,
                    instance_acceleration_structure world, device const PathObject *objects,
-                   constant PathEmitters &lights, device const float *densities, texture2d<float> panorama,
-                   constant PathEnvironment &e, device const float *environmentDensity) {
+                   constant PathEmitters &lights, device const PathPatch *patches, device const float *densities,
+                   texture2d<float> panorama, constant PathEnvironment &e, device const float *environmentDensity,
+                   constant AreaLights &areaLights) {
     PathHit seen = pathQuery(ray(origin, l, 0, f.sun.w), world, objects, false, 2u);
+    if (areaLights.counts.x > 0u) {
+        float areaT = 0.0f;
+        float3 areaRad = float3(0.0f);
+        float maxT = seen.distance < 0 ? f.sun.w : seen.distance;
+        if (intersectAreaLights(origin, l, 0.0f, maxT, false, pdf, areaLights, areaT, areaRad)) {
+            return areaRad;
+        }
+    }
     if (seen.distance < 0) {
         if (e.width == 0 || submerged) return 0;
         return probeRadiance(l, f, panorama, 0) * powerWeight(pdf, environmentPDF(l, f, e, environmentDensity));

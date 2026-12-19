@@ -35,6 +35,45 @@ struct DeformablePanel: View {
                 Toggle("Collide with itself", isOn: Binding(get: { settings.selfCollision == true }, set: { on in
                     attempt(editor.setDeformableSwitch { $0.selfCollision = on })
                 })).help("Keeps a folding cloth or a piling rope out of itself. Costs about five times as much.")
+                Toggle("Collide with other deformables", isOn: Binding(get: { settings.collideOthers == true }, set: { on in
+                    attempt(editor.setDeformableSwitch { $0.collideOthers = on })
+                })).help("Two-way collision and friction with other deformables that also turn this on.")
+                if settings.kind == .soft {
+                    DisclosureGroup("Soft-body damping") {
+                        Toggle("Mass-independent shape", isOn: Binding(get: { settings.shapeCompliance != nil }, set: { on in
+                            let f = DeformableRules.shapeCompliance
+                            attempt(editor.setDeformableField(f, on ? f.defaults(settings.kind) : nil))
+                        })).help("Replaces firmness with XPBD shape compliance (m/N) independent of mass and substeps.")
+                        if settings.shapeCompliance != nil {
+                            row(DeformableRules.shapeCompliance, settings, width: 76)
+                        }
+                        ForEach(DeformableRules.softDampingFields, id: \.key) { field in
+                            row(field, settings, width: 76)
+                        }
+                    }
+                }
+                DisclosureGroup("Plasticity & tearing") {
+                    if settings.kind != .rope {
+                        Toggle("Plastic deformation", isOn: Binding(get: { settings.plasticYield != nil }, set: { on in
+                            let f = DeformableRules.plasticYield
+                            attempt(editor.setDeformableField(f, on ? f.defaults(settings.kind) : nil))
+                        })).help("Lets strain above the yield threshold stay permanently in the rest shape.")
+                        if settings.plasticYield != nil || settings.plasticRate != nil || settings.plasticLimit != nil {
+                            ForEach(DeformableRules.plasticityFields(settings.kind), id: \.key) { field in
+                                row(field, settings, width: 76)
+                            }
+                        }
+                    }
+                    if settings.kind != .soft {
+                        Toggle("Tearable", isOn: Binding(get: { settings.tearStrain != nil }, set: { on in
+                            let f = DeformableRules.tearStrain
+                            attempt(editor.setDeformableField(f, on ? f.defaults(settings.kind) : nil))
+                        })).help("Splits cloth vertices or snaps rope links once tensile strain passes the threshold.")
+                        if settings.tearStrain != nil {
+                            row(DeformableRules.tearStrain, settings, width: 76)
+                        }
+                    }
+                }
                 report
                 PinFields(editor: editor, item: item, refused: $refused)
             }
@@ -56,14 +95,14 @@ struct DeformablePanel: View {
 
     /// A number with its unit. Unset, it shows the default in grey; set, a
     /// button beside it returns it to the default.
-    private func row(_ field: DeformableRules.Field, _ settings: Deformable) -> some View {
+    private func row(_ field: DeformableRules.Field, _ settings: Deformable, width: CGFloat = 92) -> some View {
         let value = field.value(settings), fallback = field.defaults(settings.kind)
         return HStack(spacing: 6) {
-            Text(field.label).foregroundStyle(value == nil ? Ink.muted : Ink.text).lineLimit(1)
+            Text(field.label).foregroundStyle(value == nil ? Ink.muted : Ink.text).lineLimit(1).minimumScaleFactor(0.8)
             Spacer(minLength: 4)
             NumberField(value: value ?? fallback, fieldLabel: field.label) { v in
                 attempt(editor.setDeformableField(field, v))
-            }.frame(width: 92)
+            }.frame(width: width)
             reset(field, set: value != nil)
         }.help(field.help + " Default " + DeformableRules.shown(fallback) + ".")
     }

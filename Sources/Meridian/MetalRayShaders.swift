@@ -747,7 +747,7 @@ float3 pathDirectPrincipled(PathPrincipled pr, float3 p, bool continuation, bool
                             constant PathEmitters &lights, device const PathPatch *patches, device const float *densities,
                             texture2d<float> panorama, constant PathEnvironment &env,
                             device const float *envRows, device const float *envCols, device const float *envDensity,
-                            thread uint &state) {
+                            constant AreaLights &areaLights, thread uint &state) {
     float3 sum = float3(0.0f);
     if (pr.interiorExit) return sum;
     float bias = offsetScale(p);
@@ -772,9 +772,33 @@ float3 pathDirectPrincipled(PathPrincipled pr, float3 p, bool continuation, bool
         float3 factor = evalPathPrincipled(pr, l, pdf);
         float dist = sqrt(d2);
         if (any(factor > 0.0f) && dist > 2.0f * bias) {
-            float3 pass = pathShadow(ray(p + pr.face * copysign(bias, dot(pr.face, l)), l, 0.0f, dist - 2.0f * bias), world, objects);
+            bool castShadow = (areaLights.counts.z & (1u << i)) != 0u;
+            float3 pass = castShadow ? pathShadow(ray(p + pr.face * copysign(bias, dot(pr.face, l)), l, 0.0f, dist - 2.0f * bias), world, objects) : float3(1.0f);
             sum += f.lights[i].power.rgb * factor * pass * (cone * fade * fade / max(0.01f, d2));
         }
+    }
+    uint areaCount = min(areaLights.counts.x, 16u);
+    for (uint i = 0u; i < areaCount; ++i) {
+        float u1 = variate(state);
+        float u2 = variate(state);
+        AreaSample sample = sampleAreaCandidate(areaLights.lights[i], p, u1, u2);
+        if (!sample.valid) continue;
+        float3 l = sample.direction;
+        float bpdf = 0.0f;
+        float3 factor = evalPathPrincipled(pr, l, bpdf);
+        if (!any(factor > 0.0f)) continue;
+        float3 pass = float3(1.0f);
+        if (sample.castsShadow) {
+            float trim = min(sample.distance * 0.1f, max(2.0f * bias, 1e-4f));
+            float reach = sample.distance - trim;
+            if (reach > bias) {
+                pass = pathShadow(ray(p + pr.face * copysign(bias, dot(pr.face, l)), l, 0.0f, reach), world, objects);
+            }
+        }
+        if (max(pass.x, max(pass.y, pass.z)) <= 0.0f) continue;
+        float w = (continuation && bpdf > 0.0f) ? powerWeight(sample.pdf, bpdf) : 1.0f;
+        float3 contrib = sample.emitted * factor * pass * (w / sample.pdf);
+        if (all(isfinite(contrib))) sum += contrib;
     }
     if (lights.total > 0.0f) {
         float target = variate(state) * lights.total;
@@ -835,7 +859,7 @@ float3 pathDirectLambert(float3 p, float3 face, float3 n, bool submerged,
                          constant PathEmitters &lights, device const PathPatch *patches, device const float *densities,
                          texture2d<float> panorama, constant PathEnvironment &env,
                          device const float *envRows, device const float *envCols, device const float *envDensity,
-                         thread uint &state) {
+                         constant AreaLights &areaLights, thread uint &state) {
     Object matte;
     matte.lights = float4(0, 0, 1, 1);
     matte.pbr0 = float4(0, 1.5f, 0, 0.03f);
@@ -846,7 +870,7 @@ float3 pathDirectLambert(float3 p, float3 face, float3 n, bool submerged,
     matte.pbr5 = float4(0.2f, 0.1f, 0, 0);
     PathPrincipled pr = makePathPrincipled(matte, float3(1.0f), 0.0f, 1.0f, n, face, n, true);
     return pathDirectPrincipled(pr, p, true, submerged, f, world, objects, lights, patches, densities,
-                                panorama, env, envRows, envCols, envDensity, state);
+                                panorama, env, envRows, envCols, envDensity, areaLights, state);
 }
 
 bool pathRandomWalk(uint inst, float3 start, float3 dir, float3 base, float3 radius, float scale,
@@ -899,6 +923,8 @@ bool pathRandomWalk(uint inst, float3 start, float3 dir, float3 base, float3 rad
     return false;
 }
 constant bool pathGuided [[function_constant(0)]];
+constant bool pathHasVolumesRaw [[function_constant(1)]];
+constant bool pathHasVolumes = is_function_constant_defined(pathHasVolumesRaw) ? pathHasVolumesRaw : false;
 struct SeaMedium { float3 extinction, tint; };
 struct PathFirstHit {
     uint2 geometry;
@@ -911,7 +937,9 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
                  texture2d<float> shoreline, constant SeaMedium &seaMedium,
                  constant PathEmitters &lights, device const PathPatch *patches, device const float *densities,
                  constant PathEnvironment &environment, device const float *environmentRows,
-                 device const float *environmentColumns, device const float *environmentDensity, float cap) {
+                 device const float *environmentColumns, device const float *environmentDensity,
+                 constant AreaLights &areaLights, float cap,
+                 constant VolumeBatch &volumeBatch, array<texture3d<float>, 8> volumeTextures) {
     float3 origin = 0;
     if (f.optics.z > 0) {
         float2 iris = pathDisk(state) * f.optics.z;
@@ -943,7 +971,42 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
     for (uint bounce = 0; bounce <= bounces;) {
         PathHit hit = pathQuery(r, world, objects, false);
         float3 start = r.origin + traveled*r.direction;
+        if (areaLights.counts.x > 0u) {
+            float areaT = 0.0f;
+            float3 areaEmit = float3(0.0f);
+            float maxT = hit.distance < 0 ? r.max_distance : hit.distance;
+            if (intersectAreaLights(r.origin, r.direction, r.min_distance, maxT, bounce == 0u, previousPDF,
+                                    areaLights, areaT, areaEmit)) {
+                if (!inGlass && !submerged && f.radiance.w > 0.0f) {
+                    float seg = areaT - traveled;
+                    float3 ap = r.origin + areaT * r.direction;
+                    float h = max(0.0f, f.origin.y + 0.5f * (start.y + ap.y));
+                    float tr = exp(-f.radiance.w * seg * exp(-h * 0.0048f));
+                    float mu = saturate(dot(r.direction, f.sun.xyz));
+                    float3 haze = f.probeGain.w >= 0 ? probeSky(r.direction, f, panorama, 5.0f)
+                                                     : skylight(r.direction, mu, smoothstep(0.0f, 0.40f, f.sun.y));
+                    areaEmit = haze * (1.0f - tr) + areaEmit * tr;
+                }
+                if (pathHasVolumes && !inGlass && !submerged) {
+                    float tMin = max(r.min_distance, traveled);
+                    if (areaT > tMin) {
+                        float4 vol = integrateVolumes(r.origin, r.direction, tMin, areaT, variate(state), f, volumeBatch, volumeTextures);
+                        result += throughput * vol.rgb;
+                        throughput *= vol.a;
+                    }
+                }
+                result += throughput * areaEmit;
+                if (pending) { sharp = result; blurred = true; }
+                break;
+            }
+        }
         float segment = hit.distance-traveled;
+        if (pathHasVolumes && !inGlass && !submerged) {
+            float segEnd = hit.distance < 0 ? r.max_distance : hit.distance;
+            float4 vol = integrateVolumes(r.origin, r.direction, max(r.min_distance, traveled), segEnd, variate(state), f, volumeBatch, volumeTextures);
+            result += throughput * vol.rgb;
+            throughput *= vol.a;
+        }
         if (bounce == 0 && !submerged) {
             result += throughput * scatteredLight(start, r.direction, hit.distance < 0 ? 1e20f : segment, f);
         }
@@ -1098,16 +1161,16 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
             float det = d.object.scale.x * d.object.scale.y * d.object.scale.z;
             bool frontFace = (dot(areaVector, v) >= 0.0f) == (det >= 0.0f);
             PathPrincipled pr = makePathPrincipled(d.object, rawPBR.rgb, rawMetal, rawPBR.a, s.normal, face, v, frontFace);
-            bool closes = bounce == bounces && (total > 0 || environment.width > 0);
+            bool closes = bounce == bounces && (total > 0 || environment.width > 0 || areaLights.counts.x > 0u);
             result += throughput * pathDirectPrincipled(pr, p, bounce < bounces || closes, submerged, f, world, objects,
                                                         lights, patches, densities, panorama, environment,
-                                                        environmentRows, environmentColumns, environmentDensity, state);
+                                                        environmentRows, environmentColumns, environmentDensity, areaLights, state);
             if (closes) {
                 PathPrincipledSample gs = samplePathPrincipled(pr, state);
                 if (gs.kind == 1u && gs.pdf > 0.0f) {
                     result += throughput * gs.weight * s.occlusion
                         * gatherLight(p + face * offsetScale(p), gs.direction, gs.pdf, submerged, f, world, objects,
-                                      lights, densities, panorama, environment, environmentDensity);
+                                      lights, patches, densities, panorama, environment, environmentDensity, areaLights);
                 }
             }
             if (bounce == bounces) break;
@@ -1146,7 +1209,7 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
                     throughput *= walkW;
                     result += throughput * pathDirectLambert(exitPos, exitFace, exitNormal, submerged, f, world, objects,
                                                              lights, patches, densities, panorama, environment,
-                                                             environmentRows, environmentColumns, environmentDensity, state);
+                                                             environmentRows, environmentColumns, environmentDensity, areaLights, state);
                     float u1 = variate(state), u2 = variate(state);
                     nextDir = pathBasis(exitNormal) * pathSpherical(sqrt(u1), 2.0f * M_PI_F * u2);
                     float nl = dot(exitNormal, nextDir);
@@ -1186,11 +1249,21 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
             float cone = spotWeight(f.lights[i], unit(delta));
             if (cone <= 0) continue;
             float3 incident = f.lights[i].power.rgb * (cone * fade * fade / max(0.01f, d2));
-            result += throughput * incident * pathLight(s, p, face, v, unit(delta), sqrt(d2), leaf, world, objects);
+            float3 ld = unit(delta);
+            bool castShadow = (areaLights.counts.z & (1u << i)) != 0u;
+            if (castShadow) {
+                result += throughput * incident * pathLight(s, p, face, v, ld, sqrt(d2), leaf, world, objects);
+            } else if (leaf || s.kind >= skinKind || (dot(face, ld) > 0 && dot(s.normal, ld) > 0)) {
+                result += throughput * incident * direct(s, v, ld, leaf);
+            }
         }
         // The last vertex still looks along one scattered ray for the lights
         // it sampled, so a direct sample never stands alone on a near-mirror.
-        bool closes = bounce == bounces && !water && !pane && (total > 0 || environment.width > 0);
+        bool closes = bounce == bounces && !water && !pane && (total > 0 || environment.width > 0 || areaLights.counts.x > 0u);
+        if (areaLights.counts.x > 0u && !water && !pane) {
+            result += throughput * sampleAreaLightsStandard(s, p, face, v, leaf, bounce < bounces || closes, world,
+                                                            objects, areaLights, state);
+        }
         if (total > 0 && !water && !pane) {
             result += throughput * sampleEmitter(s, p, face, v, leaf, bounce < bounces || closes, world, objects, lights,
                                                  patches, densities, state);
@@ -1207,7 +1280,7 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
             if (pdf > 0) {
                 result += throughput * direct(s, v, g, false) * (s.occlusion / pdf)
                     * gatherLight(p + face * offsetScale(p), g, pdf, submerged, f, world, objects, lights,
-                                  densities, panorama, environment, environmentDensity);
+                                  patches, densities, panorama, environment, environmentDensity, areaLights);
             }
         }
         if (bounce == bounces && !pane) break;
@@ -1319,14 +1392,31 @@ void addPaths(texture2d<float, access::read_write> image, uint2 pixel, float4 su
     image.write(sum / float(batch.x + batch.y), pixel);
 }
 kernel void pathSky(constant Frame &f [[buffer(0)]], constant uint4 &batch [[buffer(1)]],
-                    constant uint &seed [[buffer(6)]], texture2d<float> panorama [[texture(3)]],
+                    constant uint &seed [[buffer(6)]], constant AreaLights &areaLights [[buffer(15)]],
+                    constant VolumeBatch &volumeBatch [[buffer(16), function_constant(pathHasVolumes)]],
+                    texture2d<float> panorama [[texture(3)]],
+                    array<texture3d<float>, 8> volumeTextures [[texture(5), function_constant(pathHasVolumes)]],
                     texture2d<float, access::read_write> image [[texture(0)]], uint2 pixel [[thread_position_in_grid]]) {
     pixel.y += batch.w;
     float3 sum = 0;
     for (uint i = 0; i < batch.y; ++i) {
         uint state;
-        float3 ray = pathDirection(pixel, batch.x + i, seed, f, state);
-        sum += skyBackground(ray, f, panorama) + scatteredLight(float3(0), ray, 1e20f, f);
+        float3 rayDir = pathDirection(pixel, batch.x + i, seed, f, state);
+        float areaT = 0.0f;
+        float3 areaEmit = float3(0.0f);
+        bool hitArea = areaLights.counts.x > 0u &&
+            intersectAreaLights(float3(0.0f), rayDir, f.forward.w, f.sun.w, true, 0.0f, areaLights, areaT, areaEmit);
+        float3 bg = hitArea ? areaEmit : (skyBackground(rayDir, f, panorama) + scatteredLight(float3(0), rayDir, 1e20f, f));
+        if (pathHasVolumes) {
+            float cosView = max(1e-5f, dot(rayDir, f.forward.xyz));
+            float tMin = f.forward.w / cosView;
+            float tMax = hitArea ? areaT : (f.sun.w / cosView);
+            if (tMax > tMin) {
+                float4 vol = integrateVolumes(float3(0.0f), rayDir, tMin, tMax, variate(state), f, volumeBatch, volumeTextures);
+                bg = bg * vol.a + vol.rgb;
+            }
+        }
+        sum += bg;
     }
     addPaths(image, pixel, float4(sum, 0), batch);
 }
@@ -1340,10 +1430,13 @@ kernel void pathIntegrate(constant Frame &f [[buffer(0)]], constant uint4 &batch
                           device const float *environmentColumns [[buffer(12)]],
                           device const float *environmentDensity [[buffer(13)]],
                           constant float &limit [[buffer(14)]],
+                          constant AreaLights &areaLights [[buffer(15)]],
+                          constant VolumeBatch &volumeBatch [[buffer(16), function_constant(pathHasVolumes)]],
                           texture2d<float, access::read_write> image [[texture(0)]],
                           texture2d<uint, access::write> guideGeometry [[texture(1), function_constant(pathGuided)]],
                           texture2d<float, access::write> guideMaterial [[texture(2), function_constant(pathGuided)]],
                           texture2d<float> panorama [[texture(3)]], texture2d<float> shoreline [[texture(4)]],
+                          array<texture3d<float>, 8> volumeTextures [[texture(5), function_constant(pathHasVolumes)]],
                           uint2 pixel [[thread_position_in_grid]]) {
     pixel.y += batch.w;
     float4 sum = 0;
@@ -1353,7 +1446,7 @@ kernel void pathIntegrate(constant Frame &f [[buffer(0)]], constant uint4 &batch
         float3 direction = pathDirection(pixel, batch.x + i, seed, f, state);
         float3 color = tracePath(direction, f, batch.z, world, objects, count, state, batch.x + i == 0, guide, panorama,
                                  shoreline, seaMedium, lights, patches, densities, environment, environmentRows,
-                                 environmentColumns, environmentDensity, limit);
+                                 environmentColumns, environmentDensity, areaLights, limit, volumeBatch, volumeTextures);
         float y = pathGuided ? dot(color, float3(0.2126f, 0.7152f, 0.0722f)) : 0;
         sum += float4(color, y * y);
     }

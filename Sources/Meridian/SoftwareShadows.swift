@@ -3,6 +3,73 @@ import Foundation
 import Dispatch
 #endif
 
+/// Thread-safe pool of reusable shadow depth buffers so repeated renders on the
+/// same `SoftwareRenderer` reuse their 16–32 MiB depth arrays instead of
+/// reallocating on every frame.
+final class ShadowScratchPool: @unchecked Sendable {
+    private static let maxCachedPerSize = 4
+    private let lock = NSLock()
+    private var buckets = [Int: [UnsafeMutablePointer<Float>]]()
+    private var allocated = 0
+
+    var allocationCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return allocated
+    }
+
+    func acquire(count: Int) -> UnsafeMutablePointer<Float> {
+        lock.lock()
+        if var list = buckets[count], let ptr = list.popLast() {
+            buckets[count] = list
+            lock.unlock()
+            return ptr
+        }
+        allocated += 1
+        lock.unlock()
+        return UnsafeMutablePointer<Float>.allocate(capacity: count)
+    }
+
+    func release(_ ptr: UnsafeMutablePointer<Float>, count: Int) {
+        lock.lock()
+        var list = buckets[count] ?? []
+        if list.count < Self.maxCachedPerSize {
+            list.append(ptr)
+            buckets[count] = list
+            lock.unlock()
+            return
+        }
+        lock.unlock()
+        ptr.deallocate()
+    }
+
+    deinit {
+        for list in buckets.values {
+            for ptr in list { ptr.deallocate() }
+        }
+    }
+}
+
+private final class ShadowDepthBuffer: @unchecked Sendable {
+    let pointer: UnsafeMutablePointer<Float>
+    let count: Int
+    private let pool: ShadowScratchPool?
+
+    init(count: Int, pool: ShadowScratchPool?) {
+        self.count = count
+        self.pool = pool
+        pointer = pool?.acquire(count: count) ?? UnsafeMutablePointer<Float>.allocate(capacity: count)
+    }
+
+    deinit {
+        if let pool {
+            pool.release(pointer, count: count)
+        } else {
+            pointer.deallocate()
+        }
+    }
+}
+
 /// Orthographic, world-anchored cascades. Depth increases toward the sun.
 /// Both camera passes query the same maps, including off-screen casters.
 struct SoftwareShadows: Sendable, CustomDebugStringConvertible {
@@ -17,7 +84,7 @@ struct SoftwareShadows: Sendable, CustomDebugStringConvertible {
         "SoftwareShadows(close: \(close.size), distant: \(distant?.size ?? 0))"
     }
 
-    init?(_ scene: RenderScene, width: Int, height: Int) {
+    init?(_ scene: RenderScene, width: Int, height: Int, pool: ShadowScratchPool? = nil) {
         guard scene.sunColor != .zero, scene.sunDirection != .zero, !scene.allDraws.isEmpty else { return nil }
         origin = scene.camera.position
         let aspect = Float(width) / Float(max(1, height))
@@ -26,16 +93,18 @@ struct SoftwareShadows: Sendable, CustomDebugStringConvertible {
         // so small software renders keep the same shadow edges and bias footprint.
         let isExplicitFar = scene.effects?.farShadowRadius != nil
         close = ShadowMap(scene, layout.z, layout.x, layout.y, cascade: layout.near,
-                          size: Self.nearResolution, minCasterRadiusFactor: 0)
+                          size: Self.nearResolution, minCasterRadiusFactor: 0,
+                          isDistant: false, pool: pool)
         distant = layout.far.map {
             ShadowMap(scene, layout.z, layout.x, layout.y, cascade: $0,
                       size: isExplicitFar ? Self.nearResolution : Self.autoFarResolution,
-                      minCasterRadiusFactor: isExplicitFar ? 0.5 : 1.0)
+                      minCasterRadiusFactor: isExplicitFar ? 0.5 : 1.0,
+                      isDistant: true, pool: pool)
         }
     }
 
-    init?(_ scene: RenderScene, resolution: Int) {
-        self.init(scene, width: resolution, height: resolution)
+    init?(_ scene: RenderScene, resolution: Int, pool: ShadowScratchPool? = nil) {
+        self.init(scene, width: resolution, height: resolution, pool: pool)
     }
 
     func visibility(_ p: V3, normal: V3) -> Float {
@@ -197,20 +266,23 @@ private struct ProjectedCaster: Sendable {
 
 private let shadowBandHeight = 32
 
-private struct ShadowMap {
+private struct ShadowMap: Sendable {
     let sun, right, up: V3
     let size: Int
     let texel, centerZ, halfDepth: Float
     let offset: V2
-    let depth: [Float]
+    let depth: ShadowDepthBuffer?
     let spread: Float
+    let isDistant: Bool
 
     init(_ scene: RenderScene, _ sun: V3, _ right: V3, _ up: V3,
-         cascade: ShadowCascade, size: Int, minCasterRadiusFactor: Float) {
+         cascade: ShadowCascade, size: Int, minCasterRadiusFactor: Float,
+         isDistant: Bool, pool: ShadowScratchPool?) {
         self.sun = sun
         self.right = right
         self.up = up
         self.size = size
+        self.isDistant = isDistant
         spread = tanf(scene.effects?.sunAngle ?? 0)
         let radius = cascade.halfWidth
         let spacing = 2 * radius / Float(size)
@@ -259,7 +331,7 @@ private struct ShadowMap {
             candidates.append((draw, cutoutIndex, r > Float(size * 2)))
         }
         guard !candidates.isEmpty else {
-            depth = []
+            depth = nil
             return
         }
 
@@ -345,50 +417,51 @@ private struct ShadowMap {
 
         let active = projected.filter { $0.minRow <= $0.maxRow }
         guard !active.isEmpty else {
-            depth = []
+            depth = nil
             return
         }
 
         // Fixed horizontal row bands partition the buffer without sharing pixels,
         // so parallel rasterization produces the exact same depth bits as serial order.
         let bandCount = (size + shadowBandHeight - 1) / shadowBandHeight
-        depth = [Float](unsafeUninitializedCapacity: size * size) { buffer, count in
-            nonisolated(unsafe) let pixels = buffer.baseAddress!
-            withRawAlphaTextures(cutoutTextures) { rawTextures in
-                nonisolated(unsafe) let textures = rawTextures
-                active.withUnsafeBufferPointer { activeBuf in
-                    nonisolated(unsafe) let activePtr = activeBuf
-                    let rasterBand: @Sendable (Int) -> Void = { band in
-                        let bandTop = band * shadowBandHeight
-                        let bandBottom = min(size - 1, bandTop + shadowBandHeight - 1)
-                        let slice = UnsafeMutableBufferPointer(start: pixels, count: size * size)
-                        pixels.advanced(by: bandTop * size).initialize(repeating: -.infinity, count: (bandBottom - bandTop + 1) * size)
-                        let base = activePtr.baseAddress!
-                        for idx in 0..<activePtr.count {
-                            let c = base + idx
-                            if c.pointee.maxRow < bandTop || c.pointee.minRow > bandBottom { continue }
-                            let cutout = c.pointee.cutoutIndex >= 0 ? textures[c.pointee.cutoutIndex] : nil
-                            let cutoff = c.pointee.cutoff
-                            if c.pointee.isLarge {
-                                rasterizeLargeShadowBand(vertices: c.pointee.vertices, indices: c.pointee.indices,
-                                                         points: c.pointee.largePoints, cutout: cutout, cutoff: cutoff,
-                                                         into: slice, size: size, bandTop: bandTop, bandBottom: bandBottom)
-                            } else {
-                                rasterizeShadowBand(vertices: c.pointee.vertices, indices: c.pointee.indices,
-                                                    points: c.pointee.points, cutout: cutout, cutoff: cutoff,
-                                                    into: slice, size: size, bandTop: bandTop, bandBottom: bandBottom)
-                            }
+        let total = size * size
+        let buffer = ShadowDepthBuffer(count: total, pool: pool)
+        nonisolated(unsafe) let pixels = buffer.pointer
+        withRawAlphaTextures(cutoutTextures) { rawTextures in
+            nonisolated(unsafe) let textures = rawTextures
+            active.withUnsafeBufferPointer { activeBuf in
+                nonisolated(unsafe) let activePtr = activeBuf
+                let rasterBand: @Sendable (Int) -> Void = { band in
+                    let bandTop = band * shadowBandHeight
+                    let bandBottom = min(size - 1, bandTop + shadowBandHeight - 1)
+                    let slice = UnsafeMutableBufferPointer(start: pixels, count: total)
+                    let rowCount = bandBottom - bandTop + 1
+                    pixels.advanced(by: bandTop * size).initialize(repeating: -.infinity, count: rowCount * size)
+                    let base = activePtr.baseAddress!
+                    for idx in 0..<activePtr.count {
+                        let c = base + idx
+                        if c.pointee.maxRow < bandTop || c.pointee.minRow > bandBottom { continue }
+                        let cutout = c.pointee.cutoutIndex >= 0 ? textures[c.pointee.cutoutIndex] : nil
+                        let cutoff = c.pointee.cutoff
+                        if c.pointee.isLarge {
+                            rasterizeLargeShadowBand(vertices: c.pointee.vertices, indices: c.pointee.indices,
+                                                     points: c.pointee.largePoints, cutout: cutout, cutoff: cutoff,
+                                                     into: slice, size: size, bandTop: bandTop, bandBottom: bandBottom)
+                        } else {
+                            rasterizeShadowBand(vertices: c.pointee.vertices, indices: c.pointee.indices,
+                                                points: c.pointee.points, cutout: cutout, cutoff: cutoff,
+                                                into: slice, size: size, bandTop: bandTop, bandBottom: bandBottom)
                         }
                     }
-                    #if canImport(Dispatch)
-                    DispatchQueue.concurrentPerform(iterations: bandCount, execute: rasterBand)
-                    #else
-                    for band in 0..<bandCount { rasterBand(band) }
-                    #endif
                 }
+                #if canImport(Dispatch)
+                DispatchQueue.concurrentPerform(iterations: bandCount, execute: rasterBand)
+                #else
+                for band in 0..<bandCount { rasterBand(band) }
+                #endif
             }
-            count = size * size
         }
+        depth = buffer
     }
 
     private func project(_ p: V3) -> V2 {
@@ -404,7 +477,8 @@ private struct ShadowMap {
     }
 
     func visibility(_ point: V3, _ normal: V3) -> Float {
-        guard !depth.isEmpty else { return 1 }
+        guard let buffer = depth else { return 1 }
+        let pixels = buffer.pointer
         let cosine = dot(normal, sun)
         // Look up a little off the surface, as the Metal raster does, the
         // more so the further it turns from the sun. A smooth normal over a
@@ -415,9 +489,11 @@ private struct ShadowMap {
         // onto the last row or past it. Keep the four texels read below
         // inside the map; within the map this changes nothing.
         let limit = Float(size - 1)
-        let q = V2(max(0, min(limit, projected.x)), max(0, min(limit, projected.y)))
-        let x = min(size - 2, Int(q.x)), y = min(size - 2, Int(q.y)), index = y * size + x
-        let fx = q.x - Float(x), fy = q.y - Float(y)
+        let maxCell = size - 2
+        let qx = max(0, min(limit, projected.x))
+        let qy = max(0, min(limit, projected.y))
+        let x = min(maxCell, Int(qx)), y = min(maxCell, Int(qy))
+        let fx = qx - Float(x), fy = qy - Float(y)
         // Receiver-plane depth at each PCF tap, not just the fragment at
         // the kernel center. This avoids striping on steeply sloped ground.
         let slope = -texel * cosine / max(0.2 * 0.2, cosine * cosine)
@@ -430,11 +506,11 @@ private struct ShadowMap {
             var sum: Float = 0, count: Float = 0
             for i in 0..<12 {
                 let d = LensFilter.disk[i] * (reach * Float(i) / 8)
-                let u = max(0, min(size - 1, Int((q.x + d.x).rounded())))
-                let v = max(0, min(size - 1, Int((q.y + d.y).rounded())))
-                let plane = z + Float(u-x) * dx + Float(v-y) * dy
-                let gap = (depth[v * size + u] - plane) / texel
-                if gap > 0.2 && gap * spread + 1.15 > (d*d).sum().squareRoot() {
+                let u = max(0, min(size - 1, Int((qx + d.x).rounded())))
+                let v = max(0, min(size - 1, Int((qy + d.y).rounded())))
+                let plane = z + Float(u - x) * dx + Float(v - y) * dy
+                let gap = (pixels[v * size + u] - plane) / texel
+                if gap > 0.2 && gap * spread + 1.15 > (d * d).sum().squareRoot() {
                     sum += min(gap, 45 / spread)
                     count += 1
                 }
@@ -443,21 +519,48 @@ private struct ShadowMap {
             if radius > 1 {
                 var lit: Float = 0
                 for tap in LensFilter.disk {
-                    let u = min(size - 1, max(0, Int((q.x + tap.x * radius).rounded())))
-                    let v = min(size - 1, max(0, Int((q.y + tap.y * radius).rounded())))
-                    let plane = z + Float(u-x) * dx + Float(v-y) * dy
-                    if plane >= depth[v * size + u] { lit += 1 }
+                    let u = min(size - 1, max(0, Int((qx + tap.x * radius).rounded())))
+                    let v = min(size - 1, max(0, Int((qy + tap.y * radius).rounded())))
+                    let plane = z + Float(u - x) * dx + Float(v - y) * dy
+                    if plane >= pixels[v * size + u] { lit += 1 }
                 }
                 return lit / Float(LensFilter.disk.count)
             }
         }
-        // Only lift each PCF tap toward the sun along the receiver plane; pulling
-        // it back extrapolates behind a jutting wall at concave inner corners.
-        let a: Float = base + max(0, -fx * dx - fy * dy) >= depth[index] ? 1 : 0
-        let b: Float = base + max(0, (1 - fx) * dx - fy * dy) >= depth[index + 1] ? 1 : 0
-        let c: Float = base + max(0, -fx * dx + (1 - fy) * dy) >= depth[index + size] ? 1 : 0
-        let d: Float = base + max(0, (1 - fx) * dx + (1 - fy) * dy) >= depth[index + size + 1] ? 1 : 0
-        return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy
+        // Four rotated bilinear PCF taps matching Metal's `sunlight` (0.72, 0.32) and
+        // `distantSun` (0.87, 0.38), with Y flipped because Metal maps +v to -up while
+        // Software maps +y to +up. Only lift each texel toward the sun along the
+        // receiver plane so concave inner corners do not extrapolate behind a wall.
+        @inline(__always) func bilinear(_ sx: Float, _ sy: Float) -> Float {
+            let cx = max(0, min(limit, sx))
+            let cy = max(0, min(limit, sy))
+            let ix = min(maxCell, Int(cx))
+            let iy = min(maxCell, Int(cy))
+            let tx = cx - Float(ix)
+            let ty = cy - Float(iy)
+            let ox0 = Float(ix) - qx
+            let ox1 = ox0 + 1
+            let oy0 = Float(iy) - qy
+            let oy1 = oy0 + 1
+            let row0 = iy * size + ix
+            let row1 = row0 + size
+            let a: Float = base + max(0, ox0 * dx + oy0 * dy) >= pixels[row0] ? 1 : 0
+            let b: Float = base + max(0, ox1 * dx + oy0 * dy) >= pixels[row0 + 1] ? 1 : 0
+            let c: Float = base + max(0, ox0 * dx + oy1 * dy) >= pixels[row1] ? 1 : 0
+            let d: Float = base + max(0, ox1 * dx + oy1 * dy) >= pixels[row1 + 1] ? 1 : 0
+            let top = a + (b - a) * tx
+            let bot = c + (d - c) * tx
+            return top + (bot - top) * ty
+        }
+        let tx: Float = isDistant ? 0.87 : 0.72
+        let ty: Float = isDistant ? -0.38 : -0.32
+        let ux: Float = -ty
+        let uy: Float = tx
+        let s0 = bilinear(qx + tx, qy + ty)
+        let s1 = bilinear(qx - tx, qy - ty)
+        let s2 = bilinear(qx + ux, qy + uy)
+        let s3 = bilinear(qx - ux, qy - uy)
+        return 0.25 * (s0 + s1 + s2 + s3)
     }
 }
 

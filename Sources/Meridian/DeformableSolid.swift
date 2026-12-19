@@ -7,7 +7,7 @@ import Foundation
 extension DeformableSolver {
     mutating func holdShape(h: Double, steps: Int) {
         holdVolume(h: h)
-        matchShape(steps: steps)
+        matchShape(h: h, steps: steps)
     }
 
     /// Fraction of a soft body's wobble lost each second, and the shares of
@@ -56,7 +56,7 @@ extension DeformableSolver {
         if abs(det) > 1e-18 {
             turn = D3((spin * bc).sum(), (a * spin.crossed(with: c)).sum(), (a * b.crossed(with: spin)).sum()) / det
         }
-        var fade = 1 - exp(-Self.wobbleLoss * Game.timeStep)
+        var fade = 1 - exp(-(settings.wobbleDamping ?? Self.wobbleLoss) * Game.timeStep)
         // Two masses closing on each other share the loss by their weight.
         let taker = slot >= 0 ? frame.masses[Int(slot)].body : nil
         if let taker { fade *= 1 / (1 + mass * taker.inverseMass) }
@@ -72,14 +72,16 @@ extension DeformableSolver {
         let slip = drift - under / Double(contacts), speed = slip.norm
         if speed > 0 {
             // An impulse against the slip, shared with a dynamic body under it.
+            let grip = settings.slideGrip ?? Self.grip
             let inverse = 1 / mass + (taker?.inverseMass ?? 0)
-            let impulse = slip * (min(speed / inverse, Self.grip * pull * mass) / speed)
+            let impulse = slip * (min(speed / inverse, grip * pull * mass) / speed)
             for i in 0..<n where weight[i] > 0 { v[i] -= impulse / mass }
             if let taker { frame.masses[Int(slot)].kick += impulse * taker.inverseMass }
         }
         let arm = middle / mass - center, lever = arm.norm, rate = turn.norm
         guard lever > 1e-6, rate > 0 else { return }
-        let stop = turn * (min(rate, Self.rollResistance * pull / lever) / rate)
+        let roll = settings.rollResistance ?? Self.rollResistance
+        let stop = turn * (min(rate, roll * pull / lever) / rate)
         for i in 0..<n where weight[i] > 0 { v[i] -= stop.crossed(with: x[i] - center) }
         if let taker { frame.masses[Int(slot)].kick += stop.crossed(with: arm) * (mass * taker.inverseMass) }
     }
@@ -104,7 +106,8 @@ extension DeformableSolver {
             scratch[b] += pc.crossed(with: pa)
             scratch[c] += pa.crossed(with: pb)
         }
-        let error = sixfold / 6 - rig.volume * (settings.pressure ?? 1)
+        let baseVolume = plasticRestVolume ?? rig.volume
+        let error = sixfold / 6 - baseVolume * (settings.pressure ?? 1)
         var give = (settings.volumeCompliance ?? 0) / (h * h)
         for i in 0..<n where weight[i] > 0 { give += weight[i] * (scratch[i] * scratch[i]).sum() / 36 }
         guard give > 1e-18 else { return }
@@ -114,11 +117,12 @@ extension DeformableSolver {
 
     /// Fit the rest shape to the particles by the best rotation about their
     /// centre of mass, and move each a fraction of the way to its place in
-    /// it. `stiffness` is the fraction closed over a whole tick.
-    private mutating func matchShape(steps: Int) {
-        let stiffness = settings.resolvedStiffness
-        guard stiffness > 0 else { return }
-        let fraction = stiffness >= 1 ? 1 : 1 - pow(1 - stiffness, 1 / Double(steps))
+    /// it. `stiffness` is the fraction closed over a whole tick. When
+    /// `shapeCompliance` (m/N) is set, each particle uses an XPBD spring share
+    /// weighted by its mass fraction so restoring stiffness `1 / alpha` is
+    /// independent of total mass and substep size `h`.
+    private mutating func matchShape(h: Double, steps: Int) {
+        if settings.shapeCompliance == nil && settings.resolvedStiffness <= 0 { return }
         let n = rig.count
         var center = D3.zero, total = 0.0
         for i in 0..<n {
@@ -127,17 +131,26 @@ extension DeformableSolver {
             total += mass
         }
         center /= total
+        let fraction: Double
+        if let alpha = settings.shapeCompliance {
+            let h2 = h * h
+            fraction = alpha <= 0 ? 1 : h2 / (h2 + alpha * total)
+        } else {
+            let stiffness = settings.resolvedStiffness
+            fraction = stiffness >= 1 ? 1 : 1 - pow(1 - stiffness, 1 / Double(steps))
+        }
         // A = Σ m (x − c) qᵀ, kept as its three columns.
+        let rest = plasticRest ?? rig.rest, restCenter = plasticRestCenter ?? rig.center
         var cx = D3.zero, cy = D3.zero, cz = D3.zero
         for i in 0..<n {
-            let q = rig.rest[i] - rig.center, p = (x[i] - center) / rig.inverseMass[i]
+            let q = rest[i] - restCenter, p = (x[i] - center) / rig.inverseMass[i]
             cx += p * q.x
             cy += p * q.y
             cz += p * q.z
         }
         let turn = Self.rotation(cx, cy, cz)
         for i in 0..<n where weight[i] > 0 {
-            let q = rig.rest[i] - rig.center
+            let q = rest[i] - restCenter
             let goal = center + turn.0 * q.x + turn.1 * q.y + turn.2 * q.z
             x[i] += (goal - x[i]) * fraction
         }

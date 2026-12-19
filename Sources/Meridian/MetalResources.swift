@@ -736,6 +736,8 @@ struct MetalFrame {
     /// The scene's emitting surfaces as lights, and as a mirrored view sees them.
     let emitters: MetalEmitters
     let reflectedEmitters: MetalEmitters?
+    let areaLights: MetalAreaLights
+    let reflectedAreaLights: MetalAreaLights?
 
     init(_ scene: RenderScene, width: Int, height: Int, shadowCache: ShadowCascadeCache? = nil) {
         precondition(scene.camera.isValid)
@@ -840,6 +842,8 @@ struct MetalFrame {
         distantVolumeKey = wide != nil ? main.farVolumeKey(resolution: distantResolution) : nil
         emitters = MetalEmitters(scene, aspect: aspect, shadows: true)
         reflectedEmitters = mirror.map { MetalEmitters($0, aspect: aspect, shadows: false) }
+        areaLights = MetalAreaLights(scene, shadows: true)
+        reflectedAreaLights = mirror.map { MetalAreaLights($0, shadows: false) }
         if let mirror {
             reflection = FrameUniforms(mirror, aspect: aspect, width: reflectionWidth, height: reflectionHeight,
                                        shadow: shadow, wide: wide, eye: scene.camera.position, hasReflection: false)

@@ -8,9 +8,14 @@ public final class EditPlayer {
     final class Source {
         let game: Game
         var sound = GameSound()
-        init(_ game: Game) { self.game = game }
+        var tick: Int
+        init(_ game: Game, tick: Int = 0) {
+            self.game = game
+            self.tick = tick
+        }
     }
 
+    public let edit: Edit
     public let timeline: EditTimeline
     public private(set) var tick = 0
     /// Ticks of sound mixed and discarded before a clip starts, so reverb
@@ -22,8 +27,10 @@ public final class EditPlayer {
     /// starts there instead of stepping from the sequence's start.
     public var caches: [String: SimulationCachePlayer] = [:]
     private var ahead: [Int: Pending] = [:]
+    private var passTracer: PassTracer?
 
     public init(_ base: Game, edit: Edit, warmup: Int = 30) throws {
+        self.edit = edit
         timeline = try edit.timeline(base.cutscenes)
         self.base = base
         self.warmup = warmup
@@ -104,6 +111,7 @@ public final class EditPlayer {
                 }
                 source.game.step(Input())
                 stepped += 1
+                source.tick = stepped
             }
         }
     }
@@ -119,13 +127,26 @@ public final class EditPlayer {
         if let cache = cache(span, at: sourceTick) {
             let game = try cache.seek(sourceTick).fork()
             if game.playback?.shot != span.clip.shot { try game.pinShot(span.clip.shot) }
-            return Pending(Source(game), target: sourceTick, warm: warm, stepped: sourceTick)
+            return Pending(Source(game, tick: sourceTick), target: sourceTick, warm: warm, stepped: sourceTick)
         }
-        return Pending(Source(try Self.start(base, span: span)), target: sourceTick, warm: warm)
+        return Pending(Source(try Self.start(base, span: span), tick: 0), target: sourceTick, warm: warm)
     }
 
     private func source(_ clip: Int, at sourceTick: Int) throws -> Source {
-        if let live = sources[clip] { return live }
+        if let live = sources[clip] {
+            if live.tick < sourceTick {
+                while live.tick < sourceTick {
+                    live.game.step(Input())
+                    live.tick += 1
+                }
+            } else if live.tick > sourceTick {
+                let made = try pending(clip, at: sourceTick)
+                made.advance(made.target - made.stepped)
+                sources[clip] = made.source
+                return made.source
+            }
+            return live
+        }
         let early = ahead.removeValue(forKey: clip).flatMap { $0.target == sourceTick ? $0 : nil }
         let made = try early ?? pending(clip, at: sourceTick)
         made.advance(made.target - made.stepped)
@@ -167,20 +188,109 @@ public final class EditPlayer {
     /// `view` adjusts each clip's camera, as a viewport widens it to its frame.
     /// A fresh frame traces its indirect light from this state alone, so a
     /// render repeats; a live preview passes false and keeps refining it.
+    /// Per-clip grades run before linear-HDR blending; the winning master grade
+    /// (`grade > edit.grade`) runs once on top when `applyMasterGrade` is true.
     public func picture(_ renderer: FrameRenderer, settings: RenderSettings, display: Bool, fresh: Bool = true,
+                        grade: CompositeStack? = nil, frameIndex: Int? = nil, assetRoot: URL? = nil,
+                        applyMasterGrade: Bool = true,
                         view: (Camera) -> Camera = { $0 }) throws -> HDRFrame {
-        var pixels: [V3]?
-        for layer in layers where layer.weight > 0 {
+        let activeLayers = layers.filter { $0.weight > 0 }
+        let frameIdx = frameIndex ?? tick
+        let masterGrade = applyMasterGrade ? Compositor.activeEditGrade(item: grade, edit: edit.grade) : nil
+        let needsMasterPasses = !(masterGrade?.requiredPasses.isEmpty ?? true)
+        var resolved: [(layer: EditTimeline.Layer, game: Game, clipGrade: CompositeStack?)] = []
+        resolved.reserveCapacity(activeLayers.count)
+        var anyClipGraded = false
+        for layer in activeLayers {
+            let span = timeline.spans[layer.clip]
             let game = try source(layer.clip, at: layer.tick).game
+            let shot = span.clip.shot.flatMap { game.cutscenes[span.clip.sequence]?.shot(named: $0) }
+            let clipGrade = Compositor.activeClipGrade(item: grade, clip: span.clip.grade,
+                                                       shot: shot?.grade, environment: game.currentEnvironment.grade)
+            if clipGrade != nil { anyClipGraded = true }
+            resolved.append((layer, game, clipGrade))
+        }
+        let outW = anyClipGraded ? settings.width : settings.renderWidth
+        let outH = anyClipGraded ? settings.height : settings.renderHeight
+        var pixels: [V3]?
+        var primary: (weight: Double, scene: RenderScene, names: [String])?
+        for entry in resolved {
+            let layer = entry.layer, game = entry.game
             if fresh { game.forgetLighting() }
-            let image = try renderer.render(game.scene(indirect: renderer.indirect, from: view(game.viewCamera), aspect: settings.renderAspect),
-                                            settings, FrameRenderer.seed(tick: layer.tick))
+            let renderScene = game.scene(indirect: renderer.indirect, from: view(game.viewCamera), aspect: settings.renderAspect)
+            var image = try renderer.render(renderScene, settings, FrameRenderer.seed(tick: layer.tick))
+            if let clipGrade = entry.clipGrade {
+                let needed = clipGrade.requiredPasses
+                var passes: PassFrame?
+                if !needed.isEmpty {
+                    let tracer = passTracer ?? { let t = PassTracer(); passTracer = t; return t }()
+                    passes = tracer.render(renderScene, previous: nil, width: settings.width, height: settings.height,
+                                           passes: needed, matteSamples: 3, names: game.entities.keys.sorted())
+                }
+                image = try Compositor.applyIfActive(clipGrade, to: image, settings: settings,
+                                                     passes: passes, frameIndex: frameIdx, assetRoot: assetRoot)
+            } else if anyClipGraded {
+                image = image.resampled(to: settings)
+            }
+            if needsMasterPasses, layer.weight > (primary?.weight ?? -1) {
+                primary = (layer.weight, renderScene, game.entities.keys.sorted())
+            }
             let gain = Float(layer.weight) * (display ? exp2f(exposure(clip: layer.clip)) : 1)
             if pixels == nil { pixels = image.pixels.map { $0 * gain } }
             else { for i in pixels!.indices { pixels![i] += image.pixels[i] * gain } }
         }
-        return HDRFrame(width: settings.renderWidth, height: settings.renderHeight,
-                        pixels: pixels ?? [V3](repeating: .zero, count: settings.renderWidth * settings.renderHeight))
+        var result = HDRFrame(width: outW, height: outH,
+                              pixels: pixels ?? [V3](repeating: .zero, count: outW * outH))
+        if let masterGrade {
+            let needed = masterGrade.requiredPasses
+            var passes: PassFrame?
+            if !needed.isEmpty, let primary {
+                let tracer = passTracer ?? { let t = PassTracer(); passTracer = t; return t }()
+                passes = tracer.render(primary.scene, previous: nil, width: settings.width, height: settings.height,
+                                       passes: needed, matteSamples: 3, names: primary.names)
+            }
+            result = try Compositor.applyIfActive(masterGrade, to: result, settings: settings,
+                                                  passes: passes, frameIndex: frameIdx, assetRoot: assetRoot)
+        }
+        return result
+    }
+
+    /// True when the current tick has an active per-clip or master grade.
+    public func hasActiveGrade(jobGrade: CompositeStack? = nil) -> Bool {
+        if Compositor.activeEditGrade(item: jobGrade, edit: edit.grade) != nil { return true }
+        for layer in layers where layer.weight > 0 {
+            let span = timeline.spans[layer.clip]
+            let shot = span.clip.shot.flatMap { base.cutscenes[span.clip.sequence]?.shot(named: $0) }
+            let env = (sources[layer.clip]?.game.currentEnvironment) ?? base.environment
+            if Compositor.activeClipGrade(item: jobGrade, clip: span.clip.grade,
+                                          shot: shot?.grade, environment: env.grade) != nil { return true }
+        }
+        return false
+    }
+
+    /// True when the edit (or any of its referenced shots/environment) carries a grade
+    /// and output frames may mix graded and ungraded samples at `scale != 1`.
+    func hasAnyGrade(jobGrade: CompositeStack? = nil) -> Bool {
+        if Compositor.activeEditGrade(item: jobGrade, edit: edit.grade) != nil { return true }
+        if jobGrade != nil { return false }
+        if base.environment.grade?.isEnabled == true { return true }
+        for span in timeline.spans {
+            if span.clip.grade?.isEnabled == true { return true }
+            if let shotName = span.clip.shot,
+               base.cutscenes[span.clip.sequence]?.shot(named: shotName)?.grade?.isEnabled == true { return true }
+        }
+        return false
+    }
+
+    /// Trace auxiliary passes from the highest-weight clip for a master edit grade.
+    func traceMasterPasses(for needed: Set<RenderPass>, settings: RenderSettings, indirect: Bool,
+                           tracer: inout PassTracer?) throws -> PassFrame? {
+        guard !needed.isEmpty, let top = layers.filter({ $0.weight > 0 }).max(by: { $0.weight < $1.weight }) else { return nil }
+        let game = try source(top.clip, at: top.tick).game
+        let renderScene = game.frameScene(indirect: indirect, aspect: settings.renderAspect)
+        let active = tracer ?? { let t = PassTracer(); tracer = t; return t }()
+        return active.render(renderScene, previous: nil, width: settings.width, height: settings.height,
+                             passes: needed, matteSamples: 3, names: game.entities.keys.sorted())
     }
 
     /// 800 stereo frames at 48 kHz for the current tick. Call once per tick.
@@ -198,6 +308,7 @@ public final class EditPlayer {
                 mix[frame * 2 + 1] += samples[frame * 2 + 1] * gain
             }
         }
+        EditAudioMixer.mix(edit.audioTracks, at: tick, editDuration: duration, into: &mix, sound: base.sound)
         return mix
     }
 
@@ -224,15 +335,28 @@ public final class EditPlayer {
         ahead = ahead.filter { timeline.spans[$0.key].record.lowerBound >= tick }
     }
 
-    /// Advance one tick. Clips that stay on screen or in the mix step their
-    /// own sources; finished clips are released.
+    /// Advance one tick. Clips that stay on screen or in the mix advance their
+    /// own sources to their next source tick (handling retimed speed); finished
+    /// clips are released.
     public func step() throws {
         let live = Set(timeline.layers(at: tick).map(\.clip) + timeline.audio(at: tick).map(\.clip))
         tick += 1
-        let next = Set(timeline.layers(at: tick).map(\.clip) + timeline.audio(at: tick).map(\.clip))
+        var nextTicks = [Int: Int]()
+        for layer in timeline.layers(at: tick) { nextTicks[layer.clip] = max(nextTicks[layer.clip] ?? 0, layer.tick) }
+        for voice in timeline.audio(at: tick) { nextTicks[voice.clip] = max(nextTicks[voice.clip] ?? 0, voice.tick) }
         for clip in sources.keys.sorted() {
-            if live.contains(clip) && next.contains(clip) { sources[clip]?.game.step(Input()) }
-            else { sources[clip] = nil }
+            if live.contains(clip), let target = nextTicks[clip], let src = sources[clip] {
+                if src.tick < target {
+                    while src.tick < target {
+                        src.game.step(Input())
+                        src.tick += 1
+                    }
+                } else if src.tick > target {
+                    sources[clip] = nil
+                }
+            } else {
+                sources[clip] = nil
+            }
         }
     }
 }
