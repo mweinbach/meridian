@@ -70,7 +70,7 @@ final class GLBWriter {
     private var meshes: [Object] = [], nodes: [Object] = []
     private var materials: [Object] = [], images: [Object] = []
     private var imageIndex: [ImageKey: Int] = [:]
-    private var bright = false
+    private var extensionsUsed: Set<String> = []
     private var scaled: [ObjectIdentifier: (Texture2D, Float)] = [:]
 
     private func view(_ length: Int, target: Int? = nil) -> Int {
@@ -116,7 +116,9 @@ final class GLBWriter {
 
     private func material(_ m: Material, name: String) -> Int {
         let c = m.color
-        var pbr: Object = ["baseColorFactor": [saturate(c.x), saturate(c.y), saturate(c.z), 1],
+        let blended = m.alphaCutoff == 0 && (m.opacity ?? 1) < 1
+        let alpha: Float = blended ? (m.opacity ?? 1) : 1
+        var pbr: Object = ["baseColorFactor": [saturate(c.x), saturate(c.y), saturate(c.z), alpha],
                            "metallicFactor": m.metallic, "roughnessFactor": m.roughness]
         var surface: Object = ["name": name, "doubleSided": true]
         if let map = m.albedo { pbr["baseColorTexture"] = image(map, sRGB: true) }
@@ -129,6 +131,8 @@ final class GLBWriter {
         if m.alphaCutoff > 0 {
             surface["alphaMode"] = "MASK"
             surface["alphaCutoff"] = m.alphaCutoff
+        } else if blended {
+            surface["alphaMode"] = "BLEND"
         }
         if let profile = ShadingModel.allCases.first(where: { $0.kind == m.kind }) {
             var extras: Object = ["meridianShading": profile.rawValue]
@@ -144,10 +148,65 @@ final class GLBWriter {
             surface["emissiveTexture"] = image(stored, sRGB: true)
         }
         surface["emissiveFactor"] = [e.x, e.y, e.z]
+        var extensions: Object = [:]
         if strength > 1 {
-            bright = true
-            surface["extensions"] = ["KHR_materials_emissive_strength": ["emissiveStrength": strength]]
+            extensionsUsed.insert("KHR_materials_emissive_strength")
+            extensions["KHR_materials_emissive_strength"] = ["emissiveStrength": strength]
         }
+        if m.hasPrincipledLayers {
+            if let ior = m.ior {
+                extensionsUsed.insert("KHR_materials_ior")
+                extensions["KHR_materials_ior"] = ["ior": ior]
+            }
+            if m.specular != nil || m.specularTint != nil {
+                var spec: Object = [:]
+                let s = m.specular ?? 1
+                let t = m.specularTint ?? V3(repeating: 1)
+                if s > 1 {
+                    spec["specularFactor"] = Float(1)
+                    spec["specularColorFactor"] = [t.x * s, t.y * s, t.z * s]
+                } else {
+                    if m.specular != nil { spec["specularFactor"] = s }
+                    if m.specularTint != nil { spec["specularColorFactor"] = [t.x, t.y, t.z] }
+                }
+                extensionsUsed.insert("KHR_materials_specular")
+                extensions["KHR_materials_specular"] = spec
+            }
+            if m.clearcoat != nil || m.clearcoatRoughness != nil {
+                var coat: Object = [:]
+                if let v = m.clearcoat { coat["clearcoatFactor"] = v }
+                if let v = m.clearcoatRoughness { coat["clearcoatRoughnessFactor"] = v }
+                extensionsUsed.insert("KHR_materials_clearcoat")
+                extensions["KHR_materials_clearcoat"] = coat
+            }
+            if m.sheen != nil || m.sheenRoughness != nil || m.sheenTint != nil {
+                var sheen: Object = [:]
+                if m.sheen != nil || m.sheenTint != nil {
+                    let sc = (m.sheenTint ?? V3(repeating: 1)) * (m.sheen ?? 0)
+                    sheen["sheenColorFactor"] = [sc.x, sc.y, sc.z]
+                }
+                if let v = m.sheenRoughness { sheen["sheenRoughnessFactor"] = v }
+                extensionsUsed.insert("KHR_materials_sheen")
+                extensions["KHR_materials_sheen"] = sheen
+            }
+            if let tr = m.transmission {
+                extensionsUsed.insert("KHR_materials_transmission")
+                extensions["KHR_materials_transmission"] = ["transmissionFactor": tr]
+            }
+            if m.attenuationColor != nil || m.attenuationDistance != nil || m.thinWalled != nil {
+                var vol: Object = [:]
+                if let thin = m.thinWalled {
+                    vol["thicknessFactor"] = Float(thin ? 0 : 1)
+                } else if m.attenuationColor != nil || m.attenuationDistance != nil {
+                    vol["thicknessFactor"] = Float(1)
+                }
+                if let ac = m.attenuationColor { vol["attenuationColor"] = [ac.x, ac.y, ac.z] }
+                if let ad = m.attenuationDistance { vol["attenuationDistance"] = ad }
+                extensionsUsed.insert("KHR_materials_volume")
+                extensions["KHR_materials_volume"] = vol
+            }
+        }
+        if !extensions.isEmpty { surface["extensions"] = extensions }
         surface["pbrMetallicRoughness"] = pbr
         materials.append(surface)
         return materials.count - 1
@@ -202,7 +261,7 @@ final class GLBWriter {
                            "scenes": [["nodes": Array(nodes.indices)]], "nodes": nodes, "meshes": meshes,
                            "buffers": [["byteLength": bytes]], "bufferViews": views, "accessors": accessors,
                            "materials": materials]
-        if bright { doc["extensionsUsed"] = ["KHR_materials_emissive_strength"] }
+        if !extensionsUsed.isEmpty { doc["extensionsUsed"] = extensionsUsed.sorted() }
         if !images.isEmpty {
             doc["images"] = images
             doc["textures"] = images.indices.map { ["source": $0] }

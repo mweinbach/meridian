@@ -11,6 +11,10 @@ struct USDMaterialTable {
         let albedo, normal, orm, height, glow: ObjectIdentifier?
         let kind: Int
         let physical: String?
+        let specular, ior, clearcoat, clearcoatRoughness: Float?
+        let specularTint, sheenTint, attenuationColor, subsurfaceRadius: V3?
+        let sheen, sheenRoughness, transmission, attenuationDistance, subsurface, subsurfaceScale, opacity: Float?
+        let thinWalled: Bool?
     }
     struct Entry {
         let name: String
@@ -33,7 +37,13 @@ struct USDMaterialTable {
         let key = Key(color: m.color, emission: m.emission, metallic: m.metallic, roughness: m.roughness, cutoff: m.alphaCutoff,
                       albedo: m.albedo.map(ObjectIdentifier.init), normal: m.normalMap.map(ObjectIdentifier.init),
                       orm: m.orm.map(ObjectIdentifier.init), height: height.map(ObjectIdentifier.init), glow: m.emissionMap.map(ObjectIdentifier.init),
-                      kind: m.kind.rawValue, physical: physical)
+                      kind: m.kind.rawValue, physical: physical,
+                      specular: m.specular, ior: m.ior, clearcoat: m.clearcoat, clearcoatRoughness: m.clearcoatRoughness,
+                      specularTint: m.specularTint, sheenTint: m.sheenTint, attenuationColor: m.attenuationColor,
+                      subsurfaceRadius: m.subsurfaceRadius, sheen: m.sheen, sheenRoughness: m.sheenRoughness,
+                      transmission: m.transmission, attenuationDistance: m.attenuationDistance,
+                      subsurface: m.subsurface, subsurfaceScale: m.subsurfaceScale, opacity: m.opacity,
+                      thinWalled: m.thinWalled)
         if let i = index[key] { return entries[i].name }
         let name = names.unique(library ?? fallback)
         index[key] = entries.count
@@ -87,6 +97,20 @@ struct USDMaterialTable {
         }
         if let physical = e.physical { out.line("custom string meridian:physicalMaterial = \(USDNumber.quoted(physical))") }
         if let library = e.library { out.line("custom string meridian:visualMaterial = \(USDNumber.quoted(library))") }
+        if m.hasPrincipledLayers {
+            if let v = m.specular { out.line("custom float meridian:specular = \(USDNumber.text(v))") }
+            if let v = m.specularTint { out.line("custom color3f meridian:specularTint = \(USDNumber.tuple(v))") }
+            if let v = m.transmission { out.line("custom float meridian:transmission = \(USDNumber.text(v))") }
+            if let v = m.sheen { out.line("custom float meridian:sheen = \(USDNumber.text(v))") }
+            if let v = m.sheenRoughness { out.line("custom float meridian:sheenRoughness = \(USDNumber.text(v))") }
+            if let v = m.sheenTint { out.line("custom color3f meridian:sheenTint = \(USDNumber.tuple(v))") }
+            if let v = m.subsurface { out.line("custom float meridian:subsurface = \(USDNumber.text(v))") }
+            if let v = m.subsurfaceRadius { out.line("custom float3 meridian:subsurfaceRadius = \(USDNumber.tuple(v))") }
+            if let v = m.subsurfaceScale { out.line("custom float meridian:subsurfaceScale = \(USDNumber.text(v))") }
+            if let v = m.attenuationColor { out.line("custom color3f meridian:attenuationColor = \(USDNumber.tuple(v))") }
+            if let v = m.attenuationDistance { out.line("custom float meridian:attenuationDistance = \(USDNumber.text(v))") }
+            if let v = m.thinWalled { out.line("custom bool meridian:thinWalled = \(v ? 1 : 0)") }
+        }
         out.open("def Shader \"Surface\"")
         out.line("uniform token info:id = \"UsdPreviewSurface\"")
         out.line("int inputs:useSpecularWorkflow = 0")
@@ -113,6 +137,13 @@ struct USDMaterialTable {
         if m.alphaCutoff > 0 {
             if m.albedo != nil { out.line("float inputs:opacity.connect = <\(base)/BaseColor.outputs:a>") }
             put("float inputs:opacityThreshold", USDNumber.text(m.alphaCutoff), pick(8..<9))
+        } else if let opacity = m.opacity {
+            out.line("float inputs:opacity = \(USDNumber.text(opacity))")
+        }
+        if let ior = m.ior { out.line("float inputs:ior = \(USDNumber.text(ior))") }
+        if let clearcoat = m.clearcoat { out.line("float inputs:clearcoat = \(USDNumber.text(clearcoat))") }
+        if let clearcoatRoughness = m.clearcoatRoughness {
+            out.line("float inputs:clearcoatRoughness = \(USDNumber.text(clearcoatRoughness))")
         }
         if e.height != nil { out.line("float inputs:displacement.connect = <\(base)/Height.outputs:r>") }
         out.line("token outputs:surface")
