@@ -389,7 +389,7 @@ final class USDUpgradesTests: XCTestCase {
         layers.set(rgb: nil, pixels)
         let exrURL = dir.appendingPathComponent("textures/env.exr")
         try FileManager.default.createDirectory(at: exrURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try layers.writeEXR(to: exrURL, compression: .zip)
+        try layers.writeEXR(to: exrURL, compression: .preferred)
         let exrData = try Data(contentsOf: exrURL)
 
         let usda = """

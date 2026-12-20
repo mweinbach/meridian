@@ -79,7 +79,7 @@ final class ExpandedAOVTests: XCTestCase {
         }
         let tmpExr = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".exr")
         defer { try? FileManager.default.removeItem(at: tmpExr) }
-        try layers.writeEXR(to: tmpExr, compression: .zip)
+        try layers.writeEXR(to: tmpExr, compression: .preferred)
         let decoded = try ImageLayers(exr: Data(contentsOf: tmpExr))
         XCTAssertEqual(Set(decoded.channels.keys), Set(RenderPass.allCases.flatMap(\.channels)))
     }
