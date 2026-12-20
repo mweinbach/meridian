@@ -35,7 +35,8 @@ extension MCPServer {
         case "minSamples" where item || operation == "render" || operation == "previewAsset":
             return number(Double(RayRenderer.sampleRange.lowerBound),
                           Double(RayRenderer.sampleRange.upperBound), integer: true)
-        case "includeCollections", "excludeCollections" where operation == "pointLight" || operation == "light":
+        case "includeCollections" where operation == "pointLight" || operation == "light",
+             "excludeCollections" where operation == "pointLight" || operation == "light":
             let list: JSON = .object([
                 "type": .string("array"),
                 "items": .object(["type": .string("string"), "pattern": .string(#"\S"#),

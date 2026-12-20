@@ -228,7 +228,7 @@ final class PairedSettlingTests: XCTestCase {
             (.sprung, "c3d1fb85ba01feed")
         ]
         for (scene, expected) in pinnedBeforeStacked {
-            XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: [.stacked, .paired]).checksum, expected, "\(scene.rawValue) before stacked")
+            XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: [.stacked, .paired, .islandTOI]).checksum, expected, "\(scene.rawValue) before stacked")
         }
         let pinnedBeforePaired: [(PhysicsBenchmark, String)] = [
             (.stack, "9b7fe24d997c489b"),
@@ -243,7 +243,7 @@ final class PairedSettlingTests: XCTestCase {
             (.sprung, "c3d1fb85ba01feed")
         ]
         for (scene, expected) in pinnedBeforePaired {
-            XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: [.paired]).checksum, expected, "\(scene.rawValue) before paired")
+            XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: [.paired, .islandTOI]).checksum, expected, "\(scene.rawValue) before paired")
         }
         let pinnedCombined: [(PhysicsBenchmark, String)] = [
             (.shapes, "c6642328b7c001e2"),
@@ -252,7 +252,7 @@ final class PairedSettlingTests: XCTestCase {
             (.mound, "8294a659681f91a4")
         ]
         for (scene, expected) in pinnedCombined {
-            XCTAssertEqual(try scene.run(ticks: 120, timed: false).checksum, expected, "\(scene.rawValue) all 21")
+            XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: [.islandTOI]).checksum, expected, "\(scene.rawValue) all 21")
         }
     }
 }
