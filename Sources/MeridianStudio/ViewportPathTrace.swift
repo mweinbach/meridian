@@ -25,6 +25,12 @@ struct ViewportRenderSettings: Equatable, Sendable {
     var clamp: Float? = nil
     /// Resolution scale reserved for reduced-resolution interactive previews (`0.25...1.0`).
     var interactiveScale: Float = 0.5
+    /// Optional session-only live viewport view transform override (`nil` follows the active grade or Filmic).
+    var viewTransform: DisplayTransform? = nil
+    /// Whether the active scene/shot `CompositeStack` runs live in the viewport.
+    var liveGrade: Bool = true
+
+    static let liveTransforms: [DisplayTransform] = [.filmic, .agx, .agxPunchy]
 
     /// Returns a copy with all fields clamped to valid bounds.
     /// Non-positive, `NaN`, or infinite `clamp` values normalize to `nil` (off).
@@ -45,6 +51,25 @@ struct ViewportRenderSettings: Equatable, Sendable {
 
     mutating func toggleMode() {
         mode = mode == .raster ? .pathTrace : .raster
+    }
+
+    /// Resolve the live viewport view transform and `CompositeStack` for the current frame.
+    /// Strict precedence for grade: shot > scene environment (`Compositor.activeGrade`).
+    /// Strict precedence for transform: session override > explicit shot transform > active grade transform > `.filmic`.
+    func resolvedPresentation(shot: Shot?, environment: SceneEnvironment) -> (transform: DisplayTransform, grade: CompositeStack?) {
+        let active = Compositor.activeGrade(item: nil, shot: shot?.grade, environment: environment.grade)
+        let grade = liveGrade ? active : nil
+        let transform: DisplayTransform
+        if let override = viewTransform {
+            transform = override
+        } else if let shotTransform = shot?.transform {
+            transform = shotTransform
+        } else if liveGrade, let gradeTransform = active?.transform {
+            transform = gradeTransform
+        } else {
+            transform = .filmic
+        }
+        return (transform, grade)
     }
 
     /// Parses a user-entered clamp field. Blank text clears the clamp (`nil`).

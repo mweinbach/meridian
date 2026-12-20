@@ -57,8 +57,9 @@ public final class SoftwareRenderer: Sendable {
         let lighting = SoftwareLighting(scene, extent: view.extent, shadows: shadows, reflection: reflection,
                                         emitters: emitters, areaLights: areaLights, localShadows: localShadows)
         let filter = !scene.clipBelowWater && scene.camera.needsOpticalPass(draws, height: view.height)
+        let ao = scene.clipBelowWater ? nil : scene.effects?.activeAmbientOcclusion
         let grade = scene.clipBelowWater ? nil : scene.effects?.cameraParameters(scene.camera, height: view.height)
-        nonisolated(unsafe) let depth = (filter || grade != nil) ? UnsafeMutablePointer<Float>.allocate(capacity: view.width * view.height) : nil
+        nonisolated(unsafe) let depth = (filter || grade != nil || ao != nil) ? UnsafeMutablePointer<Float>.allocate(capacity: view.width * view.height) : nil
         defer { depth?.deallocate() }
         let hasVolumes = !scene.volumes.isEmpty
         let hasParticles = !scene.particles.isEmpty
@@ -131,7 +132,8 @@ public final class SoftwareRenderer: Sendable {
         var result: [V3]
         if let depth {
             let depths = UnsafeBufferPointer(start: depth, count: composed.count)
-            let graded = grade.map { SceneEffects.finish(composed, depth: depths, width: view.width, height: view.height, params: $0) } ?? composed
+            let occluded = ao.map { SceneEffects.applyGTAO(composed, depth: depths, width: view.width, height: view.height, fovY: scene.camera.fovY, settings: $0) } ?? composed
+            let graded = grade.map { SceneEffects.finish(occluded, depth: depths, width: view.width, height: view.height, params: $0) } ?? occluded
             result = filter ? LensFilter.apply(graded, depth: depths, width: view.width, height: view.height,
                                                optics: scene.camera.opticalParameters(height: view.height)) : graded
         } else {

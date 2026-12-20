@@ -114,10 +114,21 @@ Pixels with effective weight `0` are kept bit-identical to the layer input. When
 {"op":"clearGrade"}
 ```
 
+## Live GPU viewport
+
+`MetalRenderer`, `DirectMetalRenderer` (Metal 4), `AppleRenderer` and `MetalRayRenderer` accept optional `transform`, `grade`, `frameIndex` and `assetRoot` parameters on `present` (defaulting to `.filmic`, `nil`, `0` and `nil` for backward compatibility):
+
+- **View transforms:** `filmic` (bit-identical existing fast path), `filmicRec709`, `agx`, `agxPunchy`, `pq`, `hlg` and `linear`. For `agx` and `agxPunchy`, the GPU shader uses the exact inset/outset matrices, log2 shaper (-12.47393 to +4.026069 EV), 6th-order sigmoid and punchy look from `OutputColor.swift`, converts gamma-2.2 output back to linear before the sRGB drawable applies its hardware transfer (no double-gamma), and matches CPU `OutputColor.encode` within `1e-3` across neutral ramps and saturated colors. On EDR layers (`headroom > 0`), `filmic` keeps its existing roll-off and `agx`/`agxPunchy` smoothly extend peak luminance above `1.0` into `headroom` while preserving highlight desaturation.
+- **Live `CompositeStack`:** runs all 9 layer kinds (`exposure`, `cdl`, `contrast`, `hueSaturation`, `curves` via 256-entry 1D `r32Float` LUT textures, `lut3d` via `rgba32Float` 3D textures with 6-tetrahedra interpolation, `glare` for `bloom`/`fogGlow`/`streaks`, `mist` and `lens`), all 5 blend modes, and all mask features (`objects`, `exclude`, `depth`, `invert` and separable Gaussian `feather`).
+- **Conditional object-ID pass:** `MetalRenderer` and `DirectMetalRenderer` execute a read-only-depth `r32Uint` object-ID pass only when an enabled nonzero-opacity layer uses `objects` or `exclude`. `MetalRayRenderer` reuses `guideGeometry` depth when denoising is active and dispatches a single-ray primary-guide compute pass on its existing TLAS (cached across progressive samples) only when an object mask or unguided depth mask is active. Changing the view transform or grade does not discard accumulated path-traced samples.
+- **Caching and errors:** 1D curve textures (keyed by control-point bits) and 3D `.cube` textures (keyed by resolved path, file metadata and `CubeLUT` SHA-256 digest) stay cached across steady-state frames without re-uploading. If a `.cube` file fails to load, that layer is skipped so the viewport never crashes or blanks, and the error is surfaced in Studio's status message via `lastCompositeError`.
+- **Zero-cost fast path:** when `transform == .filmic` and no active enabled `CompositeStack` modifies pixels, zero composite, LUT, glare, mask or object-ID textures are allocated and the exact `display` / `composite` shader path runs untouched.
+
 ## Studio panel
 
 In Meridian Studio, click the **Look & Grade** button (filters icon) in the top toolbar next to the Shots, Edit and Render buttons. Every edit routes through `Editor.edit` with full undo/redo:
 
+- Use the session-only **Viewport** controls (also available inside the **Viewport Render** popover, never saved to the scene) to pick a live **View** override (`Default`, `Filmic sRGB`, `AgX` or `AgX Punchy`) and toggle **Live grade** on or off.
 - Switch between **Scene** grade and the active **Shot** grade (when a shot is active).
 - Toggle **Enabled**, pick the **View Transform**, and set global **Exposure (EV)**.
 - Add any of the nine layer types, toggle visibility, reorder up/down, duplicate, delete, and adjust opacity and blend mode.
@@ -130,10 +141,19 @@ Parallel work splits images into fixed contiguous row blocks using `DispatchQueu
 
 Measured 1920x1080 release speed on Apple silicon (exposure + CDL + curves + bloom radius 16 + vignette + grain + AgX 8-bit encode, 5-run mean after warmup): 8.70 ms for the compositor stack and 6.57 ms for AgX 8-bit display encoding (15.27 ms total).
 
+Measured 1920x1080 live GPU presentation speed on an Apple M5 Ultra (release build, 5-run mean after warmup, synchronous offscreen submit):
+
+| Path | 1920x1080 mean |
+| --- | ---: |
+| `MetalRenderer` Filmic (no grade) | 1.34 ms |
+| `MetalRenderer` AgX (no grade) | 1.03 ms |
+| `MetalRenderer` AgX + curves + glare bloom (r = 18) + depth-masked 3D LUT + feathered Cryptomatte object mask | 1.68 ms |
+
 ## Limits
 
 - Offline movie exports (`AppleMovie`, `AppleTimedMovie`, `AppleEditMovie`) run `CompositeStack` layers (including `agx` and `agxPunchy` view transforms with Rec.709 / sRGB tags, `.cube` LUT resolution via `assetRoot`, deterministic per-frame `grain` via the output frame index, and a shared `PassTracer` whenever a grade requests `object` or `depth` passes). When no grade is active, `Compositor.apply` and `PassTracer` are skipped completely.
 - Inside an edit, a master `Edit.grade` that requests `object` or `depth` passes traces the highest-weight clip at the start of the frame window during a dissolve.
-- Contact sheets and animatics apply per-clip grades to each clip's held still; the live interactive Metal viewport runs grades during edit preview via `EditMixView`, and otherwise uses the Look & Grade panel's Refresh Preview button or `compositeFrame` / `render` for graded stills.
+- Contact sheets and animatics apply per-clip grades to each clip's held still; the live interactive Metal viewport runs the active enabled grade on GPU for both raster and path-traced modes when `Live grade` is enabled (and uses `Refresh Preview` in Look & Grade for CPU split/side-by-side comparison).
+- In the live GPU viewport, Cryptomatte `objects`/`exclude` masks use 1-sample-per-pixel binary coverage (no multi-sample subpixel antialiasing inside the mask), and `MetalRayRenderer`'s primary-guide pass treats triangles as opaque without re-evaluating `alphaCutoff` textures (raster renderers honor `alphaCutoff`). Offline `render`, `compositeFrame` and movie exports continue to trace full multi-rank Cryptomatte coverage.
 - `lut3d` supports 3D `.cube` files only (`LUT_3D_SIZE` `2...65`). 1D `.cube` LUTs and `LUT_3D_INPUT_RANGE` are rejected.
 - `lut3d` evaluates directly against scene-linear values using the file's `DOMAIN_MIN` / `DOMAIN_MAX`; a display-referred LUT designed for log footage should be preceded by a matching curve or shaper.

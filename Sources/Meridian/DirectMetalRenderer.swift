@@ -63,6 +63,13 @@ public final class DirectMetalRenderer {
     private var textures = MetalTextureCache()
     private let volumeCache = MetalVolumeCache()
     private let particleCache = MetalParticleCache()
+    private var objectIDPipeline: (any MTLRenderPipelineState)?
+    private var objectIDTexture: (any MTLTexture)?
+    /// Most recent live composite LUT load/validation error, or `nil`.
+    public private(set) var lastCompositeError: String?
+    var debugCompositeTextureCount: Int { post.debugCompositeTextureCount + (objectIDTexture == nil ? 0 : 1) }
+    var debugAOTextureCount: Int { post.debugAOTextureCount }
+    var debugHasObjectIDTexture: Bool { objectIDTexture != nil }
     public var textureResidency: TextureResidency { textures.metrics }
     /// Bytes of live meshes copied to the GPU for the last frame recorded:
     /// the pages that changed since its submission slot last drew them.
@@ -81,7 +88,11 @@ public final class DirectMetalRenderer {
         let compiler = try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
         self.compiler = compiler
         let library = try Self.library(compiler, "Meridian", meridianMetalSource + meridianPostSource)
-        post = try MetalPost { try Self.pipeline(compiler, library, vertex: "fullscreen", fragment: $0, format: $1) }
+        post = try MetalPost(
+            compile: { try Self.pipeline(compiler, library, vertex: "fullscreen", fragment: $0, format: $1) },
+            makeComposite: { try MetalComposite.makeDirect(device: device, compiler: compiler) },
+            makeAO: { try MetalAO.makeDirect(device: device, compiler: compiler) }
+        )
         sky = try Self.pipeline(compiler, library, vertex: "fullscreen", fragment: "sky")
         surface = try Self.pipeline(compiler, library, vertex: "geometry", fragment: "surface", layout: MetalMesh.descriptor())
         rain = try Self.pipeline(compiler, library, vertex: "geometry", fragment: "rainStreak", layout: MetalMesh.descriptor())
@@ -566,9 +577,66 @@ public final class DirectMetalRenderer {
         encoder.endEncoding()
     }
 
+    private func encodeObjectID(_ plan: MetalFrame, frame: DirectFrame, uniforms: MTLGPUAddress,
+                                target: MetalTargets, keepDepth: Bool) throws -> any MTLTexture {
+        if objectIDPipeline == nil {
+            let lib = try Self.library(compiler, "Meridian object ID", meridianCompositeObjectIDSource)
+            objectIDPipeline = try Self.pipeline(compiler, lib, vertex: "compObjectIDVertex", fragment: "compObjectID",
+                                                 format: .r32Uint, layout: MetalMesh.descriptor())
+        }
+        let w = target.depth.width, h = target.depth.height
+        if objectIDTexture?.width != w || objectIDTexture?.height != h {
+            objectIDTexture = try metalTarget(.r32Uint, width: w, height: h, device: device, usage: .shaderRead)
+        }
+        let oidTex = objectIDTexture!
+        frame.use(oidTex)
+        let pass = MTL4RenderPassDescriptor()
+        pass.colorAttachments[0].texture = oidTex
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
+        pass.colorAttachments[0].storeAction = .store
+        frame.use(target.depth)
+        pass.depthAttachment.texture = target.depth
+        pass.depthAttachment.loadAction = .load
+        pass.depthAttachment.storeAction = keepDepth ? .store : .dontCare
+        guard let encoder = frame.command.makeRenderCommandEncoder(descriptor: pass) else {
+            throw MetalFailure("Cannot encode Metal 4 object-ID pass")
+        }
+        encoder.label = "Object ID"
+        defer { encoder.endEncoding() }
+        encoder.barrier(afterQueueStages: .fragment, beforeStages: .fragment)
+        encoder.setArgumentTable(frame.table, stages: [.vertex, .fragment])
+        encoder.setRenderPipelineState(objectIDPipeline!)
+        encoder.setDepthStencilState(readDepth)
+        let table = frame.table
+        table.setAddress(uniforms, index: 1)
+        table.setTexture(white.gpuResourceID, index: 0)
+        var customAlbedo = false
+        for list in [plan.draws, plan.oceans, plan.liquids, plan.panes, plan.translucent] {
+            for draw in list where draw.mesh.indexCount > 0 && draw.metalLayer == .opaque {
+                let mesh = try meshes.resource(for: draw.mesh, device: device, poses: frame.poses, live: frame.live)
+                frame.use(mesh.vertices)
+                frame.use(mesh.indices)
+                table.setAddress(mesh.vertices.gpuAddress, index: 0)
+                table.setAddress(frame.store(ObjectUniforms(draw)), index: 2)
+                table.setAddress(frame.store(draw.object), index: 3)
+                if draw.material.alphaCutoff > 0, let albedo = draw.material.albedo {
+                    table.setTexture(try texture(albedo, frame: frame), index: 0)
+                    customAlbedo = true
+                } else if customAlbedo {
+                    table.setTexture(white.gpuResourceID, index: 0)
+                    customAlbedo = false
+                }
+                Self.submit(draw, mesh, to: encoder)
+            }
+        }
+        return oidTex
+    }
+
     private func encode(_ plan: MetalFrame, volumes: [RenderVolume], particles: [ParticleBatch] = [],
                         particleFrame: ParticleFrameGPU? = nil, settings: RenderSettings, metalFX: Bool,
-                        headroom: Float = 0, into frame: DirectFrame) throws -> any MTLTexture {
+                        headroom: Float = 0, needsDepth: Bool = false, needsObjectID: Bool = false,
+                        into frame: DirectFrame) throws -> (color: any MTLTexture, objectID: (any MTLTexture)?) {
         if metalFX {
             guard settings.scale < 1, settings.renderWidth < settings.width || settings.renderHeight < settings.height else {
                 throw MetalFailure("MetalFX requires a render scale below 1 and a larger output image")
@@ -664,8 +732,8 @@ public final class DirectMetalRenderer {
         activeArea = mainArea
         let hasVolumes = !volumes.isEmpty
         let hasParticles = !particles.isEmpty
-        let keepDepth = plan.keepDepth || hasVolumes || hasParticles
-        let scaleNext = metalFX && !hasVolumes && !hasParticles && plan.optics == nil && plan.grade == nil && plan.overlays.isEmpty
+        let keepDepth = plan.keepDepth || hasVolumes || hasParticles || needsDepth || needsObjectID
+        let scaleNext = metalFX && !hasVolumes && !hasParticles && plan.optics == nil && plan.grade == nil && plan.ambientOcclusion == nil && plan.overlays.isEmpty
         let views = !plan.modeled.isEmpty && MetalModelingAssets.isSupported(device)
         try draw(plan.draws, frame: frame, uniforms: main, target: targets, mirror: reflected?.color,
                  panorama: plan.panorama, shoreline: plan.shoreline, label: "HDR scene",
@@ -738,7 +806,7 @@ public final class DirectMetalRenderer {
                 frame.table.setTexture(prepared.textures[i].gpuResourceID, index: 1 + i)
             }
             encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
-            if !hasParticles && metalFX && plan.optics == nil && plan.grade == nil && plan.overlays.isEmpty {
+            if !hasParticles && metalFX && plan.optics == nil && plan.grade == nil && plan.ambientOcclusion == nil && plan.overlays.isEmpty {
                 encoder.barrier(afterStages: .fragment, beforeQueueStages: .all)
             }
             encoder.endEncoding()
@@ -746,23 +814,52 @@ public final class DirectMetalRenderer {
         if hasParticles, let particleFrame {
             try particleCache.encodeDirect(
                 particles: particles, frameUniforms: particleFrame, frame: frame, slot: next,
-                target: targets!, device: device, compiler: compiler, saveDepth: plan.keepDepth,
-                beforeScale: metalFX && plan.optics == nil && plan.grade == nil && plan.overlays.isEmpty,
+                target: targets!, device: device, compiler: compiler,
+                saveDepth: plan.keepDepth || needsDepth || needsObjectID,
+                beforeScale: metalFX && plan.optics == nil && plan.grade == nil && plan.ambientOcclusion == nil && plan.overlays.isEmpty,
                 reversedDepth: reversedDepth, readDepth: readDepth,
                 meshes: &meshes, texture: { try self.texture($0, frame: frame) }
             )
         }
-        let color = try post.optics(targets!, frame: plan, usage: usage) {
+        let aoBeforeScale = metalFX && plan.overlays.isEmpty && plan.grade == nil && plan.optics == nil
+        let color = try post.optics(targets!, frame: plan, usage: usage, draw: {
             try fullscreen($0, frame: frame, beforeScale: metalFX && plan.overlays.isEmpty)
-        }
+        }, drawAO: {
+            try self.runComposite($0, frame: frame, beforeScale: aoBeforeScale)
+        })
         if !plan.overlays.isEmpty {
             try draw(plan.overlays, frame: frame, uniforms: main, target: MetalTargets(color: color, depth: targets!.depth),
                      panorama: plan.panorama, label: "Fine strands and precipitation", beforeScale: metalFX,
-                     overlay: true, strandGrade: plan.grade)
+                     saveDepth: needsDepth || needsObjectID, overlay: true, strandGrade: plan.grade)
         }
-        guard let upscale else { return color }
+        let oid: (any MTLTexture)?
+        if needsObjectID {
+            oid = try encodeObjectID(plan, frame: frame, uniforms: main, target: targets!, keepDepth: needsDepth)
+        } else {
+            objectIDTexture = nil
+            oid = nil
+        }
+        guard let upscale else { return (color, oid) }
         upscale.encode(color, into: frame)
-        return upscale.output
+        return (upscale.output, oid)
+    }
+
+    private func runComposite(_ pass: MetalComposite.Pass, frame: DirectFrame, beforeScale: Bool = false) throws {
+        frame.use(pass.target)
+        for (tex, _) in pass.textures { frame.use(tex) }
+        if let idBuf = pass.idBuffer { frame.use(idBuf) }
+        let afterScale = frame.scaler != nil && pass.textures.contains { $0.texture === upscale?.output }
+        let encoder = try renderPass(frame, color: pass.target, depth: nil, label: pass.pipeline.label ?? "Composite",
+                                     after: afterScale ? .all : .fragment)
+        encoder.setRenderPipelineState(pass.pipeline)
+        for (tex, index) in pass.textures { frame.table.setTexture(tex.gpuResourceID, index: index) }
+        frame.table.setAddress(frame.store(pass.uniforms), index: 0)
+        if let idBuf = pass.idBuffer {
+            frame.table.setAddress(idBuf.gpuAddress + MTLGPUAddress(pass.idOffset), index: 1)
+        }
+        encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
+        if beforeScale { encoder.barrier(afterStages: .fragment, beforeQueueStages: .all) }
+        encoder.endEncoding()
     }
 
     private func fullscreen(_ pass: MetalPost.Pass, frame: DirectFrame, drawable: (any MTLTexture)? = nil,
@@ -794,7 +891,7 @@ public final class DirectMetalRenderer {
         let particleUniforms = scene.particles.isEmpty ? 0 : 1 + scene.particles.count
         let particleFrame = scene.particles.isEmpty ? nil : ParticleFrameGPU(scene, width: settings.renderWidth, height: settings.renderHeight)
         try frame.record(plan, outputUniforms: (output.filtered ? 1 + output.bands.count : 0) + volUniforms + particleUniforms) {
-            let color = try encode(plan, volumes: scene.volumes, particles: scene.particles, particleFrame: particleFrame, settings: settings, metalFX: metalFX, into: frame)
+            let color = try encode(plan, volumes: scene.volumes, particles: scene.particles, particleFrame: particleFrame, settings: settings, metalFX: metalFX, into: frame).color
             for band in output.bands { frame.use(band.buffer) }
             try post.capture(color, to: output, draw: { try fullscreen($0, frame: frame) }, copy: frame.copyForReadback)
         }
@@ -808,29 +905,48 @@ public final class DirectMetalRenderer {
 
     /// GPU-only presentation. A hidden or minimized view can temporarily have no drawable.
     @MainActor public func present(_ scene: RenderScene, settings: RenderSettings, in view: MTKView,
-                                   edr: Bool, metalFX: Bool = false) throws {
-        _ = try submit(scene, settings: settings, to: .view(view, edr: edr), metalFX: metalFX)
+                                   edr: Bool, metalFX: Bool = false,
+                                   transform: DisplayTransform = .filmic, grade: CompositeStack? = nil,
+                                   frameIndex: Int = 0, assetRoot: URL? = nil) throws {
+        _ = try submit(scene, settings: settings, to: .view(view, edr: edr), metalFX: metalFX,
+                       transform: transform, grade: grade, frameIndex: frameIndex, assetRoot: assetRoot)
     }
 
     @MainActor func submit(_ scene: RenderScene, settings: RenderSettings, to output: MetalPresentation,
-                           metalFX: Bool) throws -> MetalCompletion? {
+                           metalFX: Bool, transform: DisplayTransform = .filmic, grade: CompositeStack? = nil,
+                           frameIndex: Int = 0, assetRoot: URL? = nil) throws -> MetalCompletion? {
         let headroom = try output.headroom(device: device)
         let frame = frames[next]
         let plan = MetalFrame(scene, width: settings.renderWidth, height: settings.renderHeight, shadowCache: shadowCache)
         let enabled = scene.bloomEnabled
+        let req = grade.activeRequiredPasses
+        let needsDepth = req.contains(.depth)
+        let needsObject = req.contains(.object)
+        let extraObjectDraws = needsObject
+            ? plan.draws.count + plan.oceans.count + plan.liquids.count + plan.panes.count + plan.translucent.count
+            : 0
+        let compUniforms = MetalComposite.uniformBudget(for: grade) + (grade.hasActiveLiveGrade ? 2 : 0)
         var committed = false
         defer { if !committed { distantCache.reset() } }
         let volUniforms = scene.volumes.isEmpty ? 0 : 8
         let particleUniforms = scene.particles.isEmpty ? 0 : 1 + scene.particles.count
         let particleFrame = scene.particles.isEmpty ? nil : ParticleFrameGPU(scene, width: settings.renderWidth, height: settings.renderHeight)
-        let destination: MetalPresentation.Surface? = try frame.record(plan, outputUniforms: (enabled ? 2 : 1) + volUniforms + particleUniforms) {
-            let color = try encode(plan, volumes: scene.volumes, particles: scene.particles, particleFrame: particleFrame, settings: settings, metalFX: metalFX, headroom: headroom, into: frame)
+        let destination: MetalPresentation.Surface? = try frame.record(
+            plan, outputUniforms: (enabled ? 2 : 1) + volUniforms + particleUniforms + compUniforms, extraObjectDraws: extraObjectDraws
+        ) {
+            let encoded = try encode(plan, volumes: scene.volumes, particles: scene.particles, particleFrame: particleFrame,
+                                     settings: settings, metalFX: metalFX, headroom: headroom,
+                                     needsDepth: needsDepth, needsObjectID: needsObject, into: frame)
             guard let target = output.acquire() else { return nil }
             if let drawable = target.drawable { frame.command.useResidencySet(drawable.layer.residencySet) }
-            try post.present(color, to: target.texture, enabled: enabled,
-                             exposure: settings.exposure, headroom: headroom) {
-                try fullscreen($0, frame: frame, drawable: target.drawable?.texture)
-            }
+            let depthInput: MetalCompositeDepth? = needsDepth ? targets.map { .raster(depth: $0.depth, inverseDepth: plan.main.inverseDepth) } : nil
+            try post.present(encoded.color, to: target.texture, enabled: enabled,
+                             exposure: settings.exposure, headroom: headroom,
+                             transform: transform, grade: grade, depth: depthInput, objectID: encoded.objectID,
+                             frameIndex: frameIndex, assetRoot: assetRoot,
+                             draw: { try fullscreen($0, frame: frame, drawable: target.drawable?.texture) },
+                             drawComposite: { try self.runComposite($0, frame: frame) })
+            lastCompositeError = post.lastCompositeError
             return target
         }
         liveUploadBytes = frame.live.lastCopied

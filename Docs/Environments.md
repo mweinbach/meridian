@@ -47,7 +47,7 @@ above. When the image has a sun or moon, it also includes `sunlight`
 | `seed` | 1 | Seeds the clouds and stars unless a layer has its own seed. |
 | `overwrite` | false | Replace an existing file. |
 | `previewOnly` | false | Write nothing. Return the file size, memory and estimated time, and the brightness report from a 256-wide trial. |
-| `from` | — | Start from the recipe stored with another generated environment. Fields you give replace its fields; a layer set to `null` is removed. |
+| `from` | - | Start from the recipe stored with another generated environment. Fields you give replace its fields; a layer set to `null` is removed. |
 
 Layers are composited in a fixed order: sky or backdrop, stars, moon, sun,
 clouds, studio lights, then the ground below the horizon. Every layer is
@@ -109,8 +109,8 @@ still lights the scene correctly.
 | `azimuth` | 0 | 0 | Degrees; 0 is -Z, 90 is +X. |
 | `size` | 0.53 | 0.52 | Angular diameter, 0.05 to 30 degrees. |
 | `irradiance` | 4.6 | 0.03 | Luminance delivered to a surface facing the disc. |
-| `radiance` | — | — | Brightness of the disc's face instead of `irradiance`. Give one or the other. |
-| `color` | — | — | RGB. On its own it is the RGB irradiance; with `irradiance` or `radiance` it is the hue. |
+| `radiance` | - | - | Brightness of the disc's face instead of `irradiance`. Give one or the other. |
+| `color` | - | - | RGB. On its own it is the RGB irradiance; with `irradiance` or `radiance` it is the hue. |
 | `temperature` | 5600 K | 4300 K | Hue in kelvin, instead of `color`. |
 | `softness` | 0.04 | 0.03 | Edge width as a fraction of the radius, 0 to 1. |
 | `limb` | 0.6 | 0.1 | Limb darkening, 0 (flat) to 1 (dark rim). |
@@ -183,7 +183,7 @@ real softbox does.
 | `rotation` | 0 | Roll about the light's centre, in degrees. |
 | `radiance` | 8 | Brightness of the face, 0 to 65504. |
 | `color` | (1, 1, 1) | Hue. |
-| `temperature` | — | Hue in kelvin, instead of `color`. |
+| `temperature` | - | Hue in kelvin, instead of `color`. |
 | `softness` | 0.15 | Edge falloff as a fraction of the light's size, 0 to 1. |
 | `inner` | 0.6 | Ring only: hole diameter as a fraction of the outer diameter, 0 to 0.95. |
 
@@ -401,6 +401,40 @@ because the recipe field is written only when present. On load the recipe is
 validated, and the file, not the recipe, is what is displayed: regenerating
 is always an explicit `generateEnvironment` with `from`.
 
+## Horizon-based ambient occlusion (`effects.ambientOcclusion`)
+
+`environment.effects.ambientOcclusion` (`AmbientOcclusionSettings`, optional and omitted when `nil`) enables deterministic multi-direction horizon-based GTAO (Jimenez et al. integrated cosine-weighted hemisphere visibility using per-pixel interleaved gradient noise with no temporal jitter) on `MetalRenderer`, `DirectMetalRenderer` and `SoftwareRenderer`, followed by an optional depth-aware separable bilateral filter.
+
+When `ambientOcclusion` is `nil` or `enabled` is `false`, zero extra textures or passes are allocated and the legacy 20-tap fixed-radius probe driven by `effects.occlusion` remains bit-identical to prior versions. When `ambientOcclusion.enabled` is `true`, the legacy `effects.occlusion` probe is automatically suppressed so ambient occlusion is not doubled (while `vignette` and `saturation` continue to apply).
+
+| Field | Type / range | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | `bool` | `false` | Enable GTAO and suppress legacy `effects.occlusion`. |
+| `radius` | `float`, `0.05...20.0` | `0.75` | World-space horizon search radius in meters (clamped on screen to `2...256` px). |
+| `strength` | `float`, `0...4.0` | `1.0` | Occlusion exponent (`0` disables darkening while still suppressing legacy `occlusion`). |
+| `bias` | `float`, `0...0.5` | `0.05` | Horizon cosine bias to avoid self-occlusion on quantized depths. |
+| `directions` | `int`, `1...8` | `4` | Slice directions integrated per pixel. |
+| `steps` | `int`, `2...12` | `6` | March steps per half-slice (both sides are marched per direction). |
+| `falloff` | `float`, `0.1...100.0` | `2.0` | Distance attenuation exponent (`1 - (d / radius)^falloff`). |
+| `bilateral` | `bool` | `true` | Apply a 7-tap separable depth-aware bilateral blur to remove spatial noise. |
+
+### Worked example (`ambientOcclusion`)
+
+```jsonl
+{"op":"reset","terrain":false,"seed":3}
+{"op":"camera","position":[0,1.4,4.0],"yaw":0,"pitch":-0.18,"fovY":0.9}
+{"op":"put","name":"floor","mesh":"cube","position":[0,-0.5,0],"scale":[10,1,10],"color":[0.7,0.7,0.7],"roughness":0.85}
+{"op":"put","name":"wall","mesh":"cube","position":[0,1.5,-2.0],"scale":[10,4,0.5],"color":[0.72,0.72,0.72],"roughness":0.85}
+{"op":"put","name":"box","mesh":"cube","position":[0,0.5,-1.25],"scale":[1,1,1],"color":[0.68,0.68,0.68],"roughness":0.85}
+{"op":"environment","effects":{"occlusion":0.6,"ambientOcclusion":{"enabled":true,"radius":1.2,"strength":1.5,"bias":0.04,"directions":4,"steps":6,"falloff":2.0,"bilateral":true}}}
+{"op":"render","width":160,"height":90,"png":"gtao.png"}
+{"op":"environment","effects":null}
+```
+
+In Meridian Studio, expand **Camera finish** in the Environment inspector to toggle **Horizon AO (GTAO)** and adjust its fields (undoable via `Editor.edit`).
+
+- **GTAO limits:** screen-space horizon search sees only visible frontmost depth (no off-screen or occluded-backface bounces), and path-traced renders (`RayRenderer` and `MetalRayRenderer`) compute ambient occlusion physically via GI rather than applying screen-space GTAO.
+
 ## Measured time
 
 Release build on an Apple M5 Ultra (36 cores). Times are the `seconds` the
@@ -410,6 +444,14 @@ operation reports: generating the image and writing the `.hdr`.
 |---|---|---|---|
 | Clear noon: physical sky, sun, clouds, ground | 0.05 s (0.9 MB) | 0.17 s (3.0 MB) | 0.68 s (10.5 MB) |
 | Studio: backdrop, three lights, ground | 0.04 s (0.2 MB) | 0.15 s (0.9 MB) | 0.59 s (3.3 MB) |
+
+Measured 1920x1080 GTAO release speed on the same Apple M5 Ultra (4 directions, 6 steps, `radius` 1.4, `bilateral` true, warmup then 5 runs on Metal / 3 runs on CPU):
+
+| Path | 1920x1080 mean |
+| --- | ---: |
+| `MetalRenderer` corner scene, GTAO off | 0.51 ms |
+| `MetalRenderer` corner scene, GTAO on | 1.36 ms |
+| `SceneEffects.applyGTAO` CPU (flat depth, elevation guard active) | 33.27 ms |
 
 `previewOnly` reports the size and an estimate scaled from a 256-wide
 trial before you commit to a large image.
