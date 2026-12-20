@@ -625,4 +625,83 @@ final class PrincipledMaterialTests: XCTestCase {
         #endif
         print("WROTE_SHEETS_TO \(outDir)")
     }
+
+    func testUSDPrincipledAnisotropyAndMapsRoundTrip() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("meridian-pbr-usd-maps-\(UUID().uuidString)")
+        let srcRoot = dir.appendingPathComponent("src")
+        let dstRoot = dir.appendingPathComponent("dst")
+        try FileManager.default.createDirectory(at: srcRoot, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dstRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let game = Game(seed: 3, terrain: false)
+        func registerMask(_ key: String, value: Float) throws {
+            let tex = try Texture2D(width: 4, height: 4, pixels: Array(repeating: V4(value, value, value, 1), count: 16))
+            let url = srcRoot.appendingPathComponent("\(key).png")
+            try tex.png(sRGB: true).write(to: url)
+            try game.register(SceneAsset(kind: "texture", path: "\(key).png"), as: key, assetRoot: srcRoot)
+        }
+        try registerMask("coatMask", value: 0.7)
+        try registerMask("sheenMask", value: 0.4)
+        try registerMask("transMask", value: 0.6)
+        try registerMask("opMask", value: 0.8)
+
+        let full = VisualMaterial(
+            color: V3(0.6, 0.5, 0.4), metallic: 0.8, roughness: 0.25,
+            clearcoat: 0.6, sheen: 0.8, transmission: 0.5, opacity: 0.75,
+            anisotropy: 0.72, anisotropyRotation: 0.25, energyCompensation: false,
+            clearcoatMap: "coatMask", sheenMap: "sheenMask", transmissionMap: "transMask", opacityMap: "opMask"
+        )
+        var variant = full
+        variant.anisotropy = 0.2
+        let cutout = VisualMaterial(
+            color: V3(0.4, 0.4, 0.4), alphaCutoff: 0.5, opacityMap: "opMask"
+        )
+        try game.setVisualMaterial(full, named: "BrushedFull")
+        try game.setVisualMaterial(variant, named: "BrushedVariant")
+        try game.setVisualMaterial(cutout, named: "CutoutWithMask")
+
+        var e1 = Entity(id: "Full", position: D3(-2, 0, 0)); e1.visualMaterial = "BrushedFull"
+        var e2 = Entity(id: "Var", position: D3(0, 0, 0)); e2.visualMaterial = "BrushedVariant"
+        var e3 = Entity(id: "Cut", position: D3(2, 0, 0)); e3.visualMaterial = "CutoutWithMask"
+        try game.upsert(e1); try game.upsert(e2); try game.upsert(e3)
+
+        let usdURL = dir.appendingPathComponent("aniso.usda")
+        let pkg = try game.exportUSD()
+        XCTAssertTrue(pkg.layer.contains("inputs:clearcoat.connect"))
+        XCTAssertTrue(pkg.layer.contains("inputs:opacity.connect"))
+        XCTAssertTrue(pkg.layer.contains("meridian:anisotropy"))
+        XCTAssertTrue(pkg.layer.contains("meridian:sheenMap"))
+        XCTAssertTrue(pkg.layer.contains("meridian:transmissionMap"))
+        XCTAssertTrue(pkg.layer.contains("meridian:opacityMap"))
+        try pkg.write(to: usdURL)
+
+        let fresh = Game(seed: 4, terrain: false)
+        let report = try fresh.importUSD(from: usdURL, assetRoot: dstRoot, options: USDImportOptions(name: "Aniso"))
+        XCTAssertTrue(report.warnings.isEmpty, "Unexpected USD warnings: \(report.warnings)")
+
+        let mFull = try XCTUnwrap(fresh.visualMaterial(named: try XCTUnwrap(fresh.entities["Full"]?.visualMaterial)))
+        let mVar = try XCTUnwrap(fresh.visualMaterial(named: try XCTUnwrap(fresh.entities["Var"]?.visualMaterial)))
+        let mCut = try XCTUnwrap(fresh.visualMaterial(named: try XCTUnwrap(fresh.entities["Cut"]?.visualMaterial)))
+
+        XCTAssertEqual(mFull.anisotropy ?? -1, 0.72, accuracy: 1e-4)
+        XCTAssertEqual(mVar.anisotropy ?? -1, 0.2, accuracy: 1e-4, "Deduplication key must distinguish anisotropy")
+        XCTAssertEqual(mFull.anisotropyRotation ?? -1, 0.25, accuracy: 1e-4)
+        XCTAssertEqual(mFull.energyCompensation, false)
+        XCTAssertEqual(mFull.clearcoat ?? -1, 0.6, accuracy: 1e-4)
+        XCTAssertEqual(mFull.opacity ?? -1, 0.75, accuracy: 1e-4)
+
+        for (label, key, expected) in [
+            ("clearcoatMap", mFull.clearcoatMap, Float(0.7)),
+            ("sheenMap", mFull.sheenMap, Float(0.4)),
+            ("transmissionMap", mFull.transmissionMap, Float(0.6)),
+            ("opacityMap", mFull.opacityMap, Float(0.8)),
+        ] {
+            let k = try XCTUnwrap(key, "Missing round-tripped \(label)")
+            let tex = try XCTUnwrap(fresh.assets.textures[k], "Missing loaded texture for \(label)")
+            XCTAssertEqual(tex.levels[0][0].x, expected, accuracy: 0.02, "\(label) value mismatch")
+        }
+        XCTAssertNotNil(mCut.opacityMap, "opacityMap must survive alongside alphaCutoff via meridian:opacityMap")
+        XCTAssertEqual(mCut.alphaCutoff ?? -1, 0.5, accuracy: 1e-4)
+    }
 }

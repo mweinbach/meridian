@@ -73,6 +73,21 @@ enum USDImportMaterial {
         m.attenuationColor = clampedV3(source.value(prim, "meridian:attenuationColor")?.v3, 0...1)
         m.attenuationDistance = clamped(source.number(prim, "meridian:attenuationDistance"), VisualMaterial.attenuationDistanceRange)
         if let thin = source.number(prim, "meridian:thinWalled") { m.thinWalled = thin != 0 }
+        m.anisotropy = clamped(source.number(prim, "meridian:anisotropy"), 0...1)
+        m.anisotropyRotation = clamped(source.number(prim, "meridian:anisotropyRotation"), 0...1)
+        if let ec = source.number(prim, "meridian:energyCompensation") { m.energyCompensation = ec != 0 }
+        if let path = source.value(prim, "meridian:clearcoatMap")?.text {
+            m.clearcoatMap = textures.key(path: path, kind: "texture", source: source, warnings: &warnings)
+        }
+        if let path = source.value(prim, "meridian:sheenMap")?.text {
+            m.sheenMap = textures.key(path: path, kind: "texture", source: source, warnings: &warnings)
+        }
+        if let path = source.value(prim, "meridian:transmissionMap")?.text {
+            m.transmissionMap = textures.key(path: path, kind: "texture", source: source, warnings: &warnings)
+        }
+        if let path = source.value(prim, "meridian:opacityMap")?.text {
+            m.opacityMap = textures.key(path: path, kind: "texture", source: source, warnings: &warnings)
+        }
         guard let surface = surface(prim, source: source) else {
             warnings.append("\(prim.path): no UsdPreviewSurface; using a neutral look")
             return m
@@ -130,9 +145,15 @@ enum USDImportMaterial {
             m.height = textures.key(path: map.file, kind: "height", source: source, warnings: &warnings)
         }
         if let cutoff = source.number(surface, "inputs:opacityThreshold"), cutoff > 0 { m.alphaCutoff = Float(min(1, cutoff)) }
-        else if let op = clamped(source.number(surface, "inputs:opacity"), 0...1), op < 1 { m.opacity = op }
+        else if let map = texture("inputs:opacity"), map.output != "outputs:a" {
+            m.opacityMap = textures.key(path: map.file, kind: "texture", source: source, warnings: &warnings)
+            if let op = clamped(map.scale[0], 0...1), op < 1 { m.opacity = op }
+        } else if let op = clamped(source.number(surface, "inputs:opacity"), 0...1), op < 1 { m.opacity = op }
         if let ior = clamped(source.number(surface, "inputs:ior"), VisualMaterial.iorRange) { m.ior = ior }
-        if let coat = clamped(source.number(surface, "inputs:clearcoat"), 0...1) { m.clearcoat = coat }
+        if let map = texture("inputs:clearcoat") {
+            m.clearcoatMap = textures.key(path: map.file, kind: "texture", source: source, warnings: &warnings)
+            if let coat = clamped(map.scale[0], 0...1), coat < 1 { m.clearcoat = coat }
+        } else if let coat = clamped(source.number(surface, "inputs:clearcoat"), 0...1) { m.clearcoat = coat }
         if let coatR = clamped(source.number(surface, "inputs:clearcoatRoughness"), 0...1) { m.clearcoatRoughness = coatR }
         m.color = pointwiseMax(m.color, .zero)
         m.emission = pointwiseMin(pointwiseMax(m.emission, .zero), V3(repeating: 65504))

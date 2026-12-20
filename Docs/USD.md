@@ -43,7 +43,9 @@ Both checks print `Success!`. `usdchecker`, `usdcat`, `usdtree` and `usdzip` shi
 | `normalMap` | `normal` ← Normal `rgb`, scale 2, bias −1 |
 | Blended box projection (`uv.blend`) | The mesh on a layout of its own, with the blend baked into `<entity>_color`, `_orm`, `_normal` and `_emission` maps; `"bakeBlend":false` keeps the charts. See [the bake](Materials.md#box-projection-without-seams) |
 | `height` | `displacement` ← Height `r` |
-| `alphaCutoff` | `opacity` ← BaseColor `a`, `opacityThreshold` |
+| `alphaCutoff` | `opacity` ← BaseColor `a`, `opacityThreshold` (when `opacityMap` is also set, `meridian:opacityMap`) |
+| `clearcoatMap`, `opacityMap` (with `alphaCutoff == 0`) | `UsdPreviewSurface` `inputs:clearcoat` / `inputs:opacity` ← `UsdUVTexture` `r` with constant factor in `inputs:scale` |
+| `anisotropy`, `anisotropyRotation`, `energyCompensation`, `sheenMap`, `transmissionMap` | Custom attributes `meridian:anisotropy`, `meridian:anisotropyRotation`, `meridian:energyCompensation`, `meridian:sheenMap`, `meridian:transmissionMap` |
 | `shading`, physical material, library name | `meridian:shading`, `meridian:physicalMaterial`, `meridian:visualMaterial` |
 | View or sequence camera | `Camera` with focal length from `fovY`, `aspect` aperture, clipping range, lens `fStop` and `focusDistance` |
 | Camera entity (`cameras`) | `Camera` prim in place of the entity's `Xform`, lens in tenths of a stage unit |
