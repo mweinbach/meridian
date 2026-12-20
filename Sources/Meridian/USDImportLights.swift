@@ -1,11 +1,53 @@
 import Foundation
 
 extension USDImportPlan {
-    func lightColor(_ prim: USDPrim) -> (V3, Float) {
-        let color = source.value(prim, "inputs:color")?.v3.map { V3(pointwiseMax($0, .zero)) } ?? V3(repeating: 1)
-        let exposure = source.number(prim, "inputs:exposure") ?? 0
-        let intensity = Float((source.number(prim, "inputs:intensity") ?? 1) * pow(2, exposure))
-        return (color, max(0, intensity))
+    func lightColor(_ prim: USDPrim, at time: Double? = nil) -> (V3, Float) {
+        let color = source.value(prim, "inputs:color", at: time)?.v3.map {
+            V3(Float(max(0, $0.x.isFinite ? $0.x : 0)),
+               Float(max(0, $0.y.isFinite ? $0.y : 0)),
+               Float(max(0, $0.z.isFinite ? $0.z : 0)))
+        } ?? V3(repeating: 1)
+        let rawExposure = source.value(prim, "inputs:exposure", at: time)?.number ?? 0
+        let exposure = rawExposure.isFinite ? min(60, max(-60, rawExposure)) : 0
+        let rawIntensity = source.value(prim, "inputs:intensity", at: time)?.number ?? 1
+        let base = rawIntensity.isFinite ? max(0, rawIntensity) : 0
+        let scaled = base * pow(2, exposure)
+        let intensity = scaled.isFinite ? Float(min(1e9, scaled)) : 1e9
+        return (color, intensity)
+    }
+
+    func areaLightSample(_ prim: USDPrim, shape: AreaLightShape, base: AreaLight, at time: Double) -> AreaLight {
+        let mpu = source.metersPerUnit
+        let (color, intensity) = lightColor(prim, at: time)
+        let clampSize: (Double) -> Float = { v in
+            let safe = v.isFinite ? v : 1.0
+            return Float(min(1e4, max(0.001, safe * mpu)))
+        }
+        var sample = base
+        sample.color = color
+        sample.intensity = intensity
+        switch shape {
+        case .rectangle:
+            if let w = source.value(prim, "inputs:width", at: time)?.number { sample.width = clampSize(w) }
+            if let h = source.value(prim, "inputs:height", at: time)?.number { sample.height = clampSize(h) }
+        case .disk, .sphere:
+            if let r = source.value(prim, "inputs:radius", at: time)?.number { sample.radius = clampSize(r) }
+        case .tube:
+            if let l = source.value(prim, "inputs:length", at: time)?.number { sample.width = clampSize(l) }
+            if let r = source.value(prim, "inputs:radius", at: time)?.number { sample.radius = clampSize(r) }
+        }
+        if (shape == .rectangle || shape == .disk),
+           let angle = source.value(prim, "inputs:shaping:cone:angle", at: time)?.number, angle.isFinite {
+            if angle >= 89.99 {
+                sample.spread = Float.pi
+            } else {
+                sample.spread = Float(min(Double.pi, max(0.01, angle * 2.0 * .pi / 180.0)))
+            }
+        }
+        if let enabled = source.value(prim, "meridian:enabled", at: time)?.number {
+            sample.enabled = enabled == 0 ? false : nil
+        }
+        return sample
     }
 
     mutating func importLight(_ prim: USDPrim, world: USDAffine, owner: String?) throws {
@@ -90,9 +132,11 @@ extension USDImportPlan {
             report.warnings.append("\(prim.path): area light outside the supported range skipped")
             return
         }
-        if let owner, let i = entities.firstIndex(where: { $0.id == owner && $0.areaLight == nil }),
+        let hasAnimatedXform = prim.attributes.contains { $0.key.hasPrefix("xformOp:") && !$0.value.samples.isEmpty }
+        if !hasAnimatedXform, let owner, let i = entities.firstIndex(where: { $0.id == owner && $0.areaLight == nil }),
            let p = placed[owner], (p.position - world.t).norm < 1e-4 {
             entities[i].areaLight = area
+            areaLightPrims[entities[i].id] = prim.path
             return
         }
         guard let (position, basis, rawScale) = world.decomposed(), position.inWorld else {
@@ -104,6 +148,7 @@ extension USDImportPlan {
         e.parent = owner
         e.areaLight = area
         frames[id] = prim.path
+        areaLightPrims[id] = prim.path
         place(&e, position: position, basis: basis, scale: rawScale / mpu)
         entities.append(e)
     }

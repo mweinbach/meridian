@@ -28,6 +28,8 @@ import UniformTypeIdentifiers
     @Published var underSelection = false
     @Published var camera = false
     @Published var lights = true
+    @Published var dome = false
+    @Published var skeletons = true
 }
 
 private struct USDExportForm: View {
@@ -73,6 +75,8 @@ private struct USDImportForm: View {
             Toggle("Attach under \(parent ?? "the selection")", isOn: $choices.underSelection).disabled(parent == nil)
             Toggle("Replace the view camera with the first USD camera", isOn: $choices.camera)
             Toggle("Lights and sun", isOn: $choices.lights)
+            Toggle("DomeLight environment (EXR/HDR)", isOn: $choices.dome).disabled(!choices.lights)
+            Toggle("Skeletons and skinned animations (UsdSkel)", isOn: $choices.skeletons)
         }.formStyle(.grouped).frame(width: 420).fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -141,7 +145,7 @@ extension Editor {
         finishGesture()
         let panel = NSOpenPanel()
         panel.title = "Import USD"
-        panel.allowedContentTypes = ["usda", "usdz", "usd"].compactMap { UTType(filenameExtension: $0) }
+        panel.allowedContentTypes = ["usda", "usdz", "usdc", "usd"].compactMap { UTType(filenameExtension: $0) }
         let choices = USDImportChoices()
         let parent = selectedIDs.count == 1 ? selectedIDs[0] : nil
         let accessory = NSHostingView(rootView: USDImportForm(choices: choices, parent: parent))
@@ -150,10 +154,13 @@ extension Editor {
         panel.isAccessoryViewDisclosed = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let name = choices.name.trimmingCharacters(in: .whitespaces)
-        importUSD(url, options: USDImportOptions(name: name.isEmpty ? usdImportName(for: url) : name,
-                                                 modelFolder: interchangeFolders.models, textureFolder: interchangeFolders.textures,
-                                                 parent: choices.underSelection ? parent : nil, camera: choices.camera,
-                                                 lights: choices.lights))
+        var options = USDImportOptions(name: name.isEmpty ? usdImportName(for: url) : name,
+                                       modelFolder: interchangeFolders.models, textureFolder: interchangeFolders.textures,
+                                       parent: choices.underSelection ? parent : nil, camera: choices.camera,
+                                       lights: choices.lights)
+        options.dome = choices.dome
+        options.skeletons = choices.skeletons
+        importUSD(url, options: options)
     }
 
     /// Read on a copy of the scene off the main actor, then install the result as one undo step.
@@ -266,6 +273,10 @@ extension Editor {
         throw StudioError.message(error.description)
     } catch let error as SceneError {
         throw StudioError.message("The scene rejected the import: \(error).")
+    } catch let error as TrackError {
+        throw StudioError.message("Imported animation rejected: \(error.message)")
+    } catch let error as ModelingError {
+        throw StudioError.message("Imported model rejected: \(error)")
     }
 }
 

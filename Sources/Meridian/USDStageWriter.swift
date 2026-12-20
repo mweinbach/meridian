@@ -45,6 +45,9 @@ struct USDStageWriter {
                                      deforms: options.deforming && Self.deforms(source, in: game),
                                      light: source.light, areaLight: source.areaLight, visualMaterial: source.visualMaterial)
                 if full, let light = world.light { track.lightCurves = USDLightCurves(tolerance: tolerance, cone: light.cone != nil) }
+                if options.lights, let area = world.areaLight {
+                    track.areaLightCurves = USDAreaLightCurves(base: area, tolerance: tolerance)
+                }
                 if options.cameras, source.camera != nil {
                     track.camera = USDCameraCurves(tolerance: tolerance ?? USDExportOptions.defaultTolerance, units: true, aspect: options.aspect)
                 }
@@ -62,6 +65,7 @@ struct USDStageWriter {
             if track.areaTransform == nil && track.areaLight != nil { track.areaTransform = local }
             USDTrack.record(world.hidden != true, at: time, in: &track.visible)
             track.lightCurves?.add(world.light, time: time)
+            track.areaLightCurves?.add(world.areaLight, time: time)
             if track.camera != nil, let eye = game.cameraView(id) { track.camera?.add(eye, time: time, placement: false) }
             if track.skeleton != nil { try track.skeleton?.capture(world, in: game, time: time) }
             let restyled = full && (track.animatedLooks != nil || USDTrack.lookKey(world) != track.lookKey)
@@ -216,7 +220,12 @@ struct USDStageWriter {
         if let area = track.areaLight, track.parts.isEmpty, track.light == nil, track.camera == nil,
            track.skeleton == nil, kids.isEmpty {
             if options.lights {
-                USDLights.area(area, name: name, meridianId: id, transform: track.areaTransform, out: &out)
+                let transformAnimated = track.matrices.finished.count > 1 || track.matrices.finished.first?.time != 0
+                if let curves = track.areaLightCurves, curves.isAnimated || transformAnimated {
+                    curves.write(name: name, meridianId: id, matrices: track.matrices, out: &out)
+                } else {
+                    USDLights.area(area, name: name, meridianId: id, transform: track.areaTransform, out: &out)
+                }
             }
             return
         }
@@ -239,7 +248,12 @@ struct USDStageWriter {
         if let curves = track.lightCurves { curves.write(name: local.unique("Light"), out: &out) }
         else if let light = track.light { USDLights.point(light, name: local.unique("Light"), out: &out) }
         if options.lights, let area = track.areaLight {
-            USDLights.area(area, name: local.unique("AreaLight"), out: &out)
+            let lightName = local.unique("AreaLight")
+            if let curves = track.areaLightCurves, curves.isAnimated {
+                curves.write(name: lightName, meridianId: nil, matrices: nil, out: &out)
+            } else {
+                USDLights.area(area, name: lightName, out: &out)
+            }
         }
         if let rig = track.skeleton, let skeleton {
             rig.write(skeleton, parts: track.parts, names: parts, out: &out)

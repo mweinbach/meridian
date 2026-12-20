@@ -66,17 +66,29 @@ extension USDImportPlan {
             report.warnings.append("\(prim.path): \(format) dome maps are not imported; use latlong")
             return
         }
-        guard let file = source.value(prim, "inputs:texture:file")?.text, let data = source.asset(file) else {
-            report.warnings.append("\(prim.path): dome light without a readable texture skipped")
+        guard let file = source.value(prim, "inputs:texture:file")?.text, !file.isEmpty else {
+            report.warnings.append("\(prim.path): dome light has no inputs:texture:file; skipped")
+            return
+        }
+        guard let data = source.asset(file), !data.isEmpty else {
+            report.warnings.append("\(prim.path): dome light texture '\(file)' is missing or unreadable; skipped")
             return
         }
         let radiance: Data
         switch (file as NSString).pathExtension.lowercased() {
         case "hdr": radiance = data
         case "exr":
-            guard let layers = try? ImageLayers(exr: data), let r = layers.channels["R"], let g = layers.channels["G"],
-                  let b = layers.channels["B"] else {
-                report.warnings.append("\(prim.path): \(file) is not a readable RGB OpenEXR")
+            let layers: ImageLayers
+            do { layers = try ImageLayers(exr: data) } catch {
+                report.warnings.append("\(prim.path): \(file) is not a readable OpenEXR (\(error))")
+                return
+            }
+            let r = layers.channels["R"] ?? layers.channels["r"] ?? layers.channels["rgba.R"] ?? layers.channels["Y"]
+            let g = layers.channels["G"] ?? layers.channels["g"] ?? layers.channels["rgba.G"] ?? layers.channels["Y"]
+            let b = layers.channels["B"] ?? layers.channels["b"] ?? layers.channels["rgba.B"] ?? layers.channels["Y"]
+            guard let r, let g, let b, layers.width > 0, layers.height > 0,
+                  r.count == layers.width * layers.height, g.count == r.count, b.count == r.count else {
+                report.warnings.append("\(prim.path): \(file) has no readable RGB or Y OpenEXR channels")
                 return
             }
             let pixels = (0..<r.count).map { V3(r[$0], g[$0], b[$0]) }
@@ -92,9 +104,14 @@ extension USDImportPlan {
         let x = world.x / max(1e-12, (world.x * world.x).sum().squareRoot())
         let (color, intensity) = lightColor(prim)
         let peak = max(color.x, color.y, color.z)
+        let totalIntensity = intensity * peak
         var light = SkyLight(map: options.name + "/sky", rotation: Float(atan2(-x.z, x.x)),
-                             intensity: intensity * peak, tint: peak > 0 ? color / peak : V3(repeating: 1))
+                             intensity: totalIntensity, tint: peak > 0 ? color / peak : V3(repeating: 1))
         if !light.rotation.isFinite { light.rotation = 0 }
+        guard light.isValid else {
+            report.warnings.append("\(prim.path): dome light intensity \(totalIntensity) or tint is outside the supported range (0...10000); skipped")
+            return
+        }
         let path = "\(options.textureFolder)/\(options.name)/sky.hdr"
         environments.append((light.map, path, radiance))
         sky = light

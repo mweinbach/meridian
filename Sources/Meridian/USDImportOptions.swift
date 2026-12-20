@@ -21,6 +21,12 @@ public struct USDImportOptions: Sendable, Equatable {
     public var maxSamples = 100_000
     /// Meshes with n-gons, creases or subdivision become polygon-modelled shapes.
     public var polygons = false
+    /// `SkelRoot` prims with `Skeleton` and skinned meshes become Meridian skeletons,
+    /// skinned models, and (when `SkelAnimation` is bound) `PoseClip` assets.
+    public var skeletons = true
+    /// On macOS, automatically convert binary `.usdc` layers (`PXR-USDC`) to temporary
+    /// `.usda` via `usdcat` before parsing. Ignored on other platforms.
+    public var convertBinary = true
 
     public static let maximumSamples = 1_000_000
 
@@ -48,4 +54,6 @@ public struct USDImportReport: Codable, Sendable, Equatable {
     public var sequence: String?
     public var tracks: Int?
     public var shapes: [String]?
+    public var skeletons: [String]?
+    public var poseClips: [String]?
 }
