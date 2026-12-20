@@ -41,6 +41,7 @@ public struct SmokeVolume: Codable, Equatable, Sendable {
     public static let ambientDensityRange: ClosedRange<Float> = 0...10
     public static let noiseAmountRange: ClosedRange<Float> = 0...1
     public static let noiseScaleRange: ClosedRange<Float> = 0.05...64
+    public static let dragStrengthRange: ClosedRange<Float> = 0...100
 
     /// Grid resolution `[nx, ny, nz]`. Each axis `8...128`, total `<= 1_048_576`.
     public var resolution: [Int]
@@ -94,6 +95,9 @@ public struct SmokeVolume: Codable, Equatable, Sendable {
     public var noiseAmount: Float?
     /// Optional spatial frequency of `ambientDensity` noise in cycles per domain (`0.05...64`, default `3.0`).
     public var noiseScale: Float?
+    /// Optional aerodynamic drag strength pushing dynamic rigid bodies and deformables
+    /// toward local smoke velocity (`0...100`, default `nil` / `0`).
+    public var dragStrength: Float?
     /// Whether this domain simulates and renders (default `true`).
     public var enabled: Bool?
 
@@ -123,7 +127,8 @@ public struct SmokeVolume: Codable, Equatable, Sendable {
         ambientDensity: Float? = nil,
         noiseAmount: Float? = nil,
         noiseScale: Float? = nil,
-        enabled: Bool? = nil
+        enabled: Bool? = nil,
+        dragStrength: Float? = nil
     ) {
         self.resolution = resolution
         self.kind = kind
@@ -151,6 +156,7 @@ public struct SmokeVolume: Codable, Equatable, Sendable {
         self.noiseAmount = noiseAmount
         self.noiseScale = noiseScale
         self.enabled = enabled
+        self.dragStrength = dragStrength
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -159,7 +165,7 @@ public struct SmokeVolume: Codable, Equatable, Sendable {
         case pressureIterations, openBounds, closedFloor
         case color, densityScale, anisotropy, emissionStrength
         case blackbodyTint, temperatureRange, stepSize
-        case ambientDensity, noiseAmount, noiseScale, enabled
+        case ambientDensity, noiseAmount, noiseScale, enabled, dragStrength
     }
 
     public init(from decoder: Decoder) throws {
@@ -190,7 +196,8 @@ public struct SmokeVolume: Codable, Equatable, Sendable {
             ambientDensity: try c.decodeIfPresent(Float.self, forKey: .ambientDensity),
             noiseAmount: try c.decodeIfPresent(Float.self, forKey: .noiseAmount),
             noiseScale: try c.decodeIfPresent(Float.self, forKey: .noiseScale),
-            enabled: try c.decodeIfPresent(Bool.self, forKey: .enabled)
+            enabled: try c.decodeIfPresent(Bool.self, forKey: .enabled),
+            dragStrength: try c.decodeIfPresent(Float.self, forKey: .dragStrength)
         )
     }
 
@@ -222,6 +229,7 @@ public struct SmokeVolume: Codable, Equatable, Sendable {
         try c.encodeIfPresent(noiseAmount, forKey: .noiseAmount)
         try c.encodeIfPresent(noiseScale, forKey: .noiseScale)
         try c.encodeIfPresent(enabled, forKey: .enabled)
+        try c.encodeIfPresent(dragStrength, forKey: .dragStrength)
     }
 
     public var isEnabled: Bool { enabled != false }
@@ -233,6 +241,7 @@ public struct SmokeVolume: Codable, Equatable, Sendable {
     public var resolvedAmbientDensity: Float { ambientDensity ?? 0 }
     public var resolvedNoiseAmount: Float { noiseAmount ?? 0 }
     public var resolvedNoiseScale: Float { noiseScale ?? 3.0 }
+    public var resolvedDragStrength: Float { dragStrength ?? 0 }
     public var nx: Int { resolution.count == 3 ? resolution[0] : 0 }
     public var ny: Int { resolution.count == 3 ? resolution[1] : 0 }
     public var nz: Int { resolution.count == 3 ? resolution[2] : 0 }
@@ -330,6 +339,11 @@ public struct SmokeVolume: Codable, Equatable, Sendable {
         if let noiseScale {
             guard noiseScale.isFinite && Self.noiseScaleRange.contains(noiseScale) else {
                 return "smokeVolume noiseScale is \(noiseScale); expected 0.05...64"
+            }
+        }
+        if let dragStrength {
+            guard dragStrength.isFinite && Self.dragStrengthRange.contains(dragStrength) else {
+                return "smokeVolume dragStrength is \(dragStrength); expected 0...100"
             }
         }
         return nil

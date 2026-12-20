@@ -85,8 +85,11 @@ extension Game {
         var state = deformableState(id, rig, settings, at: world)
         var frame = deformableFrame(world, settings, rig, state)
         let digest = deformableDigest(frame, neighbors: neighbors)
+        let sleeping = state.asleep == digest && deformables.states[id] != nil
+        let dragVolumes = smokeVolumeCount > 0 ? activeSmokeDragVolumes() : []
+        let dragWoke = !dragVolumes.isEmpty && Self.applySmokeDrag(to: &state, volumes: dragVolumes, sleeping: sleeping)
         // Asleep, and nothing around it has changed: nothing to do.
-        if state.asleep == digest && deformables.states[id] != nil { return }
+        if sleeping && !dragWoke { return }
         // Woken: it has to be still for the whole time again before it sleeps.
         if state.asleep != nil { state.calm = nil }
         let topology = deformableTopology(id, rig: rig, state: state)
@@ -100,6 +103,7 @@ extension Game {
                         rig: DeformableRig, settings: Deformable)]()
         entries.reserveCapacity(ids.count)
         var anyAwake = false
+        let dragVolumes = smokeVolumeCount > 0 ? activeSmokeDragVolumes() : []
         for id in ids {
             bindDeformable(id)
             guard let world = presentedEntity(id), let settings = world.deformable,
@@ -108,7 +112,9 @@ extension Game {
             let frame = deformableFrame(world, settings, rig, state)
             let others = ids.filter { $0 != id }
             let digest = deformableDigest(frame, neighbors: others)
-            if state.asleep != digest || deformables.states[id] == nil { anyAwake = true }
+            let sleeping = state.asleep == digest && deformables.states[id] != nil
+            let dragWoke = !dragVolumes.isEmpty && Self.applySmokeDrag(to: &state, volumes: dragVolumes, sleeping: sleeping)
+            if !sleeping || dragWoke { anyAwake = true }
             if state.asleep != nil { state.calm = nil }
             entries.append((id, state, frame, digest, rig, settings))
         }

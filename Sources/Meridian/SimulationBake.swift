@@ -127,7 +127,7 @@ public final class SimulationBake {
         stats.sessions += 1
     }
 
-    deinit { if !closed { try? finish() } }
+    deinit { if !closed { _ = try? finish() } }
 
     private func append(_ columns: SimulationColumns) throws {
         let frame = entries.count, key = frame % manifest.keyInterval == 0

@@ -1106,6 +1106,7 @@ public final class Game {
                 rigidFields = []
             }
             physicsWorld.forceFields = rigidFields
+            if smokeVolumeCount > 0 { applySmokeDragToRigidBodies(ids: ids) }
             if !physicsSleeping {
                 if ids.contains(where: { entities[$0]?.body != nil }) {
                     let beds = breakerBeds, basins = physicsBasins(), surfaces = contactSurfaces()
@@ -1783,6 +1784,8 @@ public final class Game {
         var sculptNotes: [String: SculptNotes]? = nil
         /// Material references inherited by sculpts (and shapes exported from them).
         var sculptMaterials: [String: [SculptPartMaterial]]? = nil
+        /// Compact half-float smoke grids populated only by `SimulationCache` (`nil` in `save()`).
+        var smokeStates: [String: CachedSmokeGrid]? = nil
     }
 
     public func save() throws -> Data { try save(startingWith: playback) }

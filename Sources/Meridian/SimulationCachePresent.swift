@@ -9,6 +9,22 @@ extension SimulationCachePlayer {
         try game.restoreSimulation(columns(at: n))
         game.presentationFraction = 0
     }
+
+    /// Present fractional tick `t` straight into `game`, blending cached states
+    /// (including active smoke voxel grids) on either side without an extra copy.
+    public func present(at t: Double, velocity: Bool = false, into game: Game) throws {
+        guard t.isFinite, t >= 0, t <= Double(frames - 1) else {
+            throw SimulationCacheError.range("time \(t) is outside the cache's 0...\(frames - 1)")
+        }
+        let n = Int(t.rounded(.down)), f = t - Double(n)
+        if f == 0 || n + 1 >= frames {
+            try restore(n, into: game)
+            return
+        }
+        let a = try columns(at: n), b = try columns(at: n + 1)
+        try game.restoreSimulation(SimulationBlend.blend(a, b, f, velocity: velocity), blended: true)
+        game.presentationFraction = SimulationBlend.offset(f)
+    }
 }
 
 extension SimulationCache {
