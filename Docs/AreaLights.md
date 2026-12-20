@@ -46,8 +46,20 @@ Optional fields are omitted from saved JSON when `nil`.
 | `castsShadow` | bool? | `true`, `false`, `null` | `null` | `null` = `false` in raster, `true` in path tracers |
 | `shadowBias` | float? | `0...0.1` m | `0.002` | Normal/depth offset bias for raster shadow maps |
 | `enabled` | bool? | `true`, `false`, `null` | `true` | Turn illumination on or off |
+| `includeCollections` | `[string]?` | trimmed names, unique | `null` | Restrict illumination to entities in at least one named collection |
+| `excludeCollections` | `[string]?` | trimmed names, unique | `null` | Skip illuminating entities in any named collection |
 
-`PointLight` also accepts optional `castsShadow: Bool?` with the same default semantics (`nil` = `false` in raster, `true` in path tracers).
+`PointLight` also accepts optional `castsShadow: Bool?` (same default semantics: `nil` = `false` in raster, `true` in path tracers), plus optional `includeCollections: [String]?` and `excludeCollections: [String]?`.
+
+## Collection-Based Light Linking
+
+Both `AreaLight` and `PointLight` (world environment lights and entity-local fixtures) support collection-based light linking reusing `SceneCollection` membership. Both fields are optional and omitted from saved JSON when `nil`.
+
+- **Validation**: Every entry must be a non-empty trimmed collection name (at most 120 characters). Duplicates within a list and placing the same collection in both `includeCollections` and `excludeCollections` are rejected on `Game.upsert`, `Game.load`, and the agent commands.
+- **Semantics**: If `includeCollections` is non-nil, a draw must belong to at least one included collection (an empty array `[]` illuminates nothing). If `excludeCollections` is non-nil, belonging to any excluded collection suppresses illumination even when also in an included collection. Unlinked lights (both fields `nil`) illuminate every draw.
+- **32-light limit**: Each active linked light is assigned one deterministic bit (`0..<32`) in `Draw.lightMask` (default `0xffffffff`). Scenes with more than 32 simultaneously active linked lights are rejected with a clear error. When no active light specifies linking, `Draw.lightMask` stays `0xffffffff` with zero resolution overhead.
+- **Shadows and camera visibility**: Light linking controls direct and secondary illumination (including MIS area-light hits in path tracers), not shadow occlusion. Unlinked geometry still casts shadows from linked lights. Primary camera rays still display an area light when `visibleInCamera` is `true`.
+- **Renderer coverage**: Enforced in `RayRenderer` (CPU path tracer), `MetalRayRenderer` (Metal path tracer, standard and principled materials), `SoftwareRenderer` (CPU rasterizer, standard and principled materials), and `MetalRenderer` / `DirectMetalRenderer` (Metal 3 and Metal 4 rasterizers, standard materials). Metal raster principled materials currently ignore `lightMask` because `MetalPrincipledShaders.swift` is shared separately; use a path tracer or standard material when linking lights onto principled surfaces.
 
 ## Animatable Properties
 
@@ -122,6 +134,18 @@ Create a spherical bulb with path-tracer occlusion disabled:
 {"op":"clearAreaLight","name":"bulb"}
 ```
 
+Link a warm key area light exclusively to the `hero` collection and exclude `hero` from a cool point light:
+
+```jsonl
+{"op":"put","name":"hero","mesh":"cube","position":[-1.5,0.5,0],"color":[0.7,0.7,0.7]}
+{"op":"put","name":"prop","mesh":"cube","position":[1.5,0.5,0],"color":[0.7,0.7,0.7]}
+{"op":"setCollection","name":"heroSet","entities":["hero"]}
+{"op":"put","name":"heroKey","mesh":"cube","position":[0,3,2],"pitch":-0.6,"hidden":true}
+{"op":"setAreaLight","name":"heroKey","shape":"rectangle","color":[1.0,0.4,0.2],"intensity":30,"includeCollections":["heroSet"]}
+{"op":"environment","sunColor":[0,0,0],"lights":[{"position":[0,3,2],"color":[0.2,0.5,1.0],"intensity":40,"radius":15,"excludeCollections":["heroSet"]}]}
+{"op":"setAreaLight","name":"heroKey","includeCollections":null}
+```
+
 ## Measured Speeds
 
 Measured on Apple Silicon (`swift test -c release`, `512x384` frame, 4 active area lights with 2 shadow-casting local lights, 1 glossy floor, 1 `carPaint` sphere, 1 matte sphere, 1 pillar, 1 wall):
@@ -132,4 +156,6 @@ Measured on Apple Silicon (`swift test -c release`, `512x384` frame, 4 active ar
 | `DirectMetalRenderer` (Metal 4) | raster + 2 local shadow tiles | 1.3 ms |
 | `SoftwareRenderer` | raster + 2 local shadow tiles | 27.4 ms |
 | `MetalRayRenderer` | 128 spp, 2 bounces | 91.0 ms |
+
+Light linking steady-state cost measured on Apple M5 Ultra (macOS 27.4, release build, `192x128`, 16 spp, 1 bounce, 1 area light + 1 point light, warmed pipelines): `2.13 ms` unlinked vs `2.08 ms` linked (within measurement noise).
 
