@@ -270,6 +270,9 @@ final class MeshEditToolTests: XCTestCase {
         // A multires entry reads a multires sculpt of the mesh; MultiresStudioTests adds one.
         XCTAssertNotNil(MeshTool.named("multires"))
         reached.insert("multires")
+        // Extrude along curve reads a curve shape in the scene; covered in its own test.
+        XCTAssertNotNil(MeshTool.named("extrudeAlongPath"))
+        reached.insert("extrudeAlongPath")
         // The retopology kinds draw on a target; RetopologyStudioTests runs each of their tools on one.
         for kind in PolyEdit.retopologyKinds { XCTAssertNotNil(MeshTool.named(kind), kind); reached.insert(kind) }
         XCTAssertEqual(reached, Set(PolyEdit.kinds))

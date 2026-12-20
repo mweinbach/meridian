@@ -205,6 +205,7 @@ A `SculptFilter` changes the whole surface at once, through the mask, and with `
 | `inflate` | moves along the normals | `distance` in m, negative inward; default a fiftieth of the largest side |
 | `noise` | moves along the normals by seeded noise | `distance`; `size` of the largest features in m, default a tenth of the largest side; `octaves` 1...8, default 3; `seed` |
 | `sphere` | moves toward the sphere that fits the affected vertices | |
+| `flattenFacets` | planarizes local neighborhoods toward crisp dominant facet planes via bilateral face-normal filtering and vertex projection | `strength`, `count`, `groups` |
 
 A vertex on an open border stays on the border, and a border corner stays where it is.
 
@@ -357,7 +358,7 @@ Lengths are metres and angles radians unless a field says degrees. A point, wher
 | --- | --- | --- |
 | `sculptCreate` | adds a sculpt | `name`; one source of `shape`, `mesh` (asset or `cube`, `sphere`), `model` with `part`, `sculpt` (a copy with masks, groups and landmarks) or `form` (a signed distance form as `generateForm` takes it, with `detail`, `resolution` or `triangleBudget`); `subdivide` 0...6; `path`, default `@models/<name>.sculpt` |
 | `sculptStrokes` | surface, mask or groups | `strokes`, 1...256, each `{brush, stroke, path}` and brush settings; `symmetry` `{mirror: ["x"], radial, axis, pivot}` for strokes that give none |
-| `sculptFilter` | surface | `filter` `{kind, strength 0...1, count 1...200, groups, distance, size, octaves, seed}`; kinds `smooth`, `volumeSmooth`, `relax`, `sharpen`, `inflate`, `noise`, `sphere` |
+| `sculptFilter` | surface | `filter` `{kind, strength 0...1, count 1...200, groups, distance, size, octaves, seed}`; kinds `smooth`, `volumeSmooth`, `relax`, `sharpen`, `inflate`, `noise`, `sphere`, `flattenFacets` |
 | `sculptMask` | mask | `mask` `{kind, combine, invert, value, count, selector, from, to, direction, angle, strength, groups, outline, lens, view, preview, frontOnly}` |
 | `sculptGroups` | face groups and session visibility | `groups` `{kind, group, angle, count, from}`; kinds `parts`, `shells`, `mask`, `flood`, `grow`, `shrink`, `set`. Visibility (not saved): `hide` `[groups]`, `show` `[groups]`, `isolate` `group`, `showAll` `true` |
 | `sculptSymmetrize` | surface and mask | `axis` `x`, `y` or `z` (default `x`); `keep` `positive` (default) or `negative`; `pivot` point (default `[0, 0, 0]`) |
@@ -506,7 +507,7 @@ Select an object and press ⇧Tab, or use the hand button in the stage bar. On a
 | --- | --- |
 | drag | the brush in hand; Shift smooths with any brush; Command or the pen's eraser end inverts |
 | Option drag | orbit about where the last stroke ended |
-| 1 to 0, ⇧1 to ⇧4 | draw, draw sharp, clay, clay strips, layer, inflate, blob, crease, smooth, flatten; fill, scrape, pinch, simplify |
+| 1 to 0, ⇧1 to ⇧6 | draw, draw sharp, clay, clay strips, layer, inflate, blob, crease, smooth, flatten; fill, scrape, pinch, simplify, cloth, gradient mask |
 | G, ⇧G, K, N, T, ⇧T, ⇧R | grab, elastic, snake hook, nudge, thumb, twist, restore |
 | M, ⇧M | mask brush, face group brush |
 | B, L, R | box mask, lasso mask, transform |
@@ -624,7 +625,7 @@ Every sculpt capability calls one engine function in `Sources/Meridian`. Given t
 | Create sculpt | `sculptCreate` (`name`, `path`, `shape` / `mesh` / `model`+`part` / `sculpt` / `form`, `subdivide`); keeps part materials from a model | **Sculpt this** popover (shape, mesh, model, `subdivide`); keeps part materials in Scene shading | `Game.createSculpt(_:from:subdivide:path:)`, `Game.sculptMaterials(_:)`, `Game.sculptModel(_:)`, `Sculpt.partMeshes(hiding:tints:)` |
 | Brush stroke | `sculptStrokes` (`strokes[]`: `brush`, `stroke` `{radius\|pictureRadius, strength, falloff, curve, hardness, spacing, pressureRadius, pressureStrength, symmetry}`, `path` `{points\|pixels, pressure, tilt, rotation, curved}` or `samples` with optional `tilt` and `rotation`, `move`, `pull`, `pressureCurve`, `tiltStrength`, `invert`, `depth`, `pinch`, `volume`, `turn`, `group`, `autosmooth`, `accumulate`, `frontOnly`, `connected`, `sameGroup`, `holdBorders`, `groups`, `alpha` `{texture, rotation, angle, seed, tile, middle}` where `rotation` includes `tilt`); reports per-entry `misses` when some rays miss | Palette brushes (1..0, ⇧1..⇧3, G, ⇧G, K, N, T, ⇧T, ⇧R, M, ⇧M), Brush / Stroke / Alpha / Symmetry panels, **Pen tilt** slider and **Pen tilt** alpha turn; methods free, dots (`spacing: 2`), anchored (1 sample), line (2 samples), steady | `Sculpt.apply(_:alphas:)` / `SculptSession`, `BrushSample.curvedPressure(_:curve:)`, `BrushSample.tangentFrame(normal:)` |
 | Box / lasso mask | `sculptMask` (`kind: lasso`, `outline`, `lens` with optional `scale`, or `view` / `preview`, `combine`, `invert`, `frontOnly`) | Box mask (`B`), Lasso mask (`L`) | `Sculpt.apply(_: SculptMask)` |
-| Mask edits | `sculptMask` (`clear`, `fill`+`value`, `invert`, `blur`/`sharpen`/`grow`/`shrink`+`count`, `select`+`selector`, `gradient`+`from`/`to`, `normal`+`direction` or `view`/`preview`+`angle`, `cavity`+`strength`, `group`+`groups`, `combine`, `invert`) | Mask panel (Clear, Fill, Invert, Blur, Sharpen, Grow, Shrink, Mask by cavities / facing the view / paint group), ⌥M, ⌃I, ⌃B, ⌃⇧B, ⌃=, ⌃-, ⌃-click group | `Sculpt.apply(_: SculptMask)` |
+| Mask edits | `sculptMask` (`clear`, `fill`+`value`, `invert`, `blur`/`sharpen`/`grow`/`shrink`+`count`, `select`+`selector`, `gradient`+`from`/`to`, `normal`+`direction` or `view`/`preview`+`angle`, `cavity`+`strength`, `group`+`groups`, `combine`, `invert`) | Mask panel (Clear, Fill, Invert, Blur, Sharpen, Grow, Shrink, Gradient, Mask by cavities / facing the view / paint group), `⇧6` two-point viewport drag (Command subtracts), ⌥M, ⌃I, ⌃B, ⌃⇧B, ⌃=, ⌃-, ⌃-click group | `Sculpt.apply(_: SculptMask)` |
 | Extract masked part | `sculptExtract` (`name`, `as`, `path`, `thickness` ±m, `subdivide` 0...6) | Mask panel -> Extract (`As`, `Path`, `Thickness`, `Subdivide`) | `Sculpt.extractMask(thickness:)`, `Game.createSculpt` |
 | Face group edits | `sculptGroups` (`groups`: `parts`, `shells`, `mask`+`group`, `flood`+`angle`, `grow`/`shrink`+`group`/`count`, `set`+`group`/`from`) | Face groups panel (Make groups from parts / shells / creases / mask, Grow, Shrink, Clear to 0) | `Sculpt.apply(_: SculptGroups)` |
 | Hide / isolate face groups | `sculptGroups` (`hide`, `show`, `isolate`, `showAll`); session-only, also reflected in `sculptInfo.hiddenGroups`, `preview`, raycasts and edits | Face groups list (eye, scope, Show all), `H`, `⇧H`, `⌥H`; session-only | `Sculpt.visibleGroups(in:hiding:)`, `Sculpt.mesh(tints:hiding:)`, `Sculpt.raycast(..., hiding:)` |
@@ -675,6 +676,8 @@ Measured parity operations on Apple M5 Ultra (36 cores, release build, 129,912-f
 | `retopologizeMesh` / `Sculpt.retopologized` (2,000 quads, `x`) | 344 ms |
 | `sculptForm` (`source` asset add, `blend: 0.005`, `x`) | 776 ms |
 
+On the same Apple M5 Ultra (release build, 4,706-vertex quad sphere): `flattenFacets` (10 passes, `strength: 1`) ran in `2.56 ms`, and `cloth` brush (10-sample arc, `radius: 0.34`, `strength: 0.9`, `pinch: 0.65`) ran in `4.27 ms`.
+
 ## Dynamic topology
 
 Dynamic topology is a triangle-only mode of `Sculpt` in which brushes refine and coarsen triangles inside the brush as a stroke runs, so long shapes pulled with `snakeHook` or `grab` stay evenly tessellated instead of stretching. Entering the mode splits every quad symmetrically into triangles and drops texture coordinates, reporting `quadsSplit` and `uvsDropped` in `SculptDynamicEntry`.
@@ -711,6 +714,7 @@ Additional brush and operations:
 | item | what it does | fields |
 | --- | --- | --- |
 | `simplify` brush | refines, coarsens and flips triangles to `detail` without displacing vertices | uses `detail` and `strength` |
+| `cloth` brush | local deterministic Jacobi XPBD stretch and opposite-vertex bending relaxation with damped drag, pinch (`pinch`, default `0.35`), and subtle normal push inside a padded region (`1.5 * radius`); vertices outside the radius and masked vertices stay pinned | uses `strength`, `pinch`, `invert`, mask, symmetry |
 | `sculptDynamicTopology` | turns dynamic topology on (splitting quads, dropping UVs) or off (compacting back to fixed topology) | `name`, `enabled`, optional `symmetry` |
 | `sculptDetailFlood` | brings the whole surface to one detail size, respecting masks and `groups` | `name`, `size`, `mode`, `collapseRatio`, `passes` 1...16, `symmetry`, `groups`, `holdBorders` |
 | `sculptTrim` | cuts a closed sculpt with a box or lasso swept along the view direction and closes the cut, transferring masks, groups and parts and putting the cap in its own group | `name`, `outline` (3...4096 `[u,v]`) or `box` (`[[u0,v0],[u1,v1]]`), `view` or `lens`, `mode` (`remove` or `keep`), `orthographic`, `detail`, `group` |
@@ -752,11 +756,12 @@ Memory is lower than a plain `Sculpt` of the same triangle count because 12-byte
 - A voxel rebuild makes at most 1,048,576 quads, so a form on a sculpt of about a million faces needs a coarser `size` than its own.
 - Undo history, checkpoints and hidden face groups belong to the session and are not saved in either Studio or the agent.
 - Studio's Form panel builds single primitive nodes or combines an existing asset; multi-node CSG `FormNode` trees are authored through `sculptForm` or `generateForm` first.
-- Studio's `sculptMask` UI covers the direct mask operations and box/lasso outlines; `select` (by `PolySelector`) and `gradient` (by two points) remain agent-only fields of `sculptMask`.
+- Studio's `sculptMask` UI covers the direct mask operations, box/lasso outlines, and the two-point `gradient` drag (`⇧6`, or **Gradient** in the Mask panel); `select` (by `PolySelector`) remains an agent-only field of `sculptMask`.
 - Strokes do not multiply across subdivision levels. `subdivided` makes a new, denser sculpt; there is no stack of levels to step down again.
 - `polyMesh()`, and so a shape that takes a sculpt as its `source`, stops at 2,097,152 triangles. Drawing a sculpt by name has no such limit.
 - A sculpt is registered as one mesh with no detail levels.
 - `restore` returns to the form the sculpt was created or last saved with (`keepForm()`), not to an arbitrary earlier state. Use undo for that.
 - With `alpha.rotation` `travel`, the first dab of a stroke is stamped unturned.
-- `flattenFacets`, a filter some sculpting programs have, is not here.
+- `flattenFacets` uses one bilateral face-normal filter pass (`sigma = 0.25`) per `count` iteration and clamps each vertex update to half the mean edge length so sharp creases stay intact without spiking; very soft spheres need several passes (`count: 5...20`) to sharpen into distinct facets.
+- `cloth` is a local quasi-static XPBD brush (6 damped Jacobi iterations per dab, no cross-dab inertia or self-collision); it preserves rest lengths from the start of the stroke on fixed-topology sculpts and from the current dab under dynamic topology.
 - Brushes move vertices and paint the mask and groups. They do not paint color; texture painting is a separate tool.

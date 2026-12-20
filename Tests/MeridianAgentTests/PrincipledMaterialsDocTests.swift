@@ -71,8 +71,34 @@ final class PrincipledMaterialsDocTests: XCTestCase {
         for field in ["specular", "specularTint", "ior", "clearcoat", "clearcoatRoughness",
                       "sheen", "sheenRoughness", "sheenTint", "transmission", "attenuationColor",
                       "attenuationDistance", "thinWalled", "subsurface", "subsurfaceRadius",
-                      "subsurfaceScale", "opacity"] {
+                      "subsurfaceScale", "opacity",
+                      "anisotropy", "anisotropyRotation", "energyCompensation",
+                      "clearcoatMap", "sheenMap", "transmissionMap", "opacityMap"] {
             XCTAssertNotNil(try? props.at("/\(field)"), "MCP missing material.\(field)")
+        }
+
+        // New PBR upgrade fields: set, get, reset, and validate.
+        let texURL = root.appendingPathComponent("Lab/mask.png")
+        try HDRFrame.png(width: 2, height: 2, rgb: Array(repeating: 255, count: 12)).write(to: texURL)
+        try call(session, #"{"op":"asset","name":"mask","kind":"texture","path":"mask.png"}"#)
+        let brushed = try call(session, """
+        {"op":"material","action":"set","name":"Brushed","base":"steel","anisotropy":0.8,"anisotropyRotation":0.25,"energyCompensation":true,"clearcoatMap":"mask","sheenMap":"mask","transmissionMap":"mask","opacityMap":"mask"}
+        """)
+        XCTAssertEqual(try brushed.at("/anisotropy")?.number ?? -1, 0.8, accuracy: 1e-5)
+        XCTAssertEqual(try brushed.at("/anisotropyRotation")?.number ?? -1, 0.25, accuracy: 1e-5)
+        XCTAssertEqual(try brushed.at("/energyCompensation"), .bool(true))
+        XCTAssertEqual(try brushed.at("/clearcoatMap"), .string("mask"))
+        try call(session, #"{"op":"material","action":"set","name":"Brushed","anisotropy":null,"energyCompensation":null,"opacityMap":null}"#)
+        let cleared = try call(session, #"{"op":"material","action":"get","name":"Brushed"}"#)
+        XCTAssertNil(try? cleared.at("/anisotropy"))
+        XCTAssertNil(try? cleared.at("/energyCompensation"))
+        XCTAssertNil(try? cleared.at("/opacityMap"))
+        for bad in [
+            #"{"op":"material","action":"set","name":"Bad","anisotropy":1.5}"#,
+            #"{"op":"material","action":"set","name":"Bad","anisotropyRotation":-0.1}"#,
+            #"{"op":"material","action":"set","name":"Bad","clearcoatMap":" "}"#,
+        ] {
+            XCTAssertNotNil(try? call(session, bad, ok: false).at("/message"))
         }
     }
 
