@@ -87,8 +87,24 @@ struct GuidesPanel: View {
                 if let aspect = CameraGuides.aspects.first(where: { $0.name == name }) { editor.shots.guides.aspect = aspect.value }
             }
             Toggle("Mask outside the frame", isOn: $editor.shots.guides.mask)
-            Toggle("Action and title safe", isOn: $editor.shots.guides.safe)
-            Toggle("Rule of thirds", isOn: $editor.shots.guides.thirds)
+            HStack(spacing: 6) {
+                Text("Passepartout")
+                    .font(.system(size: 11))
+                    .foregroundStyle(editor.shots.guides.mask ? Ink.muted : Ink.muted.opacity(0.45))
+                Slider(value: $editor.shots.guides.composition.passepartoutOpacity, in: 0...1, step: 0.02)
+                    .controlSize(.mini)
+                    .disabled(!editor.shots.guides.mask)
+                Text("\(Int((editor.shots.guides.composition.clampedPassepartoutOpacity * 100).rounded()))%")
+                    .font(.system(size: 10.5).monospacedDigit())
+                    .foregroundStyle(editor.shots.guides.mask ? Ink.text : Ink.muted.opacity(0.45))
+                    .frame(width: 34, alignment: .trailing)
+            }
+            Toggle("Action safe (93%)", isOn: $editor.shots.guides.composition.actionSafe)
+            Toggle("Title safe (90%)", isOn: $editor.shots.guides.composition.titleSafe)
+            Toggle("Rule of thirds", isOn: $editor.shots.guides.composition.thirds)
+            Toggle("Golden ratio", isOn: $editor.shots.guides.composition.goldenRatio)
+            Toggle("Center cross", isOn: $editor.shots.guides.composition.centerCross)
+            Toggle("Diagonals", isOn: $editor.shots.guides.composition.diagonal)
             Toggle("Lens readout", isOn: $editor.shots.guides.focus)
         }
     }
