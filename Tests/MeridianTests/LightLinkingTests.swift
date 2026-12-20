@@ -3,8 +3,11 @@ import XCTest
 @testable import Meridian
 
 final class LightLinkingTests: XCTestCase {
-    private static func makeLinkedGame(linked: Bool, withLights: Bool = true) throws -> Game {
+    private static func makeLinkedGame(linked: Bool, withLights: Bool = true, principled: Bool = false) throws -> Game {
         let game = Game(terrain: false)
+        if principled {
+            try game.setVisualMaterial(VisualMaterial(color: V3(0.85, 0.85, 0.85), roughness: 0.8, clearcoat: 0.01), named: "coat")
+        }
         let eye = D3(0, 1.4, 5.2)
         let dir = normalized(V3(D3(0, 0.5, 0) - eye))
         game.camera = Camera(position: eye, yaw: atan2f(dir.x, -dir.z), pitch: asinf(dir.y),
@@ -14,10 +17,13 @@ final class LightLinkingTests: XCTestCase {
         game.environment.fogDensity = 0
         try game.upsert(Entity(id: "floor", mesh: "cube", position: D3(0, -0.5, 0),
                                scale: V3(10, 1, 10), color: V3(0.12, 0.12, 0.14), roughness: 0.9))
-        try game.upsert(Entity(id: "left", mesh: "cube", position: D3(-1.3, 0.5, 0),
-                               scale: V3(1.1, 1.1, 1.1), color: V3(0.85, 0.85, 0.85), roughness: 0.8))
-        try game.upsert(Entity(id: "right", mesh: "cube", position: D3(1.3, 0.5, 0),
-                               scale: V3(1.1, 1.1, 1.1), color: V3(0.85, 0.85, 0.85), roughness: 0.8))
+        var left = Entity(id: "left", mesh: "cube", position: D3(-1.3, 0.5, 0),
+                          scale: V3(1.1, 1.1, 1.1), color: V3(0.85, 0.85, 0.85), roughness: 0.8)
+        var right = Entity(id: "right", mesh: "cube", position: D3(1.3, 0.5, 0),
+                           scale: V3(1.1, 1.1, 1.1), color: V3(0.85, 0.85, 0.85), roughness: 0.8)
+        if principled { left.visualMaterial = "coat"; right.visualMaterial = "coat" }
+        try game.upsert(left)
+        try game.upsert(right)
         if linked {
             try game.setCollection(SceneCollection(name: "leftOnly", entities: ["left"]))
             try game.setCollection(SceneCollection(name: "rightOnly", entities: ["right"]))
@@ -151,6 +157,14 @@ final class LightLinkingTests: XCTestCase {
         let m3Amb = try metal3.render(sceneAmbient, settings: settings)
         assertSeparated("Metal 3 raster", before: m3Before, after: m3After, ambient: m3Amb)
 
+        let pBefore = try Self.makeLinkedGame(linked: false, principled: true).scene(indirect: true, aspect: settings.renderAspect)
+        let pAfter = try Self.makeLinkedGame(linked: true, principled: true).scene(indirect: true, aspect: settings.renderAspect)
+        let pAmb = try Self.makeLinkedGame(linked: false, withLights: false, principled: true).scene(indirect: true, aspect: settings.renderAspect)
+        assertSeparated("Metal 3 raster principled",
+                        before: try metal3.render(pBefore, settings: settings),
+                        after: try metal3.render(pAfter, settings: settings),
+                        ambient: try metal3.render(pAmb, settings: settings))
+
         #if compiler(>=6.4) && canImport(MetalFX)
         if #available(macOS 27.0, iOS 27.0, *), DirectMetalRenderer.isSupported {
             let metal4 = try DirectMetalRenderer()
@@ -158,6 +172,10 @@ final class LightLinkingTests: XCTestCase {
             let m4After = try metal4.render(sceneAfter, settings: settings)
             let m4Amb = try metal4.render(sceneAmbient, settings: settings)
             assertSeparated("Metal 4 raster", before: m4Before, after: m4After, ambient: m4Amb)
+            assertSeparated("Metal 4 raster principled",
+                            before: try metal4.render(pBefore, settings: settings),
+                            after: try metal4.render(pAfter, settings: settings),
+                            ambient: try metal4.render(pAmb, settings: settings))
         }
         #endif
 

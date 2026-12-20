@@ -34,7 +34,7 @@ final class MaterialAnimationTests: XCTestCase {
             "sheen", "sheenRoughness", "sheenTint",
             "transmission", "attenuationColor", "attenuationDistance",
             "subsurface", "subsurfaceRadius", "subsurfaceScale",
-            "opacity"
+            "opacity", "anisotropy", "anisotropyRotation"
         ])
         let values = try XCTUnwrap(g.animatableValues(of: .material("Hull")))
         XCTAssertEqual(values.first { $0.property.path == "roughness" }?.value, [0.5])
