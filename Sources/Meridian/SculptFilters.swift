@@ -19,6 +19,8 @@ public struct SculptFilter: Codable, Sendable, Equatable {
         case noise
         /// Move toward the sphere that fits the affected vertices.
         case sphere
+        /// Planarize local neighborhoods toward crisp dominant facet planes.
+        case flattenFacets
     }
 
     public var kind: Kind
@@ -181,6 +183,91 @@ extension Sculpt {
                 pass { _, _, p in
                     let out = normalized(p - fit.center)
                     return out == .zero ? .zero : (fit.center + out * fit.radius - p) * strength
+                }
+            case .flattenFacets:
+                guard strength > 0 else { break }
+                let view = work.view
+                let slots = work.faceSlotCount
+                let isDyn = work.isDynamicTopology
+                let areaSnap = view.areaSnap
+                let threads = SculptThreads.limit ?? ProcessInfo.processInfo.activeProcessorCount
+                let blocks = (slots + 255) / 256
+                let faceData = formParallelMap(blocks, threads: max(1, min(threads, blocks))) { block -> [(V3, Float, V3)] in
+                    let start = block * 256, end = min(slots, start + 256)
+                    var out: [(V3, Float, V3)] = []
+                    out.reserveCapacity(end - start)
+                    for f in start..<end {
+                        if let dv = view.dynamic {
+                            let t = dv.tri(f)
+                            guard t.x >= 0 else { out.append((.zero, 0, .zero)); continue }
+                            let a = view.position(Int(t.x)), b = view.position(Int(t.y)), c = view.position(Int(t.z))
+                            let cr = cross(b - a, c - a), area = 0.5 * length(cr)
+                            guard area > 1e-12 else { out.append((.zero, 0, .zero)); continue }
+                            out.append((cr * (0.5 / area), area, (a + b + c) * (1.0 / 3.0)))
+                        } else {
+                            let c = view.faces[f]
+                            let a = view.position(Int(c.x)), b = view.position(Int(c.y)), d = view.position(Int(c.z))
+                            if c.w < 0 {
+                                let cr = cross(b - a, d - a), area = 0.5 * length(cr)
+                                guard area > 1e-12 else { out.append((.zero, 0, .zero)); continue }
+                                out.append((cr * (0.5 / area), area, (a + b + d) * (1.0 / 3.0)))
+                            } else {
+                                let e = view.position(Int(c.w))
+                                let cr = cross(d - a, e - b), area = 0.5 * length(cr)
+                                guard area > 1e-12 else { out.append((.zero, 0, .zero)); continue }
+                                out.append((cr * (0.5 / area), area, (a + b + d + e) * 0.25))
+                            }
+                        }
+                    }
+                    return out
+                }.flatMap { $0 }
+                let invTwoSigma2: Float = 8.0
+                let filtered = formParallelMap(blocks, threads: max(1, min(threads, blocks))) { block -> [V3] in
+                    let start = block * 256, end = min(slots, start + 256)
+                    var out: [V3] = []
+                    out.reserveCapacity(end - start)
+                    for f in start..<end {
+                        let (nf, af, _) = faceData[f]
+                        guard af > 0 else { out.append(.zero); continue }
+                        var sum = SculptSum(snap: areaSnap)
+                        sum.add(nf * af)
+                        let sides = isDyn ? 3 : (view.faces[f].w < 0 ? 3 : 4)
+                        for k in 0..<sides {
+                            let g = view.across(f, k)
+                            guard g >= 0, g < slots else { continue }
+                            let (ng, ag, _) = faceData[g]
+                            guard ag > 0 else { continue }
+                            let diff = nf - ng
+                            let d2 = dot(diff, diff)
+                            let w = ag * expf(-d2 * invTwoSigma2)
+                            sum.add(ng * w)
+                        }
+                        let total = sum.total
+                        let len2 = (total * total).sum()
+                        out.append(len2 > 1e-24 ? V3(total / len2.squareRoot()) : nf)
+                    }
+                    return out
+                }.flatMap { $0 }
+                let cap = edge > 0 ? 0.5 * edge : Float.greatestFiniteMagnitude
+                pass { vView, v, p in
+                    var projSum = SculptSum(snap: areaSnap)
+                    var wSum = 0.0
+                    vView.forEachNeighbor(v) { _, fIdx in
+                        let f = Int(fIdx)
+                        guard f >= 0, f < slots else { return }
+                        let af = faceData[f].1
+                        guard af > 0 else { return }
+                        let nf = filtered[f], cf = faceData[f].2
+                        let signedDist = dot(nf, cf - p)
+                        projSum.add(nf * (signedDist * af))
+                        wSum += SculptKernel.snapped(Double(af))
+                    }
+                    guard wSum > 1e-18 else { return .zero }
+                    var delta = V3(projSum.total / wSum) * strength
+                    let mag = length(delta)
+                    guard mag.isFinite else { return .zero }
+                    if mag > cap { delta *= cap / mag }
+                    return delta
                 }
             }
         }

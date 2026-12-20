@@ -1401,7 +1401,7 @@ public final class Game {
         var material = Material(color: entity.color, metallic: entity.metallic, roughness: entity.roughness,
                                 emission: entity.emitted(.zero, mapped: glow != nil), albedo: colorMap, normalMap: normal,
                                 kind: kind, orm: orm, alphaCutoff: cutoff, emissionMap: glow)
-        VisualMaterial.applyLayers(of: source, library: library, to: &material)
+        VisualMaterial.applyLayers(of: source, library: library, textures: assets.textures, to: &material)
         material.emissionLight = source.lightsFromEmission
         basinFilm?.bind(&material, entity:entity, game:self)
         if entity.cloth != nil { applyFabricMoisture(to: &material, on: entity) }
@@ -1439,7 +1439,7 @@ public final class Game {
         }
         if entity.metallic != 0 { material.metallic = entity.metallic }
         if entity.roughness != 0.7 { material.roughness = entity.roughness }
-        VisualMaterial.applyLayers(of: source, library: materialStage ?? presentedVisualMaterials, to: &material)
+        VisualMaterial.applyLayers(of: source, library: materialStage ?? presentedVisualMaterials, textures: assets.textures, to: &material)
         basinFilm?.bind(&material, entity: entity, game: self)
         if entity.garment != nil { applyFabricMoisture(to: &material, on: entity, part: part) }
         return material
@@ -1551,6 +1551,10 @@ public final class Game {
                         keep(part.material.normalMap)
                         keep(part.material.orm)
                         keep(part.material.emissionMap)
+                        keep(part.material.clearcoatMap)
+                        keep(part.material.sheenMap)
+                        keep(part.material.transmissionMap)
+                        keep(part.material.opacityMap)
                     }
                 } else if entity.parent == cinematic, entity.cloth != nil || assets.grooms[entity.mesh] != nil {
                     let entity = appearance(of: entity)

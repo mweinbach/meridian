@@ -831,8 +831,18 @@ public final class AgentSession {
         }
         recipe.skin = try a.patch("skin", nil)
         recipe.edits = try a.patch("edits", nil)
-        recipe.source = try a.optionalString("source")
-        recipe.sourcePart = try a.patch("sourcePart", nil)
+        let sourceName = try a.optionalString("source")
+        let modelName = try a.optionalString("model")
+        guard sourceName == nil || modelName == nil else {
+            throw Fault("shape takes source or model, not both")
+        }
+        recipe.source = sourceName ?? modelName
+        let explicitPart: ModelPartReference? = try a.patch("sourcePart", nil)
+        let aliasPart: ModelPartReference? = try a.patch("part", nil)
+        guard explicitPart == nil || aliasPart == nil else {
+            throw Fault("shape takes sourcePart or part, not both")
+        }
+        recipe.sourcePart = explicitPart ?? aliasPart
         if a.fields["smoothing"] != nil { recipe.smoothing = try a.float("smoothing", default: 0) }
         recipe.curve = try a.patch("curve", nil)
         recipe.text = try a.patch("text", nil)

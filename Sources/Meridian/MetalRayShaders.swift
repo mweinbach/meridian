@@ -17,6 +17,7 @@ struct PathObject {
     device const PathVertex *vertices;
     device const uint *indices;
     texture2d<float> albedo, normals, orm, emissive;
+    texture2d<float> clearcoatMap, sheenMap, transmissionMap, opacityMap;
     uint triangleCount;
     // First density of this draw in the emitter list, negative when it emits
     // nothing, and how finely each of its triangles is divided.
@@ -97,7 +98,13 @@ float3 pathShadow(ray r, instance_acceleration_structure world, device const Pat
             float3 sc = d.object.scale.xyz;
             float3 e1 = yaw((u - a) * sc, c, s), e2 = yaw((v - a) * sc, c, s);
             float3 face = unit(cross(e1, e2));
-            pass *= pbrShadowPass(d.object, dot(face, r.direction));
+            float opScale = 1.0f, trScale = 1.0f;
+            if ((flags & 6144u) != 0u) {
+                float2 uv = d.vertices[idx[0]].uv * (1.0f - b.x - b.y) + d.vertices[idx[1]].uv * b.x + d.vertices[idx[2]].uv * b.y;
+                if ((flags & 4096u) != 0u) opScale = saturate(d.opacityMap.sample(tiled, uv, level(0)).r);
+                if ((flags & 2048u) != 0u) trScale = saturate(d.transmissionMap.sample(tiled, uv, level(0)).r);
+            }
+            pass *= pbrShadowPass(d.object, dot(face, r.direction), opScale, trScale);
             if (max(pass.x, max(pass.y, pass.z)) < 0.001f) {
                 query.commit_triangle_intersection();
                 return float3(0.0f);
@@ -487,6 +494,10 @@ struct PathPrincipled {
     bool frontFace, thinWalled, interiorExit;
     float ior, eta;
     float alphaB, aB2, visB;
+    float2 anisoA;
+    float avB;
+    bool useAniso, useMS;
+    float3 msScale;
     float alphaC, aC2, visC, coatWeight;
     float alphaS;
     float3 sheenColor;
@@ -512,27 +523,38 @@ float3 pathSampleVNDF(float3x3 basis, float3 v, float alpha, float u1, float u2)
     float3 m = cap + vh;
     return basis * unit(float3(alpha * m.x, alpha * m.y, max(0.0f, m.z)));
 }
+float3 pathSampleVNDFAniso(float3x3 basis, float3 v, float2 a, float u1, float u2) {
+    float3 vh = unit(float3(a.x * dot(v, basis[0]), a.y * dot(v, basis[1]), max(1e-5f, dot(v, basis[2]))));
+    float3 cap = pathSpherical(1.0f - u1 * (1.0f + vh.z), 2.0f * M_PI_F * u2);
+    float3 m = cap + vh;
+    return basis * unit(float3(a.x * m.x, a.y * m.y, max(0.0f, m.z)));
+}
 float pbrMax3(float3 v) { return max(v.x, max(v.y, v.z)); }
 
 PathPrincipled makePathPrincipled(Object o, float3 rawBase, float metalness, float rawRough,
-                                  float3 n, float3 face, float3 v, bool frontFace) {
+                                  float3 n, float3 face, float3 v, bool frontFace,
+                                  float3 mapWeights = float3(1.0f), float3 tangent = float3(0.0f)) {
     PathPrincipled pr;
-    pr.basis = pathBasis(n);
+    uint pbrFlags = uint(o.lights.z);
+    float anisotropy = o.pbr5.z, anisoRot = o.pbr5.w;
+    pr.useAniso = (pbrFlags & 128u) != 0u && anisotropy > 0.0f;
+    pr.useMS = (pbrFlags & 256u) != 0u;
+    pr.basis = pr.useAniso ? pbrTangentFrame(n, tangent, anisoRot) : pathBasis(n);
     pr.view = v;
     pr.face = face;
     pr.frontFace = frontFace;
     pr.base = saturate(rawBase);
     float specular = o.pbr0.x;
     pr.ior = o.pbr0.y;
-    float coat = o.pbr0.z, coatRough = o.pbr0.w;
+    float coat = o.pbr0.z * mapWeights.x, coatRough = o.pbr0.w;
     float3 specTint = o.pbr1.xyz;
-    float sheen = o.pbr1.w;
+    float sheen = o.pbr1.w * mapWeights.y;
     float3 sheenTint = o.pbr2.xyz;
     float sheenRough = o.pbr2.w;
-    float transmission = o.pbr3.x, attDist = o.pbr3.y, sss = o.pbr3.z;
+    float transmission = o.pbr3.x * mapWeights.z, attDist = o.pbr3.y, sss = o.pbr3.z;
     pr.sssScale = o.pbr3.w;
     pr.sssRadius = float3(o.pbr4.w, o.pbr5.x, o.pbr5.y);
-    pr.thinWalled = o.pbr5.z > 0.5f;
+    pr.thinWalled = (pbrFlags & 64u) != 0u;
     pr.extinction = pbrExtinction(o.pbr4.xyz, attDist, pr.thinWalled);
 
     float baseR = max(0.005f, rawRough);
@@ -540,10 +562,13 @@ PathPrincipled makePathPrincipled(Object o, float3 rawBase, float metalness, flo
     pr.aB2 = pr.alphaB * pr.alphaB;
     float nv = max(1e-4f, dot(n, v));
     pr.visB = pbrGGXVis(nv, pr.aB2);
+    pr.anisoA = pr.useAniso ? pbrAnisoRoughness(pr.alphaB, anisotropy) : float2(pr.alphaB);
+    pr.avB = pr.useAniso ? pbrGGXAnisoLambdaScale(v, pr.basis, pr.anisoA) : sqrt(pr.aB2 + (1.0f - pr.aB2) * nv * nv);
 
     if (!frontFace && !pr.thinWalled && transmission > 0.0f) {
         pr.interiorExit = true;
         pr.eta = pr.ior;
+        pr.msScale = float3(1.0f);
         pr.alphaC = 1.0f; pr.aC2 = 1.0f; pr.visC = 0.0f; pr.coatWeight = 0.0f;
         pr.alphaS = 0.25f; pr.sheenColor = float3(0.0f);
         pr.specF0 = float3(0.0f); pr.specF90 = float3(0.0f);
@@ -577,6 +602,9 @@ PathPrincipled makePathPrincipled(Object o, float3 rawBase, float metalness, flo
     float3 f0D = pbrDielectricF0(pr.ior, specular, specTint, f90D);
     pr.specF0 = pr.base * metalW + f0D * opaqueW;
     pr.specF90 = float3(metalW) + f90D * opaqueW;
+    float specSumW = metalW + opaqueW;
+    float3 f0Eff = specSumW > 1e-6f ? pr.specF0 / specSumW : float3(0.0f);
+    pr.msScale = pr.useMS ? pbrMSCompensation(f0Eff, nv, pr.alphaB) : float3(1.0f);
     float3 fDielNV = pbrSchlick3(nv, f0D, f90D);
     float3 underSpec = (1.0f - fDielNV) * opaqueW;
     pr.sssWeight = underSpec * sss;
@@ -584,7 +612,7 @@ PathPrincipled makePathPrincipled(Object o, float3 rawBase, float metalness, flo
 
     float eSh = sheen > 0.0f ? max(0.01f, pbrMax3(pr.sheenColor) * eSheen) : 0.0f;
     float eCo = coat > 0.0f ? max(0.01f, pr.coatWeight * coatFnv) : 0.0f;
-    float eSp = pbrMax3(pbrSchlick3(nv, pr.specF0, pr.specF90));
+    float eSp = pbrMax3(pbrSchlick3(nv, pr.specF0, pr.specF90) * pr.msScale);
     float eGl = pr.glassWeight;
     float eDi = pbrMax3(pr.diffWeight);
     float eSS = pbrMax3(pr.sssWeight * pr.base);
@@ -629,15 +657,22 @@ float3 evalPathPrincipled(PathPrincipled pr, float3 l, thread float &pdf) {
         }
     }
     if (pr.pSpec > 0.0f || pr.pGlass > 0.0f) {
-        float sPDF = pbrGGXPDF(nh, pr.aB2, pr.visB);
-        float g1 = pbrGGXG1(nl, pr.aB2);
+        float sPDF, sFactor;
+        if (pr.useAniso || pr.useMS) {
+            float2 ev = pbrGGXAnisoEval(pr.basis, nv, nl, l, h, pr.anisoA, pr.avB);
+            sFactor = ev.x;
+            sPDF = ev.y;
+        } else {
+            sPDF = pbrGGXPDF(nh, pr.aB2, pr.visB);
+            sFactor = sPDF * pbrGGXG1(nl, pr.aB2);
+        }
         if (pr.pSpec > 0.0f) {
-            factor += pbrSchlick3(vh, pr.specF0, pr.specF90) * (sPDF * g1);
+            factor += pbrSchlick3(vh, pr.specF0, pr.specF90) * pr.msScale * sFactor;
             pdf += pr.pSpec * sPDF;
         }
         if (pr.pGlass > 0.0f) {
             float fg = pbrFresnelDielectric(vh, pr.eta);
-            factor += float3(pr.glassWeight * fg * sPDF * g1);
+            factor += float3(pr.glassWeight * fg * sFactor);
             pdf += pr.pGlass * fg * sPDF;
         }
     }
@@ -668,7 +703,9 @@ PathPrincipledSample makeReflectPrincipled(PathPrincipled pr, float3 dir, bool b
 PathPrincipledSample samplePathPrincipled(PathPrincipled pr, thread uint &state) {
     float choice = variate(state), u1 = variate(state), u2 = variate(state);
     if (pr.interiorExit) {
-        float3 h = pathSampleVNDF(pr.basis, pr.view, pr.alphaB, u1, u2);
+        float3 h = pr.useAniso
+            ? pathSampleVNDFAniso(pr.basis, pr.view, pr.anisoA, u1, u2)
+            : pathSampleVNDF(pr.basis, pr.view, pr.alphaB, u1, u2);
         float vh = saturate(dot(pr.view, h));
         float fg = pbrFresnelDielectric(vh, pr.eta);
         if (variate(state) < fg) {
@@ -695,12 +732,16 @@ PathPrincipledSample samplePathPrincipled(PathPrincipled pr, thread uint &state)
     }
     cursor += pr.pSpec;
     if (choice < cursor) {
-        float3 h = pathSampleVNDF(pr.basis, pr.view, pr.alphaB, u1, u2);
+        float3 h = pr.useAniso
+            ? pathSampleVNDFAniso(pr.basis, pr.view, pr.anisoA, u1, u2)
+            : pathSampleVNDF(pr.basis, pr.view, pr.alphaB, u1, u2);
         return makeReflectPrincipled(pr, h * (2.0f * dot(h, pr.view)) - pr.view, pr.alphaB > 0.04f, pr.alphaB);
     }
     cursor += pr.pGlass;
     if (choice < cursor) {
-        float3 h = pathSampleVNDF(pr.basis, pr.view, pr.alphaB, u1, u2);
+        float3 h = pr.useAniso
+            ? pathSampleVNDFAniso(pr.basis, pr.view, pr.anisoA, u1, u2)
+            : pathSampleVNDF(pr.basis, pr.view, pr.alphaB, u1, u2);
         float vh = saturate(dot(pr.view, h));
         float fg = pbrFresnelDielectric(vh, pr.eta);
         if (variate(state) < fg) {
@@ -1053,13 +1094,17 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
             throughput *= transmission;
         }
         uint pbrFlags = uint(d.object.lights.z);
-        if ((pbrFlags & 32u) != 0u && d.object.lights.w < 1.0f && variate(state) >= d.object.lights.w) {
-            if (++passthroughs > 32u) break;
-            width += cone * segment;
-            traveled = hit.distance;
-            r.min_distance = nextafter(max(hit.distance, r.min_distance), INFINITY);
-            if (r.min_distance >= r.max_distance) break;
-            continue;
+        if ((pbrFlags & 32u) != 0u) {
+            float op = d.object.lights.w;
+            if ((pbrFlags & 4096u) != 0u) op *= saturate(d.opacityMap.sample(tiled, t.uv, level(0)).r);
+            if (op < 1.0f && variate(state) >= op) {
+                if (++passthroughs > 32u) break;
+                width += cone * segment;
+                traveled = hit.distance;
+                r.min_distance = nextafter(max(hit.distance, r.min_distance), INFINITY);
+                if (r.min_distance >= r.max_distance) break;
+                continue;
+            }
         }
         float weight = 1;
         float3 emitted = d.object.emission.rgb;
@@ -1132,7 +1177,7 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
         bool leaf = d.object.material.x == foliageKind;
         bool water = d.object.material.x == waterKind || d.object.material.x == liquidKind;
         bool pane = d.object.material.x == glassKind;
-        bool usePrincipled = (pbrFlags & 31u) != 0u && !water && !pane;
+        bool usePrincipled = (pbrFlags & 415u) != 0u && !water && !pane;
         if (pathGuided && firstSample && bounce == 0 && plates == 0 && !any(d.object.emission.rgb > 0)) {
             // The center sample is identical across all batch sizes. Reserve
             // zero depth for the sky and self-lit surfaces; never diffuse those.
@@ -1160,7 +1205,23 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
         if (usePrincipled) {
             float det = d.object.scale.x * d.object.scale.y * d.object.scale.z;
             bool frontFace = (dot(areaVector, v) >= 0.0f) == (det >= 0.0f);
-            PathPrincipled pr = makePathPrincipled(d.object, rawPBR.rgb, rawMetal, rawPBR.a, s.normal, face, v, frontFace);
+            float3 pbrMapWeights = float3(1.0f);
+            if ((pbrFlags & 3584u) != 0u) {
+                float triArea = length(areaVector);
+                float sp = width / max(1e-12f, triArea * sqrt(max(0.04f, dot(face, v))));
+                float2 fp = float2(length(t.edge2 * t.du.x - t.edge1 * t.dv.x),
+                                   length(t.edge2 * t.du.y - t.edge1 * t.dv.y)) * sp;
+                if ((pbrFlags & 512u) != 0u) pbrMapWeights.x = saturate(pathTexel(d.clearcoatMap, t.uv, fp).r);
+                if ((pbrFlags & 1024u) != 0u) pbrMapWeights.y = saturate(pathTexel(d.sheenMap, t.uv, fp).r);
+                if ((pbrFlags & 2048u) != 0u) pbrMapWeights.z = saturate(pathTexel(d.transmissionMap, t.uv, fp).r);
+            }
+            float3 pbrTangent = float3(0.0f);
+            if ((pbrFlags & 128u) != 0u) {
+                float uvDet = t.du.x * t.dv.y - t.du.y * t.dv.x;
+                if (abs(uvDet) > 1e-12f) pbrTangent = (t.edge1 * t.dv.y - t.edge2 * t.du.y) / uvDet;
+            }
+            PathPrincipled pr = makePathPrincipled(d.object, rawPBR.rgb, rawMetal, rawPBR.a, s.normal, face, v, frontFace,
+                                                   pbrMapWeights, pbrTangent);
             bool closes = bounce == bounces && (total > 0 || environment.width > 0 || areaLights.counts.x > 0u);
             result += throughput * pathDirectPrincipled(pr, p, bounce < bounces || closes, submerged, f, world, objects,
                                                         lights, patches, densities, panorama, environment,

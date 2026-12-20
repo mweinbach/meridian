@@ -464,6 +464,12 @@ public final class MetalRenderer {
                 encoder.setFragmentTexture(try texture(material.orm), index: 2)
                 encoder.setFragmentTexture(try texture(material.emissionMap), index: 11)
                 encoder.setFragmentTexture(try texture(draw.irradiance?.texture), index: 5)
+                if variant == 4 {
+                    encoder.setFragmentTexture(try texture(material.clearcoatMap), index: 15)
+                    encoder.setFragmentTexture(try texture(material.sheenMap), index: 16)
+                    encoder.setFragmentTexture(try texture(material.transmissionMap), index: 17)
+                    encoder.setFragmentTexture(try texture(material.opacityMap), index: 18)
+                }
             }
             Self.submit(draw, mesh, to: encoder)
         }

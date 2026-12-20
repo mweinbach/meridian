@@ -683,13 +683,13 @@ struct ObjectUniforms {
             let shTint = m.sheenTint ?? V3(repeating: 1)
             let attColor = m.attenuationColor ?? V3(repeating: 1)
             let sssRad = m.subsurfaceRadius ?? VisualMaterial.defaultSubsurfaceRadius
-            pbr0 = V4(m.specular ?? 1, m.ior ?? 1.5, m.clearcoat ?? 0, m.clearcoatRoughness ?? 0.03)
-            pbr1 = V4(specTint, m.sheen ?? 0)
+            pbr0 = V4(m.specular ?? 1, m.ior ?? 1.5, m.clearcoat ?? (m.clearcoatMap != nil ? 1 : 0), m.clearcoatRoughness ?? 0.03)
+            pbr1 = V4(specTint, m.sheen ?? (m.sheenMap != nil ? 1 : 0))
             pbr2 = V4(shTint, m.sheenRoughness ?? 0.5)
-            pbr3 = V4(allowVolume ? (m.transmission ?? 0) : 0, m.attenuationDistance ?? 0,
+            pbr3 = V4(allowVolume ? (m.transmission ?? (m.transmissionMap != nil ? 1 : 0)) : 0, m.attenuationDistance ?? 0,
                       allowVolume ? (m.subsurface ?? 0) : 0, m.subsurfaceScale ?? 0.02)
             pbr4 = V4(attColor, sssRad.x)
-            pbr5 = V4(sssRad.y, sssRad.z, m.thinWalled == true ? 1 : 0, 0)
+            pbr5 = V4(sssRad.y, sssRad.z, m.anisotropy ?? 0, m.anisotropyRotation ?? 0)
         }
         offset = V4(draw.offset, draw.cosine)
         scale = V4(draw.scale, draw.sine)

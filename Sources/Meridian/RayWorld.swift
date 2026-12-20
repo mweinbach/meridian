@@ -219,7 +219,9 @@ struct RayWorld: Sendable {
                     return true
                 }
                 let raw = draw.transformNormal(cross(b.position - a.position, c.position - a.position))
-                pass *= PrincipledMath.shadowPass(material: material, cosTheta: dot(raw, direction), scale: draw.scale)
+                let uv: V2? = (material.opacityMap != nil || material.transmissionMap != nil)
+                    ? (a.uv * w.x + b.uv * w.y + c.uv * w.z) : nil
+                pass *= PrincipledMath.shadowPass(material: material, cosTheta: dot(raw, direction), scale: draw.scale, uv: uv)
                 return pass.max() < 0.001
             }
         }

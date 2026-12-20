@@ -983,6 +983,7 @@ private extension Triangle {
                 surface.filterNormal(sample)
             }
             if material.kind == .hair { surface.character.orient(basis.bitangent, normal: surface.normal) }
+            if (material.anisotropy ?? 0) > 0 { surface.tangent = basis.tangent }
         }
         surface.applyWeather(weather.wetness)
         if crown { surface.roughness = 1 }

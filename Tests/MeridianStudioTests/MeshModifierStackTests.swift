@@ -8,6 +8,11 @@ final class MeshModifierStackTests: XCTestCase {
     @MainActor private func modifierEditor() throws -> Editor {
         let editor = try meshEditor()
         try editor.game.modelShape(ShapeRecipe(kind: "box", radius: 0.3, height: 0.6), as: "cutter")
+        let rail = CurveShape(splines: [Spline(.poly, points: [SplinePoint(.zero), SplinePoint(V3(0, 1, 0)), SplinePoint(V3(1, 2, 0))])],
+                              bevel: CurveBevel(radius: 0.02))
+        var railRecipe = ShapeRecipe(kind: "curve")
+        railRecipe.curve = rail
+        try editor.game.modelShape(railRecipe, as: "rail")
         editor.game.register(texture: try Texture2D(width: 2, height: 2, pixels: [V4(1, 1, 1, 1), .zero, .zero, V4(1, 1, 1, 1)]), as: "bumps")
         return editor
     }
@@ -23,7 +28,7 @@ final class MeshModifierStackTests: XCTestCase {
             if id == "limitedDissolve" { try editor.game.modelShape(ShapeRecipe(kind: "plane", radius: 1, height: 2, segments: 4), as: "crate") }
             editor.enterMeshEdit()
             editor.setMeshElement(.face)
-            if ["spin", "extrudeAlong", "screw", "mask", "selection"].contains(id) { XCTAssertTrue(editor.meshSelect(top), id) }
+            if ["spin", "extrudeAlong", "extrudeAlongPath", "screw", "mask", "selection"].contains(id) { XCTAssertTrue(editor.meshSelect(top), id) }
             if id == "weld" { try editor.game.modelShape(ShapeRecipe(kind: "box", radius: 0.5, height: 1, edits: [PolyEdit(kind: "split", select: top)]), as: "crate") }
             let mode = try session(editor), before = mode.mesh, count = mode.edits.count
             editor.runMeshTool(id)

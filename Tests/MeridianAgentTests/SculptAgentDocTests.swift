@@ -56,4 +56,24 @@ final class SculptAgentDocTests: XCTestCase {
         XCTAssertEqual(try number(11, "/groups/2/group"), 2)
         XCTAssertNil(try r[11].at("/groups/3"))
     }
+
+    func testAgentClothBrushAndFlattenFacetsFilter() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = try AgentSession(workspace: root)
+        @discardableResult func call(_ cmd: String) throws -> JSON {
+            let r = try session.execute(Data(cmd.utf8))
+            XCTAssertTrue(r.ok, String(decoding: r.response.prefix(512), as: UTF8.self))
+            return try XCTUnwrap(JSONDecoder().decode(JSON.self, from: r.response).at("/result"))
+        }
+        try call(#"{"op":"createProject","path":"Clay","remember":false}"#)
+        try call(#"{"op":"shape","name":"ball","kind":"sphere","radius":0.5,"segments":16}"#)
+        try call(#"{"op":"sculptCreate","name":"clay","form":{"kind":"sphere","radius":0.5},"resolution":24}"#)
+        let stroke = try call(#"{"op":"sculptStrokes","name":"clay","strokes":[{"brush":"cloth","pinch":0.5,"stroke":{"radius":0.28,"strength":0.8,"samples":[{"position":[-0.1,0,0.49],"normal":[0,0,1]},{"position":[0.1,0,0.49],"normal":[0,0,1]}]}}]}"#)
+        XCTAssertGreaterThan(try XCTUnwrap(stroke.at("/strokes/0/moved")?.number), 0)
+        try call(#"{"op":"sculptFilter","name":"clay","filter":{"kind":"noise","distance":0.02,"size":0.15}}"#)
+        let filt = try call(#"{"op":"sculptFilter","name":"clay","filter":{"kind":"flattenFacets","strength":1,"count":4}}"#)
+        XCTAssertGreaterThan(try XCTUnwrap(filt.at("/moved")?.number), 0)
+    }
 }

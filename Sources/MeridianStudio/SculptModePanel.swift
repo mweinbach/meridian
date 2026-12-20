@@ -146,7 +146,7 @@ struct SculptModePanel: View {
                     changeBrush(mode) { $0.depth = v == brush.defaultDepth ? nil : v }
                 }
             }
-            if [.crease, .blob, .snakeHook].contains(brush) {
+            if [.crease, .blob, .snakeHook, .cloth].contains(brush) {
                 slider("Pinch", settings.pinch ?? brush.defaultPinch, 0...1) { v in
                     changeBrush(mode) { $0.pinch = v == brush.defaultPinch ? nil : v }
                 }
@@ -276,6 +276,7 @@ struct SculptModePanel: View {
         HStack(spacing: 4) {
             Button("Grow") { editor.sculptMask(.grow, label: "Grow mask") }.help("⌃=")
             Button("Shrink") { editor.sculptMask(.shrink, label: "Shrink mask") }.help("⌃−")
+            Button("Gradient") { editor.selectSculptTool(.gradientMask) }.help("⇧6")
             Menu("Mask by") {
                 Button("Cavities") { editor.maskSculptBy(.cavity) }
                 Button("Facing the view") { editor.maskSculptBy(.normal) }
@@ -283,7 +284,7 @@ struct SculptModePanel: View {
             }.fixedSize()
         }.controlSize(.small)
         SculptExtractSection(editor: editor, mode: mode)
-        note("M paints the mask, B drags a box and L draws a lasso; Command takes the mask away.")
+        note("M paints the mask, B drags a box, L draws a lasso and ⇧6 drags a gradient; Command takes the mask away.")
     }
 
     @ViewBuilder private func groups(_ mode: SculptMode) -> some View {
@@ -369,6 +370,7 @@ struct SculptModePanel: View {
         case .inflate: "Inflate"
         case .noise: "Noise"
         case .sphere: "Sphere"
+        case .flattenFacets: "Flatten facets"
         }
     }
 

@@ -18,9 +18,13 @@ extension Assets {
         guard let name = recipe.source else { return nil }
         guard grooms[name] == nil else { throw SceneError.missingAsset(name) }
         if let model = models[name] {
-            if let part = recipe.sourcePart { return model.parts[try part.resolve(in: model, named: name)].mesh }
+            if let part = recipe.sourcePart {
+                let indices = try part.resolveIndices(in: model, named: name)
+                if indices.count == 1 { return model.parts[indices[0]].mesh }
+                return try Mesh.merged(indices.map { model.parts[$0].mesh })
+            }
             guard model.parts.count == 1 else {
-                let list = model.parts.enumerated().map { "\($0.offset) \($0.element.materialName.map { "\"\($0)\"" } ?? "(unnamed)")" }
+                let list = model.parts.enumerated().map { ModelPartReference.label(index: $0.offset, part: $0.element) }
                 throw ModelingError("Model \(name) has \(model.parts.count) parts; choose one with sourcePart: \(list.joined(separator: ", "))")
             }
             return model.parts[0].mesh
@@ -45,6 +49,11 @@ extension Assets {
             case .multires:
                 guard let m = multires[reference.name] else { throw ModelingError("\(label): no multires sculpt named \(reference.name)") }
                 inputs.multires[reference.name] = m
+            case .curve:
+                guard let shape = shapes[reference.name], shape.kind == "curve", let curve = shape.curve else {
+                    throw ModelingError("\(label): no curve shape named \(reference.name)")
+                }
+                inputs.curves[reference.name] = curve
             }
         }
         if let target = recipe.retopology {

@@ -119,6 +119,29 @@ extension Editor {
                 path.close()
             }
             stroke(path, erasing ? erase : .white, 1.2, dashed: true)
+        case .gradientMask(let start, let end, _, let erasing):
+            let color = erasing ? erase : .white
+            let line = NSBezierPath()
+            line.move(to: point(start))
+            line.line(to: point(end))
+            let delta = end - start, len = screenLength(delta)
+            if len >= 2 {
+                let perp = V2(-delta.y, delta.x) * (6 / len)
+                line.move(to: point(start - perp))
+                line.line(to: point(start + perp))
+                line.move(to: point(end - perp))
+                line.line(to: point(end + perp))
+            }
+            stroke(line, color, 1.5, dashed: false)
+            let r: CGFloat = 3.5
+            let sPt = point(start), ePt = point(end)
+            stroke(NSBezierPath(ovalIn: CGRect(x: sPt.x - r, y: sPt.y - r, width: 2 * r, height: 2 * r)), color, 1.5)
+            let endDot = NSBezierPath(ovalIn: CGRect(x: ePt.x - r, y: ePt.y - r, width: 2 * r, height: 2 * r))
+            color.setFill()
+            endDot.fill()
+            stroke(endDot, color, 1.2)
+            sculptDrawLabel("0", at: CGPoint(x: sPt.x + 6, y: sPt.y - 14), color: color, size: 10)
+            sculptDrawLabel(erasing ? "-" : "1", at: CGPoint(x: ePt.x + 6, y: ePt.y - 14), color: color, size: 10)
         case .trimBox(let start, let end, let keep):
             let low = pointwiseMin(start, end), high = pointwiseMax(start, end)
             let trimColor = keep ? tint : NSColor(srgbRed: 1, green: 0.72, blue: 0.28, alpha: 1)

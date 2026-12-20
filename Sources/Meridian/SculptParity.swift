@@ -44,7 +44,7 @@ extension SculptBrush {
     public var defaultDepth: Float { depth }
 
     /// Default pinch strength: 0.5 for `crease`, 0 otherwise.
-    public var defaultPinch: Float { self == .crease ? 0.5 : 0 }
+    public var defaultPinch: Float { self == .cloth ? 0.35 : (self == .crease ? 0.5 : 0) }
 }
 
 extension Sculpt {

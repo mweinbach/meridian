@@ -67,6 +67,8 @@ struct SoftwareSurface {
     var occlusion: Float
     var character: CharacterLighting
     var principled: PrincipledParams?
+    /// World-space mesh tangent when anisotropic GGX is active; zero otherwise.
+    var tangent: V3 = .zero
 
     init(_ material: Material, _ n: V3, _ uv: SoftwareUV, skin: V4 = .zero, factors: V4? = nil) {
         base = material.color
@@ -76,7 +78,7 @@ struct SoftwareSurface {
         character = CharacterLighting(kind: material.kind, mask: saturate(orm.w))
         occlusion = saturate(orm.x)
         roughness = max(0.05, saturate(material.roughness * orm.y))
-        principled = PrincipledParams(material, ormRoughness: orm.y)
+        principled = PrincipledParams(material, ormRoughness: orm.y, uv: uv)
         if material.kind == .skin, skin.w > 0, character.mask > 0 {
             character.film = SkinFilm(skin, potential: orm.z, roughness: roughness, up: n.y)
             metallic = saturate(material.metallic * orm.z) * (1 - character.mask)

@@ -241,14 +241,18 @@ struct RayPass: Sendable {
             if throughput == .zero { break }
             let position = origin + direction * hit.distance
             let draw = world.draws[hit.draw], material = draw.material
-            if let op = material.opacity, op < 1, rng.next() >= op {
-                passthroughs += 1
-                if passthroughs > 32 { break }
-                width += divergence * segment
-                traveled = hit.distance
-                lower = hit.distance.nextUp
-                if lower >= upper { break }
-                continue
+            if material.opacityMap != nil || (material.opacity ?? 1) < 1 {
+                let mapOp = material.opacityMap.map { saturate($0.sample(hit.uv, lod: 0).x) } ?? 1
+                let op = (material.opacity ?? 1) * mapOp
+                if op < 1, rng.next() >= op {
+                    passthroughs += 1
+                    if passthroughs > 32 { break }
+                    width += divergence * segment
+                    traveled = hit.distance
+                    lower = hit.distance.nextUp
+                    if lower >= upper { break }
+                    continue
+                }
             }
             if depth == 0, pane.radius > 0, material.kind != .glass {
                 pane.radius *= segment / hit.distance
