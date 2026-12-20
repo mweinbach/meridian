@@ -62,6 +62,7 @@ public final class DirectMetalRenderer {
     private var meshes = MetalGeometryCache()
     private var textures = MetalTextureCache()
     private let volumeCache = MetalVolumeCache()
+    private var activeVolumes: (address: MTLGPUAddress, textures: [any MTLTexture])?
     private let particleCache = MetalParticleCache()
     private var objectIDPipeline: (any MTLRenderPipelineState)?
     private var objectIDTexture: (any MTLTexture)?
@@ -392,7 +393,10 @@ public final class DirectMetalRenderer {
         table.setAddress(uniforms, index: 1)
         let lights = lit?.set.isEmpty == false
         let useArea = target != nil && activeArea?.lights.isEmpty == false
-        let surface = useArea ? try areaSurfacePipeline(lit: lights) : (lights ? surfaceLit : surface)
+        let useVolumes = target != nil && activeVolumes != nil
+        let surface = useVolumes
+            ? try volumeCache.directSurfacePipeline(variant: 0, lit: lights, area: useArea, compiler: compiler)
+            : (useArea ? try areaSurfacePipeline(lit: lights) : (lights ? surfaceLit : surface))
         let strand = lights ? strandLit : strand
         if let target {
             frame.use(target.color)
@@ -408,6 +412,12 @@ public final class DirectMetalRenderer {
                 table.setAddress(activeArea.address, index: 5)
                 let atlas = activeArea.lights.castsShadows ? (localShadowAtlas ?? shadowMap) : shadowMap
                 table.setTexture(atlas.gpuResourceID, index: 14)
+            }
+            if let activeVolumes {
+                table.setAddress(activeVolumes.address, index: 6)
+                for i in 0..<activeVolumes.textures.count {
+                    table.setTexture(activeVolumes.textures[i].gpuResourceID, index: 19 + i)
+                }
             }
             if !overlay {
                 encoder.setRenderPipelineState(sky)
@@ -453,7 +463,9 @@ public final class DirectMetalRenderer {
             if target != nil && layer == .opaque && variant != wanted {
                 variant = wanted
                 let nextPipeline: any MTLRenderPipelineState
-                if variant == 4 && useArea {
+                if useVolumes {
+                    nextPipeline = try volumeCache.directSurfacePipeline(variant: variant, lit: lights, area: useArea, compiler: compiler)
+                } else if variant == 4 && useArea {
                     nextPipeline = try areaPrincipledPipeline(lit: lights)
                 } else if variant == 5 {
                     nextPipeline = try areaSurfacePipeline(lit: false)
@@ -737,6 +749,14 @@ public final class DirectMetalRenderer {
         lit = glow
         activeArea = mainArea
         let hasVolumes = !volumes.isEmpty
+        if hasVolumes {
+            let prepared = try volumeCache.prepare(volumes, device: device)
+            for tex in prepared.textures { frame.use(tex) }
+            activeVolumes = (frame.store(prepared.batch), prepared.textures)
+        } else {
+            activeVolumes = nil
+        }
+        defer { activeVolumes = nil }
         let hasParticles = !particles.isEmpty
         let keepDepth = plan.keepDepth || hasVolumes || hasParticles || needsDepth || needsObjectID
         let scaleNext = metalFX && !hasVolumes && !hasParticles && plan.optics == nil && plan.grade == nil && plan.ambientOcclusion == nil && plan.overlays.isEmpty
@@ -797,18 +817,16 @@ public final class DirectMetalRenderer {
                      label: "Foreground spray", beforeScale: scaleNext, saveDepth: keepDepth,
                      overlay: true, backdrop: foamBed)
         }
-        if hasVolumes {
-            let prepared = try volumeCache.prepare(volumes, device: device)
+        if let prepared = activeVolumes {
             let pso = try volumeCache.directPipeline(compiler: compiler)
             let encoder = try renderPass(frame, color: targets!.color, depth: nil, label: "Smoke volumes",
                                          after: .fragment, overlay: true)
             encoder.setRenderPipelineState(pso)
             frame.use(targets!.depth)
             frame.table.setAddress(main, index: 0)
-            frame.table.setAddress(frame.store(prepared.batch), index: 1)
+            frame.table.setAddress(prepared.address, index: 1)
             frame.table.setTexture(targets!.depth.gpuResourceID, index: 0)
             for i in 0..<prepared.textures.count {
-                frame.use(prepared.textures[i])
                 frame.table.setTexture(prepared.textures[i].gpuResourceID, index: 1 + i)
             }
             encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
@@ -816,6 +834,7 @@ public final class DirectMetalRenderer {
                 encoder.barrier(afterStages: .fragment, beforeQueueStages: .all)
             }
             encoder.endEncoding()
+            activeVolumes = nil
         }
         if hasParticles, let particleFrame {
             try particleCache.encodeDirect(

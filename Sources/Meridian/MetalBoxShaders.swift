@@ -69,7 +69,7 @@ float3 boxLean(BoxMap m, BoxPoint b, float3 around, uint axis, float3 map) {
 }
 """
 
-private let meridianBoxSurfaceShader = """
+let meridianBoxSurfaceShader = """
 
 struct BoxSteps { float3 across, down; };
 // Every map a blended draw reads, read together: each projection's place and

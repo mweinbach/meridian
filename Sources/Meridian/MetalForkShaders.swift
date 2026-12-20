@@ -1,7 +1,7 @@
 #if canImport(MetalKit)
 // The arithmetic of `Vertex.Fork` and `ForkTaps` for the raster shader: a
 // vertex function that unpacks both sets, and reads of the maps at each.
-private let meridianForkSurfaceShader = """
+let meridianForkSurfaceShader = """
 
 // What the vertex function hands on: `uv` is the first set, `own` the
 // second, and `weight` the second's share.

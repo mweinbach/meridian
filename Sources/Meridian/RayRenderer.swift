@@ -186,8 +186,9 @@ struct RayPass: Sendable {
         fog = max(0, scene.fogDensity)
         clip = scene.clipBelowWater ? scene.waterLevel.map { Float($0 - camera.position.y) } : nil
         lighting = SoftwareLighting(scene, extent: center * pixelSize, shadows: nil, reflection: nil)
-        lights = RayLights(scene, sampling: samplesLights)
-        volumes = SoftwareVolumes(scene, lighting: lighting)
+        let volumes = SoftwareVolumes(scene, lighting: lighting)
+        self.volumes = volumes
+        lights = RayLights(scene, sampling: samplesLights, volumes: volumes.isEmpty ? nil : volumes)
     }
 
     struct PrimaryPane {

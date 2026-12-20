@@ -503,8 +503,18 @@ float3 directDiffuse(Finish s, float3 v, float3 l, bool leaf, float3 total) {
     return min(max(float3(0.0f), total), max(float3(0.0f), lambert));
 }
 
+inline float3 pathShadowWithVolumes(ray r, instance_acceleration_structure world, device const PathObject *objects,
+                                    constant VolumeBatch &volumeBatch, array<texture3d<float>, 8> volumeTextures) {
+    float3 pass = pathShadow(r, world, objects);
+    if (pathHasVolumes && any(pass > 0.0f)) {
+        pass *= volumeTransmittance(r.origin, r.direction, r.min_distance, r.max_distance, volumeBatch, volumeTextures);
+    }
+    return pass;
+}
+
 float3 pathLight(Finish s, float3 p, float3 face, float3 v, float3 l, float distance, bool leaf,
                  instance_acceleration_structure world, device const PathObject *objects,
+                 constant VolumeBatch &volumeBatch, array<texture3d<float>, 8> volumeTextures,
                  thread float *visible = nullptr, thread float3 *outPass = nullptr, thread float3 *outBrdf = nullptr) {
     float side = dot(face, l);
     if (!leaf && s.kind < skinKind && (side <= 0 || dot(s.normal, l) <= 0)) return 0;
@@ -513,7 +523,7 @@ float3 pathLight(Finish s, float3 p, float3 face, float3 v, float3 l, float dist
     float3 brdf = (pathHasAOVs && outBrdf != nullptr) ? direct(s, v, l, leaf) : float3(0.0f);
     if (pathHasAOVs && outBrdf != nullptr) *outBrdf = brdf;
     ray shadow(p + face * copysign(bias, side), l, 0, distance - 2 * bias);
-    float3 pass = pathShadow(shadow, world, objects);
+    float3 pass = pathShadowWithVolumes(shadow, world, objects, volumeBatch, volumeTextures);
     if (pathHasAOVs && outPass != nullptr) *outPass = pass;
     if (max(pass.x, max(pass.y, pass.z)) <= 0.0f) return 0;
     if (visible) *visible = max(pass.x, max(pass.y, pass.z));
@@ -850,7 +860,9 @@ float3 pathDirectPrincipled(PathPrincipled pr, float3 p, bool continuation, bool
                             constant PathEmitters &lights, device const PathPatch *patches, device const float *densities,
                             texture2d<float> panorama, constant PathEnvironment &env,
                             device const float *envRows, device const float *envCols, device const float *envDensity,
-                            constant AreaLights &areaLights, thread uint &state,
+                            constant AreaLights &areaLights,
+                            constant VolumeBatch &volumeBatch, array<texture3d<float>, 8> volumeTextures,
+                            thread uint &state,
                             uint receiverMask = 0xffffffffu, thread PathDirectAOV *daov = nullptr) {
     float3 sum = float3(0.0f);
     if (pr.interiorExit) return sum;
@@ -860,7 +872,7 @@ float3 pathDirectPrincipled(PathPrincipled pr, float3 p, bool continuation, bool
         float pdf;
         float3 factor = evalPathPrincipled(pr, l, pdf);
         if (any(factor > 0.0f)) {
-            float3 pass = pathShadow(ray(p + pr.face * copysign(bias, dot(pr.face, l)), l, 0.0f, f.sun.w), world, objects);
+            float3 pass = pathShadowWithVolumes(ray(p + pr.face * copysign(bias, dot(pr.face, l)), l, 0.0f, f.sun.w), world, objects, volumeBatch, volumeTextures);
             float3 unlit = f.radiance.rgb * factor;
             float3 lit = unlit * pass;
             sum += lit;
@@ -885,7 +897,7 @@ float3 pathDirectPrincipled(PathPrincipled pr, float3 p, bool continuation, bool
         float dist = sqrt(d2);
         if (any(factor > 0.0f) && dist > 2.0f * bias) {
             bool castShadow = (areaLights.counts.z & (1u << i)) != 0u;
-            float3 pass = castShadow ? pathShadow(ray(p + pr.face * copysign(bias, dot(pr.face, l)), l, 0.0f, dist - 2.0f * bias), world, objects) : float3(1.0f);
+            float3 pass = castShadow ? pathShadowWithVolumes(ray(p + pr.face * copysign(bias, dot(pr.face, l)), l, 0.0f, dist - 2.0f * bias), world, objects, volumeBatch, volumeTextures) : float3(1.0f);
             float3 incident = f.lights[i].power.rgb * (cone * fade * fade / max(0.01f, d2));
             float3 unlit = incident * factor;
             float3 lit = unlit * pass;
@@ -913,7 +925,7 @@ float3 pathDirectPrincipled(PathPrincipled pr, float3 p, bool continuation, bool
             float trim = min(sample.distance * 0.1f, max(2.0f * bias, 1e-4f));
             float reach = sample.distance - trim;
             if (reach > bias) {
-                pass = pathShadow(ray(p + pr.face * copysign(bias, dot(pr.face, l)), l, 0.0f, reach), world, objects);
+                pass = pathShadowWithVolumes(ray(p + pr.face * copysign(bias, dot(pr.face, l)), l, 0.0f, reach), world, objects, volumeBatch, volumeTextures);
             }
         }
         float w = (continuation && bpdf > 0.0f) ? powerWeight(sample.pdf, bpdf) : 1.0f;
@@ -963,7 +975,7 @@ float3 pathDirectPrincipled(PathPrincipled pr, float3 p, bool continuation, bool
                 float dist = sqrt(d2), cosine = abs(dot(av, l)) / max(1e-30f, length(av));
                 float reach = dist - min(0.5f * dist, 4.0f * offsetScale(p + delta) / max(1e-4f, cosine));
                 if (lpdf > 0.0f && any(factor > 0.0f) && reach > 2.0f * bias) {
-                    float3 pass = pathShadow(ray(p + pr.face * copysign(bias, dot(pr.face, l)), l, 0.0f, reach - 2.0f * bias), world, objects);
+                    float3 pass = pathShadowWithVolumes(ray(p + pr.face * copysign(bias, dot(pr.face, l)), l, 0.0f, reach - 2.0f * bias), world, objects, volumeBatch, volumeTextures);
                     float w = continuation && bpdf > 0.0f ? powerWeight(lpdf, bpdf) : 1.0f;
                     float3 incident = emitted * (w / lpdf);
                     float3 unlit = incident * factor;
@@ -985,7 +997,7 @@ float3 pathDirectPrincipled(PathPrincipled pr, float3 p, bool continuation, bool
             float bpdf;
             float3 factor = evalPathPrincipled(pr, l, bpdf);
             if (any(factor > 0.0f)) {
-                float3 pass = pathShadow(ray(p + pr.face * copysign(bias, dot(pr.face, l)), l, 0.0f, f.sun.w), world, objects);
+                float3 pass = pathShadowWithVolumes(ray(p + pr.face * copysign(bias, dot(pr.face, l)), l, 0.0f, f.sun.w), world, objects, volumeBatch, volumeTextures);
                 float w = continuation && bpdf > 0.0f ? powerWeight(lpdf, bpdf) : 1.0f;
                 float3 incident = probeRadiance(l, f, panorama, 0.0f) * (w / lpdf);
                 float3 unlit = incident * factor;
@@ -1007,7 +1019,9 @@ float3 pathDirectLambert(float3 p, float3 face, float3 n, bool submerged,
                          constant PathEmitters &lights, device const PathPatch *patches, device const float *densities,
                          texture2d<float> panorama, constant PathEnvironment &env,
                          device const float *envRows, device const float *envCols, device const float *envDensity,
-                         constant AreaLights &areaLights, thread uint &state, uint receiverMask = 0xffffffffu) {
+                         constant AreaLights &areaLights,
+                         constant VolumeBatch &volumeBatch, array<texture3d<float>, 8> volumeTextures,
+                         thread uint &state, uint receiverMask = 0xffffffffu) {
     Object matte;
     matte.lights = float4(0, 0, 1, 1);
     matte.pbr0 = float4(0, 1.5f, 0, 0.03f);
@@ -1020,7 +1034,7 @@ float3 pathDirectLambert(float3 p, float3 face, float3 n, bool submerged,
     matte.lightMask = receiverMask;
     PathPrincipled pr = makePathPrincipled(matte, float3(1.0f), 0.0f, 1.0f, n, face, n, true);
     return pathDirectPrincipled(pr, p, true, submerged, f, world, objects, lights, patches, densities,
-                                panorama, env, envRows, envCols, envDensity, areaLights, state, receiverMask);
+                                panorama, env, envRows, envCols, envDensity, areaLights, volumeBatch, volumeTextures, state, receiverMask);
 }
 
 bool pathRandomWalk(uint inst, float3 start, float3 dir, float3 base, float3 radius, float scale,
@@ -1438,7 +1452,8 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
             PathDirectAOV daov = {float3(0.0f), 0.0f, 0.0f};
             float3 directCol = pathDirectPrincipled(pr, p, bounce < bounces || closes, submerged, f, world, objects,
                                                     lights, patches, densities, panorama, environment,
-                                                    environmentRows, environmentColumns, environmentDensity, areaLights, state,
+                                                    environmentRows, environmentColumns, environmentDensity, areaLights,
+                                                    volumeBatch, volumeTextures, state,
                                                     receiverMask, recDirect ? &daov : nullptr);
             result += throughput * directCol;
             if (recDirect) {
@@ -1451,7 +1466,8 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
                 if (gs.kind == 1u && gs.pdf > 0.0f) {
                     result += throughput * gs.weight * s.occlusion
                         * gatherLight(p + face * offsetScale(p), gs.direction, gs.pdf, submerged, f, world, objects,
-                                      lights, patches, densities, panorama, environment, environmentDensity, areaLights, receiverMask);
+                                      lights, patches, densities, panorama, environment, environmentDensity, areaLights,
+                                      volumeBatch, volumeTextures, receiverMask);
                 }
             }
             if (bounce == bounces) break;
@@ -1490,7 +1506,8 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
                     throughput *= walkW;
                     result += throughput * pathDirectLambert(exitPos, exitFace, exitNormal, submerged, f, world, objects,
                                                              lights, patches, densities, panorama, environment,
-                                                             environmentRows, environmentColumns, environmentDensity, areaLights, state,
+                                                             environmentRows, environmentColumns, environmentDensity, areaLights,
+                                                             volumeBatch, volumeTextures, state,
                                                              receiverMask);
                     float u1 = variate(state), u2 = variate(state);
                     nextDir = pathBasis(exitNormal) * pathSpherical(sqrt(u1), 2.0f * M_PI_F * u2);
@@ -1526,7 +1543,7 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
             float3 light = unit(pathBasis(f.sun.xyz) * float3(pathDisk(state) * (f.viewport.w >= 0 ? f.viewport.w : 0.00465f), 1));
             if (recDirect) {
                 float3 pass = 0, brdf = 0;
-                float3 resp = pathLight(s, p, face, v, light, f.sun.w, leaf, world, objects, &sunVisible, &pass, &brdf);
+                float3 resp = pathLight(s, p, face, v, light, f.sun.w, leaf, world, objects, volumeBatch, volumeTextures, &sunVisible, &pass, &brdf);
                 float3 unlit = f.radiance.rgb * brdf;
                 float3 lit = f.radiance.rgb * resp;
                 directCol += lit;
@@ -1534,7 +1551,7 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
                 daov.litLuma += max(0.0f, aovLuma(lit));
                 daov.diffuse += f.radiance.rgb * directDiffuse(s, v, light, leaf, brdf) * pass;
             } else {
-                directCol += f.radiance.rgb * pathLight(s, p, face, v, light, f.sun.w, leaf, world, objects, &sunVisible);
+                directCol += f.radiance.rgb * pathLight(s, p, face, v, light, f.sun.w, leaf, world, objects, volumeBatch, volumeTextures, &sunVisible);
             }
         }
         for (uint i = 0; i < uint(f.effects.w); ++i) {
@@ -1551,7 +1568,7 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
             if (castShadow) {
                 if (recDirect) {
                     float3 pass = 0, brdf = 0;
-                    float3 resp = pathLight(s, p, face, v, ld, sqrt(d2), leaf, world, objects, nullptr, &pass, &brdf);
+                    float3 resp = pathLight(s, p, face, v, ld, sqrt(d2), leaf, world, objects, volumeBatch, volumeTextures, nullptr, &pass, &brdf);
                     float3 unlit = incident * brdf;
                     float3 lit = incident * resp;
                     directCol += lit;
@@ -1559,7 +1576,7 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
                     daov.litLuma += max(0.0f, aovLuma(lit));
                     daov.diffuse += incident * directDiffuse(s, v, ld, leaf, brdf) * pass;
                 } else {
-                    directCol += incident * pathLight(s, p, face, v, ld, sqrt(d2), leaf, world, objects);
+                    directCol += incident * pathLight(s, p, face, v, ld, sqrt(d2), leaf, world, objects, volumeBatch, volumeTextures);
                 }
             } else if (leaf || s.kind >= skinKind || (dot(face, ld) > 0 && dot(s.normal, ld) > 0)) {
                 float3 brdf = direct(s, v, ld, leaf);
@@ -1578,16 +1595,16 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
         bool closes = bounce == bounces && !water && !pane && (total > 0 || environment.width > 0 || areaLights.counts.x > 0u);
         if (areaLights.counts.x > 0u && !water && !pane) {
             directCol += sampleAreaLightsStandard(s, p, face, v, leaf, bounce < bounces || closes, world,
-                                                  objects, areaLights, state, receiverMask, recDirect ? &daov : nullptr);
+                                                  objects, areaLights, volumeBatch, volumeTextures, state, receiverMask, recDirect ? &daov : nullptr);
         }
         if (total > 0 && !water && !pane) {
             directCol += sampleEmitter(s, p, face, v, leaf, bounce < bounces || closes, world, objects, lights,
-                                       patches, densities, state, recDirect ? &daov : nullptr);
+                                       patches, densities, volumeBatch, volumeTextures, state, recDirect ? &daov : nullptr);
         }
         if (environment.width > 0 && !water && !pane && !submerged) {
             directCol += sampleImageLight(s, p, face, v, leaf, bounce < bounces || closes, world, objects, f,
                                           panorama, environment, environmentRows, environmentColumns,
-                                          environmentDensity, state, recDirect ? &daov : nullptr);
+                                          environmentDensity, volumeBatch, volumeTextures, state, recDirect ? &daov : nullptr);
         }
         result += throughput * directCol;
         if (recDirect) {
@@ -1602,7 +1619,8 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
             if (pdf > 0) {
                 result += throughput * direct(s, v, g, false) * (s.occlusion / pdf)
                     * gatherLight(p + face * offsetScale(p), g, pdf, submerged, f, world, objects, lights,
-                                  patches, densities, panorama, environment, environmentDensity, areaLights, receiverMask);
+                                  patches, densities, panorama, environment, environmentDensity, areaLights,
+                                  volumeBatch, volumeTextures, receiverMask);
             }
         }
         if (bounce == bounces && !pane) break;

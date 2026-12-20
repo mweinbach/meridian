@@ -74,6 +74,7 @@ public final class MetalRenderer {
     private var liveNext = 0, liveUsed = false
     private var textures = MetalTextureCache()
     private let volumeCache = MetalVolumeCache()
+    private var activeVolumes: (batch: VolumeBatchGPU, textures: [any MTLTexture])?
     private let particleCache = MetalParticleCache()
     private var objectIDPipeline: (any MTLRenderPipelineState)?
     private var objectIDTexture: (any MTLTexture)?
@@ -393,7 +394,10 @@ public final class MetalRenderer {
         var frame = frame
         let lights = lit?.set.isEmpty == false
         let useArea = !shadowsOnly && !exitsOnly && activeArea?.isEmpty == false
-        let surface = useArea ? try areaSurfacePipeline(lit: lights) : (lights ? surfaceLit : surface)
+        let useVolumes = !shadowsOnly && !exitsOnly && activeVolumes != nil
+        let surface = useVolumes
+            ? try volumeCache.surfacePipeline(variant: 0, lit: lights, area: useArea, device: device)
+            : (useArea ? try areaSurfacePipeline(lit: lights) : (lights ? surfaceLit : surface))
         let strand = lights ? strandLit : strand
         encoder.setRenderPipelineState(exitsOnly ? volumeExit : shadowsOnly ? shadow : surface)
         let opaqueDepth = draws.first?.material.kind == .glass ? paneDepth : reversedDepth
@@ -426,7 +430,9 @@ public final class MetalRenderer {
             if !shadowsOnly && !exitsOnly && layer == .opaque && variant != wanted {
                 variant = wanted
                 let nextPipeline: any MTLRenderPipelineState
-                if variant == 4 && useArea {
+                if useVolumes {
+                    nextPipeline = try volumeCache.surfacePipeline(variant: variant, lit: lights, area: useArea, device: device)
+                } else if variant == 4 && useArea {
                     nextPipeline = try areaPrincipledPipeline(lit: lights)
                 } else if variant == 5 {
                     nextPipeline = try areaSurfacePipeline(lit: false)
@@ -592,6 +598,13 @@ public final class MetalRenderer {
             encoder.setFragmentBytes(&areaUniforms, length: MemoryLayout<AreaLightUniforms>.stride, index: 5)
             encoder.setFragmentTexture(activeArea.castsShadows ? (localShadowAtlas ?? shadowMap) : shadowMap, index: 14)
         }
+        if let activeVolumes {
+            var batch = activeVolumes.batch
+            encoder.setFragmentBytes(&batch, length: MemoryLayout<VolumeBatchGPU>.stride, index: 6)
+            for i in 0..<activeVolumes.textures.count {
+                encoder.setFragmentTexture(activeVolumes.textures[i], index: 19 + i)
+            }
+        }
         if !overlay {
             encoder.setRenderPipelineState(sky)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
@@ -736,6 +749,8 @@ public final class MetalRenderer {
         lit = frame.emitters
         activeArea = frame.areaLights
         let hasVolumes = !scene.volumes.isEmpty
+        activeVolumes = hasVolumes ? try volumeCache.prepare(scene.volumes, device: device) : nil
+        defer { activeVolumes = nil }
         let hasParticles = !scene.particles.isEmpty
         let keepDepth = frame.keepDepth || hasVolumes || hasParticles || needsDepth || needsObjectID
         try encodeView(frame.draws, frame: frame.main, target: target, mirror: reflection?.color,
@@ -795,8 +810,7 @@ public final class MetalRenderer {
             try encodeView(frame.whitewater, frame: frame.main, target: target, mirror: nil, panorama: frame.panorama,
                            saveDepth: keepDepth, overlay: true, backdrop: foamBed, into: command)
         }
-        if hasVolumes {
-            let prepared = try volumeCache.prepare(scene.volumes, device: device)
+        if let prepared = activeVolumes {
             let pso = try volumeCache.pipeline(device: device)
             let pass = MTLRenderPassDescriptor()
             pass.colorAttachments[0].texture = target.color
@@ -816,6 +830,7 @@ public final class MetalRenderer {
             }
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             encoder.endEncoding()
+            activeVolumes = nil
         }
         if hasParticles {
             try particleCache.encode(

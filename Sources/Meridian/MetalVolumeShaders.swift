@@ -77,6 +77,8 @@ final class MetalVolumeCache {
     private var entries: [String: Entry] = [:]
     private var dummy: (any MTLTexture)?
     private var rasterPipeline: (any MTLRenderPipelineState)?
+    private var shadowLibraries: [String: any MTLLibrary] = [:]
+    private var shadowPipelines: [String: any MTLRenderPipelineState] = [:]
 
     func releaseAll() {
         entries.removeAll()
@@ -171,7 +173,120 @@ final class MetalVolumeCache {
         return state
     }
 
+    private static func shadowSurfaceSpec(variant: Int, lit: Bool, area: Bool)
+        -> (libKey: String, vertex: String, fragment: String, source: () -> String) {
+        let effectiveLit = variant == 5 ? false : lit
+        let prefix = effectiveLit ? "surfaceLit" : "surface"
+        if variant == 4 {
+            if area {
+                return ("pbrAreaVol", "geometry", prefix + "PrincipledArea", {
+                    meridianMetalHead + meridianVolumeShadowSource + meridianAreaLightMath
+                        + meridianPrincipledRaster(area: true, volumes: true)
+                        + meridianPrincipledFragment(emitters: false, area: true, volumes: true)
+                        + meridianPrincipledFragment(emitters: true, area: true, volumes: true)
+                })
+            }
+            return ("pbrVol", "geometry", prefix + "Principled", {
+                meridianMetalHead + meridianVolumeShadowSource
+                    + meridianPrincipledRaster(area: false, volumes: true)
+                    + meridianPrincipledFragment(emitters: false, volumes: true)
+                    + meridianPrincipledFragment(emitters: true, volumes: true)
+            })
+        }
+        if variant == 1 {
+            return ("boxedVol", "geometry", prefix + "Boxed", {
+                meridianMetalHead + meridianVolumeShadowSource + meridianBoxShader + meridianBoxSurfaceShader
+                    + meridianSurfaceShader(emitters: false, boxed: true, volumes: true) + meridianFinishShader(emitters: false, volumes: true)
+                    + meridianSurfaceShader(emitters: true, boxed: true, volumes: true) + meridianFinishShader(emitters: true, volumes: true)
+            })
+        }
+        if variant == 2 {
+            return ("forkedVol", "geometryForked", prefix + "Forked", {
+                meridianMetalHead + meridianVolumeShadowSource + meridianForkSurfaceShader
+                    + meridianSurfaceShader(emitters: false, forked: true, volumes: true) + meridianFinishShader(emitters: false, volumes: true)
+                    + meridianSurfaceShader(emitters: true, forked: true, volumes: true) + meridianFinishShader(emitters: true, volumes: true)
+            })
+        }
+        if variant == 3 {
+            return ("facetedVol", "geometry", prefix + "Faceted", {
+                meridianMetalHead + meridianVolumeShadowSource
+                    + meridianSurfaceShader(emitters: false, faceted: true, volumes: true) + meridianFinishShader(emitters: false, volumes: true)
+                    + meridianSurfaceShader(emitters: true, faceted: true, volumes: true) + meridianFinishShader(emitters: true, volumes: true)
+            })
+        }
+        if area || variant == 5 {
+            return ("areaVol", "geometry", prefix + "Area", {
+                meridianMetalHead + meridianVolumeShadowSource + meridianAreaLightMath
+                    + meridianSurfaceShader(emitters: false, area: true, volumes: true) + meridianFinishShader(emitters: false, area: true, volumes: true)
+                    + meridianSurfaceShader(emitters: true, area: true, volumes: true) + meridianFinishShader(emitters: true, area: true, volumes: true)
+            })
+        }
+        return ("plainVol", "geometry", prefix, {
+            meridianMetalHead + meridianVolumeShadowSource
+                + meridianSurfaceShader(emitters: false, volumes: true) + meridianFinishShader(emitters: false, volumes: true)
+                + meridianSurfaceShader(emitters: true, volumes: true) + meridianFinishShader(emitters: true, volumes: true)
+        })
+    }
+
+    func surfacePipeline(variant: Int, lit: Bool, area: Bool, device: any MTLDevice) throws -> any MTLRenderPipelineState {
+        let spec = Self.shadowSurfaceSpec(variant: variant, lit: lit, area: area)
+        let key = "\(spec.libKey):\(spec.fragment)"
+        if let cached = shadowPipelines[key] { return cached }
+        let lib: any MTLLibrary
+        if let existing = shadowLibraries[spec.libKey] {
+            lib = existing
+        } else {
+            lib = try device.makeLibrary(source: spec.source(), options: nil)
+            shadowLibraries[spec.libKey] = lib
+        }
+        let desc = MTLRenderPipelineDescriptor()
+        desc.label = "\(spec.fragment)Vol"
+        desc.vertexFunction = lib.makeFunction(name: spec.vertex)
+        desc.fragmentFunction = lib.makeFunction(name: spec.fragment)
+        desc.vertexDescriptor = MetalMesh.descriptor()
+        desc.colorAttachments[0].pixelFormat = .rgba16Float
+        desc.depthAttachmentPixelFormat = .depth32Float
+        let state = try device.makeRenderPipelineState(descriptor: desc)
+        shadowPipelines[key] = state
+        return state
+    }
+
     #if compiler(>=6.4) && canImport(MetalFX)
+    @available(macOS 27.0, iOS 27.0, *)
+    func directSurfacePipeline(variant: Int, lit: Bool, area: Bool, compiler: any MTL4Compiler) throws -> any MTLRenderPipelineState {
+        let spec = Self.shadowSurfaceSpec(variant: variant, lit: lit, area: area)
+        let key = "\(spec.libKey):\(spec.fragment)"
+        if let cached = shadowPipelines[key] { return cached }
+        let lib: any MTLLibrary
+        if let existing = shadowLibraries[spec.libKey] {
+            lib = existing
+        } else {
+            let options = MTLCompileOptions()
+            options.languageVersion = .version4_1
+            let libDesc = MTL4LibraryDescriptor()
+            libDesc.name = "Meridian \(spec.libKey)"
+            libDesc.source = spec.source()
+            libDesc.options = options
+            lib = try compiler.makeLibrary(descriptor: libDesc)
+            shadowLibraries[spec.libKey] = lib
+        }
+        func fn(_ name: String) -> MTL4LibraryFunctionDescriptor {
+            let d = MTL4LibraryFunctionDescriptor()
+            d.library = lib
+            d.name = name
+            return d
+        }
+        let desc = MTL4RenderPipelineDescriptor()
+        desc.label = "\(spec.fragment)Vol"
+        desc.vertexFunctionDescriptor = fn(spec.vertex)
+        desc.fragmentFunctionDescriptor = fn(spec.fragment)
+        desc.vertexDescriptor = MetalMesh.descriptor()
+        desc.colorAttachments[0].pixelFormat = .rgba16Float
+        let state = try compiler.makeRenderPipelineState(descriptor: desc)
+        shadowPipelines[key] = state
+        return state
+    }
+
     @available(macOS 27.0, iOS 27.0, *)
     func directPipeline(compiler: any MTL4Compiler) throws -> any MTLRenderPipelineState {
         if let rasterPipeline { return rasterPipeline }
@@ -205,9 +320,9 @@ final class MetalVolumeCache {
     #endif
 }
 
-/// Shared Metal volume structs, noise, blackbody, HG phase, and raymarch integrator.
-/// Mirrors `SoftwareVolumes.swift`.
-let meridianVolumeCommonSource = """
+/// Compact volume sampling and Beer-Lambert transmittance helper shared by raster shadow
+/// receivers (`buffer(6)`, `texture(19..26)`) and path-tracer shadow rays.
+let meridianVolumeShadowSource = """
 struct VolumeParams {
     float4 w2l0, w2l1, w2l2;
     float4 gridAndStep;
@@ -256,26 +371,6 @@ float volFbm3(float3 p) {
     float c = volNoise3(p * 4.07f + float3(41.2f, 5.9f, 63.8f), 97u);
     return a * 0.58f + b * 0.28f + c * 0.14f;
 }
-float volHenyeyGreenstein(float cosTheta, float g) {
-    float gc = clamp(g, -0.9f, 0.9f);
-    float g2 = gc * gc;
-    float denom = max(1e-4f, 1.0f + g2 - 2.0f * gc * cosTheta);
-    return (1.0f - g2) / (4.0f * M_PI_F * denom * sqrt(denom));
-}
-float3 volBlackbody(float temp, float minK, float maxK, float strength, float3 tint) {
-    if (strength <= 0.0f || temp <= 0.04f) return float3(0.0f);
-    float fade = smoothstep(0.04f, 0.26f, temp);
-    float kelvin = clamp(mix(minK, maxK, saturate(temp)), 800.0f, 6500.0f);
-    float t = kelvin * 0.01f;
-    float rS = 1.0f;
-    float gS = saturate(0.39008158f * log(t) - 0.63184144f);
-    float bS = t <= 19.0f ? 0.0f : saturate(0.54320679f * log(t - 10.0f) - 1.19625409f);
-    float r = rS * rS;
-    float g = gS * gS * (0.2f + 0.8f * gS);
-    float b = bS * bS * (0.2f + 0.8f * bS);
-    float ct = min(2.0f, temp);
-    return float3(r, g, b) * tint * (fade * ct * ct * strength * 0.25f);
-}
 float3 volTransformPoint(constant VolumeParams &v, float3 p) {
     return float3(dot(v.w2l0.xyz, p) + v.w2l0.w,
                   dot(v.w2l1.xyz, p) + v.w2l1.w,
@@ -316,6 +411,62 @@ float2 volSample(constant VolumeParams &v, texture3d<float> tex, sampler s, floa
         }
     }
     return dt;
+}
+__attribute__((noinline))
+float volumeTransmittance(float3 origin, float3 dir, float tMin, float tMax,
+                          constant VolumeBatch &batch, array<texture3d<float>, 8> textures) {
+    uint count = min(batch.header.x, 8u);
+    float clampedMax = min(tMax, 1e20f);
+    if (count == 0u || clampedMax <= tMin) return 1.0f;
+    constexpr sampler volSampler(coord::normalized, address::clamp_to_edge, filter::linear);
+    float trans = 1.0f;
+    for (uint i = 0u; i < count; ++i) {
+        float3 oL = volTransformPoint(batch.items[i], origin);
+        float3 dL = volTransformVector(batch.items[i], dir);
+        float2 span = volIntersectBox(oL, volSafeInv(dL));
+        float enter = max(tMin, span.x);
+        float exit = min(clampedMax, span.y);
+        if (exit <= enter + 1e-5f) continue;
+        float ds = (exit - enter) * (1.0f / 16.0f);
+        float densScale = batch.items[i].albedoAndScale.w;
+        float opt = 0.0f;
+        for (int s = 0; s < 16; ++s) {
+            float t = enter + (float(s) + 0.5f) * ds;
+            float d = volSample(batch.items[i], textures[i], volSampler, oL + dL * t).x;
+            opt += d * densScale * ds;
+            if (opt >= 5.30f) break;
+        }
+        if (opt > 0.0f) {
+            trans *= exp(-opt);
+            if (trans < 0.005f) break;
+        }
+    }
+    return trans;
+}
+"""
+
+/// Shared Metal volume structs, noise, blackbody, HG phase, and raymarch integrator.
+/// Mirrors `SoftwareVolumes.swift`.
+let meridianVolumeCommonSource = meridianVolumeShadowSource + """
+float volHenyeyGreenstein(float cosTheta, float g) {
+    float gc = clamp(g, -0.9f, 0.9f);
+    float g2 = gc * gc;
+    float denom = max(1e-4f, 1.0f + g2 - 2.0f * gc * cosTheta);
+    return (1.0f - g2) / (4.0f * M_PI_F * denom * sqrt(denom));
+}
+float3 volBlackbody(float temp, float minK, float maxK, float strength, float3 tint) {
+    if (strength <= 0.0f || temp <= 0.04f) return float3(0.0f);
+    float fade = smoothstep(0.04f, 0.26f, temp);
+    float kelvin = clamp(mix(minK, maxK, saturate(temp)), 800.0f, 6500.0f);
+    float t = kelvin * 0.01f;
+    float rS = 1.0f;
+    float gS = saturate(0.39008158f * log(t) - 0.63184144f);
+    float bS = t <= 19.0f ? 0.0f : saturate(0.54320679f * log(t - 10.0f) - 1.19625409f);
+    float r = rS * rS;
+    float g = gS * gS * (0.2f + 0.8f * gS);
+    float b = bS * bS * (0.2f + 0.8f * bS);
+    float ct = min(2.0f, temp);
+    return float3(r, g, b) * tint * (fade * ct * ct * strength * 0.25f);
 }
 float4 volMarchOne(constant VolumeParams &v, texture3d<float> tex,
                    float3 origin, float3 dir, float tEnter, float tExit,

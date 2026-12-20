@@ -908,8 +908,10 @@ fragment float4 rainStreak(Surface in [[stage_in]], constant Frame &f [[buffer(1
 /// (`BoxBlend`), and `forked` for draws that read a second set of
 /// coordinates near forks (`Vertex.Fork`), for the same reason.
 /// `faceted` shades each triangle by its own plane, turned to the viewer, in place of its smoothed normals.
-func meridianSurfaceShader(emitters: Bool, boxed: Bool = false, forked: Bool = false, faceted: Bool = false, area: Bool = false) -> String {
-    let passed = (emitters ? ", e, emitterShadows, emitterTiles" : "") + (area ? ", areaLights, localShadows" : "")
+func meridianSurfaceShader(emitters: Bool, boxed: Bool = false, forked: Bool = false, faceted: Bool = false, area: Bool = false, volumes: Bool = false) -> String {
+    let passed = (emitters ? ", e, emitterShadows, emitterTiles" : "")
+        + (area ? ", areaLights, localShadows" : "")
+        + (volumes ? ", volumeBatch, volumeTextures" : "")
     func read(_ map: String, _ uv: String, gathered: String) -> String {
         boxed ? "maps.\(gathered)" : forked ? "forkTexel(\(map), fork, steps)" : "\(map).sample(tiled, \(uv))"
     }
@@ -930,13 +932,16 @@ func meridianSurfaceShader(emitters: Bool, boxed: Bool = false, forked: Bool = f
     let hasFluids = !(emitters && area)
     let leaned = boxed ? "maps.normal" : "forkNormal(normals, fork, steps, n)"
     return """
-float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, float visibility,
+\(volumes ? "__attribute__((noinline))\n" : "")float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, float visibility,
                       constant Frame &f, constant Object &o, texture2d<float> panorama, float3 glow\(emitters ? """
 ,
                       constant Emitters &e, depth2d<float> emitterShadows, texture2d_array<float> emitterTiles
 """ : "")\(area ? """
 ,
                       constant AreaLights &areaLights, depth2d<float> localShadows
+""" : "")\(volumes ? """
+,
+                      constant VolumeBatch &volumeBatch, array<texture3d<float>, 8> volumeTextures
 """ : ""));
 
 fragment float4 \(emitters ? "surfaceLit" : "surface")\(variant)(\(forked ? "ForkSurface fork" : "Surface in") [[stage_in]], constant Frame &f [[buffer(1)]], constant Object &o [[buffer(2)]],
@@ -945,6 +950,8 @@ constant Emitters &e [[buffer(3)]], depth2d<float> emitterShadows [[texture(12)]
                         texture2d_array<float> emitterTiles [[texture(13)]],
 """ : "")\(boxed ? "constant BoxMap &box [[buffer(4)]]," : "")\(area ? """
 constant AreaLights &areaLights [[buffer(5)]], depth2d<float> localShadows [[texture(14)]],
+""" : "")\(volumes ? """
+constant VolumeBatch &volumeBatch [[buffer(6)]], array<texture3d<float>, 8> volumeTextures [[texture(19)]],
 """ : "")
                         texture2d<float> albedo [[texture(0)]], texture2d<float> normals [[texture(1)]],
                         texture2d<float> orm [[texture(2)]], depth2d<float> shadowMap [[texture(3)]],
@@ -1101,18 +1108,21 @@ constant AreaLights &areaLights [[buffer(5)]], depth2d<float> localShadows [[tex
 
 /// What both kinds of surface add after their textures are read: the sun, the
 /// local lights, the glow and the air in front of them.
-func meridianFinishShader(emitters: Bool, area: Bool = false) -> String {
+func meridianFinishShader(emitters: Bool, area: Bool = false, volumes: Bool = false) -> String {
     """
-float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, float visibility,
+\(volumes ? "__attribute__((noinline))\n" : "")float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, float visibility,
                       constant Frame &f, constant Object &o, texture2d<float> panorama, float3 glow\(emitters ? """
 ,
                       constant Emitters &e, depth2d<float> emitterShadows, texture2d_array<float> emitterTiles
 """ : "")\(area ? """
 ,
                       constant AreaLights &areaLights, depth2d<float> localShadows
+""" : "")\(volumes ? """
+,
+                      constant VolumeBatch &volumeBatch, array<texture3d<float>, 8> volumeTextures
 """ : "")) {
     float roughness = s.roughness;
-    if (hasCornea(s) && f.viewport.w > 0) s.roughness = eyeSunRoughness(roughness, f.viewport.w);
+    if (hasCornea(s) && f.viewport.w > 0) s.roughness = eyeSunRoughness(roughness, f.viewport.w);\(volumes ? "\n    // Sample volume shadows after surface dfdx/dfdy gradients so Apple GPU pipeline compilation stays stable.\n    if (visibility > 0.0f) visibility *= volumeTransmittance(in.relative + s.normal * 0.001f, f.sun.xyz, 0.0f, 1e20f, volumeBatch, volumeTextures);" : "")
     lit += direct(s, v, f.sun.xyz, leaf) * f.radiance.xyz * visibility;
     s.roughness = roughness;
     uint2 tile = min(uint2(15, 8), uint2(in.clip.xy * f.viewport.xy * float2(16.0f, 9.0f)));
@@ -1126,7 +1136,7 @@ float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, flo
         if (fade <= 0 || d2 < 1e-12f) continue;
         float3 l = unit(delta);
         float cone = spotWeight(f.lights[i], l);
-        if (cone > 0) lit += direct(s, v, l, leaf) * f.lights[i].power.xyz * (\(area ? "pointLocalShadow(i, areaLights, localVis) * " : "")cone * fade * fade / max(0.01f, d2));
+        if (cone > 0) lit += direct(s, v, l, leaf) * f.lights[i].power.xyz * (\(area ? "pointLocalShadow(i, areaLights, localVis) * " : "")\(volumes ? "volumeTransmittance(in.relative, l, 0.0f, sqrt(d2), volumeBatch, volumeTextures) * " : "")cone * fade * fade / max(0.01f, d2));
     }
 \(area ? """
     if (areaLights.counts.x > 0u && s.kind != waterKind && s.kind != liquidKind && s.kind != glassKind) {

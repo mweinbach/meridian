@@ -48,6 +48,7 @@ struct RayLights: Sendable {
     private let total: Float
     let environment: RayEnvironment?
     private let sampling: Bool
+    private let volumes: SoftwareVolumes?
 
     var hasAreaLights: Bool { !areas.isEmpty }
 
@@ -57,8 +58,9 @@ struct RayLights: Sendable {
 
     /// `sampling` off leaves emitters and the environment to be found by
     /// scattered rays alone: slower to converge, and the same answer.
-    init(_ scene: RenderScene, sampling: Bool = true) {
+    init(_ scene: RenderScene, sampling: Bool = true, volumes: SoftwareVolumes? = nil) {
         self.sampling = sampling
+        self.volumes = volumes
         sun = RayFrame(normalized(scene.sunDirection))
         sunColor = scene.sunColor
         sunSpread = scene.effects.map { 1 - cosf($0.sunAngle) } ?? 0.0000108
@@ -250,13 +252,25 @@ struct RayLights: Sendable {
         }
     }
 
+    @inline(__always)
+    private func volumePass(_ origin: V3, _ direction: V3, _ maximum: Float) -> Float {
+        guard let volumes else { return 1 }
+        return volumes.transmittance(origin: origin, direction: direction, tMin: 0, tMax: maximum)
+    }
+
     private func transmittance(_ world: RayWorld, _ origin: V3, _ epsilon: Float, _ target: V3) -> V3 {
         let segment = target - origin
         let distance = length(segment)
         let margin = max(epsilon, distance * (12 * Float.ulpOfOne))
         if distance <= margin { return V3(repeating: 1) }
-        return world.shadowTransmittance(origin: origin, direction: segment / distance, minimum: 0,
-                                         maximum: distance - margin, skipWater: true)
+        let direction = segment / distance
+        let reach = distance - margin
+        var pass = world.shadowTransmittance(origin: origin, direction: direction, minimum: 0,
+                                             maximum: reach, skipWater: true)
+        if pass != .zero, let volumes {
+            pass *= volumes.transmittance(origin: origin, direction: direction, tMin: 0, tMax: reach)
+        }
+        return pass
     }
 
     func direct(_ world: RayWorld, _ v: RayVertex, _ rng: inout RaySampler, last: Bool) -> V3 {
@@ -267,8 +281,10 @@ struct RayLights: Sendable {
             let direction = sun.world(RayFrame.spherical(1 - sunSpread * rng.next(), 2 * .pi * rng.next()))
             let factor = v.response(direction).factor
             if factor != .zero {
-                let pass = world.shadowTransmittance(origin: v.offset(toward: direction), direction: direction,
+                let origin = v.offset(toward: direction)
+                var pass = world.shadowTransmittance(origin: origin, direction: direction,
                                                      minimum: 0, maximum: .infinity, skipWater: true)
+                if pass != .zero { pass *= volumePass(origin, direction, 1e20) }
                 if pass != .zero { result += factor * sunColor * pass }
             }
         }
@@ -313,8 +329,10 @@ struct RayLights: Sendable {
             let direction = sun.world(RayFrame.spherical(1 - sunSpread * rng.next(), 2 * .pi * rng.next()))
             let factor = v.response(direction).factor
             if factor != .zero {
-                let pass = world.shadowTransmittance(origin: v.offset(toward: direction), direction: direction,
+                let origin = v.offset(toward: direction)
+                var pass = world.shadowTransmittance(origin: origin, direction: direction,
                                                      minimum: 0, maximum: .infinity, skipWater: true)
+                if pass != .zero { pass *= volumePass(origin, direction, 1e20) }
                 record.add(factor: factor, diffuseFactor: v.diffuseResponse(direction, total: factor),
                            incident: sunColor, pass: pass)
             }
@@ -538,8 +556,10 @@ struct RayLights: Sendable {
         let trim = min(distance * 0.1, max(2 * v.epsilon, 1e-4))
         let reach = distance - trim
         guard reach > v.epsilon else { return V3(repeating: 1) }
-        return world.shadowTransmittance(origin: origin, direction: direction, minimum: 0,
-                                         maximum: reach, skipWater: true)
+        var pass = world.shadowTransmittance(origin: origin, direction: direction, minimum: 0,
+                                             maximum: reach, skipWater: true)
+        if pass != .zero { pass *= volumePass(origin, direction, reach) }
+        return pass
     }
 
     /// Direct lighting at a subsurface random-walk exit point using unit-albedo Lambertian exit
@@ -561,8 +581,10 @@ struct RayLights: Sendable {
         guard pdf > 0 else { return .zero }
         let response = v.response(direction)
         guard response.factor != .zero else { return .zero }
-        let pass = world.shadowTransmittance(origin: v.offset(toward: direction), direction: direction,
+        let origin = v.offset(toward: direction)
+        var pass = world.shadowTransmittance(origin: origin, direction: direction,
                                              minimum: 0, maximum: .infinity, skipWater: true)
+        if pass != .zero { pass *= volumePass(origin, direction, 1e20) }
         let mis: Float = last ? 1 : weight(pdf, against: response.pdf)
         if let record {
             let incident = environment.lighting.radiance(direction) * (mis / pdf)

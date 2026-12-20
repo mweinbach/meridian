@@ -59,6 +59,7 @@ struct SoftwareLighting: Sendable {
     private let pointLinkBits: [UInt32]
     private let grid: LightGrid
     private let shadows: SoftwareShadows?
+    private let volumes: [RenderVolume]
     private let emitters: SoftwareEmitters?
     private let areaLights: SoftwareAreaLights?
     private let localShadows: SoftwareLocalShadowAtlas?
@@ -119,6 +120,7 @@ struct SoftwareLighting: Sendable {
         forward = camera.forward
         projectionScale = V2(repeating: 0.5) / extent
         self.shadows = shadows
+        self.volumes = scene.volumes
         shadowOffset = shadows.map { V3(camera.position - $0.origin) } ?? .zero
         lights = scene.lights.map { LocalLight($0, eye: camera.position) }
         pointLinkBits = scene.pointLightLinkBits
@@ -318,7 +320,11 @@ struct SoftwareLighting: Sendable {
     }
 
     func visibility(_ position: V3, _ normal: V3) -> Float {
-        shadows?.visibility(position + shadowOffset, normal: normal) ?? 1
+        var vis = shadows?.visibility(position + shadowOffset, normal: normal) ?? 1
+        if vis > 0 && !volumes.isEmpty {
+            vis *= SoftwareVolumes.transmittance(volumes, origin: position + normal * 0.001, direction: sun, tMin: 0, tMax: 1e20)
+        }
+        return vis
     }
 
     /// Matches Metal's `reflectedSky` five-tap elevation average over the horizon.
@@ -458,6 +464,9 @@ struct SoftwareLighting: Sendable {
             var attenuation = light.weight(towardLight: direction) * falloff * falloff / max(d2, 0.01)
             if let localShadows {
                 attenuation *= localShadows.pointVisibility(index, at: position, normal: geometric ?? normal)
+            }
+            if !volumes.isEmpty && attenuation > 0 {
+                attenuation *= SoftwareVolumes.transmittance(volumes, origin: position, direction: direction, tMin: 0, tMax: d2.squareRoot())
             }
             result += brdf(direction) * light.radiance * attenuation
         }
@@ -649,7 +658,10 @@ struct SoftwareLighting: Sendable {
             guard d2 > 0, falloff > 0 else { continue }
             let direction = toLight / d2.squareRoot()
             let attenuation = light.weight(towardLight: direction) * falloff * falloff / max(d2, 0.01)
-            let localVis = localShadows?.pointVisibility(index, at: position, normal: s.geometric) ?? 1
+            var localVis = localShadows?.pointVisibility(index, at: position, normal: s.geometric) ?? 1
+            if !volumes.isEmpty && localVis > 0 {
+                localVis *= SoftwareVolumes.transmittance(volumes, origin: position, direction: direction, tMin: 0, tMax: d2.squareRoot())
+            }
             color += brdf(direction, visible: localVis) * light.radiance * attenuation
         }
         if let areaLights {
