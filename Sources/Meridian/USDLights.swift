@@ -170,3 +170,108 @@ enum USDLights {
         return d
     }
 }
+
+/// Time-sampled UsdLux attributes for an animated `AreaLight` (`RectLight`,
+/// `DiskLight`, `SphereLight`, or `CylinderLight`), mirroring `USDLights.area`.
+struct USDAreaLightCurves {
+    let base: AreaLight
+    var color, intensity, width, height, radius, spread, enabled: USDCurve
+    private var lastColor = [Double]()
+    private var hasSpread = false
+    private var hasDisabled = false
+
+    init(base: AreaLight, tolerance: Double?) {
+        self.base = base
+        color = USDCurve(tolerance: tolerance)
+        intensity = color; width = color; height = color; radius = color; spread = color; enabled = color
+    }
+
+    var isAnimated: Bool {
+        func varies(_ c: USDCurve) -> Bool {
+            let f = c.finished
+            return f.count > 1 || (f.count == 1 && f[0].time != 0)
+        }
+        return varies(color) || varies(intensity) || varies(width) || varies(height)
+            || varies(radius) || varies(spread) || varies(enabled)
+    }
+
+    mutating func add(_ light: AreaLight?, time: Int) {
+        guard let light else {
+            if !intensity.isEmpty { intensity.add(time, [0]) }
+            return
+        }
+        let (c, i) = USDLights.split(light.color * light.intensity)
+        if i > 0 || lastColor.isEmpty {
+            let rgb = [Double(c.x), Double(c.y), Double(c.z)]
+            lastColor = rgb
+            color.add(time, rgb)
+        } else {
+            color.add(time, lastColor)
+        }
+        intensity.add(time, [Double(i)])
+        switch base.shape {
+        case .rectangle:
+            width.add(time, [Double(light.width)])
+            height.add(time, [Double(light.height)])
+        case .disk, .sphere:
+            radius.add(time, [Double(light.radius)])
+        case .tube:
+            width.add(time, [Double(light.width)])
+            radius.add(time, [Double(light.radius)])
+        }
+        if base.shape == .rectangle || base.shape == .disk {
+            let s = light.resolvedSpread
+            if s < Float.pi - 1e-4 { hasSpread = true }
+            let halfDeg = min(90.0, max(0.01, Double(s) * 0.5 * 180.0 / .pi))
+            spread.add(time, [halfDeg])
+        }
+        if light.isEnabled == false { hasDisabled = true }
+        enabled.add(time, [light.isEnabled ? 1 : 0])
+    }
+
+    func write(name: String, meridianId: String? = nil, matrices: USDCurve?, out: inout USDText) {
+        let primType = USDLights.areaPrimType(base.shape)
+        var meta: [String] = []
+        if let meridianId {
+            meta.append("    customData = {\n        string meridianId = \(USDNumber.quoted(meridianId))\n    }")
+        }
+        if hasSpread {
+            meta.append("    prepend apiSchemas = [\"ShapingAPI\"]")
+        }
+        let header = meta.isEmpty ? "" : " (\n" + meta.joined(separator: "\n") + "\n)"
+        out.open("def \(primType) \(USDNumber.quoted(name))\(header)")
+        out.curve("color3f inputs:color", color, format: USDFormat.float3)
+        out.curve("float inputs:intensity", intensity, format: USDFormat.float)
+        if base.isNormalized { out.line("bool inputs:normalize = 1") }
+        switch base.shape {
+        case .rectangle:
+            out.curve("float inputs:width", width, format: USDFormat.float)
+            out.curve("float inputs:height", height, format: USDFormat.float)
+        case .disk:
+            out.curve("float inputs:radius", radius, format: USDFormat.float)
+        case .sphere:
+            out.curve("float inputs:radius", radius, format: USDFormat.float)
+            out.line("bool treatAsPoint = 0")
+        case .tube:
+            out.curve("float inputs:length", width, format: USDFormat.float)
+            out.curve("float inputs:radius", radius, format: USDFormat.float)
+        }
+        if hasSpread {
+            out.curve("float inputs:shaping:cone:angle", spread, format: USDFormat.float)
+            out.line("float inputs:shaping:cone:softness = 1")
+        }
+        if base.isTwoSided { out.line("custom bool meridian:twoSided = 1") }
+        if base.isVisibleInCamera { out.line("custom bool meridian:visibleInCamera = 1") }
+        if let range = base.range { out.line("custom float meridian:range = \(USDNumber.text(range))") }
+        if let casts = base.castsShadow { out.line("custom bool meridian:castsShadow = \(casts ? 1 : 0)") }
+        if let bias = base.shadowBias { out.line("custom float meridian:shadowBias = \(USDNumber.text(bias))") }
+        if hasDisabled {
+            out.curve("custom bool meridian:enabled", enabled) { $0[0] >= 0.5 ? "1" : "0" }
+        }
+        if let matrices, !matrices.isEmpty {
+            out.curve("matrix4d xformOp:transform", matrices, format: USDFormat.matrix)
+            out.line("uniform token[] xformOpOrder = [\"xformOp:transform\"]")
+        }
+        out.close()
+    }
+}

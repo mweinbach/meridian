@@ -12,25 +12,62 @@ struct USDSource {
     let metersPerUnit: Double
     let time: Double
 
-    init(url: URL) throws {
+    init(url: URL, convertBinary: Bool = true) throws {
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
         if data.starts(with: [0x50, 0x4b, 3, 4]) {
             let entries = try USDZip.entries(data)
             guard let root = entries.first else { throw USDError("The .usdz archive is empty") }
-            guard root.name.lowercased().hasSuffix(".usda") else {
-                throw USDError("The .usdz root layer \(root.name) is binary USD (.usdc), which is not supported. Re-package it with a .usda root layer.")
-            }
             var members: [String: Data] = [:]
-            for entry in entries { members[entry.name] = entry.data }
+            for entry in entries {
+                members[entry.name] = entry.data
+                let normalized = entry.name.split(separator: "/").filter { $0 != "." }.joined(separator: "/")
+                if members[normalized] == nil { members[normalized] = entry.data }
+            }
             self.members = members
-            base = root.name.split(separator: "/").dropLast().joined(separator: "/")
+            let normalizedRoot = root.name.split(separator: "/").filter { $0 != "." }.joined(separator: "/")
+            base = normalizedRoot.split(separator: "/").dropLast().joined(separator: "/")
             folder = nil
-            layer = try USDParser.parse(root.data)
+            let otherBinaryLayers = entries.dropFirst().contains { entry in
+                let ext = (entry.name as NSString).pathExtension.lowercased()
+                return ["usd", "usdc", "usda"].contains(ext) && USDImportBinary.isBinary(entry.data)
+            }
+            let rootIsBinary = USDImportBinary.isBinary(root.data) || root.name.lowercased().hasSuffix(".usdc")
+            let rootData: Data
+            if rootIsBinary || otherBinaryLayers {
+                let usdLayers: [(path: String, data: Data)] = entries.compactMap { entry in
+                    let ext = (entry.name as NSString).pathExtension.lowercased()
+                    guard ["usd", "usdc", "usda"].contains(ext) else { return nil }
+                    return (entry.name, entry.data)
+                }
+                let rootExt = (root.name as NSString).pathExtension.lowercased()
+                rootData = try USDImportBinary.convertToUSDA(
+                    root.data, label: "\(url.lastPathComponent)/\(root.name)",
+                    fileExtension: rootExt.isEmpty ? "usdc" : rootExt,
+                    allowConversion: convertBinary,
+                    stagedLayers: otherBinaryLayers ? usdLayers : [],
+                    rootRelativePath: otherBinaryLayers ? root.name : nil,
+                    flatten: otherBinaryLayers
+                )
+            } else {
+                rootData = root.data
+            }
+            layer = try USDParser.parse(rootData)
         } else {
             members = [:]
             base = ""
             folder = url.deletingLastPathComponent()
-            layer = try USDParser.parse(data)
+            let layerData: Data
+            if USDImportBinary.isBinary(data) {
+                let ext = url.pathExtension.lowercased()
+                layerData = try USDImportBinary.convertToUSDA(
+                    data, label: url.lastPathComponent,
+                    fileExtension: ext.isEmpty ? "usdc" : ext,
+                    allowConversion: convertBinary
+                )
+            } else {
+                layerData = data
+            }
+            layer = try USDParser.parse(layerData)
         }
         let meters = layer.metadata["metersPerUnit"]?.number ?? 0.01
         guard meters.isFinite, meters > 0 else { throw USDError("metersPerUnit must be positive") }

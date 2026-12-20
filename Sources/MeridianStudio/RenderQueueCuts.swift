@@ -26,10 +26,11 @@ extension RenderQueue {
         try RenderEdit.attachCaches(plan, player: player, game: scene, base: base)
         let editTransform = plan.transform(forEdit: player.edit, environment: scene.currentEnvironment)
         let lutRoot = Compositor.jobAssetRoot(scene: plan.item.scene, base: base)
+        let frameRange = try plan.editClosedFrameRange(totalFrames: plan.frames(ticks: player.duration))
         try await AppleEditMovie.export(player, base: scene, to: target, frames: frames(plan, raster: raster), settings: plan.settings,
                                         fps: plan.fps, shutter: plan.shutter, hud: plan.hud, audio: plan.audio, codec: plan.codec,
                                         transform: editTransform, hdr: plan.hdr, animatic: plan.animatic,
-                                        grade: plan.item.grade, assetRoot: lutRoot,
+                                        grade: plan.item.grade, assetRoot: lutRoot, frameRange: frameRange,
                                         progress: movieProgress(plan, progress))
     }
 }

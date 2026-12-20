@@ -41,6 +41,15 @@ struct ShotSession: Equatable {
     var pictureInPicture = true
 }
 
+/// Cache key for precomputed deterministic waveform peak strips in `EditPanel`.
+struct WaveformCacheKey: Hashable {
+    let audio: String
+    let buckets: Int
+    let trimBits: UInt64
+    let durationBits: UInt64
+    let loop: Bool
+}
+
 /// Caches behind the session: never compared, never saved.
 @MainActor final class ShotCache {
     /// The free view to return to after looking through a camera.
@@ -54,6 +63,28 @@ struct ShotSession: Equatable {
     var flyEnd: Task<Void, Never>?
     var path: (key: String, points: [D3])?
     var pip: (image: CGImage, camera: String, time: CFTimeInterval)?
+    private var waveformToken: UUID?
+    private var waveforms: [WaveformCacheKey: [WaveformPeak]] = [:]
+
+    func waveformPeaks(for clip: AudioClip, audio: String, buckets: Int,
+                       trimStart: Double, durationSeconds: Double?, loop: Bool,
+                       token: UUID) -> [WaveformPeak] {
+        if waveformToken != token {
+            waveforms.removeAll(keepingCapacity: true)
+            waveformToken = token
+        }
+        let key = WaveformCacheKey(audio: audio, buckets: buckets,
+                                   trimBits: trimStart.bitPattern,
+                                   durationBits: (durationSeconds ?? -1).bitPattern,
+                                   loop: loop)
+        if let cached = waveforms[key] { return cached }
+        if waveforms.count >= 256 { waveforms.removeAll(keepingCapacity: true) }
+        let peaks = EditWaveform.peaks(for: clip, buckets: buckets,
+                                       trimStart: trimStart, durationSeconds: durationSeconds,
+                                       loop: loop)
+        waveforms[key] = peaks
+        return peaks
+    }
 }
 
 struct CameraMoveDraft: Equatable {

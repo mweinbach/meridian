@@ -59,7 +59,7 @@ enum USDImportMesh {
 
     typealias Primvar = (values: [USDValue], interpolation: String, indices: [Int]?)
 
-    private static func primvar(_ prim: USDPrim, source: USDSource, names: [String], type: String?) -> Primvar? {
+    static func primvar(_ prim: USDPrim, source: USDSource, names: [String], type: String?) -> Primvar? {
         var candidates = names
         if let type {
             candidates += prim.attributes.filter { $0.value.type == type && $0.key.hasPrefix("primvars:") }.map(\.key).sorted()
@@ -73,7 +73,7 @@ enum USDImportMesh {
     }
 
     /// Element index for a face corner, by interpolation mode.
-    private static func lookup(_ p: Primvar, counts: [Int], indices: [Int], points: Int) -> ((Int, Int) -> Int?) {
+    static func lookup(_ p: Primvar, counts: [Int], indices: [Int], points: Int) -> ((Int, Int) -> Int?) {
         { face, corner in
             let raw: Int
             switch p.interpolation {
@@ -87,7 +87,7 @@ enum USDImportMesh {
         }
     }
 
-    private static func area(_ ring: [D3]) -> Double {
+    static func area(_ ring: [D3]) -> Double {
         var sum = D3.zero
         for i in 1..<(ring.count - 1) {
             let a = ring[i] - ring[0], b = ring[i + 1] - ring[0]

@@ -16,18 +16,21 @@ public struct EditClip: Codable, Equatable, Sendable {
     public var dissolve: Int?
     /// Fade from black at the head and to black at the tail.
     public var fadeIn, fadeOut: Int?
-    /// Playback speed multiplier in 0.1...16.0; nil means 1.0.
+    /// Playback speed multiplier in 0.1...16.0; nil means 1.0. Mutually exclusive with `speedCurve`.
     public var speed: Double?
+    /// Optional speed ramp curve over clip-local record ticks in 0.1...16.0; mutually exclusive with `speed`.
+    public var speedCurve: Curve?
     /// Optional per-clip compositing and color grading stack applied before blending.
     public var grade: CompositeStack?
 
     public init(sequence: String, shot: String? = nil, start: Int? = nil, end: Int? = nil,
-                speed: Double? = nil, grade: CompositeStack? = nil) {
+                speed: Double? = nil, speedCurve: Curve? = nil, grade: CompositeStack? = nil) {
         self.sequence = sequence
         self.shot = shot
         self.start = start
         self.end = end
         self.speed = speed
+        self.speedCurve = speedCurve
         self.grade = grade
     }
 
@@ -52,12 +55,15 @@ public struct EditOverlay: Codable, Equatable, Sendable {
     public static let fontSizeRange: ClosedRange<Float> = 8...256
     public static let paddingRange: ClosedRange<Float> = 0...64
     public static let scaleRange: ClosedRange<Float> = 0.01...4.0
+    public static let trackRange: ClosedRange<Int> = 0...63
 
     public var name: String?
     public var kind: EditOverlayKind
     /// First record tick and length in 60 Hz record ticks.
     public var start: Int
     public var duration: Int
+    /// Optional z-order lane in 0...63; higher tracks draw over lower tracks. Nil means 0.
+    public var track: Int? = nil
     public var fadeIn: Int?
     public var fadeOut: Int?
     /// Peak opacity in 0...1, default 1.0.
@@ -83,13 +89,14 @@ public struct EditOverlay: Codable, Equatable, Sendable {
     public var scale: Float?
 
     public init(kind: EditOverlayKind, start: Int, duration: Int, name: String? = nil,
-                text: String? = nil, texture: String? = nil) {
+                text: String? = nil, texture: String? = nil, track: Int? = nil) {
         self.kind = kind
         self.start = start
         self.duration = duration
         self.name = name
         self.text = text
         self.texture = texture
+        self.track = track
     }
 
     public var label: String {
@@ -101,6 +108,7 @@ public struct EditOverlay: Codable, Equatable, Sendable {
     }
 
     public var effectiveOpacity: Float { opacity ?? 1.0 }
+    public var effectiveTrack: Int { track ?? 0 }
     public var effectiveAnchor: EditOverlayAnchor { anchor ?? .center }
     public var effectiveFontSize: Float { fontSize ?? 48.0 }
     public var effectiveColor: V3 { color ?? V3(1, 1, 1) }
@@ -128,6 +136,11 @@ public struct EditOverlay: Codable, Equatable, Sendable {
         guard name.map({ !$0.isEmpty && $0.count <= 160 }) != false else { throw fail("names are 1...160 characters") }
         guard (0...5_184_000).contains(start) else { throw fail("start must be 0...5184000 ticks") }
         guard (1...5_184_000).contains(duration) else { throw fail("duration must be 1...5184000 ticks") }
+        if let track {
+            guard Self.trackRange.contains(track) else {
+                throw fail("track must be \(Self.trackRange.lowerBound)...\(Self.trackRange.upperBound)")
+            }
+        }
         let fi = fadeIn ?? 0, fo = fadeOut ?? 0
         guard fi >= 0, fo >= 0 else { throw fail("fadeIn and fadeOut must be >= 0") }
         guard fi + fo <= duration else { throw fail("fadeIn + fadeOut (\(fi + fo)) exceeds duration (\(duration))") }
@@ -334,7 +347,10 @@ public struct EditTimeline: Sendable {
         /// The shot's full range, or the clip's untrimmed range.
         public let available: Range<Int>
         public let sequenceDuration: Int
+        /// Integrated time-warp lookup table when `clip.speedCurve` is set; nil otherwise.
+        public let speedRamp: EditSpeedRamp?
         public var length: Int { record.count }
+        public var isRetimed: Bool { clip.speed != nil || speedRamp != nil }
     }
 
     /// One source visible at an edit tick. Weights already include fades.
@@ -384,6 +400,9 @@ public struct EditTimeline: Sendable {
                 guard speed.isFinite, EditClip.speedRange.contains(speed) else {
                     throw fail("speed must be finite in 0.1...16.0")
                 }
+                guard clip.speedCurve == nil else {
+                    throw fail("give speed or speedCurve, not both")
+                }
             }
             if let grade = clip.grade {
                 do { try grade.validate() } catch let error as CompositeError { throw fail("grade: \(error.message)") }
@@ -403,7 +422,16 @@ public struct EditTimeline: Sendable {
             let head = clip.trimStart ?? 0, tail = clip.trimEnd ?? 0
             guard head >= 0, tail >= 0, head + tail < available.count else { throw fail("trims must leave at least one tick") }
             let source = (available.lowerBound + head)..<(available.upperBound - tail)
-            let recordLength = clip.speed.map { max(1, Int((Double(source.count) / $0).rounded())) } ?? source.count
+            let ramp: EditSpeedRamp?
+            if let curve = clip.speedCurve {
+                do { ramp = try EditSpeedRamp(curve: curve, sourceCount: source.count) }
+                catch let error as TrackError { throw fail(error.message) }
+            } else {
+                ramp = nil
+            }
+            let recordLength = ramp?.recordLength
+                ?? clip.speed.map { max(1, Int((Double(source.count) / $0).rounded())) }
+                ?? source.count
             let dissolve = clip.dissolve ?? 0, fadeIn = clip.fadeIn ?? 0, fadeOut = clip.fadeOut ?? 0
             guard dissolve >= 0, fadeIn >= 0, fadeOut >= 0, clip.dissolve != 0, clip.fadeIn != 0, clip.fadeOut != 0 else {
                 throw fail("transition lengths must be positive")
@@ -415,13 +443,17 @@ public struct EditTimeline: Sendable {
                 guard let previous = spans.last else { throw fail("the first clip cannot dissolve; use fadeIn") }
                 guard fadeIn == 0 else { throw fail("a clip cannot both dissolve and fade in") }
                 guard previous.clip.fadeOut == nil else { throw fail("the previous clip fades out, so it cannot dissolve into this one") }
-                let neededTail = Self.sourceTail(recordTicks: dissolve, speed: previous.clip.speed)
+                if let prevRamp = previous.speedRamp {
+                    do { try prevRamp.validateTail(recordTicks: dissolve) }
+                    catch let error as TrackError { throw fail("dissolve tail: \(error.message)") }
+                }
+                let neededTail = Self.sourceTail(recordTicks: dissolve, speed: previous.clip.speed, ramp: previous.speedRamp)
                 guard previous.source.upperBound + neededTail <= previous.sequenceDuration else {
                     throw fail("the dissolve needs \(neededTail) ticks of \(previous.clip.label) after its out point; its sequence ends \(previous.sequenceDuration - previous.source.upperBound) ticks later")
                 }
             }
             spans.append(Span(index: i, clip: clip, source: source, record: record..<(record + recordLength),
-                              available: available, sequenceDuration: sequence.duration))
+                              available: available, sequenceDuration: sequence.duration, speedRamp: ramp))
             record += recordLength
         }
         guard record <= 5_184_000 else { throw TrackError("An edit can run at most 5184000 ticks") }
@@ -429,13 +461,21 @@ public struct EditTimeline: Sendable {
         duration = record
     }
 
-    static func sourceTail(recordTicks: Int, speed: Double?) -> Int {
+    static func sourceTail(recordTicks: Int, speed: Double?, ramp: EditSpeedRamp? = nil) -> Int {
+        if let ramp {
+            return max(1, Int(ramp.tailOffset(after: Double(recordTicks)).rounded(.up)))
+        }
         guard let speed else { return recordTicks }
         return max(1, Int((Double(recordTicks) * speed).rounded(.up)))
     }
 
     /// Map a clip-local record offset to its fractional source tick inside `span.source`.
-    func sourcePosition(in span: Span, local: Double, clampToSource: Bool) -> Double {
+    public func sourcePosition(in span: Span, local: Double, clampToSource: Bool) -> Double {
+        if let ramp = span.speedRamp {
+            let raw = Double(span.source.lowerBound) + ramp.sourceOffset(at: local)
+            let hi = clampToSource ? Double(span.source.upperBound - 1) : Double(span.sequenceDuration - 1)
+            return min(hi, max(Double(span.source.lowerBound), raw))
+        }
         guard let speed = span.clip.speed else { return Double(span.source.lowerBound) + local }
         let raw = Double(span.source.lowerBound) + local * speed
         let hi = clampToSource ? Double(span.source.upperBound - 1) : Double(span.sequenceDuration - 1)
@@ -443,7 +483,11 @@ public struct EditTimeline: Sendable {
     }
 
     /// Map a dissolve-tail record offset past `previous`'s out point to its fractional source tick.
-    func tailPosition(after previous: Span, local: Double) -> Double {
+    public func tailPosition(after previous: Span, local: Double) -> Double {
+        if let ramp = previous.speedRamp {
+            let raw = Double(previous.source.upperBound) + ramp.tailOffset(after: local)
+            return min(Double(previous.sequenceDuration - 1), max(Double(previous.source.lowerBound), raw))
+        }
         guard let speed = previous.clip.speed else { return Double(previous.source.upperBound) + local }
         let raw = Double(previous.source.upperBound) + local * speed
         return min(Double(previous.sequenceDuration - 1), max(Double(previous.source.lowerBound), raw))
@@ -454,7 +498,7 @@ public struct EditTimeline: Sendable {
     public var dissolveHandles: [(from: Span, to: Span, ticks: Int)] {
         zip(spans, spans.dropFirst()).compactMap { a, b in
             guard let dissolve = b.clip.dissolve, a.clip.shot != nil else { return nil }
-            let needed = Self.sourceTail(recordTicks: dissolve, speed: a.clip.speed)
+            let needed = Self.sourceTail(recordTicks: dissolve, speed: a.clip.speed, ramp: a.speedRamp)
             let ticks = a.source.upperBound + needed - a.available.upperBound
             return ticks > 0 ? (a, b, ticks) : nil
         }
@@ -489,14 +533,14 @@ public struct EditTimeline: Sendable {
             let mix = (Double(local) + 0.5) / Double(dissolve)
             let previous = spans[span.index - 1]
             let prevExact = tailPosition(after: previous, local: Double(local))
-            let prevTick = previous.clip.speed == nil
+            let prevTick = !previous.isRetimed
                 ? previous.source.upperBound + local
                 : min(previous.sequenceDuration - 1, max(previous.source.lowerBound, Int(prevExact.rounded())))
             layers.append(Layer(clip: previous.index, tick: prevTick, sourceTick: prevExact, weight: 1 - mix))
             weight *= mix
         }
         let exact = sourcePosition(in: span, local: Double(local), clampToSource: true)
-        let whole = span.clip.speed == nil
+        let whole = !span.isRetimed
             ? span.source.lowerBound + local
             : min(span.source.upperBound - 1, max(span.source.lowerBound, Int(exact.rounded())))
         layers.append(Layer(clip: span.index, tick: whole, sourceTick: exact, weight: weight))
@@ -518,7 +562,7 @@ public struct EditTimeline: Sendable {
             if local < overlap {
                 let d = Double(overlap)
                 head = (min(1, a / d), min(1, b / d))
-                let prevTick = previous.clip.speed == nil
+                let prevTick = !previous.isRetimed
                     ? previous.source.upperBound + local
                     : min(previous.sequenceDuration - 1, max(previous.source.lowerBound, Int(tailPosition(after: previous, local: a).rounded())))
                 result.append((previous.index, prevTick,
@@ -526,7 +570,7 @@ public struct EditTimeline: Sendable {
                 head = (sin(head.0 * .pi / 2), sin(head.1 * .pi / 2))
             } else { head = (1, 1) }
         } else { head = (1, 1) }
-        let curTick = span.clip.speed == nil
+        let curTick = !span.isRetimed
             ? span.source.lowerBound + local
             : min(span.source.upperBound - 1, max(span.source.lowerBound, Int(sourcePosition(in: span, local: a, clampToSource: true).rounded())))
         result.append((span.index, curTick, (head.0 * fade(span, at: a), head.1 * fade(span, at: b))))

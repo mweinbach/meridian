@@ -118,9 +118,12 @@ final class USDCommandTests: XCTestCase {
 
     func testBinaryUSDAndMissingFilesReportClearly() throws {
         try Data("PXR-USDC".utf8).write(to: root.appendingPathComponent("prop.usdc"))
-        let fault = try call(#"{"op":"importUSD","source":"prop.usdc","name":"Prop"}"#, ok: false)
+        let fault = try call(#"{"op":"importUSD","source":"prop.usdc","name":"Prop","convertBinary":false}"#, ok: false)
         guard case .string(let message) = try fault.at("/message") else { return XCTFail("\(fault)") }
         XCTAssertTrue(message.contains("Binary USD (.usdc) is not supported"), message)
+        let autoFault = try call(#"{"op":"importUSD","source":"prop.usdc","name":"Prop"}"#, ok: false)
+        guard case .string(let autoMsg) = try autoFault.at("/message") else { return XCTFail("\(autoFault)") }
+        XCTAssertTrue(autoMsg.contains("Binary USD (.usdc)"), autoMsg)
         try call(#"{"op":"importUSD","source":"missing.usda","name":"Prop"}"#, ok: false)
         try call(#"{"op":"importUSD","source":"prop.usdc","name":"A/B"}"#, ok: false)
     }

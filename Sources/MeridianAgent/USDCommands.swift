@@ -25,7 +25,7 @@ extension Catalog {
             "subdivision": "with polygons, a stack ending in subdivide exports its cage as catmullClark, default false",
             "bakeBlend": "unwrap parts whose box projection blends and bake their maps as the renderers blend them, default true; false keeps the charted coordinates"
         ]),
-        "importUSD": Operation("Import a .usda, or a .usdz with a text root layer: Xforms and meshes become entities with OBJ mesh assets, UsdPreviewSurface networks become library materials and textures, cameras and lights become scene content. Binary .usdc is refused.", required: ["source", "name"], [
+        "importUSD": Operation("Import a .usda, .usdc (auto-converted via usdcat on macOS), or .usdz: Xforms and meshes become entities with OBJ mesh assets, SkelRoot/Skeleton/SkelAnimation become skeletons, skinned GLB models and PoseClips, UsdPreviewSurface networks become library materials and textures, cameras and lights (including animated area lights and DomeLight EXR/HDR skies) become scene content.", required: ["source", "name"], [
             "source": "workspace-relative file, or an @folder project path",
             "name": "asset key prefix and subfolder for written files, e.g. Harbor",
             "parent": "optional entity to attach imported roots under",
@@ -33,9 +33,11 @@ extension Catalog {
             "lights": "import lights and the first distant light as the sun, default true",
             "cameras": "every Camera prim also becomes a camera entity with its focal length, gate, f-stop, focus and clipping, default false",
             "dome": "with lights, the first lat-long DomeLight with an .exr or .hdr map becomes the sky light, default false",
-            "sequence": "new sequence name: time-sampled transforms, visibility and lenses of imported entities become its property tracks at 60 ticks a second from startTimeCode",
+            "sequence": "new sequence name: time-sampled transforms, visibility, area lights and lenses of imported entities become its property tracks at 60 ticks a second from startTimeCode",
             "maxSamples": "refuse an import with more distinct time samples than this, 1...\(USDImportOptions.maximumSamples), default 100000",
-            "polygons": "meshes with creases or an authored catmullClark scheme become modelled shapes with crease and subdivide edits, default false"
+            "polygons": "meshes with creases or an authored catmullClark scheme become modelled shapes with crease and subdivide edits, default false",
+            "skeletons": "import SkelRoot, Skeleton, skinned meshes and SkelAnimation into Skeleton, skinned model and PoseClip assets, default true",
+            "convertBinary": "on macOS, automatically convert binary .usdc layers (PXR-USDC) to temporary .usda via usdcat before parsing, default true"
         ])
     ]
 }
@@ -97,6 +99,8 @@ extension AgentSession {
         options.sequence = try a.optionalString("sequence")
         options.maxSamples = try a.integer("maxSamples", default: 100_000)
         options.polygons = try a.bool("polygons", default: false)
+        options.skeletons = try a.bool("skeletons", default: true)
+        options.convertBinary = try a.bool("convertBinary", default: true)
         do {
             return changed(try game.importUSD(from: url, assetRoot: root, options: options))
         } catch let error as USDError {
@@ -106,7 +110,7 @@ extension AgentSession {
         } catch let error as TrackError {
             throw Fault("Imported animation rejected: \(error.message)")
         } catch let error as ModelingError {
-            throw Fault("Imported polygons rejected: \(error)")
+            throw Fault("Imported model rejected: \(error)")
         }
     }
 }
@@ -125,7 +129,8 @@ extension MCPServer {
         case ("exportUSD", "fps"): return integer(1, 60)
         case ("exportUSD", "tolerance"): return ["type": .string("number"), "minimum": .real(0), "maximum": .real(1)]
         case ("exportUSD", "cameras"), ("exportUSD", "skeletons"), ("exportUSD", "polygons"), ("exportUSD", "subdivision"),
-             ("importUSD", "cameras"), ("importUSD", "dome"), ("importUSD", "polygons"):
+             ("importUSD", "cameras"), ("importUSD", "dome"), ("importUSD", "polygons"),
+             ("importUSD", "skeletons"), ("importUSD", "convertBinary"):
             return ["type": .string("boolean")]
         case ("importUSD", "maxSamples"): return integer(1, USDImportOptions.maximumSamples)
         default: return nil

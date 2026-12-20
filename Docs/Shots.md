@@ -115,7 +115,8 @@ An edit is an ordered list of clips, stored with the scene under `edits`. Each c
 | `trimStart`, `trimEnd` | Ticks removed from the head and tail. |
 | `dissolve` | Cross-dissolve ticks from the previous clip. |
 | `fadeIn`, `fadeOut` | Ticks fading up from black and down to black. |
-| `speed` | Optional playback speed multiplier in `0.1...16.0` (default `1.0`). Record length is `max(1, round(sourceCount / speed))`; dissolve and fade bounds apply to the scaled record length. |
+| `speed` | Optional playback speed multiplier in `0.1...16.0` (default `1.0`). Mutually exclusive with `speedCurve`. Record length is `max(1, round(sourceCount / speed))`; dissolve and fade bounds apply to the scaled record length. |
+| `speedCurve` | Optional `Curve` over clip-local record ticks defining instantaneous speed in `0.1...16.0`. Mutually exclusive with `speed`. All keys, interior segment samples and dissolve tails must stay finite and within `0.1...16.0`. Integrated deterministically via composite Simpson quadrature into a fixed-resolution lookup table (`EditSpeedRamp`, 1024...4096 segments) so `EditPlayer`, `OutputEdit`, `RenderTimedEdit`, `EditExport`, `AppleEditMovie`, `EditMix` and `EditAudioMixer` resampling agree identically on source time. |
 | `grade` | Optional per-clip `CompositeStack` applied before linear-HDR blending during dissolves. |
 | `name` | Label for reports and conform files. |
 
@@ -124,7 +125,7 @@ The edit's `fps` (24, 25, 30 or 60, default 24) sets the conform frame rate. `ha
 | Edit field | Meaning |
 | --- | --- |
 | `grade` | Optional master `CompositeStack` applied once after clip blending and before overlays. Precedence is `job > clip > shot > scene` (a disabled higher grade suppresses lower ones). |
-| `overlays` | Up to 128 timed display overlays (`kind`: `text` or `image`) with `start`, `duration`, optional `fadeIn`, `fadeOut`, `opacity` (`0...1`), normalized `position` (`[x, y]` in `0...1`, top-left origin), and `anchor` (`center`, `topLeft`, `topRight`, `bottomLeft`, `bottomRight`). Text overlays take `text` (`1...500` chars, supports `\n`), `fontSize` (`8...256` px at 1080p, scaled with frame height), `color`, `background`, `backgroundOpacity`, and `padding` (`0...64`). Image overlays take a registered `texture` key and `scale` (`0.01...4.0`, fraction of frame height). |
+| `overlays` | Up to 128 timed display overlays (`kind`: `text` or `image`) with `start`, `duration`, optional `track` (`0...63`, default `0`; higher tracks draw over lower tracks, ties keep author order), `fadeIn`, `fadeOut`, `opacity` (`0...1`), normalized `position` (`[x, y]` in `0...1`, top-left origin), and `anchor` (`center`, `topLeft`, `topRight`, `bottomLeft`, `bottomRight`). Text overlays take `text` (`1...500` chars, supports `\n`), `fontSize` (`8...256` px at 1080p, scaled with frame height), `color`, `background`, `backgroundOpacity`, and `padding` (`0...64`). Image overlays take a registered `texture` key and `scale` (`0.01...4.0`, fraction of frame height). |
 | `audioTracks` | Up to 64 extra audio clips mixed deterministically into the 48 kHz stereo soundtrack with `audio` (registered sound asset key), `start`, optional `trimStart` (seconds), `duration` (record ticks), `fadeIn`, `fadeOut`, `gain` (`0...4`), `gainCurve` (`Curve` over clip-local ticks multiplying `gain`, clamped `0...4`), and `loop`. |
 
 ```json
@@ -145,14 +146,16 @@ A movie of an edit with `hud` burns in each clip's captions from its own sequenc
 
 `sampleEdit` lists the clips on the record timeline (including `speed` when set). With a `tick`, it also lists which source ticks are on screen (including exact fractional `sourceTick` for retimed clips) and in the mix, with their weights and gains, plus active `overlays` and `audioTracks`. With `sequence` in place of `name`, it uses the sequence's shots in order. That is also what renders and exports do for a sequence.
 
-### Worked example: speed, per-clip grades and overlays
+### Worked example: speed ramps, overlay tracks and frame range
 
 ```jsonl
+{"op":"createProject","path":"EditDemo"}
 {"op":"reset","terrain":false,"seed":5}
 {"op":"put","name":"prop","mesh":"sphere","position":[0,0.8,-4],"velocity":[1.2,0,0],"color":[0.7,0.7,0.7]}
 {"op":"cutscene","name":"reel","timeline":{"duration":120,"cameras":[{"tick":0,"position":[0,1.2,2]}],"shots":[{"name":"slow","start":0,"end":40},{"name":"warm","start":40,"end":80}]}}
-{"op":"edit","name":"teaser","edit":{"fps":30,"grade":{"transform":"agx","layers":[{"kind":"lens","vignette":0.2}]},"clips":[{"sequence":"reel","shot":"slow","speed":0.5,"grade":{"layers":[{"kind":"cdl","slope":[0.7,0.95,1.4]}]}},{"sequence":"reel","shot":"warm","dissolve":8,"grade":{"layers":[{"kind":"cdl","slope":[1.4,0.98,0.6]}]}}],"overlays":[{"name":"Title","kind":"text","start":6,"duration":60,"fadeIn":10,"fadeOut":10,"text":"Stormwatch\nTeaser","fontSize":52,"position":[0.5,0.86],"anchor":"center","background":[0.03,0.05,0.09],"backgroundOpacity":0.7,"padding":14}]}}
+{"op":"edit","name":"teaser","edit":{"fps":30,"grade":{"transform":"agx","layers":[{"kind":"lens","vignette":0.2}]},"clips":[{"sequence":"reel","shot":"slow","speedCurve":{"keys":[{"tick":0,"value":0.5,"interpolation":"linear"},{"tick":40,"value":2.0,"interpolation":"linear"}]},"grade":{"layers":[{"kind":"cdl","slope":[0.7,0.95,1.4]}]}},{"sequence":"reel","shot":"warm","dissolve":8,"grade":{"layers":[{"kind":"cdl","slope":[1.4,0.98,0.6]}]}}],"overlays":[{"name":"Title","kind":"text","start":6,"duration":60,"track":2,"fadeIn":10,"fadeOut":10,"text":"Stormwatch\nTeaser","fontSize":52,"position":[0.5,0.86],"anchor":"center","background":[0.03,0.05,0.09],"backgroundOpacity":0.7,"padding":14},{"name":"Plate","kind":"text","start":6,"duration":60,"track":0,"text":"BASE","fontSize":32,"position":[0.5,0.86]}]}}
 {"op":"sampleEdit","name":"teaser","tick":11}
+{"op":"renderJob","job":{"items":[{"edit":"teaser","output":"Renders/teaser.####.png","renderer":"software","width":64,"height":36,"fps":30,"frameRange":[2,4]}]}}
 ```
 
 ### Playing an edit
@@ -170,6 +173,7 @@ Render-job items take five more fields:
 | `handles` | Ticks before and after a shot, 0...216000. Default the edit's, else 0. |
 | `animatic` | Render one pose per clip, from the middle of its source, and hold it. The timing, transitions and sound are the edit's. |
 | `contactSheet` | Write one PNG tiling a frame from every shot of the sequence, or every clip of the edit. |
+| `frameRange` | Optional `[first, last]` inclusive frame numbers (relative to `firstFrame`, default `1`). Works on sequences, shots and edits (both EXR/PNG sequences and edit `.mov`/`.mp4` movies, writing only the requested frames with sample-accurate trimmed 48 kHz audio). For edits, `first <= last` and the range must lie completely inside the edit's total frames. |
 
 `output` can use `{sequence}`, `{shot}` and `{edit}`. A clip with a tick range is named after its sequence. `/`, `\` and `:` in names become `_`. `*` requires `{shot}` in `output`. Shots and edits set their own range, so `startTick` and `ticks` are refused. Edits and animatics write beauty only (no passes).
 
@@ -281,3 +285,13 @@ Loading checks shots, camera components and edits with the same rules as the com
 - A camera attached to a joint can't be keyed by a move or flown from Studio.
 - Visibility is bounding-box coverage without occlusion.
 - `meridian-metal` renders edits offline. Studio's edit panel plays an edit's picture and sound in the viewport; the live game window plays sequences and shots but not edits.
+- In Studio's `EditPanel`, audio tracks display cached `(min, max)` mono-folded waveform peaks (`EditWaveform.peaks`), interactive `gainCurve` editing (click to add keys, drag to move in a single undo gesture, switch interpolation, or remove keys), a `speedCurve` ramp toggle and curve editor on video clips, and overlay track lanes (`T1`, `T2`, ...) stacked by descending z-order.
+
+## Measured release speeds (Apple silicon)
+
+- `EditSpeedRamp` LUT construction (1024 segments), monotonicity checks across 500...1000 samples, validation and cross-component agreement (`EditTimeline`, `EditPlayer`, `TimedEdit`, `EditExport`): ~2 ms.
+- `EditOverlayRenderer` multi-track z-order compositing (4 tracks, 100x100 RGB8/RGBA8/RGB16/HDRFrame): ~2 ms.
+- `EditWaveform.peaks` deterministic peak extraction (1000 samples, 50 buckets, looped and unlooped): < 1 ms.
+- `EditAudioMixer.resample` + 10 ticks of ramped `EditPlayer.sound()` and software `picture()`: ~15 ms.
+- `frameRange` PNG sequence export (full vs ranged 4-frame non-timed and 3-frame timed blend at 24x16 software): ~27 ms total.
+- `AppleEditMovie` + `AppleTimedMovie` ranged `.mov` export with sample-accurate trimmed 48 kHz AAC audio (4 short encodes at 32x18): ~536 ms total.

@@ -36,6 +36,10 @@ extension MCPServer {
         case "grade" where operation == "editClip" || operation == "editEntry":
             return ["type": .string("object")]
         case "speed" where operation == "editClip": return number(0.1, 16)
+        case "speedCurve" where operation == "editClip":
+            if case .object(let shape) = filmSchema(Catalog.curve, name: "curve") { return shape }
+            return ["type": .string("object")]
+        case "track" where operation == "editOverlay": return number(0, 63, integer: true)
         case "kind" where operation == "editOverlay":
             return ["type": .string("string"), "enum": .array(EditOverlayKind.allCases.map { .string($0.rawValue) })]
         case "anchor" where operation == "editOverlay":

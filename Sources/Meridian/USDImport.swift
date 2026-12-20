@@ -1,9 +1,9 @@
 import Foundation
 
 extension Game {
-    /// Read a `.usda`, or a `.usdz` with a text root layer, into the scene.
-    /// Meshes and textures become project files under `assetRoot`, materials
-    /// join the library, and the whole import commits only if every step succeeds.
+    /// Read a `.usda`, `.usdc` (auto-converted via `usdcat` on macOS when `convertBinary` is true),
+    /// or `.usdz` into the scene. Meshes, skinned models and textures become project files under
+    /// `assetRoot`, materials join the library, and the whole import commits only if every step succeeds.
     public func importUSD(from url: URL, assetRoot: URL, options: USDImportOptions) throws -> USDImportReport {
         guard VisualMaterial.validKey(options.name), !options.name.contains("/"),
               !assets.files.keys.contains(where: { $0.hasPrefix(options.name + "/") }) else {
@@ -19,7 +19,7 @@ extension Game {
         guard (1...USDImportOptions.maximumSamples).contains(options.maxSamples) else {
             throw USDError("maxSamples must be 1...\(USDImportOptions.maximumSamples)")
         }
-        let source = try USDSource(url: url)
+        let source = try USDSource(url: url, convertBinary: options.convertBinary)
         var plan = try USDImportPlan(source: source, game: self, options: options)
         var written: [URL] = []
         func write(_ data: Data, _ path: String) throws {
@@ -31,6 +31,7 @@ extension Game {
         }
         do {
             for mesh in plan.meshes { try write(Data(mesh.obj.utf8), mesh.path) }
+            for model in plan.modelFiles { try write(model.data, model.path) }
             for file in plan.environments { try write(file.data, file.path) }
             for file in plan.textures.files {
                 try write(file.data, "\(options.textureFolder)/\(options.name)/\(file.key.dropFirst(options.name.count + 1)).\(file.ext)")
@@ -54,6 +55,10 @@ struct USDImportPlan {
     let options: USDImportOptions
     var entities: [Entity] = []
     var meshes: [MeshFile] = []
+    var modelFiles: [(key: String, path: String, data: Data)] = []
+    var skeletons: [(key: String, skeleton: Skeleton)] = []
+    var poseClips: [(name: String, clip: PoseClip)] = []
+    var areaLightPrims: [String: String] = [:]
     var textures: USDTextureTable
     var materials: [(name: String, material: VisualMaterial)] = []
     var worldLights: [PointLight] = []
@@ -76,6 +81,8 @@ struct USDImportPlan {
     var meshKeys: [String: String] = [:]
     var meshNames = USDNames()
     var ids: Set<String>
+    var skelKeys: Set<String>
+    var clipNames: Set<String>
     var library: [String: VisualMaterial]
 
     init(source: USDSource, game: Game, options: USDImportOptions) throws {
@@ -83,6 +90,8 @@ struct USDImportPlan {
         self.options = options
         textures = USDTextureTable(prefix: options.name)
         ids = Set(game.entities.keys)
+        skelKeys = Set(game.skeletons.keys)
+        clipNames = Set(game.poseClips.keys)
         library = game.visualMaterials
         report.warnings = source.layer.warnings
         var parent: (id: String, placement: (position: D3, basis: Basis, scale: D3))?
@@ -99,16 +108,22 @@ struct USDImportPlan {
         }
         report.entities = entities.map(\.id)
         report.materials = materials.map(\.name)
-        report.assets = meshes.map(\.key) + textures.files.map(\.key) + environments.map(\.key)
+        report.assets = meshes.map(\.key) + modelFiles.map(\.key) + textures.files.map(\.key) + environments.map(\.key)
         report.lights = worldLights.count + entities.filter { $0.light != nil }.count
         report.camera = camera != nil
         report.sun = sun != nil
         if options.dome { report.sky = sky != nil }
         if options.polygons { report.shapes = shapes.map(\.key) }
+        if !skeletons.isEmpty { report.skeletons = skeletons.map(\.key) }
+        if !poseClips.isEmpty { report.poseClips = poseClips.map(\.name) }
         if let name = options.sequence, let sequence {
             report.sequence = name
             report.tracks = sequence.tracks?.count ?? 0
         }
+    }
+
+    mutating func visitChild(_ prim: USDPrim, parentWorld: USDAffine, entity parent: String?, game: Game) throws {
+        try visit(prim, parentWorld: parentWorld, entity: parent, game: game)
     }
 
     private mutating func visit(_ prim: USDPrim, parentWorld: USDAffine, entity parent: String?, game: Game) throws {
@@ -123,6 +138,9 @@ struct USDImportPlan {
         switch prim.type {
         case "Mesh":
             try entity(for: prim, mesh: prim, world: world, parent: parent, game: game)
+        case "SkelRoot" where options.skeletons:
+            if try importSkelRoot(prim, world: world, parent: parent, game: game) { return }
+            fallthrough
         case "Xform", "", "Scope", "SkelRoot":
             let kept = prim.children.filter { $0.specifier == "def" && $0.metadata["active"]?.number != 0 }
             let meshes = kept.filter { $0.type == "Mesh" }
@@ -155,6 +173,7 @@ struct USDImportPlan {
             guard options.lights else { break }
             let treatAsPoint = source.number(prim, "treatAsPoint").map { $0 != 0 }
             let hasRadius = (source.number(prim, "inputs:radius") ?? 0) > 0
+                || prim.attributes["inputs:radius"]?.samples.contains { ($0.value.number ?? 0) > 0 } == true
             if treatAsPoint != true && hasRadius {
                 try importAreaLight(prim, world: world, owner: parent)
             } else {
@@ -253,6 +272,10 @@ struct USDImportPlan {
         if record { placed[e.id] = (position, basis, scale) }
     }
 
+    func materialBinding(_ prim: USDPrim) -> String? { binding(prim) }
+
+    mutating func materialLook(_ path: String, game: Game) -> String? { look(path, game: game) }
+
     /// The nearest bound material path, walking up from the mesh.
     private func binding(_ prim: USDPrim) -> String? {
         var node: USDPrim? = prim
@@ -289,8 +312,11 @@ struct USDImportPlan {
 
     func apply(to game: Game, root: URL) throws {
         for mesh in meshes { try game.register(SceneAsset(kind: "mesh", path: mesh.path), as: mesh.key, assetRoot: root) }
+        for model in modelFiles { try game.register(SceneAsset(kind: "model", path: model.path), as: model.key, assetRoot: root) }
         for file in environments { try game.register(SceneAsset(kind: "environment", path: file.path), as: file.key, assetRoot: root) }
         for (key, recipe) in shapes { try game.modelShape(recipe, as: key) }
+        for entry in skeletons { try game.setSkeleton(entry.skeleton, named: entry.key) }
+        for entry in poseClips { try game.setPoseClip(entry.clip, named: entry.name) }
         for file in textures.files {
             let path = "\(options.textureFolder)/\(options.name)/\(file.key.dropFirst(options.name.count + 1)).\(file.ext)"
             try game.register(SceneAsset(kind: file.kind, path: path), as: file.key, assetRoot: root)
