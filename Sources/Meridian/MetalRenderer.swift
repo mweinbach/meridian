@@ -74,6 +74,7 @@ public final class MetalRenderer {
     private var liveNext = 0, liveUsed = false
     private var textures = MetalTextureCache()
     private let volumeCache = MetalVolumeCache()
+    private let particleCache = MetalParticleCache()
     public var textureResidency: TextureResidency { textures.metrics }
     /// Bytes of live meshes copied to the GPU for the last frame encoded:
     /// the pages that changed since its submission slot last drew them.
@@ -664,7 +665,8 @@ public final class MetalRenderer {
         lit = frame.emitters
         activeArea = frame.areaLights
         let hasVolumes = !scene.volumes.isEmpty
-        let keepDepth = frame.keepDepth || hasVolumes
+        let hasParticles = !scene.particles.isEmpty
+        let keepDepth = frame.keepDepth || hasVolumes || hasParticles
         try encodeView(frame.draws, frame: frame.main, target: target, mirror: reflection?.color,
                        panorama: frame.panorama, shoreline: frame.shoreline,
                        saveDepth: keepDepth || frame.hasTransmission, into: command)
@@ -743,6 +745,13 @@ public final class MetalRenderer {
             }
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             encoder.endEncoding()
+        }
+        if hasParticles {
+            try particleCache.encode(
+                scene: scene, target: target, saveDepth: frame.keepDepth,
+                reversedDepth: reversedDepth, readDepth: readDepth,
+                meshes: &meshes, texture: { try self.texture($0) }, into: command
+            )
         }
         let color = try post.optics(target, frame: frame) { try fullscreen($0, into: command) }
         if !frame.overlays.isEmpty {
