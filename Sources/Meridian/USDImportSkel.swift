@@ -2,14 +2,19 @@ import Foundation
 
 extension USDImportPlan {
     /// Resolve a relative or absolute USD prim path against `prim.path`.
+    /// Resolves `.` and `..` path components before stripping any `.property` suffix.
     func resolvePrimPath(_ raw: String, relativeTo prim: USDPrim) -> String {
-        let stripped = raw.split(separator: ".", maxSplits: 1).first.map(String.init) ?? raw
-        var parts: [String] = stripped.hasPrefix("/") ? [] : prim.path.split(separator: "/").map(String.init)
-        for segment in stripped.split(separator: "/") {
+        var parts: [String] = raw.hasPrefix("/") ? [] : prim.path.split(separator: "/").map(String.init)
+        for segment in raw.split(separator: "/") {
             switch segment {
             case ".": continue
             case "..": if !parts.isEmpty { parts.removeLast() }
-            default: parts.append(String(segment))
+            default:
+                let primName = segment.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false).first ?? segment
+                if !primName.isEmpty { parts.append(String(primName)) }
+                if segment.contains(".") {
+                    return "/" + parts.joined(separator: "/")
+                }
             }
         }
         return "/" + parts.joined(separator: "/")
@@ -60,11 +65,14 @@ extension USDImportPlan {
     /// Returns `false` if the `SkelRoot` has no skinned meshes or skeleton, so the
     /// caller can fall back to standard `Xform` traversal.
     mutating func importSkelRoot(_ root: USDPrim, world: USDAffine, parent: String?, game: Game) throws -> Bool {
+        let skippedTypes: Set<String> = ["Skeleton", "SkelAnimation", "BlendShape", "Material", "Shader", "NodeGraph", "GeomSubset"]
         var skinnedMeshes: [USDPrim] = []
+        var skinnedPaths: Set<String> = []
+        var ancestorOfSkinned: Set<String> = []
         var skeletonCandidates: [USDPrim] = []
-        var extraChildren: [USDPrim] = []
 
-        func collect(_ prim: USDPrim, topLevel: Bool) {
+        func collectSkinned(_ prim: USDPrim) -> Bool {
+            var found = false
             for child in prim.children {
                 guard child.specifier == "def", child.metadata["active"]?.number != 0 else { continue }
                 switch child.type {
@@ -76,28 +84,40 @@ extension USDImportPlan {
                     if child.attributes["primvars:skel:jointIndices"] != nil
                         && child.attributes["primvars:skel:jointWeights"] != nil {
                         skinnedMeshes.append(child)
-                    } else if topLevel {
-                        extraChildren.append(child)
+                        skinnedPaths.insert(child.path)
+                        found = true
                     }
-                case "Xform", "Scope":
-                    let before = skinnedMeshes.count
-                    collect(child, topLevel: false)
-                    if skinnedMeshes.count == before && topLevel {
-                        extraChildren.append(child)
-                    } else if topLevel {
-                        for sub in child.children where sub.specifier == "def" && sub.metadata["active"]?.number != 0
-                            && !["Skeleton", "SkelAnimation", "BlendShape", "Material", "Shader", "NodeGraph", "GeomSubset"].contains(sub.type)
-                            && !skinnedMeshes.contains(where: { $0 === sub }) {
-                            extraChildren.append(sub)
-                        }
+                case "Xform", "Scope", "":
+                    if collectSkinned(child) {
+                        ancestorOfSkinned.insert(child.path)
+                        found = true
                     }
                 default:
-                    if topLevel { extraChildren.append(child) }
+                    break
+                }
+            }
+            return found
+        }
+        _ = collectSkinned(root)
+        guard !skinnedMeshes.isEmpty else { return false }
+
+        var extraChildren: [(prim: USDPrim, parentWorld: USDAffine, resetParent: Bool)] = []
+        func collectExtras(_ prim: USDPrim, curWorld: USDAffine, resetParent: Bool) throws {
+            for child in prim.children {
+                guard child.specifier == "def", child.metadata["active"]?.number != 0 else { continue }
+                if skippedTypes.contains(child.type) || skinnedPaths.contains(child.path) { continue }
+                if ancestorOfSkinned.contains(child.path) {
+                    let local = try source.local(child)
+                    let reset = source.resets(child)
+                    let nextWorld = local.then(reset ? source.stage : curWorld)
+                    worlds[child.path] = nextWorld
+                    try collectExtras(child, curWorld: nextWorld, resetParent: resetParent || reset)
+                } else {
+                    extraChildren.append((child, curWorld, resetParent))
                 }
             }
         }
-        collect(root, topLevel: true)
-        guard !skinnedMeshes.isEmpty else { return false }
+        try collectExtras(root, curWorld: world, resetParent: false)
 
         func findRel(_ name: String, startingAt prim: USDPrim?) -> USDPrim? {
             var node = prim
@@ -191,8 +211,10 @@ extension USDImportPlan {
         if let animationClipName { e.animation = animationClipName }
         entities.append(e)
 
-        for child in extraChildren {
-            try visitChild(child, parentWorld: world, entity: id, game: game)
+        let resetEntity = options.parent.flatMap { placed[$0] == nil ? nil : $0 }
+        for extra in extraChildren {
+            try visitChild(extra.prim, parentWorld: extra.parentWorld,
+                           entity: extra.resetParent ? resetEntity : id, game: game)
         }
         return true
     }

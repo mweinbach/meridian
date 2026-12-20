@@ -592,4 +592,78 @@ final class USDUpgradesTests: XCTestCase {
         throw XCTSkip("usdcat auto-conversion is macOS-only")
         #endif
     }
+
+    func testSkelRelativePathAndExtraChildAncestorTransform() throws {
+        let dir = try tempDir()
+        let usda = """
+        #usda 1.0
+        (
+            metersPerUnit = 1
+            upAxis = "Y"
+        )
+        def SkelRoot "Rig"
+        {
+            double3 xformOp:translate = (1, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Skeleton "WrongSkel"
+            {
+                uniform token[] joints = ["WrongRoot"]
+                uniform matrix4d[] bindTransforms = [( (1,0,0,0), (0,1,0,0), (0,0,1,0), (0,0,0,1) )]
+                uniform matrix4d[] restTransforms = [( (1,0,0,0), (0,1,0,0), (0,0,1,0), (0,0,0,1) )]
+            }
+
+            def Skeleton "TargetSkel"
+            {
+                uniform token[] joints = ["TargetRoot"]
+                uniform matrix4d[] bindTransforms = [( (1,0,0,0), (0,1,0,0), (0,0,1,0), (0,0,0,1) )]
+                uniform matrix4d[] restTransforms = [( (1,0,0,0), (0,1,0,0), (0,0,1,0), (0,0,0,1) )]
+            }
+
+            def Xform "Group"
+            {
+                double3 xformOp:translate = (0, 5, 2)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                def Mesh "Body"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0,0,0), (1,0,0), (0,1,0)]
+                    int[] primvars:skel:jointIndices = [0, 0, 0] (elementSize = 1)
+                    float[] primvars:skel:jointWeights = [1, 1, 1] (elementSize = 1)
+                    rel skel:skeleton = <../../TargetSkel>
+                }
+
+                def Mesh "Prop"
+                {
+                    double3 xformOp:translate = (0, 1, -1)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0,0,0), (1,0,0), (0,1,0)]
+                }
+            }
+        }
+        """
+        let url = dir.appendingPathComponent("rel.usda")
+        try Data(usda.utf8).write(to: url)
+        let dst = Game(seed: 7, terrain: false)
+        let rep = try dst.importUSD(from: url, assetRoot: dir.appendingPathComponent("out"), options: USDImportOptions(name: "Rel"))
+        let skels = rep.skeletons ?? []
+        XCTAssertTrue(skels.contains { $0.contains("TargetSkel") }, "Expected ../../TargetSkel, got \(skels)")
+        XCTAssertFalse(skels.contains { $0.contains("WrongSkel") })
+        let prop = try XCTUnwrap(dst.entities["Prop"], "Expected extra sibling Prop, got \(dst.entities.keys)")
+        XCTAssertEqual(prop.parent, "Rig")
+        // Local to Rig (1,0,0): Group (0,5,2) + Prop (0,1,-1) = (0,6,1).
+        XCTAssertEqual(prop.position.x, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(prop.position.y, 6.0, accuracy: 1e-6)
+        XCTAssertEqual(prop.position.z, 1.0, accuracy: 1e-6)
+        let propWorld = try XCTUnwrap(dst.worldEntity("Prop")).position
+        XCTAssertEqual(propWorld.x, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(propWorld.y, 6.0, accuracy: 1e-6)
+        XCTAssertEqual(propWorld.z, 1.0, accuracy: 1e-6)
+        // Body must not be imported twice as a static sibling.
+        XCTAssertNil(dst.entities["Body"])
+    }
 }
