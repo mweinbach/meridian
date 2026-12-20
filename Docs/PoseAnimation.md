@@ -4,7 +4,7 @@ Skinned characters can be animated inside Meridian, not only with clips imported
 
 - **Pose clips** live in the scene's asset library (`Game.poseClips`, saved as `poseClips`). A clip holds per-joint rotation, translation and scale curves and morph-weight curves. It plays anywhere an imported clip name does: `put.animation`, animation keys, avatar bindings, retarget sources, foot grounding and pose layers.
 - **Pose stacks** add layers, joint keys and constraints over an actor's clip. An entity's stack (`Entity.poseStack`) plays on the world clock. A sequence's stack (`Cutscene.poses[id]`) plays on the sequence clock.
-- **Constraints** cover N-bone chain IK with a pole and joint limits, aim, copy-transform, limit-rotation, `childOf` (with zero-pop space switching), `copyScale`, `limitLocation`, `limitScale`, `floor` and `followPath`. Each one has a keyable influence.
+- **Constraints** cover N-bone chain IK with a pole and joint limits, aim, copy-transform, limit-rotation, `childOf` (with zero-pop space switching), `copyScale`, `limitLocation`, `limitScale`, `floor`, `followPath`, `splineIK`, `stretchTo`, `dampedTrack`, `limitDistance`, `copyLocation` and `copyRotation`. Each one has a keyable influence.
 - **Tools** capture the presented pose as keys, convert an imported clip to an editable one, bake constraints to keys, mirror left and right, retime, trim and loop-match clips, and export everything as GLB.
 
 Curves are the [animation curves](AnimationCurves.md): 60 Hz ticks, `constant`, `linear` or `bezier` keys, easing presets and extrapolation. Rotation is three channels of yaw, pitch and roll that must share key ticks. It is interpolated on the sphere: slerp for linear keys and squad for Bézier keys.
@@ -111,6 +111,12 @@ Sequence stack keys lie within the sequence's duration.
 | `limitScale` | Clamps a joint's scale factor from rest (or a whole entity's local scale) with optional `min` and `max` `[x, y, z]` arrays (`> 0`, `min ≤ max`). |
 | `floor` | Keeps `joint` or the whole entity on the positive side of a plane through `target` (or world origin when `target` is omitted). `axis` sets the plane normal (`[x, y, z]` or `"+X"`, `"-X"`, `"+Y"`, `"-Y"`, `"+Z"`, `"-Z"`; default `+Y`). Optional `floorOffset` shifts the plane along `axis` (default `0`). |
 | `followPath` | Places `joint` or the whole entity along a named `curve` shape asset (`Game.shapes[curve].curve.splines[0]`). `offset` is a keyable normalized arc-length `Curve` (`0...1` when `loop` is `false`, default `0`; any finite value wrapped modulo 1 when `loop: true`). Optional `followCurve` (default `true`) aligns `axis` (default `+Z`) with the spline tangent keeping `up` (default `+Y`) near world up. Optional `target` anchors the spline in another entity's or joint's frame. |
+| `splineIK` | Aligns a joint chain ending at `joint` along a named `curve` shape asset. `chainLength` (`1...64`, default `1`) must not exceed the ancestor depth of `joint`. Optional `evenDivisions` (default `false`) spaces joints evenly along arc length instead of using rest bone proportions. `yScaleMode` is `fitCurve` (default), `none` (keep rest length) or `boneOriginal` (keep pre-constraint Y scale). Joint-only. |
+| `stretchTo` | Swings `+Y` toward `target` and scales along `+Y` to match distance. Optional `restLength` (`> 0`) defaults to the bone's rest length (or `1` on a whole entity). `volumeMode` is `xz` (default), `x`, `z` or `none`; `volumeVariation` (`0...100`, default `1`) sets the squash-stretch exponent (`ratio^(-v/2)` for `xz`, `ratio^(-v)` for `x`/`z`). Optional `bulgeMin` and `bulgeMax` (`> 0`, `bulgeMin <= bulgeMax`) clamp the bulge factor. |
+| `dampedTrack` | Applies the minimal-rotation swing taking `trackAxis` (`+X`, `-X`, `+Y`, `-Y`, `+Z`, `-Z`; default `+Y`) onto the direction to `target`, with a deterministic 180-degree orthogonal fallback and no twist roll. |
+| `limitDistance` | Clamps the world-meter distance between `joint` (or the whole entity) and `target` against `distance` (`>= 0`). `limitMode` is `inside` (default), `outside` or `onSurface`. When coincident with `target`, uses a deterministic `+Y` push direction. |
+| `copyLocation` | Copies `target`'s translation onto `joint` or the whole entity. Optional `useX`/`useY`/`useZ` (default `true`, at least one `true`), `invertX`/`invertY`/`invertZ` (default `false`), `useOffset` (default `false`; JSON also accepts `offset` as a boolean), and `ownerSpace`/`targetSpace` (`world` default, or `local`). |
+| `copyRotation` | Copies `target`'s orientation onto `joint` or the whole entity. Uses the same `useX`/`useY`/`useZ` (pitch/yaw/roll), `invertX`/`invertY`/`invertZ`, `useOffset` (default `false`; JSON also accepts `offset` as a boolean), and `ownerSpace`/`targetSpace` (`world` default, or `local`) controls as `copyLocation`. |
 
 A target, which can also serve as a `pole`, is one of:
 
@@ -132,13 +138,15 @@ Stacks that follow other entities, the camera or a sequence evaluate on the pres
 | `joints` | `jointNames(model:)`, `joints(of:sequence:tick:)` | Each joint's name and parent, with its rest transform (local and model space), its current local, model and world transforms, and its current offset from rest. |
 | `capturePose` | `capturePose(of:sequence:tick:joints:)` | The presented pose as offsets from rest: the named joints, or every joint off rest. `mirror` swaps sides first. `into` keys the result into a clip or into the world or sequence stack at tick `at`. |
 | `jointKey` | `keyPose(_:into:at:channels:interpolation:delete:)` | Sets or deletes one joint's keys in a clip or a stack. Only the given channels are written. |
-| `convertClip` | `convertClip(_:model:as:tolerance:)` | Samples a clip at every tick into an authored clip. Douglas–Peucker reduction keeps linear keys within `tolerance`. Joints and morph weights that never leave rest are dropped. |
+| `convertClip` | `convertClip(_:model:as:tolerance:)` | Samples a clip at every tick into an authored clip. Douglas-Peucker reduction keeps linear keys within `tolerance`. Joints and morph weights that never leave rest are dropped. |
 | `bakePose` | `bakePose(of:sequence:from:through:tolerance:)` | Replaces joint constraints with override joint tracks holding their result on every tick of the range. Outside a partial range, a 0/1 weight curve switches the tracks off. |
 | `mirrorClip` | `mirrorClip(_:as:)`, `mirroredPose(_:model:)` | Swaps left and right joint names: `Left`/`Right`, `.L`/`.R`, `_L`/`_R`, `L_`/`R_` and the like. Each key is reflected across the model's YZ plane. |
 | `editClip` | `PoseClip.trimmed(from:through:)`, `retimed(by:)`, `loopMatched(blend:)` | Trims the clip, retimes it, then eases its end into its first frame. |
 | `exportAnimatedModel` | `exportAnimatedModel(_:assetRoot:clips:)` | Writes a GLB that Blender and other tools can read. |
 | `setConstraintInverse` | `setConstraintInverse(on:sequence:index:tick:keyInfluence:)` | Computes and stores `parentWorld⁻¹ * childWorld` on a `childOf` constraint (excluding that constraint while capturing) so enabling it causes zero pop. |
 | `switchSpace` | `switchSpace(on:sequence:to:joint:tick:keyInfluence:)` | Switches the active `childOf` parent at `tick` with zero pop, optionally keying competing `childOf` influences on `tick - 1` and `tick` with `constant` interpolation. |
+| `sampleMotionPath` | `sampleMotionPath(entity:joint:startTick:endTick:step:sequence:)` | Read-only. Samples an entity's or joint's world trajectory (`tick`, `time`, `position`, `velocity`, `isKeyframe`) on a forked copy without mutating the scene. Requires `step >= 1`, `endTick >= startTick`, and at most 4,096 samples. |
+| (Swift API / Studio) | `sampleOnionSkin(entity:offsets:tick:sequence:)` | Samples ghosted skeleton bone segments at signed tick offsets (at most 16) relative to `tick` on a forked copy without mutating the scene. |
 
 How the tools work:
 
@@ -172,6 +180,36 @@ How the tools work:
 `Cup` switches from world space to `Hand` at tick 30 and from `Hand` to `Table` at tick 60 with `worldBefore` matching `worldAfter` (zero pop). `Orb` sits at the midpoint `[2, 0, 0]` of `Rail`, and `Ball` is clamped up to `y = 0.5`.
 
 In Studio, `PoseConstraintPanel` exposes **Set Inverse** and **Switch Space Here** buttons on every `childOf` constraint calling the exact same `Game` methods. Note that editing a sequence's pose stack via `setConstraintInverse` or `switchSpace` delegates to `setPoseStack` / `setCutscene`, which stops active playback of that sequence if it was playing.
+
+## Extended constraints, motion paths and onion skinning
+
+```jsonl
+{"op":"reset","terrain":false}
+{"op":"asset","name":"courier","kind":"model","path":"Examples/Models/Courier.gltf"}
+{"op":"put","name":"Courier","mesh":"courier","position":[0,0,0]}
+{"op":"put","name":"Goal","mesh":"sphere","position":[2,0,0]}
+{"op":"put","name":"Anchor","mesh":"cube","position":[0,0,0]}
+{"op":"put","name":"Follower","mesh":"cube","position":[0,3,0]}
+{"op":"poseStack","entity":"Follower","stack":{"constraints":[{"kind":"copyLocation","target":{"entity":"Goal"},"useX":true,"useY":false,"useZ":false,"invertX":true,"useOffset":false},{"kind":"limitDistance","target":{"entity":"Anchor"},"distance":2,"limitMode":"inside"}]}}
+{"op":"presented","name":"Follower"}
+{"op":"shape","name":"ArmArc","kind":"curve","curve":{"splines":[{"kind":"poly","points":[[0,1.2,0],[0.3,1.5,0.2],[0.7,1.4,0.4]]}],"bevel":{"radius":0.01}}}
+{"op":"poseStack","entity":"Courier","stack":{"constraints":[{"kind":"splineIK","joint":"mixamorig:RightHand","curve":"ArmArc","chainLength":3,"evenDivisions":true,"yScaleMode":"fitCurve"}]}}
+{"op":"bakePose","entity":"Courier","from":0,"to":0}
+{"op":"cutscene","name":"Slide","timeline":{"duration":60,"cameras":[{"tick":0,"position":[0,2,6]}],"tracks":[{"target":"entity:Goal","path":"position","channels":[{"keys":[{"tick":0,"value":0,"interpolation":"linear"},{"tick":60,"value":6,"interpolation":"linear"}]},{"keys":[{"tick":0,"value":0}]},{"keys":[{"tick":0,"value":0}]}]}]}}
+{"op":"sampleMotionPath","entity":"Goal","sequence":"Slide","startTick":0,"endTick":60,"step":15}
+```
+
+`Follower` copies the negated X of `Goal` (`-2`), keeps its Y (`3`), and is clamped inside radius `2` of `Anchor`. `Courier`'s right arm (`RightArm`, `RightForeArm`, `RightHand`) fits `ArmArc` and bakes cleanly into joint tracks. `sampleMotionPath` returns 5 deterministic samples at ticks `0, 15, 30, 45, 60` with constant velocity `[6, 0, 0]` m/s and `isKeyframe: true` at ticks `0` and `60`.
+
+In Studio, `PoseBar` and `TimelinePanel` include compact session-only toggles for **Motion Path** (projected trajectory, cyan before and amber after the playhead, with diamond markers on keyframes) and **Onion Skin** (wireframe ghost skeletons, cyan before and green after, fading with distance), plus a popover for before/after range and tick step.
+
+## Limits and performance
+
+- `sampleMotionPath` caps requests at 4,096 samples (`(endTick - startTick) / step + 1`) and `sampleOnionSkin` caps at 16 offsets; both fork `Game` so the live scene and pose caches are untouched.
+- `splineIK` requires `chainLength` in `1...64` within the joint's available ancestors, and `yScaleMode` scales along the bone's local `+Y` axis.
+- `copyLocation` and `copyRotation` use `useOffset` in the MCP schema so `offset` remains strictly the `followPath` `Curve`; raw JSON also accepts a boolean `offset` for those two kinds.
+- In Swift calls against optional `volumeMode` or `yScaleMode`, write `StretchVolumeMode.none` or `SplineYScaleMode.none` explicitly so Swift does not resolve `.none` to `Optional.none` (`nil`).
+- **Measured release speed (Apple silicon):** `0.0180 ms/eval` for a 4-constraint joint stack (`splineIK` + `dampedTrack` + `stretchTo` + `limitDistance`, 500 evaluations in `PoseConstraintSixNewTests.testExtendedConstraintsReleaseSpeedBenchmark`); `0.218 ms` per 121-sample forked rig-joint motion path (20 runs in `MotionPathTests.testMotionPathReleaseSpeedBenchmark`).
 
 ## For a Studio pose mode
 
