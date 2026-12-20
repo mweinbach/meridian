@@ -200,11 +200,8 @@ final class GroomPathTraceTests: XCTestCase {
             let gpuHair = try gpu.render(withHair, settings: settings, samples: gpuSpp, bounces: 2)
             let gpuOpaque = try gpu.render(withOpaque, settings: settings, samples: 4, bounces: 1)
             let gpuCut = try gpu.render(withHair, settings: settings, samples: 4, bounces: 1)
-            // Render the alpha=0 and bare 4-spp comparison on fresh instances so the check
-            // stays isolated from a pre-existing TLAS-shrink green-channel artifact when
-            // reusing a single MetalRayRenderer after removing a draw.
-            let gpuClear = try MetalRayRenderer().render(withClear, settings: settings, samples: 4, bounces: 1)
-            let gpuBare4 = try MetalRayRenderer().render(bare, settings: settings, samples: 4, bounces: 1)
+            let gpuClear = try gpu.render(withClear, settings: settings, samples: 4, bounces: 1)
+            let gpuBare4 = try gpu.render(bare, settings: settings, samples: 4, bounces: 1)
             try Self.save(gpuHair, settings: settings, dir: outDir, name: "groom-metal-pt.png")
             try Self.save(gpuBare, settings: settings, dir: outDir, name: "groom-metal-pt-bare.png")
 
