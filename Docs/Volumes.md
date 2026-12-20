@@ -30,6 +30,27 @@ Live `(density, temperature)` fields are packed to IEEE-754 RG16F on a `RenderVo
 
 All five renderers (Software raster, Metal raster, Metal 4 raster, CPU path tracer, and Metal path tracer) share the same Henyey-Greenstein phase function, physical blackbody emission curve (Kelvin to linear Rec.709 RGB with smooth fade to zero below threshold), 3D fBM fog noise, short secondary shadow march toward the sun (8 steps), sky ambient fill with upward self-occlusion, and up to 4 nearest local point lights. Rasterizers clamp each ray to scene depth before compositing with premultiplied alpha over the HDR buffer (so bloom and tone mapping catch bright fire cores).
 
+### Volumetric Shadows onto Opaque Geometry
+
+When a scene contains zero active volumes, all five renderers skip volumetric shadow sampling completely (zero extra GPU bindings, zero shader overhead, bit-identical output). When one or more volumes are active, shadow rays march up to 16 deterministic midpoint steps per intersecting volume using Beer-Lambert extinction (`density * densityScale`), exiting early once transmittance drops below `0.005`:
+
+- **Software raster, Metal 3 raster, and Metal 4 raster**: attenuate direct sunlight and local point lights on standard, principled, boxed, forked, faceted, and area-light surface receivers. Metal 3 and Metal 4 compile dedicated volume-shadow surface pipelines lazily on first use and bind `VolumeBatch` at `buffer(6)` and the 8 3D textures at `texture(19..26)`.
+- **CPU path tracer and Metal path tracer**: attenuate sun, point, analytic area, mesh emitter, and environment shadow rays (reusing the existing `buffer(16)` and `texture(5..12)` bindings gated by `pathHasVolumes` in Metal).
+
+## Aerodynamic Drag
+
+Setting `dragStrength` (`0...100`) on a `SmokeVolume` couples the plume back onto overlapping dynamic rigid bodies and deformables (cloth, rope, soft bodies). Each tick samples the density-drag-weighted smoke velocity `v_smoke` and applies acceleration proportional to `dragStrength * density * (v_smoke - v_body)`, clamping the combined drag rate to `1 / dt` (matching `ForceField`) so no body or particle can overshoot local smoke velocity in a single step. Sleeping rigid islands and sleeping deformables are woken only when a non-zero plume applies acceleration above `1e-4 m/s^2`. Static fog domains (`ambientDensity > 0`, `v_smoke = 0`) act as isotropic linear damping when `dragStrength > 0`.
+
+## Simulation Cache Persistence
+
+`SimulationCache` and `SimulationBake` record active smoke grids (`density`, `temperature`, `fuel` when active, and staggered `u`, `v`, `w` velocity faces) using portable IEEE-754 binary16 values split into two byte planes for high XOR delta + zlib/RLE compression, and linearly interpolate them during sub-tick `present(at:)` scrubbing. Scenes with zero smoke volumes emit no smoke columns and stay bit-identical. See [SimulationCache.md](SimulationCache.md) for format details.
+
+## OpenVDB Export and `UsdVol`
+
+`Game.exportSmokeVDB(entity:to:)` writes a pure-Foundation, uncompressed OpenVDB **file format version 224** `.vdb` file (little-endian, `COMPRESS_NONE`, library version `10.0`, deterministic 36-character ASCII UUID derived from grid contents, valid `gridPos`/`blockPos`/`endPos` stream offsets, and `Tree_float_5_4_3` hierarchy). It exports `density`, `temperature`, and (when combustion is enabled or any voxel is non-zero) `fuel`. Completely empty `8x8x8` leaf nodes are omitted. Standalone `.vdb` exports store a world-space `AffineMap` 4x4 row-vector matrix placing cell-centered voxel `(i, j, k)` at its exact world-space center inside `[-0.5, 0.5]^3 * scale`. If a domain has no live grid yet, static `ambientDensity` is sampled when non-zero; otherwise valid 0-leaf grids are written.
+
+When `USDExportOptions.exportVolumes` is `true` (the default), `Game.exportUSD(_:)` writes a companion `<name>.vdb` beside the `.usda` (or embedded inside `.usdz`) for each enabled domain with active content or ambient density, and emits a `UsdVol` `def Volume` prim with `rel field:*` relationships and `def OpenVDBAsset` children referencing `@./<name>.vdb@`. Companion `UsdVol` `.vdb` files use an entity-local `[-0.5, 0.5]^3` `AffineMap` so the `Volume` prim's `xformOp:transform` places the grid without double-transforming.
+
 ## `SmokeVolume` Fields
 
 Optional fields are omitted from saved JSON when `nil`.
@@ -61,6 +82,7 @@ Optional fields are omitted from saved JSON when `nil`.
 | `ambientDensity` | `Float?` | `0...10` / `null` | `0.0` | Static local fog density |
 | `noiseAmount` | `Float?` | `0...1` / `null` | `0.0` | 3D fBM breakup fraction for `ambientDensity` |
 | `noiseScale` | `Float?` | `0.05...64` / `null` | `3.0` | Spatial frequency of fog noise (cycles per domain) |
+| `dragStrength` | `Float?` | `0...100` / `null` | `0.0` | Aerodynamic drag pushing dynamic rigid bodies and deformables toward local smoke velocity |
 | `enabled` | `Bool?` | `true` / `false` / `null` | `true` | Enables simulation and rendering |
 
 ## `SmokeEmitter` Fields
@@ -82,11 +104,12 @@ Optional fields are omitted from saved JSON when `nil`.
 - `setSmokeEmitter` / `clearSmokeEmitter`: attach, update, or remove `smokeEmitter` on an entity. Allowed in `WorkDraft` authoring batches.
 - `smokeReport`: read-only summary (`resolution`, `totalDensity`, `totalMass`, `totalFuel`, `maxDensity`, `maxTemperature`, `maxSpeed`, `activeCellCount`, `solidCellCount`, `stepTick`, `preProjectionRMSDivergence`, `postProjectionRMSDivergence`). Accepts optional `ticks` to preview on a fork.
 - `smokeSample`: read-only trilinear query returning `(density, temperature, fuel, velocity)` for `1...1024` world points. Accepts optional `name` (single domain) and optional `ticks` (preview on a fork).
+- `exportSmokeVDB`: atomically writes a `smokeVolume` entity's grids to an OpenVDB v224 `.vdb` file (`name` entity ID, `path` workspace-relative or `@folder` `.vdb` path). Returns `path`, `entity`, `resolution`, `grids`, `activeVoxels`, `leafNodes`, and `bytes`. Not allowed inside `editScene` batches.
 
 ## Studio Controls
 
 - **Outliner Create menu**: add a **Smoke Domain** (4x4x4 box, `cloud.fill` icon) or **Smoke Emitter** (sphere, `flame.fill` icon).
-- **Inspector**: **Smoke domain** and **Smoke emitter** panels expose every field grouped into Simulation, Combustion, and Shading, plus a **Reset Simulation** button. All edits route through `Editor.edit` for undo/redo.
+- **Inspector**: **Smoke domain** and **Smoke emitter** panels expose every field grouped into Simulation (including **Drag strength**), Combustion, and Shading, plus **Reset Simulation** and **Export .vdb...** buttons. All parameter edits route through `Editor.edit` for undo/redo.
 - **Viewport overlay**: selecting a smoke domain draws its wireframe bounding box with floor grid-tick marks; selecting an emitter draws its dashed sphere/box/cylinder shape and velocity arrow.
 
 ## Worked Examples
@@ -130,19 +153,37 @@ Optional fields are omitted from saved JSON when `nil`.
 {"op":"clearSmokeVolume","name":"fogBox"}
 ```
 
+### 4. Aerodynamic Drag and OpenVDB Export
+
+```jsonl
+{"op":"reset","terrain":false}
+{"op":"put","name":"jet","mesh":"cube","position":[0,2.0,0],"scale":[4.0,4.0,4.0]}
+{"op":"setSmokeVolume","name":"jet","resolution":[16,16,16],"kind":"fireAndSmoke","buoyancy":4.0,"dragStrength":12.0,"densityScale":4.5}
+{"op":"put","name":"nozzle","mesh":"sphere","position":[0,0.6,0],"scale":[0.8,0.6,0.8],"hidden":true}
+{"op":"setSmokeEmitter","name":"nozzle","shape":"sphere","density":2.5,"temperature":2.8,"fuel":1.6,"velocity":[4.0,3.0,0],"rate":24.0}
+{"op":"put","name":"crate","mesh":"cube","position":[0.4,1.2,0],"scale":[0.4,0.4,0.4],"body":"dynamic","mass":1.0}
+{"op":"step","ticks":12}
+{"op":"exportSmokeVDB","name":"jet","path":"jet.vdb"}
+```
+
 ## Measured Performance (Release)
 
 Measured on Apple Silicon (`swift test -c release --filter SmokeVolumeTests`):
 
 - `48x64x48` 1-tick step (147,456 cells, 32 pressure iterations, no force fields): `15.65 ms` (avg over 80 ticks). With an active `ForceField(kind: .turbulence)` across the domain: `16.45 ms` (avg over 80 ticks).
 - `512x384` Metal raster (full frame + 256-cap volume raymarch): `1.41 ms` (no backdrop) / `2.71 ms` (with dusk backdrop, 2 point lights, and bloom).
-- `512x384` Software raster (full frame + volume raymarch): `14.99 ms` (no backdrop) / `364.87 ms` (with full-screen dusk backdrop, 2 point lights, and bloom under concurrent host load).
+- `512x384` Metal 3 raster (full frame + volume raymarch + 16-step volumetric shadows onto sunlit floor, `36x32x36` simulated plume): `1.43 ms`.
+- `512x384` Metal 4 raster (`DirectMetalRenderer`, same scene): `1.33 ms`.
+- `512x384` Software raster (full frame + volume raymarch): `14.99 ms` (no backdrop) / `397.36 ms` (with full-screen dusk backdrop, 2 point lights, bloom, and volumetric shadows; Metal 3 on the same scene: `1.85 ms`).
+- `SimulationCache` bake of `16x16x16` `fireAndSmoke` (16 frames, `density` + `temperature` + `fuel` + `u`/`v`/`w` in binary16 byte planes): `22.27 ms` (`1.4 ms/frame`), `306,070` bytes (`5.14x` smaller than uncompressed Float32). `32x24x16` `fireAndSmoke` (26 frames): `55.5 KB/frame` (`3.25 MB/s` at 60 Hz).
+- OpenVDB v224 export (`16x8x12` `fireAndSmoke`, 3 grids, 4 non-empty leaves): `0.53 ms`.
 
 ## Limits
 
-- Live voxel grids (`density`, `temperature`, `fuel`, `u`, `v`, `w`) are transient runtime state. `save()` persists `smokeVolume` and `smokeEmitter` configuration only; `load()`, `playAgain()`, stopping Studio playback, changing resolution, or calling `resetSmokeVolume` resets the grid to zero. `Game.fork()` copies live voxel buffers.
-- `SimulationCache` and `SimulationBake` do not currently record or play back smoke voxel grids.
+- Live voxel grids (`density`, `temperature`, `fuel`, `u`, `v`, `w`) are transient in plain scene JSON (`save()` persists `smokeVolume` and `smokeEmitter` configuration only; `load()`, `playAgain()`, stopping Studio playback, changing resolution, or calling `resetSmokeVolume` resets the grid to zero). `Game.fork()` copies live voxel buffers, and `SimulationCache` persists them as IEEE-754 binary16 planes.
 - At most 8 active `RenderVolume`s are rendered per frame. Overlapping volumes are marched in front-to-back entry-distance order rather than unified interleaved stepping.
 - Single scattering evaluates direct sun (8-step shadow march), sky ambient gradient, and up to 4 nearest local point lights without shadow maps or multiple-scattering GI bounces from fire emission into surrounding geometry (add a warm `PointLight` for fire bounce light).
-- Smoke does not cast shadows onto opaque geometry or exert aerodynamic drag forces back onto rigid/deformable bodies.
+- Volumetric shadows onto opaque geometry use 16 deterministic midpoint steps per volume and attenuate sun and point lights in the rasterizers (analytic area lights and emissive meshes are attenuated by volumes in CPU and Metal path tracers only).
+- Aerodynamic drag applies a single clamped velocity impulse per 60 Hz tick without two-way reaction forces back onto the smoke velocity field (rigid bodies still act as voxelized solid obstacles).
+- OpenVDB export writes uncompressed (`COMPRESS_NONE`) format version 224 grids; `UsdVol` export writes one `.vdb` per active domain (the latest captured state) rather than per-frame `.vdb` sequences.
 - `Desktop` OpenGL (`MeridianGL`) compiles cleanly against `Meridian` and ignores `RenderScene.volumes`.

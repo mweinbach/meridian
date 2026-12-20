@@ -1,6 +1,6 @@
 # Simulation cache
 
-A simulation cache stores every 60 Hz tick of a sequence: rigid bodies, joints, fracture, fabric, classic cloth, hair, liquids, basins, the volume ocean, weather and everything else the scene saves. Renders, edits, `meridian-metal` and the game can then show any tick, or any time between two ticks, without stepping the simulation to it.
+A simulation cache stores every 60 Hz tick of a sequence: rigid bodies, joints, fracture, fabric, classic cloth, hair, liquids, basins, the volume ocean, smoke and fire volumes, weather and everything else the scene saves. Renders, edits, `meridian-metal` and the game can then show any tick, or any time between two ticks, without stepping the simulation to it.
 
 The cache is opt-in. A scene that never bakes one is unchanged, saves byte-identically and steps exactly as before.
 
@@ -83,6 +83,7 @@ How blending works:
 - **Values.** Floats and doubles interpolate. Rotations slerp on the short arc. Angles named `yaw`, `pitch` and `roll` take the short way round, and wherever a record has a quaternion they are mirrored from the blended quaternion, so renderers and tools read the same turn. Integers, flags, strings and data come from the nearer tick. Past the midpoint that is the later tick, so `presentationFraction` is the signed offset from it (−0.5…0.5), and cameras, curves and clips still sample the exact time.
 - **Changing structure.** Records with an `id`, such as entities, match by id. A body that spawns or breaks off, a fracture piece or a new particle appears at the nearer tick.
 - **Particles.** A particle that moved further than its speed allows was respawned. It follows its old velocity until the midpoint and its new one after, so it never streaks across the tank.
+- **Smoke and fire grids.** Active `SmokeVolume` grids (`density`, `temperature`, `fuel` when active, and staggered `u`, `v`, `w` velocity faces) are stored in the cache as portable IEEE-754 binary16 values split into two byte planes (all low bytes, then all high bytes) so XOR delta coding and zlib/RLE compress sparse smoke tightly. Plain `save()` JSON still omits them, and scenes without smoke volumes write zero extra bytes and keep identical cache keys. Between ticks, `SimulationBlend` linearly interpolates every matching grid voxel-by-voxel (falling back to the nearer tick if dimensions differ or a grid exists on only one side). Restoring skips missing entities, non-smoke entities, or mismatched dimensions without failing, and assigns a deterministic 64-bit FNV-1a `revision` so GPU 3D textures refresh on every distinct frame or sub-tick blend.
 - **Cameras, curves and clips.** Sequence cameras, camera moves, tracks, curves, environment keys and animation clips are evaluated at the fractional time, not interpolated from neighbouring poses.
 - **`velocity` mode.** A body's position follows the cubic through both ticks' positions and velocities. Its orientation turns forward from one tick and back from the next by its angular velocity, and the two meet in between. A body spinning faster than half a turn per tick therefore turns the right way, where `blend` would take the short arc backwards.
 
@@ -132,7 +133,7 @@ let shown = try player.present(at: 132.4, velocity: false)          // a Game at
 try game.adoptSimulation(from: shown)                               // or render `shown` directly
 ```
 
-- **`present(at:)` and `seek(_:)`.** `present(at:)` returns the player's own copy of the scene at any time inside the cache. `seek(_:)` jumps to a whole tick. `frames`, `lossless`, `exact` and `finished` describe the file.
+- **`present(at:)` and `seek(_:)`.** `present(at:)` returns the player's own copy of the scene at any time inside the cache; `present(at:velocity:into:)` writes a blended tick straight into another `Game` copy without an extra encode/restore. `seek(_:)` jumps to a whole tick. `frames`, `lossless`, `exact` and `finished` describe the file.
 - **`SimulationCache.status` and `info`.** `SimulationCache.status(of:scene:source:)` returns `missing`, `stale(reasons)`, `damaged(message)` or `ready(frames:finished:)`. `SimulationCache.info(of:)` reads the size, bake time and quality without a scene.
 - **Agents.** `cacheSample` reads the cached state at a time, with sequence tick, fraction and body transforms, without touching the live session.
 
@@ -188,6 +189,8 @@ Measured on this machine (Apple silicon, release build, one process) with `bakeC
 | Sluice, *Tidal release* | 300 | lossless | 84.3 MB | 16.86 MB | 7.42 s | 1.48 s |
 | Sluice, *Tidal release* | 300 | `floatBits: 12` | 54.3 MB | 10.85 MB | 6.63 s | 1.33 s |
 | Sluice, *Tidal release* | 300 | lossless, `rate: 4` | 84.3 MB | 16.86 MB | 7.89 s | 1.58 s |
+| `16x16x16` `fireAndSmoke` (`SmokeWave2Tests`) | 16 | binary16 smoke | 0.29 MB | 1.17 MB | 0.02 s | 0.08 s |
+| `32x24x16` `fireAndSmoke` (`SmokeWave2Tests`) | 26 | binary16 smoke | 1.41 MB | 3.25 MB | - | - |
 
 A bake costs about as much as stepping the sequence. Encoding and compression run while the next tick steps. Sluice is dominated by its basins, which the offline rate does not scale, so `rate: 4` costs only 6% more there.
 
@@ -223,7 +226,7 @@ A stage with a blade spinning at 60 rad/s, a blade at 240 rad/s (four radians a 
 
 | Render | Per frame | Spinning blades | Camera whip |
 | --- | --- | --- | --- |
-| `shutter: 180` only (whole ticks) | — | Each blade appears twice, as two solid bars at separate angles | A double exposure: two suns, every post doubled |
+| `shutter: 180` only (whole ticks) | - | Each blade appears twice, as two solid bars at separate angles | A double exposure: two suns, every post doubled |
 | 16 samples, `blend` | 0.029 s | The slow blade smears as a soft 72° wedge. The fast blade is a starburst of 16 spokes over the whole circle, swept backwards on the short arc. | 16 separate suns in a row; the posts become a hatched wash |
 | 16 samples, `velocity` | 0.026 s | The same wedge. The fast blade's 16 spokes sweep its true 286° arc forwards. | As `blend` |
 | 64 samples, `velocity` | 0.084 s | A smooth wedge and a nearly even translucent disc | One continuous sun streak; clouds stream horizontally; the posts smear into a faint wash |
@@ -234,6 +237,7 @@ A stage with a blade spinning at 60 rad/s, a blade at 240 rad/s (four radians a 
 
 - **Live input.** A cache records one run. Input during a sequence is ignored, so cutscenes are fine, but gameplay with live input cannot be baked as presentation.
 - **Lossy caches.** A lossy cache (`floatBits`) is for presentation only. It is not exact between key frames, and the game never plays it.
+- **Smoke grids.** Cached smoke and fire fields are quantized to IEEE-754 binary16 and do not persist `pressure` or `divergence` scratch buffers (solid masks are rebuilt automatically on the next tick). Continuing live smoke simulation from a cached frame therefore differs slightly from a continuous Float32 run.
 - **Restore cost.** Restoring a frame re-validates and reinstalls the whole scene state. For small scenes this costs about as much as a tick. The saving is in heavy solvers, such as liquids, fabric and the volume ocean, and in not stepping to the first frame.
 - **Sub-tick sampling.** Animatics and contact sheets hold whole ticks. `frameRange` applies to sequence and shot renders, not to edits.
 - **HUD.** The movie HUD draws whole ticks, so it is refused with sub-tick renders and cached sequence renders.

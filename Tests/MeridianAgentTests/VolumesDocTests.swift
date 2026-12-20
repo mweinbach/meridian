@@ -22,6 +22,10 @@ final class VolumesDocTests: XCTestCase {
     func testDocExamplesRunCleanly() throws {
         let text = try String(contentsOf: Self.repository.appendingPathComponent("Docs/Volumes.md"), encoding: .utf8)
         XCTAssertFalse(text.contains("\u{2014}"), "Docs/Volumes.md must not contain em dashes")
+        XCTAssertFalse(text.contains("\u{2013}"), "Docs/Volumes.md must not contain en dashes")
+        let cacheText = try String(contentsOf: Self.repository.appendingPathComponent("Docs/SimulationCache.md"), encoding: .utf8)
+        XCTAssertFalse(cacheText.contains("\u{2014}"), "Docs/SimulationCache.md must not contain em dashes")
+        XCTAssertFalse(cacheText.contains("\u{2013}"), "Docs/SimulationCache.md must not contain en dashes")
 
         let session = try AgentSession(workspace: workspace)
         var blocks: [[JSON]] = []
@@ -40,6 +44,6 @@ final class VolumesDocTests: XCTestCase {
             let decoded = try JSONDecoder().decode(JSON.self, from: reply.response)
             blocks[blocks.count - 1].append((try decoded.at("/result")) ?? .null)
         }
-        XCTAssertGreaterThanOrEqual(blocks.count, 3, "Expected at least 3 jsonl example blocks")
+        XCTAssertGreaterThanOrEqual(blocks.count, 4, "Expected at least 4 jsonl example blocks")
     }
 }

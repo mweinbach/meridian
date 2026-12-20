@@ -57,6 +57,21 @@ final class SmokeVolumePanelTests: XCTestCase {
         let beforeReset = try editor.game.smokeReport(domID)
         XCTAssertGreaterThan(beforeReset.totalDensity, 0)
         editor.choose(.entity(domID))
+        var dragVol = try XCTUnwrap(editor.game.entities[domID]?.smokeVolume)
+        dragVol.dragStrength = 15.0
+        XCTAssertNil(editor.setSmokeVolume(dragVol, coalesce: "dragStrength"))
+        XCTAssertEqual(editor.game.entities[domID]?.smokeVolume?.dragStrength, 15.0)
+        editor.undo()
+        XCTAssertNil(editor.game.entities[domID]?.smokeVolume?.dragStrength)
+        editor.redo()
+        XCTAssertEqual(editor.game.entities[domID]?.smokeVolume?.dragStrength, 15.0)
+
+        let tmpVDB = FileManager.default.temporaryDirectory.appendingPathComponent("studio-\(UUID().uuidString).vdb")
+        defer { try? FileManager.default.removeItem(at: tmpVDB) }
+        let report = try editor.game.exportSmokeVDB(entity: domID, to: tmpVDB)
+        XCTAssertGreaterThan(report.activeVoxels, 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tmpVDB.path))
+
         editor.resetSelectedSmokeVolume()
         let afterReset = try editor.game.smokeReport(domID)
         XCTAssertEqual(afterReset.totalDensity, 0)
