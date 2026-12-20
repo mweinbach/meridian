@@ -61,7 +61,8 @@ public final class SoftwareRenderer: Sendable {
         nonisolated(unsafe) let depth = (filter || grade != nil) ? UnsafeMutablePointer<Float>.allocate(capacity: view.width * view.height) : nil
         defer { depth?.deallocate() }
         let hasVolumes = !scene.volumes.isEmpty
-        nonisolated(unsafe) let opaqueZ = (transBatch != nil || hasVolumes) ? UnsafeMutablePointer<Float>.allocate(capacity: view.width * view.height) : nil
+        let hasParticles = !scene.particles.isEmpty
+        nonisolated(unsafe) let opaqueZ = (transBatch != nil || hasVolumes || hasParticles) ? UnsafeMutablePointer<Float>.allocate(capacity: view.width * view.height) : nil
         defer { opaqueZ?.deallocate() }
         var views = SoftwareModeling(draws, exposure: exposure, right: view.right, up: view.up, forward: view.forward,
                                      rowStep: view.rowStep, width: view.width, height: view.height)
@@ -115,6 +116,14 @@ public final class SoftwareRenderer: Sendable {
         if hasVolumes, let rawOpaqueZ = opaqueZ {
             SoftwareVolumes(scene, lighting: lighting).composite(
                 into: &composed, opaqueInvZ: rawOpaqueZ, width: view.width, height: view.height,
+                forward: view.forward, right: view.right, up: view.up,
+                extent: view.extent, near: view.near, far: view.far
+            )
+        }
+        if hasParticles, let rawOpaqueZ = opaqueZ {
+            SoftwareParticles.composite(
+                scene: scene, into: &composed, opaqueInvZ: rawOpaqueZ,
+                width: view.width, height: view.height,
                 forward: view.forward, right: view.right, up: view.up,
                 extent: view.extent, near: view.near, far: view.far
             )

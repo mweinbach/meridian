@@ -462,6 +462,7 @@ struct Catalog: Encodable {
         .merging(Catalog.deformableCommands) { a, _ in a }
         .merging(Catalog.cellFractureCommands) { a, _ in a }
         .merging(Catalog.smokeCommands) { a, _ in a }
+        .merging(Catalog.particleCommands) { a, _ in a }
         .merging(Catalog.areaLightCommands) { a, _ in a }
         .merging(Catalog.generatorCommands) { a, _ in a }
         .merging(Catalog.environmentCommands) { a, _ in a }

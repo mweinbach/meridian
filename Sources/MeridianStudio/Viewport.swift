@@ -230,7 +230,8 @@ private final class Guides: NSView {
                 do {
                     let tracer = try pathTracer()
                     tracer.clamp = clamp
-                    let presented = try tracer.present(scene, settings: settings, samples: samples,
+                    let traceScene = scene.particles.isEmpty ? scene : scene.expandingParticles()
+                    let presented = try tracer.present(traceScene, settings: settings, samples: samples,
                                                        bounces: bounces, in: metal, edr: false, denoise: denoise)
                     if presented {
                         wasPathTracing = true
@@ -313,7 +314,8 @@ private final class Guides: NSView {
             let tracer = try pathTracer()
             let config = editor.viewportRender.clamped()
             tracer.clamp = config.clamp
-            let frame = try tracer.render(scene, settings: settings, samples: config.samples,
+            let traceScene = scene.particles.isEmpty ? scene : scene.expandingParticles()
+            let frame = try tracer.render(traceScene, settings: settings, samples: config.samples,
                                           bounces: config.bounces, denoise: config.denoise)
             editor.pathTraceStatus.update(completed: config.samples, target: config.samples)
             return (frame, settings)

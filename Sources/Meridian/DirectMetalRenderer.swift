@@ -62,6 +62,7 @@ public final class DirectMetalRenderer {
     private var meshes = MetalGeometryCache()
     private var textures = MetalTextureCache()
     private let volumeCache = MetalVolumeCache()
+    private let particleCache = MetalParticleCache()
     public var textureResidency: TextureResidency { textures.metrics }
     /// Bytes of live meshes copied to the GPU for the last frame recorded:
     /// the pages that changed since its submission slot last drew them.
@@ -565,8 +566,9 @@ public final class DirectMetalRenderer {
         encoder.endEncoding()
     }
 
-    private func encode(_ plan: MetalFrame, volumes: [RenderVolume], settings: RenderSettings, metalFX: Bool, headroom: Float = 0,
-                        into frame: DirectFrame) throws -> any MTLTexture {
+    private func encode(_ plan: MetalFrame, volumes: [RenderVolume], particles: [ParticleBatch] = [],
+                        particleFrame: ParticleFrameGPU? = nil, settings: RenderSettings, metalFX: Bool,
+                        headroom: Float = 0, into frame: DirectFrame) throws -> any MTLTexture {
         if metalFX {
             guard settings.scale < 1, settings.renderWidth < settings.width || settings.renderHeight < settings.height else {
                 throw MetalFailure("MetalFX requires a render scale below 1 and a larger output image")
@@ -661,8 +663,9 @@ public final class DirectMetalRenderer {
         lit = glow
         activeArea = mainArea
         let hasVolumes = !volumes.isEmpty
-        let keepDepth = plan.keepDepth || hasVolumes
-        let scaleNext = metalFX && !hasVolumes && plan.optics == nil && plan.grade == nil && plan.overlays.isEmpty
+        let hasParticles = !particles.isEmpty
+        let keepDepth = plan.keepDepth || hasVolumes || hasParticles
+        let scaleNext = metalFX && !hasVolumes && !hasParticles && plan.optics == nil && plan.grade == nil && plan.overlays.isEmpty
         let views = !plan.modeled.isEmpty && MetalModelingAssets.isSupported(device)
         try draw(plan.draws, frame: frame, uniforms: main, target: targets, mirror: reflected?.color,
                  panorama: plan.panorama, shoreline: plan.shoreline, label: "HDR scene",
@@ -735,10 +738,19 @@ public final class DirectMetalRenderer {
                 frame.table.setTexture(prepared.textures[i].gpuResourceID, index: 1 + i)
             }
             encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
-            if metalFX && plan.optics == nil && plan.grade == nil && plan.overlays.isEmpty {
+            if !hasParticles && metalFX && plan.optics == nil && plan.grade == nil && plan.overlays.isEmpty {
                 encoder.barrier(afterStages: .fragment, beforeQueueStages: .all)
             }
             encoder.endEncoding()
+        }
+        if hasParticles, let particleFrame {
+            try particleCache.encodeDirect(
+                particles: particles, frameUniforms: particleFrame, frame: frame, slot: next,
+                target: targets!, device: device, compiler: compiler, saveDepth: plan.keepDepth,
+                beforeScale: metalFX && plan.optics == nil && plan.grade == nil && plan.overlays.isEmpty,
+                reversedDepth: reversedDepth, readDepth: readDepth,
+                meshes: &meshes, texture: { try self.texture($0, frame: frame) }
+            )
         }
         let color = try post.optics(targets!, frame: plan, usage: usage) {
             try fullscreen($0, frame: frame, beforeScale: metalFX && plan.overlays.isEmpty)
@@ -779,8 +791,10 @@ public final class DirectMetalRenderer {
         var committed = false
         defer { if !committed { distantCache.reset() } }
         let volUniforms = scene.volumes.isEmpty ? 0 : 8
-        try frame.record(plan, outputUniforms: (output.filtered ? 1 + output.bands.count : 0) + volUniforms) {
-            let color = try encode(plan, volumes: scene.volumes, settings: settings, metalFX: metalFX, into: frame)
+        let particleUniforms = scene.particles.isEmpty ? 0 : 1 + scene.particles.count
+        let particleFrame = scene.particles.isEmpty ? nil : ParticleFrameGPU(scene, width: settings.renderWidth, height: settings.renderHeight)
+        try frame.record(plan, outputUniforms: (output.filtered ? 1 + output.bands.count : 0) + volUniforms + particleUniforms) {
+            let color = try encode(plan, volumes: scene.volumes, particles: scene.particles, particleFrame: particleFrame, settings: settings, metalFX: metalFX, into: frame)
             for band in output.bands { frame.use(band.buffer) }
             try post.capture(color, to: output, draw: { try fullscreen($0, frame: frame) }, copy: frame.copyForReadback)
         }
@@ -807,8 +821,10 @@ public final class DirectMetalRenderer {
         var committed = false
         defer { if !committed { distantCache.reset() } }
         let volUniforms = scene.volumes.isEmpty ? 0 : 8
-        let destination: MetalPresentation.Surface? = try frame.record(plan, outputUniforms: (enabled ? 2 : 1) + volUniforms) {
-            let color = try encode(plan, volumes: scene.volumes, settings: settings, metalFX: metalFX, headroom: headroom, into: frame)
+        let particleUniforms = scene.particles.isEmpty ? 0 : 1 + scene.particles.count
+        let particleFrame = scene.particles.isEmpty ? nil : ParticleFrameGPU(scene, width: settings.renderWidth, height: settings.renderHeight)
+        let destination: MetalPresentation.Surface? = try frame.record(plan, outputUniforms: (enabled ? 2 : 1) + volUniforms + particleUniforms) {
+            let color = try encode(plan, volumes: scene.volumes, particles: scene.particles, particleFrame: particleFrame, settings: settings, metalFX: metalFX, headroom: headroom, into: frame)
             guard let target = output.acquire() else { return nil }
             if let drawable = target.drawable { frame.command.useResidencySet(drawable.layer.residencySet) }
             try post.present(color, to: target.texture, enabled: enabled,

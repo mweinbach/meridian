@@ -372,7 +372,8 @@ struct CollectionOutliner: View {
         let isSmoke = editor.game.entities[node.id]?.smokeVolume != nil
         let isEmitter = editor.game.entities[node.id]?.smokeEmitter != nil
         let isAreaLight = editor.game.entities[node.id]?.areaLight != nil
-        let symbol = wall ? "rectangle.split.3x3" : isAreaLight ? "light.panel" : isField ? "hurricane" : isSmoke ? "cloud.fill" : isEmitter ? "flame.fill" : node.branch ? "square.stack.3d.up" : "cube"
+        let isParticles = editor.game.entities[node.id]?.particles != nil
+        let symbol = wall ? "rectangle.split.3x3" : isAreaLight ? "light.panel" : isField ? "hurricane" : isSmoke ? "cloud.fill" : isEmitter ? "flame.fill" : isParticles ? "sparkles" : node.branch ? "square.stack.3d.up" : "cube"
         return HStack(spacing: 4) {
             if node.branch {
                 Button {

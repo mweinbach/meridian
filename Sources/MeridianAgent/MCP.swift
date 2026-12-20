@@ -37,6 +37,7 @@ public final class MCPServer {
         if let tool = Catalog.deformableParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.cellFractureParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.smokeParameter(name, description, operation: operation) { return tool }
+        if let tool = Catalog.particleParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.areaLightParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.textureGraphParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.generatorParameter(name, description, operation: operation) { return tool }
@@ -551,7 +552,7 @@ public final class MCPServer {
         case "denoise": shape["type"] = .string("boolean")
         case "ticks":
             let preview = ["render", "reviewWork", "weatherReport", "jointPosition", "oceanSample", "oceanHit",
-                           "oceanVolumeReport", "oceanVolumeSample", "smokeReport", "smokeSample",
+                           "oceanVolumeReport", "oceanVolumeSample", "smokeReport", "smokeSample", "particleReport",
                            "liquidReport", "clothReport", "bodyReport", "basinReport", "basinSample",
                            "fluidContact", "acoustics", "acousticPath", "vibrationReport"]
             shape = preview.contains(operation) ? number(0, 216000, integer: true) : number(1, 3600, integer: true)
