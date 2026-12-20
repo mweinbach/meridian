@@ -1663,7 +1663,24 @@ public final class Game {
         }
         let activeAreas = areaLights.isEmpty ? [SceneAreaLight]() : SceneAreaLight.active(areaLights, to: camera.position)
         let activeLights = PointLight.active(environment.lights, to: camera.position)
-        let resolvedLinks = LightLinking.resolve(draws: &draws, lights: activeLights, areaLights: activeAreas, collections: collections)
+        let resolvedLinks: (pointBits: [UInt32], areaBits: [UInt32])
+        if !particleBatches.isEmpty {
+            let baseCount = draws.count
+            let probeMesh = Mesh(vertices: [], indices: [])
+            let probeMat = Material()
+            for batch in particleBatches {
+                var probe = Draw(mesh: probeMesh, material: probeMat, offset: .zero)
+                probe.object = ObjectMatte.id(batch.id)
+                draws.append(probe)
+            }
+            resolvedLinks = LightLinking.resolve(draws: &draws, lights: activeLights, areaLights: activeAreas, collections: collections)
+            for i in particleBatches.indices {
+                particleBatches[i].lightMask = draws[baseCount + i].lightMask
+            }
+            draws.removeLast(particleBatches.count)
+        } else {
+            resolvedLinks = LightLinking.resolve(draws: &draws, lights: activeLights, areaLights: activeAreas, collections: collections)
+        }
         var frame = RenderScene(camera: camera, draws: draws, sunDirection: normalized(environment.sunDirection),
                                 sunColor: environment.sunColor, fogDensity: environment.fogDensity,
                                 time: seconds, lights: activeLights, waterLevel: waterLevel,

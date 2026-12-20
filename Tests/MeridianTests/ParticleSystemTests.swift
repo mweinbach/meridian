@@ -588,14 +588,20 @@ final class ParticleSystemTests: XCTestCase {
         XCTAssertTrue(expanded.particles.isEmpty)
         XCTAssertGreaterThan(expanded.draws.count, unoccluded.draws.count)
 
-        // Verify expandingParticles preserves light-linking bits for live path tracing.
-        var linkedScene = unoccluded
-        linkedScene.pointLightLinkBits = [1]
-        linkedScene.areaLightLinkBits = [2]
-        let expandedLinked = linkedScene.expandingParticles()
-        XCTAssertEqual(expandedLinked.pointLightLinkBits, [1])
-        XCTAssertEqual(expandedLinked.areaLightLinkBits, [2])
-        XCTAssertTrue(expandedLinked.hasLightLinking)
+        // Verify expandingParticles preserves light-linking bits AND resolved batch lightMask
+        // so live path tracing matches offline path tracing.
+        g.environment.lights = [
+            PointLight(position: D3(0, 3, 2), intensity: 10, radius: 20, includeCollections: [])
+        ]
+        let linkedRaster = g.scene(indirect: true)
+        let linkedExpanded = linkedRaster.expandingParticles()
+        let linkedOffline = g.scene(indirect: false)
+        XCTAssertTrue(linkedExpanded.hasLightLinking)
+        XCTAssertEqual(linkedExpanded.pointLightLinkBits, [1])
+        XCTAssertEqual(linkedExpanded.draws.last?.lightMask, linkedOffline.draws.last?.lightMask)
+        XCTAssertEqual((linkedExpanded.draws.last?.lightMask ?? 0) & 1, 0,
+                       "Light with empty includeCollections must be masked out on expanded particles")
+        g.environment.lights = []
 
         let sw = SoftwareRenderer()
         let swOpen = sw.render(unoccluded, settings: settings)

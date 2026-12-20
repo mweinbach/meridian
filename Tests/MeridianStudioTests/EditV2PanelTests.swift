@@ -183,5 +183,31 @@ final class EditV2PanelTests: XCTestCase {
             try overlaysRep.representation(using: .png, properties: [:])?.write(to: base.appendingPathComponent("edit-panel-overlays.png"))
         }
     }
+
+    func testRampedClipTrimAndRollIntegrateSpeedCurve() throws {
+        let cut = Cutscene(duration: 600, cameras: [CameraKey(tick: 0, position: D3(0, 1, 5))])
+        let ops = EditOperations(sequences: ["main": cut])
+        let rampCurve = Curve(keys: [
+            CurveKey(tick: 0, value: 1.0, interpolation: .linear),
+            CurveKey(tick: 120, value: 4.0, interpolation: .linear),
+        ])
+        let rampedClip = EditClip(sequence: "main", start: 0, end: 300, speedCurve: rampCurve)
+        let normalClip = EditClip(sequence: "main", start: 200, end: 300)
+        let edit = Edit(clips: [rampedClip, normalClip], fps: 60)
+        let initial = try ops.spans(edit)
+        XCTAssertEqual(initial[0].record.count, 120)
+        let total = initial[0].record.count + initial[1].record.count
+
+        // Shortening tail by 30 record ticks lands on 90 ticks (not ~100 from averageSpeed).
+        let trimmed = try ops.trimming(0, tail: true, by: -30, mode: .ripple, in: edit)
+        let trimmedSpans = try ops.spans(trimmed)
+        XCTAssertEqual(trimmedSpans[0].record.count, 90)
+
+        // Rolling the cut left by 30 ticks preserves combined duration.
+        let rolled = try ops.trimming(0, tail: true, by: -30, mode: .roll, in: edit)
+        let rolledSpans = try ops.spans(rolled)
+        XCTAssertEqual(rolledSpans[0].record.count + rolledSpans[1].record.count, total)
+        XCTAssertEqual(rolledSpans[0].record.count, 90)
+    }
 }
 #endif

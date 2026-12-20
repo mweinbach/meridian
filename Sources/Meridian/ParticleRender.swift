@@ -105,6 +105,8 @@ public struct ParticleBatch: Sendable, Equatable {
     /// True when this is a `.mesh` batch with `.alpha` blend and every instance has `alpha >= 0.999`.
     public let isOpaque: Bool
     public let revision: UInt64
+    /// Resolved light-linking receiver mask matching the emitter entity (`0xffffffff` = all lights).
+    public var lightMask: UInt32
 
     public init(
         id: String,
@@ -114,7 +116,8 @@ public struct ParticleBatch: Sendable, Equatable {
         texture: Texture2D? = nil,
         mesh: Mesh? = nil,
         isOpaque: Bool? = nil,
-        revision: UInt64 = 0
+        revision: UInt64 = 0,
+        lightMask: UInt32 = .max
     ) {
         self.id = id
         self.instances = instances
@@ -130,6 +133,7 @@ public struct ParticleBatch: Sendable, Equatable {
             self.isOpaque = false
         }
         self.revision = revision
+        self.lightMask = lightMask
     }
 
     public static func == (lhs: ParticleBatch, rhs: ParticleBatch) -> Bool {
@@ -138,6 +142,7 @@ public struct ParticleBatch: Sendable, Equatable {
             && lhs.mode == rhs.mode
             && lhs.blend == rhs.blend
             && lhs.isOpaque == rhs.isOpaque
+            && lhs.lightMask == rhs.lightMask
             && lhs.texture === rhs.texture
             && lhs.mesh === rhs.mesh
             && lhs.instances == rhs.instances
@@ -157,7 +162,7 @@ public struct ParticleBatch: Sendable, Equatable {
         }
         return ParticleBatch(
             id: id, instances: moved, mode: mode, blend: blend,
-            texture: texture, mesh: mesh, isOpaque: isOpaque, revision: revision
+            texture: texture, mesh: mesh, isOpaque: isOpaque, revision: revision, lightMask: lightMask
         )
     }
 
@@ -335,7 +340,9 @@ public struct ParticleBatch: Sendable, Equatable {
                 )
             }
             material.emissionLight = false
-            draws.append(Draw(mesh: mergedMesh, material: material, offset: .zero))
+            var draw = Draw(mesh: mergedMesh, material: material, offset: .zero, lightMask: lightMask)
+            draw.object = ObjectMatte.id(id)
+            draws.append(draw)
         }
         return draws
     }
