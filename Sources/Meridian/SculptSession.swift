@@ -14,12 +14,12 @@ public final class SculptSession {
     /// Non-nil when this stroke automatically switched the sculpt into dynamic topology mode.
     public private(set) var dynamicEntry: SculptDynamicEntry?
 
-    private let brush: SculptBrush
-    private let copies: [BrushSymmetry.Copy]
-    private let pivot: V3
+    let brush: SculptBrush
+    let copies: [BrushSymmetry.Copy]
+    let pivot: V3
     private var sampler: BrushSampler
     private let alpha: SculptStamp?
-    private let scratch: SculptScratch
+    let scratch: SculptScratch
     private var dynamicScratch: SculptDynamicScratch?
     /// Dynamic topology settings active for this stroke (nil for fixed-topology strokes or painting brushes).
     private let activeDetail: SculptDetail?
@@ -35,7 +35,7 @@ public final class SculptSession {
     private let wholeShare: Float
     /// Share of a whole dab that the dab being applied stands for: less than 1 only for the last one of a stroke.
     private var part: Float = 1
-    private var share: Float { wholeShare * part }
+    var share: Float { wholeShare * part }
     /// Where the last dab went and how wide it was, and whether the stroke has been ended.
     private var lastDab: (position: V3, radius: Float)?
     private var ended = false
@@ -243,6 +243,8 @@ public final class SculptSession {
         guard !reach.pages.isEmpty else { return }
         if brush == .smooth {
             smooth(reach, frame, amount: 8 * dab.strength * 5 * share)
+        } else if brush == .cloth {
+            applyCloth(reach, frame)
         } else {
             if copies.count > 1, brush.addsUp { counts = shares(of: frame) }
             displace(reach, frame, from: source)
@@ -467,7 +469,7 @@ public final class SculptSession {
     }
 
     /// The pages a dab can touch, and which symmetry copies reach each.
-    private struct Reach {
+    struct Reach {
         var pages: [Int] = []
         /// Copies that reach page `i`: `copies[start[i]..<start[i + 1]]`.
         var start: [Int] = [0]
@@ -521,7 +523,7 @@ public final class SculptSession {
     }
 
     /// What decides how much of a dab a vertex gets, apart from its distance.
-    private struct Gate {
+    struct Gate {
         let frontOnly, holdBorders, ignoresMask: Bool
         let marks: UnsafeMutablePointer<UInt32>?
         let tick: UInt32
@@ -530,7 +532,7 @@ public final class SculptSession {
         let open: [Bool]?
     }
 
-    private var gate: Gate {
+    var gate: Gate {
         Gate(frontOnly: stroke.frontOnly, holdBorders: stroke.holdBorders, ignoresMask: brush == .mask,
              marks: stroke.connected ? scratch.marks : nil, tick: scratch.tick, homeGroups: homeGroups, open: open)
     }
@@ -730,7 +732,7 @@ public final class SculptSession {
     }
 
     /// Copy the new values of changed pages into the sculpt and note what moved.
-    private func commit(_ pages: [Int], _ changed: [Bool]) {
+    func commit(_ pages: [Int], _ changed: [Bool]) {
         let source = scratch.vertices!
         for (slot, p) in pages.enumerated() where changed[slot] {
             sculpt.vertices.own(p)

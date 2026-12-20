@@ -38,6 +38,7 @@ extension SculptBrush {
         switch self {
         case .elastic: 3
         case .clayStrips: 1.75
+        case .cloth: 1.5
         default: 1
         }
     }
@@ -258,7 +259,7 @@ struct SculptKernel: Sendable {
             return V3(sign * frame.strength * w * pace, 0, 0)
         case .restore:
             return V3(w * rate, 0, 0)
-        case .smooth, .group, .simplify:
+        case .smooth, .group, .simplify, .cloth:
             return .zero
         }
     }

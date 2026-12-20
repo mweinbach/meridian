@@ -47,6 +47,8 @@ public enum SculptBrush: String, Codable, CaseIterable, Sendable {
     case restore
     /// Only refine, coarsen and flip triangles under dynamic topology without moving the surface.
     case simplify
+    /// Local deterministic XPBD cloth brush with stretch/bend relaxation and pinch/drag folding.
+    case cloth
 
     /// Works on what the first sample covered, and follows the last sample.
     public var isCaptured: Bool { [.grab, .elastic, .thumb, .twist].contains(self) }
