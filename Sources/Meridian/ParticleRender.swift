@@ -375,11 +375,14 @@ extension RenderScene {
         copy.ocean = ocean
         copy.terrainWaterRate = terrainWaterRate
         copy.shoreline = shoreline
+        copy.oceanContact = oceanContact
         copy.basinFilm = basinFilm
         copy.skin = skin
         copy.volumes = volumes
         copy.shelters = shelters
         copy.areaLights = areaLights
+        copy.pointLightLinkBits = pointLightLinkBits
+        copy.areaLightLinkBits = areaLightLinkBits
         return copy
     }
 }

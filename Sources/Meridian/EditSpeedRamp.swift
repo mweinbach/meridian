@@ -72,14 +72,22 @@ public struct EditSpeedRamp: Sendable, Equatable {
         table.reserveCapacity(res + 1)
         table.append(0)
         var acc = 0.0
+        let allStops = Self.breakpoints(for: curve, from: 0, to: exactDuration)
+        var stopCursor = 0
         for i in 0..<res {
             let t0 = exactDuration * Double(i) / Double(res)
             let t1 = exactDuration * Double(i + 1) / Double(res)
-            let tm = 0.5 * (t0 + t1)
-            let f0 = try Self.checkedSpeed(curve, at: t0)
-            let fm = try Self.checkedSpeed(curve, at: tm)
-            let f1 = try Self.checkedSpeed(curve, at: t1)
-            let step = ((t1 - t0) / 6.0) * (f0 + 4.0 * fm + f1)
+            while stopCursor < allStops.count && allStops[stopCursor] <= t0 { stopCursor += 1 }
+            var cursor = t0
+            var step = 0.0
+            var j = stopCursor
+            while j < allStops.count && allStops[j] < t1 {
+                let bp = allStops[j]
+                step += try Self.simpsonChecked(curve, from: cursor, to: bp)
+                cursor = bp
+                j += 1
+            }
+            step += try Self.simpsonChecked(curve, from: cursor, to: t1)
             acc += max(0, step)
             table.append(acc)
         }
@@ -120,17 +128,20 @@ public struct EditSpeedRamp: Sendable, Equatable {
     /// Integrated source-tick advance `delta` record ticks past the clip's exact out point.
     public func tailOffset(after delta: Double) -> Double {
         if delta <= 0 { return 0 }
-        let segments = max(1, min(Self.maximumResolution, Int((delta / Self.integrationStep(for: delta)).rounded(.up))))
-        let h = delta / Double(segments)
+        let end = duration + delta
+        let maxStep = max(Self.integrationStep(for: delta), delta / Double(Self.maximumResolution))
+        let stops = Self.breakpoints(for: curve, from: duration, to: end)
         var acc = 0.0
-        for i in 0..<segments {
-            let t0 = duration + Double(i) * h
-            let t1 = duration + Double(i + 1) * h
-            let tm = 0.5 * (t0 + t1)
-            let f0 = Self.clampedSpeed(curve, at: t0)
-            let fm = Self.clampedSpeed(curve, at: tm)
-            let f1 = Self.clampedSpeed(curve, at: t1)
-            acc += (h / 6.0) * (f0 + 4.0 * fm + f1)
+        for s in 0..<(stops.count - 1) {
+            let segStart = stops[s], segEnd = stops[s + 1]
+            let segLen = segEnd - segStart
+            guard segLen > 0 else { continue }
+            let count = max(1, Int((segLen / maxStep).rounded(.up)))
+            for k in 0..<count {
+                let t0 = segStart + segLen * Double(k) / Double(count)
+                let t1 = segStart + segLen * Double(k + 1) / Double(count)
+                acc += Self.simpsonClamped(curve, from: t0, to: t1)
+            }
         }
         return acc
     }
@@ -140,32 +151,129 @@ public struct EditSpeedRamp: Sendable, Equatable {
     public func validateTail(recordTicks: Int) throws {
         guard recordTicks > 0 else { return }
         let delta = Double(recordTicks)
-        let segments = max(1, min(Self.maximumResolution, Int((delta / Self.integrationStep(for: delta)).rounded(.up))))
-        let h = delta / Double(segments)
-        for i in 0..<segments {
-            let t0 = duration + Double(i) * h
-            let t1 = duration + Double(i + 1) * h
-            let tm = 0.5 * (t0 + t1)
-            _ = try Self.checkedSpeed(curve, at: t0)
-            _ = try Self.checkedSpeed(curve, at: tm)
-            _ = try Self.checkedSpeed(curve, at: t1)
+        let end = duration + delta
+        let maxStep = max(Self.integrationStep(for: delta), delta / Double(Self.maximumResolution))
+        let stops = Self.breakpoints(for: curve, from: duration, to: end)
+        for s in 0..<(stops.count - 1) {
+            let segStart = stops[s], segEnd = stops[s + 1]
+            let segLen = segEnd - segStart
+            guard segLen > 0 else { continue }
+            let count = max(1, Int((segLen / maxStep).rounded(.up)))
+            for k in 0..<count {
+                let t0 = segStart + segLen * Double(k) / Double(count)
+                let t1 = segStart + segLen * Double(k + 1) / Double(count)
+                _ = try Self.simpsonChecked(curve, from: t0, to: t1)
+            }
         }
     }
 
-    /// Evaluate the curve at `tick` and clamp into `EditClip.speedRange`.
-    private static func clampedSpeed(_ curve: Curve, at tick: Double) -> Double {
-        let v = curve.value(at: tick)
+    private static func isCyclic(_ mode: Extrapolation?) -> Bool {
+        mode == .cycle || mode == .cycleOffset || mode == .pingPong
+    }
+
+    /// Right-hand limit `lim_{τ -> tick⁺} curve(τ)` over `[tick, upTo]`.
+    private static func rawRightLimit(_ curve: Curve, at tick: Double, upTo: Double) -> Double {
+        if let first = curve.keys.first, tick < first.tick, curve.before == .pingPong {
+            return curve.value(at: min(upTo, tick.nextUp))
+        }
+        if let last = curve.keys.last, tick >= last.tick, curve.after == .pingPong {
+            return curve.value(at: min(upTo, tick.nextUp))
+        }
+        if let last = curve.keys.last, tick == last.tick, (curve.after == .cycle || curve.after == .cycleOffset) {
+            return curve.value(at: min(upTo, tick.nextUp))
+        }
+        return curve.value(at: tick)
+    }
+
+    /// Left-hand limit `lim_{τ -> tick⁻} curve(τ)` over `[downTo, tick]`.
+    private static func rawLeftLimit(_ curve: Curve, at tick: Double, downTo: Double) -> Double {
+        guard let first = curve.keys.first, let last = curve.keys.last else { return 0 }
+        if tick > first.tick && tick <= last.tick {
+            let i = curve.segment(containing: tick)
+            if i > 0 && curve.keys[i].tick == tick && curve.keys[i - 1].shape == .constant {
+                return curve.keys[i - 1].value
+            }
+            return curve.value(at: tick)
+        }
+        if tick <= first.tick && isCyclic(curve.before) {
+            return curve.value(at: max(downTo, tick.nextDown))
+        }
+        if tick > last.tick && isCyclic(curve.after) {
+            return curve.value(at: max(downTo, tick.nextDown))
+        }
+        return curve.value(at: tick)
+    }
+
+    private static func clamped(_ v: Double) -> Double {
         guard v.isFinite else { return EditClip.speedRange.lowerBound }
         return min(EditClip.speedRange.upperBound, max(EditClip.speedRange.lowerBound, v))
     }
 
-    /// Evaluate the curve at `tick` and reject non-finite or out-of-range speeds.
-    private static func checkedSpeed(_ curve: Curve, at tick: Double) throws -> Double {
-        let v = curve.value(at: tick)
+    private static func checked(_ v: Double, at tick: Double) throws -> Double {
         guard v.isFinite, EditClip.speedRange.contains(v) else {
             throw TrackError("speedCurve value \(v) at tick \(String(format: "%.3f", tick)) must be finite in 0.1...16.0")
         }
         return v
+    }
+
+    /// Evaluate the curve at `tick` and reject non-finite or out-of-range speeds.
+    private static func checkedSpeed(_ curve: Curve, at tick: Double) throws -> Double {
+        try checked(curve.value(at: tick), at: tick)
+    }
+
+    private static func simpsonChecked(_ curve: Curve, from t0: Double, to t1: Double) throws -> Double {
+        guard t1 > t0 else { return 0 }
+        let tm = 0.5 * (t0 + t1)
+        let f0 = try checked(rawRightLimit(curve, at: t0, upTo: t1), at: t0)
+        let fm = try checked(curve.value(at: tm), at: tm)
+        let f1 = try checked(rawLeftLimit(curve, at: t1, downTo: t0), at: t1)
+        return ((t1 - t0) / 6.0) * (f0 + 4.0 * fm + f1)
+    }
+
+    private static func simpsonClamped(_ curve: Curve, from t0: Double, to t1: Double) -> Double {
+        guard t1 > t0 else { return 0 }
+        let tm = 0.5 * (t0 + t1)
+        let f0 = clamped(rawRightLimit(curve, at: t0, upTo: t1))
+        let fm = clamped(curve.value(at: tm))
+        let f1 = clamped(rawLeftLimit(curve, at: t1, downTo: t0))
+        return ((t1 - t0) / 6.0) * (f0 + 4.0 * fm + f1)
+    }
+
+    /// Sorted breakpoint ticks partitioning `[start, end]` at every key (and cyclic wrap boundary).
+    private static func breakpoints(for curve: Curve, from start: Double, to end: Double) -> [Double] {
+        var stops = [Double]()
+        stops.append(start)
+        for key in curve.keys where key.tick > start && key.tick < end {
+            stops.append(key.tick)
+        }
+        let period = curve.period
+        if period > 0, let first = curve.keys.first, let last = curve.keys.last {
+            func appendCycles(from lo: Double, to hi: Double, mode: Extrapolation?) {
+                guard hi > lo, isCyclic(mode), (hi - lo) / period <= 512 else { return }
+                let n0 = Int(((lo - first.tick) / period).rounded(.down))
+                let n1 = Int(((hi - first.tick) / period).rounded(.up))
+                for n in n0...n1 {
+                    let base = first.tick + Double(n) * period
+                    let reversed = mode == .pingPong && (n & 1) != 0
+                    if base > lo && base < hi { stops.append(base) }
+                    for key in curve.keys {
+                        let offset = key.tick - first.tick
+                        let t = base + (reversed ? period - offset : offset)
+                        if t > lo && t < hi { stops.append(t) }
+                    }
+                }
+            }
+            if start < first.tick { appendCycles(from: start, to: min(end, first.tick), mode: curve.before) }
+            if end > last.tick { appendCycles(from: max(start, last.tick), to: end, mode: curve.after) }
+        }
+        stops.append(end)
+        stops.sort()
+        var unique = [Double]()
+        unique.reserveCapacity(stops.count)
+        for t in stops {
+            if unique.last != t { unique.append(t) }
+        }
+        return unique
     }
 
     private static func integrationStep(for span: Double) -> Double {
@@ -178,12 +286,7 @@ public struct EditSpeedRamp: Sendable, Equatable {
     private static func solveDuration(curve: Curve, targetSource: Double, maxRecord: Double) throws -> Double {
         // Upper bound on search window given minimum allowed speed 0.1x.
         let searchLimit = min(maxRecord + 1.0, targetSource / EditClip.speedRange.lowerBound + 1.0)
-        var stops = [Double]()
-        stops.append(0)
-        for key in curve.keys where key.tick > 0 && key.tick < searchLimit {
-            stops.append(key.tick)
-        }
-        stops.append(searchLimit)
+        let stops = breakpoints(for: curve, from: 0, to: searchLimit)
 
         let maxStep = integrationStep(for: targetSource)
         var acc = 0.0
@@ -196,18 +299,15 @@ public struct EditSpeedRamp: Sendable, Equatable {
             for k in 0..<count {
                 let t0 = segStart + segLen * Double(k) / Double(count)
                 let t1 = segStart + segLen * Double(k + 1) / Double(count)
-                let tm = 0.5 * (t0 + t1)
-                let f0 = try checkedSpeed(curve, at: t0)
-                let fm = try checkedSpeed(curve, at: tm)
-                let f1 = try checkedSpeed(curve, at: t1)
-                let area = ((t1 - t0) / 6.0) * (f0 + 4.0 * fm + f1)
+                let area = try simpsonChecked(curve, from: t0, to: t1)
                 if acc + area >= targetSource {
                     let remaining = targetSource - acc
+                    let f0 = clamped(rawRightLimit(curve, at: t0, upTo: t1))
                     var lo = t0, hi = t1
                     for _ in 0..<bisectionIterations {
                         let mid = 0.5 * (lo + hi)
                         let mm = 0.5 * (t0 + mid)
-                        let sub = ((mid - t0) / 6.0) * (f0 + 4.0 * clampedSpeed(curve, at: mm) + clampedSpeed(curve, at: mid))
+                        let sub = ((mid - t0) / 6.0) * (f0 + 4.0 * clamped(curve.value(at: mm)) + clamped(rawLeftLimit(curve, at: mid, downTo: t0)))
                         if sub < remaining { lo = mid } else { hi = mid }
                     }
                     let solved = 0.5 * (lo + hi)

@@ -588,6 +588,15 @@ final class ParticleSystemTests: XCTestCase {
         XCTAssertTrue(expanded.particles.isEmpty)
         XCTAssertGreaterThan(expanded.draws.count, unoccluded.draws.count)
 
+        // Verify expandingParticles preserves light-linking bits for live path tracing.
+        var linkedScene = unoccluded
+        linkedScene.pointLightLinkBits = [1]
+        linkedScene.areaLightLinkBits = [2]
+        let expandedLinked = linkedScene.expandingParticles()
+        XCTAssertEqual(expandedLinked.pointLightLinkBits, [1])
+        XCTAssertEqual(expandedLinked.areaLightLinkBits, [2])
+        XCTAssertTrue(expandedLinked.hasLightLinking)
+
         let sw = SoftwareRenderer()
         let swOpen = sw.render(unoccluded, settings: settings)
 

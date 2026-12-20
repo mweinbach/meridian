@@ -502,4 +502,25 @@ final class EditV25Tests: XCTestCase {
             XCTAssertLessThan(p.min, -0.7)
         }
     }
+
+    func testConstantSpeedCurveDiscontinuitiesIntegrateExactly() throws {
+        // 16x for 2 ticks = 32 source ticks, then 0.1x for 80 ticks = 8 source ticks -> total 82 ticks.
+        let stepCurve = Curve(keys: [
+            CurveKey(tick: 0, value: 16.0, interpolation: .constant),
+            CurveKey(tick: 2, value: 0.1, interpolation: .constant),
+            CurveKey(tick: 85, value: 4.0, interpolation: .constant),
+        ])
+        let ramp = try EditSpeedRamp(curve: stepCurve, sourceCount: 40)
+        XCTAssertEqual(ramp.duration, 82.0, accuracy: 1e-9)
+        XCTAssertEqual(ramp.recordLength, 82)
+        XCTAssertEqual(ramp.sourceOffset(at: 1.0), 16.0, accuracy: 1e-6)
+        // Inside the single uniform LUT bucket straddling the 16x -> 0.1x corner,
+        // linear interpolation stays within one bucket chord, then returns to exact.
+        XCTAssertEqual(ramp.sourceOffset(at: 2.0), 32.0, accuracy: 0.05)
+        XCTAssertEqual(ramp.sourceOffset(at: 3.0), 32.1, accuracy: 1e-6)
+        XCTAssertEqual(ramp.sourceOffset(at: 42.0), 36.0, accuracy: 1e-6)
+        XCTAssertEqual(ramp.sourceOffset(at: 82.0), 40.0, accuracy: 1e-9)
+        // Tail spans 82..87: 3 ticks at 0.1x (0.3) + 2 ticks at 4.0x (8.0) = 8.3.
+        XCTAssertEqual(ramp.tailOffset(after: 5.0), 8.3, accuracy: 1e-9)
+    }
 }
