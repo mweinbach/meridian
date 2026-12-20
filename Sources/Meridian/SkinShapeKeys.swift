@@ -106,6 +106,7 @@ extension Game {
             switch d.target {
             case .shapeKey(let e, let k): matchesTarget = entities[e]?.mesh == key && k == name
             case .property(let t, let p, _): matchesTarget = t.entityID.flatMap({ entities[$0]?.mesh }) == key && p == path
+            case .joint: matchesTarget = false
             }
             if matchesTarget { return true }
             return d.variables.contains { v in

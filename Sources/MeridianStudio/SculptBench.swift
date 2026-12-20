@@ -40,6 +40,7 @@ enum SculptGesture {
     case adjust(strength: Bool, from: V2, value: Float)
     case box(start: V2, end: V2, erase: Bool)
     case lasso([V2], erase: Bool)
+    case gradientMask(start: V2, end: V2, startPoint: V3, erase: Bool)
     case trimBox(start: V2, end: V2, keep: Bool)
     case trimLasso([V2], keep: Bool)
     /// A drag on a transform handle: which one, where it started, and the transform it makes so far.

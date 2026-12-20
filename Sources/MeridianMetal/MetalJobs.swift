@@ -5,6 +5,7 @@ import Meridian
 /// Native frame sources for render jobs. Metal raster and path tracing live
 /// here; the portable renderers come from the core.
 @MainActor func frameRenderer(_ kind: RenderJobRenderer, samples: Int, bounces: Int, denoise: Bool, clamp: Float? = nil,
+                              noiseThreshold: Float? = nil, minSamples: Int? = nil,
                               backend: AppleRenderer.Backend = .automatic, metalFX: Bool = false) throws -> FrameRenderer {
     switch kind {
     case .metal:
@@ -15,19 +16,32 @@ import Meridian
     case .metalPath:
         let tracer = try MetalRayRenderer()
         tracer.clamp = clamp
+        tracer.noiseThreshold = noiseThreshold
+        tracer.minSamples = minSamples
         let name = "Metal path tracing · \(tracer.device.name)" + (denoise ? " · denoised" : "")
         var frames = FrameRenderer(name: name, indirect: false, samples: samples, bounces: bounces) { scene, settings, seed in
             try autoreleasepool {
-                try tracer.render(scene, settings: settings, samples: samples, bounces: bounces, denoise: denoise, seed: seed)
+                try tracer.render(scene, settings: settings, samples: samples, bounces: bounces, denoise: denoise, seed: seed,
+                                  noiseThreshold: noiseThreshold, minSamples: minSamples)
             }
         }
         frames.traced = { scene, settings, seed, count in
             try autoreleasepool {
-                try tracer.render(scene, settings: settings, samples: count, bounces: bounces, denoise: denoise, seed: seed)
+                try tracer.render(scene, settings: settings, samples: count, bounces: bounces, denoise: denoise, seed: seed,
+                                  noiseThreshold: noiseThreshold,
+                                  minSamples: AdaptiveSampling.clampedMinSamples(minSamples, for: count))
+            }
+        }
+        frames.renderWithPasses = { scene, settings, seed, passes in
+            try autoreleasepool {
+                try tracer.renderWithPasses(scene, settings: settings, samples: samples, bounces: bounces, denoise: denoise,
+                                            seed: seed, noiseThreshold: noiseThreshold, minSamples: minSamples, passes: passes)
             }
         }
         return frames
-    case .software, .cpuPath: return try FrameRenderer.portable(kind, samples: samples, bounces: bounces, clamp: clamp)
+    case .software, .cpuPath:
+        return try FrameRenderer.portable(kind, samples: samples, bounces: bounces, clamp: clamp,
+                                          noiseThreshold: noiseThreshold, minSamples: minSamples)
     }
 }
 
@@ -69,6 +83,7 @@ struct JobFailure: Error, CustomStringConvertible {
 @MainActor func renderItem(_ plan: RenderJobPlan, game: Game, ticks: Int, base: URL, item: Int,
                        backend: AppleRenderer.Backend = .automatic, metalFX: Bool = false) async throws -> RenderItemReport {
     let frames = try frameRenderer(plan.renderer, samples: plan.samples, bounces: plan.bounces, denoise: plan.denoise, clamp: plan.clamp,
+                                   noiseThreshold: plan.noiseThreshold, minSamples: plan.minSamples,
                                    backend: backend, metalFX: metalFX)
     guard plan.format == .movie else {
         return try RenderSequence.run(plan, game: game, ticks: ticks, base: base, renderer: frames, item: item) {
@@ -117,7 +132,8 @@ struct JobFailure: Error, CustomStringConvertible {
 
 /// Edits, animatics and contact sheets: several clips mixed in scene-linear light.
 @MainActor func renderEdit(_ plan: RenderJobPlan, base: URL, item: Int) async throws -> RenderItemReport {
-    let frames = try frameRenderer(plan.renderer, samples: plan.samples, bounces: plan.bounces, denoise: plan.denoise, clamp: plan.clamp)
+    let frames = try frameRenderer(plan.renderer, samples: plan.samples, bounces: plan.bounces, denoise: plan.denoise, clamp: plan.clamp,
+                                   noiseThreshold: plan.noiseThreshold, minSamples: plan.minSamples)
     guard plan.format == .movie else {
         return try RenderSequence.render(plan, base: base, renderer: frames, item: item) { JobOutput.emit("progress", $0) }
     }
@@ -143,10 +159,11 @@ struct JobFailure: Error, CustomStringConvertible {
     try RenderEdit.attachCaches(plan, player: player, game: game, base: base)
     let editTransform = plan.transform(forEdit: player.edit, environment: game.currentEnvironment)
     let lutRoot = Compositor.jobAssetRoot(scene: plan.item.scene, base: base)
+    let frameRange = try plan.editClosedFrameRange(totalFrames: plan.frames(ticks: player.duration))
     let made = try await AppleEditMovie.export(player, base: game, to: target, frames: frames, settings: plan.settings, fps: plan.fps,
                                                shutter: plan.shutter, hud: plan.hud, audio: plan.audio, codec: plan.codec,
                                                transform: editTransform, hdr: plan.hdr, animatic: plan.animatic,
-                                               grade: plan.item.grade, assetRoot: lutRoot,
+                                               grade: plan.item.grade, assetRoot: lutRoot, frameRange: frameRange,
                                                progress: { frame, count in
         JobOutput.emit("progress", RenderProgress(item: item, name: plan.name, frame: frame, frames: count, written: true,
                                                   seconds: lap(clock, &last)))

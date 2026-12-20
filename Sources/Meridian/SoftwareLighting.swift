@@ -56,6 +56,7 @@ struct SoftwareLighting: Sendable {
     let projectionScale: V2
     private let density, sunSpread: Float
     private let lights: [LocalLight]
+    private let pointLinkBits: [UInt32]
     private let grid: LightGrid
     private let shadows: SoftwareShadows?
     private let emitters: SoftwareEmitters?
@@ -120,6 +121,7 @@ struct SoftwareLighting: Sendable {
         self.shadows = shadows
         shadowOffset = shadows.map { V3(camera.position - $0.origin) } ?? .zero
         lights = scene.lights.map { LocalLight($0, eye: camera.position) }
+        pointLinkBits = scene.pointLightLinkBits
         grid = LightGrid(scene, aspect: extent.x / extent.y)
     }
 
@@ -391,7 +393,7 @@ struct SoftwareLighting: Sendable {
         var color = indirect * s.occlusion + (emitted ?? material.emission)
         color += direct(normal: s.normal, view: view, position: position, diffuse: diffuse, f0: crown ? .zero : f0,
                         roughness: s.roughness, visible: visible, character: s.character,
-                        own: emitters?.set.own(draw), geometric: s.geometric)
+                        own: emitters?.set.own(draw), geometric: s.geometric, lightMask: draw.lightMask)
         if foliage {
             // Thin leaves transmit light from the back, matching Metal's standardDirect.
             let forward = saturate(dot(-view, sun))
@@ -404,7 +406,7 @@ struct SoftwareLighting: Sendable {
 
     func direct(normal: V3, view: V3, position: V3, diffuse: V3, f0: V3,
                 roughness: Float, visible: Float, character: CharacterLighting? = nil,
-                own: UInt32? = nil, geometric: V3? = nil) -> V3 {
+                own: UInt32? = nil, geometric: V3? = nil, lightMask: UInt32 = .max) -> V3 {
         let nv = max(0.001, dot(normal, view))
         let alpha = roughness * roughness, a2 = alpha * alpha
         // Cook-Torrance with GGX distribution and height-correlated Smith masking.
@@ -444,6 +446,10 @@ struct SoftwareLighting: Sendable {
             let index = mask.trailingZeroBitCount
             let light = lights[index]
             mask &= mask - 1
+            if index < pointLinkBits.count {
+                let bit = pointLinkBits[index]
+                if bit != 0 && (lightMask & bit) == 0 { continue }
+            }
             let toLight = light.center - position
             let d2 = dot(toLight, toLight)
             let falloff = 1 - d2 * light.position.w
@@ -459,7 +465,8 @@ struct SoftwareLighting: Sendable {
             result += areaLights.shadeStandard(at: position, normal: normal, geometric: geometric ?? normal,
                                                view: view, diffuse: diffuse, f0: f0, roughness: roughness,
                                                shadows: localShadows,
-                                               point: character?.active == true ? { brdf($0) } : nil)
+                                               point: character?.active == true ? { brdf($0) } : nil,
+                                               lightMask: lightMask)
         }
         return result
     }
@@ -489,6 +496,16 @@ struct SoftwareLighting: Sendable {
         let baseR = max(0.02, p.rawRoughness)
         let alphaB = max(0.002, baseR * baseR), aB2 = alphaB * alphaB
         let visB = PrincipledMath.ggxVisibleScale(nv: nv, a2: aB2)
+        let useAniso = p.anisotropy > 0, useMS = p.energyCompensation
+        let anisoFrame = useAniso
+            ? PrincipledMath.tangentFrame(normal: n, tangent: s.tangent, rotation: p.anisotropyRotation)
+            : RayFrame(n)
+        let (axB, ayB) = useAniso ? PrincipledMath.anisoRoughness(alphaB, p.anisotropy) : (alphaB, alphaB)
+        let avB = useAniso ? PrincipledMath.ggxAnisoLambdaScale(view, frame: anisoFrame, ax: axB, ay: ayB)
+            : sqrtf(aB2 + (1 - aB2) * nv * nv)
+        let specSumW = m + opDiel
+        let f0Eff = specSumW > 1e-6 ? f0Base * (1 / specSumW) : .zero
+        let msScale = useMS ? PrincipledMath.msCompensation(f0: f0Eff, mu: nv, alpha: alphaB) : one
         let eta = 1 / p.ior
 
         let coatR = max(0.02, p.clearcoatRoughness)
@@ -539,7 +556,7 @@ struct SoftwareLighting: Sendable {
         let filteredBase = mix(envBase, ambient, baseR * baseR)
         let g = PrincipledMath.fifth(1 - saturate(nv))
         let envFBase = mix(f0Base, pointwiseMax(f90Base * (1 - baseR), f0Base), g)
-        let envBaseSpec = (f0Base == .zero && f90Base == .zero) ? V3.zero : filteredBase * envFBase * (1 - 0.56 * baseR)
+        let envBaseSpec = (f0Base == .zero && f90Base == .zero) ? V3.zero : filteredBase * envFBase * (1 - 0.56 * baseR) * msScale
         var indirectBase = ambient * diffuse * kD + envBaseSpec
         if tr > 0 {
             let fgNV = PrincipledMath.fresnelDielectric(nv, eta: eta)
@@ -583,13 +600,19 @@ struct SoftwareLighting: Sendable {
                 let h = normalized(view + light)
                 let nh = saturate(dot(n, h))
                 let vh = saturate(dot(view, h))
-                let sPDF = PrincipledMath.ggxVndfPDF(nh: nh, a2: aB2, visibleScale: visB)
-                let g1B = PrincipledMath.ggxG1(nl: nl, a2: aB2)
+                let sFactor: Float
+                if useAniso || useMS {
+                    sFactor = PrincipledMath.ggxAnisoEval(frame: anisoFrame, nv: nv, nl: nl, l: light, h: h,
+                                                          ax: axB, ay: ayB, av: avB).factor
+                } else {
+                    let sPDF = PrincipledMath.ggxVndfPDF(nh: nh, a2: aB2, visibleScale: visB)
+                    sFactor = sPDF * PrincipledMath.ggxG1(nl: nl, a2: aB2)
+                }
                 let fB = PrincipledMath.fresnelSchlick(vh, f0: f0Base, f90: f90Base)
-                baseOut += fB * (sPDF * g1B * visible)
+                baseOut += fB * msScale * (sFactor * visible)
                 if tr > 0 {
                     let fg = PrincipledMath.fresnelDielectric(vh, eta: eta)
-                    baseOut += V3(repeating: tr * fg * sPDF * g1B * visible)
+                    baseOut += V3(repeating: tr * fg * sFactor * visible)
                 }
                 if p.clearcoat > 0 {
                     let cPDF = PrincipledMath.ggxVndfPDF(nh: nh, a2: aC2, visibleScale: visC)
@@ -616,6 +639,10 @@ struct SoftwareLighting: Sendable {
             let index = mask.trailingZeroBitCount
             let light = lights[index]
             mask &= mask - 1
+            if index < pointLinkBits.count {
+                let bit = pointLinkBits[index]
+                if bit != 0 && (draw.lightMask & bit) == 0 { continue }
+            }
             let toLight = light.center - position
             let d2 = dot(toLight, toLight)
             let falloff = 1 - d2 * light.position.w
@@ -631,7 +658,8 @@ struct SoftwareLighting: Sendable {
                                                 alphaB: alphaB, aB2: aB2, visB: visB, tr: tr, eta: eta,
                                                 coat: p.clearcoat, alphaC: alphaC, aC2: aC2, visC: visC,
                                                 sheenColor: sheenColor, alphaS: alphaS, belowCoat: belowCoat,
-                                                sheenAtten: sheenAtten, shadows: localShadows)
+                                                sheenAtten: sheenAtten, shadows: localShadows,
+                                                lightMask: draw.lightMask)
         }
         if let emitters {
             let own = emitters.set.own(draw)

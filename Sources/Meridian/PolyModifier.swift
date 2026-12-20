@@ -112,6 +112,22 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
     public var level: Int?
     /// `multires`: subdivision level drawn for final renders (0...8, default `level`).
     public var renderLevel: Int?
+    /// `spin`: copy selected geometry at each step without connecting walls (default `false`).
+    public var duplicate: Bool?
+    /// `spin`: weld coincident start/end vertices and remove internal duplicate caps (default `true` for full 2π).
+    public var autoMerge: Bool?
+    /// `spin`: weld tolerance in meters used by `autoMerge` (default `1e-5`).
+    public var mergeDistance: Float?
+    /// `extrudeAlongPath`: name of a `curve` shape in the scene's shape library.
+    public var curve: String?
+    /// `spin` / `extrudeAlongPath`: step count in `1...256`.
+    public var steps: Int?
+    /// `extrudeAlongPath`: total twist in radians along the path (default `0`).
+    public var twist: Float?
+    /// `extrudeAlongPath`: end cross-section scale in `0.01...10.0` (default `1.0`).
+    public var taper: Float?
+    /// `extrudeAlongPath`: reverse emitted face winding (default `false`).
+    public var flipNormals: Bool?
 
     public init() {}
 
@@ -122,6 +138,7 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
         case adaptive, sharp, guides, density, project, smooth, adaptivity, shell, transfer
         case points, pixels, uv, imagePixels, view, sheet, picture
         case sculpt, level, renderLevel
+        case duplicate, autoMerge, mergeDistance, curve, steps, twist, taper, flipNormals
     }
 
     static let keys = CodingKeys.allCases.map(\.rawValue)
@@ -131,7 +148,9 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
     /// The modifier fields each kind reads; any other is refused so a typo cannot pass silently.
     static let accepted: [String: Set<CodingKeys>] = [
         "boolean": [.operand, .operandPart, .merge], "mirror": [.clip], "array": [.sweep],
-        "solidify": [.side, .even, .rim], "spin": [.sweep], "extrudeAlong": [.path, .sweep],
+        "solidify": [.side, .even, .rim], "spin": [.sweep, .duplicate, .autoMerge, .mergeDistance, .steps],
+        "extrudeAlong": [.path, .sweep],
+        "extrudeAlongPath": [.curve, .steps, .twist, .taper, .flipNormals, .sweep],
         "deform": [.sweep], "displace": [.texture, .seed, .size, .midlevel],
         "decimate": [.ratio, .lock, .quads], "repair": [.orient], "unwrap": [.seams, .stretch, .resolution, .margin],
         "quadRemesh": [.size, .adaptive, .sharp, .guides, .density, .sides, .transfer],
@@ -156,6 +175,9 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
             (.points, points != nil), (.pixels, pixels != nil), (.uv, uv != nil), (.imagePixels, imagePixels != nil),
             (.view, view != nil), (.sheet, sheet != nil), (.picture, picture != nil),
             (.sculpt, sculpt != nil), (.level, level != nil), (.renderLevel, renderLevel != nil),
+            (.duplicate, duplicate != nil), (.autoMerge, autoMerge != nil), (.mergeDistance, mergeDistance != nil),
+            (.curve, curve != nil), (.steps, steps != nil), (.twist, twist != nil), (.taper, taper != nil),
+            (.flipNormals, flipNormals != nil),
         ]
         return Set(flags.filter(\.1).map(\.0))
     }
@@ -187,18 +209,43 @@ public enum ModelPartReference: Codable, Sendable, Hashable, CustomStringConvert
         }
     }
 
-    /// The matching part of a model, or an error that lists the parts it has.
+    static func label(index: Int, part: Model.Part) -> String {
+        switch (part.nodeName, part.materialName) {
+        case (let n?, let m?) where n != m: "\(index) \"\(n)\" (material: \"\(m)\")"
+        case (let n?, _): "\(index) \"\(n)\""
+        case (nil, let m?): "\(index) \"\(m)\""
+        case (nil, nil): "\(index) (unnamed)"
+        }
+    }
+
+    /// The matching part of a model, by zero-based index, glTF node name, or material name.
     public func resolve(in model: Model, named key: String) throws -> Int {
-        let names = model.parts.enumerated().map { "\($0.offset) \($0.element.materialName.map { "\"\($0)\"" } ?? "(unnamed)")" }
+        let names = model.parts.enumerated().map { Self.label(index: $0.offset, part: $0.element) }
         switch self {
         case .index(let i) where model.parts.indices.contains(i): return i
         case .name(let s):
-            let hits = model.parts.indices.filter { model.parts[$0].materialName == s }
-            if hits.count == 1 { return hits[0] }
-            if hits.count > 1 { throw ModelingError("Model \(key) has \(hits.count) parts named \"\(s)\"; use an index: \(names.joined(separator: ", "))") }
+            let nodeHits = model.parts.indices.filter { model.parts[$0].nodeName == s }
+            if nodeHits.count == 1 { return nodeHits[0] }
+            let matHits = model.parts.indices.filter { model.parts[$0].materialName == s }
+            if matHits.count == 1 { return matHits[0] }
+            if nodeHits.count > 1 {
+                throw ModelingError("Model \(key) has \(nodeHits.count) parts named \"\(s)\"; use an index: \(names.joined(separator: ", "))")
+            }
+            if matHits.count > 1 {
+                throw ModelingError("Model \(key) has \(matHits.count) parts named \"\(s)\"; use an index: \(names.joined(separator: ", "))")
+            }
         default: break
         }
         throw ModelingError("Model \(key) has no \(self); its parts are \(names.joined(separator: ", "))")
+    }
+
+    /// All matching part indices for `shape kind: "mesh"` extraction (merges primitives sharing a glTF node name).
+    public func resolveIndices(in model: Model, named key: String) throws -> [Int] {
+        if case .name(let s) = self {
+            let nodeHits = model.parts.indices.filter { model.parts[$0].nodeName == s }
+            if nodeHits.count > 1 { return nodeHits }
+        }
+        return [try resolve(in: model, named: key)]
     }
 }
 
@@ -206,7 +253,7 @@ extension PolyEdit {
     /// Stack entries added by the modifier lane. They run like any other edit;
     /// `boolean` and texture `displace` read other assets through `PolyModifierInputs`.
     public static let modifierKinds = ["boolean", "decimate", "repair", "unwrap", "limitedDissolve", "spin",
-                                       "extrudeAlong", "deform", "displace", "quadRemesh", "voxelRemesh", "multires"] + deformerKinds
+                                       "extrudeAlong", "extrudeAlongPath", "deform", "displace", "quadRemesh", "voxelRemesh", "multires"] + deformerKinds
         + retopologyKinds
 
     /// One line per field a modifier kind reads, for editors and agents that list kinds generically.
@@ -227,10 +274,19 @@ extension PolyEdit {
                    "angle": "radians, crease or chart cone angle, default 60°", "stretch": "charts split above this stretch",
                    "count": "relaxation rounds", "resolution": "texture width in texels", "margin": "texels between charts"],
         "limitedDissolve": ["angle": "merge faces bent less than this, default 0.0873", "select": "faces that may merge"],
-        "spin": ["select": "faces or open edges to sweep", "normal": "axis direction, default +Y", "pivot": "a point on the axis",
-                 "sweep": "total angle, default 2π", "count": "steps, default 12"],
+        "spin": ["select": "faces, vertices or open edges to sweep", "normal": "axis direction vector, default +Y",
+                 "axis": "or x | y | z axis shorthand", "pivot": "a point on the axis",
+                 "sweep": "total angle in radians, default 2π", "count": "steps (1...1024), default 12",
+                 "steps": "steps alias (1...256)", "duplicate": "copy without connecting walls, default false",
+                 "autoMerge": "weld coincident start/end vertices and drop internal caps (default true when |angle| is within 1e-5 of 2π)",
+                 "mergeDistance": "weld tolerance in meters, default 1e-5"],
         "extrudeAlong": ["select": "faces to extrude", "path": "offsets from each region's centroid",
                          "sweep": "twist over the whole path", "amount": "scale at the end of the path, default 1"],
+        "extrudeAlongPath": ["select": "faces to extrude", "curve": "named curve shape from the shape library",
+                             "steps": "segments along the curve (1...256), default 16",
+                             "twist": "total twist in radians, default 0",
+                             "taper": "end scale factor (0.01...10.0), default 1.0",
+                             "flipNormals": "reverse emitted face winding, default false"],
         "deform": ["mode": "bend | twist | taper", "axis": "x | y | z the deformation runs along", "sweep": "bend or twist angle",
                    "amount": "taper end scale", "normal": "bend direction", "pivot": "bend line", "select": "vertices to move"],
         "displace": ["mode": "noise | texture", "amount": "strength in meters", "size": "noise feature size", "seed": "noise seed",
@@ -270,6 +326,10 @@ extension PolyEdit {
             if let x, !(x.isFinite && r.contains(x)) { throw ModelingError("\(kind) \(name) must be within \(r.lowerBound)...\(r.upperBound)") }
         }
         try range(e.sweep, -8 * .pi...8 * .pi, "sweep")
+        try range(e.twist, -8 * .pi...8 * .pi, "twist")
+        try range(e.taper, 0.01...10.0, "taper")
+        try range(e.mergeDistance, 0...1e6, "mergeDistance")
+        if let steps = e.steps, !(1...256).contains(steps) { throw ModelingError("\(kind) steps must be within 1...256") }
         try range(e.side, -1...1, "side")
         try range(e.size, 1e-6...1e6, "size")
         try range(e.midlevel, -1e6...1e6, "midlevel")
@@ -300,13 +360,14 @@ extension PolyEdit {
         func finite(_ v: V3?, _ limit: Float = 1e6) -> Bool { v.map { max(abs($0.x), abs($0.y), abs($0.z)) <= limit } != false }
         func size(_ x: Float?) -> Bool { x.map { $0.isFinite && abs($0) <= 1e6 } != false }
         guard size(amount), size(depth), size(radius), finite(offset), finite(pivot), finite(point), finite(normal),
-              finite(rotation, 2 * .pi), finite(scale), angle.map({ (0...Float.pi).contains($0) }) != false,
+              finite(rotation, 2 * .pi), finite(scale),
+              angle.map({ kind == "spin" ? (-2 * Float.pi - 1e-5...2 * Float.pi + 1e-5).contains($0) : (0...Float.pi).contains($0) }) != false,
               part.map({ (0...65535).contains($0) }) != false, axis.map({ ["x", "y", "z"].contains($0) }) != false else {
             throw ModelingError("\(kind) has an out-of-range parameter")
         }
         if let mode, Self.modifierModes[kind]?.contains(mode) != true { throw ModelingError("\(kind) does not support mode \(mode)") }
         let counts: [String: ClosedRange<Int>] = ["decimate": 0...Int(Int32.max), "repair": 0...1_000_000, "unwrap": 0...1000,
-                                                  "spin": 1...1024, "displace": 1...8,
+                                                  "spin": 1...1024, "extrudeAlongPath": 1...256, "displace": 1...8,
                                                   "quadRemesh": QuadRemeshOptions.quadRange,
                                                   "voxelRemesh": 8...PolyMesh.maximumTriangles / 2]
             .merging(Self.deformerCounts) { a, _ in a }.merging(Self.retopologyCounts) { a, _ in a }
@@ -320,8 +381,15 @@ extension PolyEdit {
             guard e.ratio == nil || count == nil else { throw ModelingError("decimate takes ratio or count, not both") }
             guard amount.map({ $0 >= 0 }) != false else { throw ModelingError("decimate amount must not be negative") }
         case "repair": guard amount.map({ $0 >= 0 }) != false else { throw ModelingError("repair weld distance must not be negative") }
-        case "spin": guard normal.map({ length($0) > 0 }) != false else { throw ModelingError("spin axis must not be zero") }
+        case "spin":
+            guard normal.map({ length($0) > 0 }) != false else { throw ModelingError("spin axis must not be zero") }
+            guard angle == nil || e.sweep == nil else { throw ModelingError("spin takes sweep or angle, not both") }
+            if let a = angle, a == 0 { throw ModelingError("spin angle must not be zero") }
         case "extrudeAlong": guard e.path != nil else { throw ModelingError("extrudeAlong needs a path") }
+        case "extrudeAlongPath":
+            guard let curve = e.curve, !curve.trimmingCharacters(in: .whitespaces).isEmpty else {
+                throw ModelingError("extrudeAlongPath needs a curve shape name")
+            }
         case "deform":
             guard let mode else { throw ModelingError("deform needs a mode: bend, twist or taper") }
             guard axis != nil else { throw ModelingError("deform needs an axis") }
@@ -349,9 +417,18 @@ extension PolyMesh {
         case "repair": return try repairing(edit)
         case "unwrap": return try unwrapping(edit, seams: edit.select == nil ? nil : as_(.edge))
         case "limitedDissolve": return try dissolvingLimited(as_(.face), angle: edit.angle ?? 0.0873)
-        case "spin", "extrudeAlong":
+        case "spin":
+            let extended = edit.modifier.duplicate != nil || edit.modifier.autoMerge != nil
+                || edit.modifier.mergeDistance != nil || edit.modifier.steps != nil
+                || edit.angle != nil || edit.axis != nil || picked.element == .vertex
+            if extended { return try spinning(picked, edit) }
             if picked.element == .edge { return try sweeping(edges: picked.mask, edit) }
             return try sweeping(faces: as_(.face), edit)
+        case "extrudeAlong":
+            if picked.element == .edge { return try sweeping(edges: picked.mask, edit) }
+            return try sweeping(faces: as_(.face), edit)
+        case "extrudeAlongPath":
+            return try extrudingAlongPath(as_(.face), edit, inputs: inputs)
         case "deform": return try faded(edit) { try $0.deformed(as_(.vertex), edit) }
         case "displace": return try faded(edit) { try $0.displaced(as_(.vertex), edit, inputs: inputs) }
         case "quadRemesh": return try quadRemeshing(edit, picked)

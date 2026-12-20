@@ -308,6 +308,13 @@ final class USDImportTests: XCTestCase {
         try Data("PXR-USDC".utf8 + [0, 0, 0, 0]).write(to: crate)
         let game = Game(seed: 2, terrain: false)
         XCTAssertThrowsError(try game.importUSD(from: crate, assetRoot: folder, options: USDImportOptions(name: "C"))) {
+            let msg = "\($0)"
+            XCTAssertTrue(msg.contains("Binary USD (.usdc)"), msg)
+            XCTAssertTrue(msg.contains("not supported") || msg.contains("usdcat"), msg)
+        }
+        var noConvert = USDImportOptions(name: "C")
+        noConvert.convertBinary = false
+        XCTAssertThrowsError(try game.importUSD(from: crate, assetRoot: folder, options: noConvert)) {
             XCTAssertTrue("\($0)".contains("Binary USD (.usdc) is not supported"), "\($0)")
         }
         let zipped = folder.appendingPathComponent("crate.usdz")

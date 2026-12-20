@@ -36,7 +36,11 @@ struct MeshEditFields: View {
             case .toggle(let get, let set):
                 Toggle(field.id, isOn: Binding(get: { get(edit) }, set: { on in change { set(&$0, on) } })).controlSize(.small)
             case .asset(let list, let none, let get, let set):
-                let options = list == .operand ? editor.meshShown.map { editor.meshOperands(for: $0.key) } ?? [] : editor.game.textureNames
+                let options: [String] = switch list {
+                case .operand: editor.meshShown.map { editor.meshOperands(for: $0.key) } ?? []
+                case .texture: editor.game.textureNames
+                case .curve: editor.meshShown.map { editor.meshCurves(for: $0.key) } ?? []
+                }
                 let value = get(edit)
                 choice(field.id, value: value.map { options.contains($0) ? $0 : "\($0) (missing)" }, options: options,
                        optional: none != nil, fallback: none ?? "Choose…") { picked in change { set(&$0, picked) } }

@@ -99,6 +99,61 @@ extension PoseConstraint {
         let t = total > 0 ? curve.parameters(atDistances: [u * total], table: table)[0] : 0
         return (curve.point(t), curve.tangent(t))
     }
+
+    /// Sample points and unit tangents along a spline at arc-length distances in meters.
+    static func sampleSplineDistances(_ spline: Spline, distances: [Double]) -> (points: [D3], tangents: [D3], totalLength: Double) {
+        let curve = SplineCurve(spline)
+        let table = curve.lengthTable()
+        let total = table.s.last ?? 0
+        guard !distances.isEmpty else { return ([], [], total) }
+        guard total > 1e-12 else {
+            let p = curve.point(0)
+            let t = curve.tangent(0)
+            return (Array(repeating: p, count: distances.count), Array(repeating: t, count: distances.count), 0)
+        }
+        let clamped = distances.map { d -> Double in
+            guard d.isFinite else { return 0 }
+            return Swift.min(total, Swift.max(0, d))
+        }
+        let params = curve.parameters(atDistances: clamped, table: table)
+        var pts: [D3] = []
+        var tans: [D3] = []
+        pts.reserveCapacity(params.count)
+        tans.reserveCapacity(params.count)
+        for t in params {
+            pts.append(curve.point(t))
+            let raw = curve.tangent(t)
+            let len = (raw * raw).sum().squareRoot()
+            tans.append(len > 1e-12 ? raw / len : D3(0, 1, 0))
+        }
+        return (pts, tans, total)
+    }
+
+    /// Minimal-rotation swing taking unit direction `a` onto unit direction `b`
+    /// in double precision, with a deterministic 180-degree orthogonal fallback.
+    static func minimalSwing(from a: D3, to b: D3) -> Quaternion {
+        let la = (a * a).sum().squareRoot()
+        let lb = (b * b).sum().squareRoot()
+        guard la.isFinite, lb.isFinite, la > 1e-12, lb > 1e-12 else { return .identity }
+        let u = a / la
+        let v = b / lb
+        let c = Swift.min(1.0, Swift.max(-1.0, (u * v).sum()))
+        if c > 1.0 - 1e-12 { return .identity }
+        if c < -1.0 + 1e-12 {
+            let side = abs(u.x) < 0.8 ? D3(1, 0, 0) : D3(0, 1, 0)
+            let rawAxis = cross3(u, side)
+            let axisLen = (rawAxis * rawAxis).sum().squareRoot()
+            let axis = axisLen > 1e-12 ? rawAxis / axisLen : D3(0, 0, 1)
+            return Quaternion(x: axis.x, y: axis.y, z: axis.z, w: 0).normalized ?? .identity
+        }
+        let axis = cross3(u, v)
+        return Quaternion(x: axis.x, y: axis.y, z: axis.z, w: 1.0 + c).normalized ?? .identity
+    }
+
+    static func minimalSwingRotation(from a: D3, to b: D3) -> TrackRotation {
+        let q = minimalSwing(from: a, to: b)
+        return TrackRotation(w: q.w, x: q.x, y: q.y, z: q.z).normalized
+    }
 }
 
 extension Game {
@@ -237,6 +292,11 @@ extension Game {
         guard let source = entities[id] else {
             throw SceneError.invalidEntity(id, reason: "does not exist")
         }
+        let ownedDriverStage = hasActiveDrivers && driverStage == nil && !evaluatingDrivers
+        if ownedDriverStage {
+            driverStage = computeDriverStage(clock: clock, recordEvaluations: false)
+        }
+        defer { if ownedDriverStage { driverStage = nil } }
         guard let resolved = source.resolved(in: entities, models: assets.models, clock: clock) else {
             throw SceneError.invalidEntity(id, reason: "could not resolve world transform")
         }

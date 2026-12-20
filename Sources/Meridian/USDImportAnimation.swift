@@ -2,6 +2,11 @@ import Foundation
 
 extension USDImportPlan {
     static let lensAttributes = ["focalLength", "verticalAperture", "fStop", "focusDistance"]
+    static let areaLightAttributes = [
+        "inputs:color", "inputs:intensity", "inputs:exposure",
+        "inputs:width", "inputs:height", "inputs:radius", "inputs:length",
+        "inputs:shaping:cone:angle", "meridian:enabled"
+    ]
 
     /// Time samples on an entity's transform, visibility and lens become
     /// property tracks of a new sequence, at 60 ticks a second from the
@@ -22,6 +27,9 @@ extension USDImportPlan {
             }
             if e.camera?.focalLength != nil {
                 for attribute in Self.lensAttributes { set.formUnion(prim.attributes[attribute]?.sampleTimes ?? []) }
+            }
+            if e.areaLight != nil, let areaPrim = areaLightPrims[e.id].flatMap({ source.layer.index[$0] }) {
+                for attribute in Self.areaLightAttributes { set.formUnion(areaPrim.attributes[attribute]?.sampleTimes ?? []) }
             }
             for child in prim.children where child.type == "Mesh" && e.camera == nil
                 && child.attributes.contains(where: { $0.key.hasPrefix("xformOp:") && !$0.value.samples.isEmpty }) {
@@ -55,7 +63,7 @@ extension USDImportPlan {
         // Parents are visited before children, so a parent's pose at t is placed first.
         let moving = Set(times.keys)
         let needed = entities.filter { e in moving.contains(e.id) || entities.contains { moving.contains($0.id) && isAncestor(e.id, of: $0) } }
-        var keys: [String: [(Double, Entity, CameraRig?)]] = [:]
+        var keys: [String: [(Double, Entity, CameraRig?, AreaLight?)]] = [:]
         let saved = placed
         defer { placed = saved }
         let all = Set(times.values.joined()).sorted()
@@ -70,7 +78,15 @@ extension USDImportPlan {
                 var posed = e
                 place(&posed, position: position, basis: basis, scale: raw / source.metersPerUnit)
                 posed.hidden = hides(e, at: t)
-                if times[e.id]?.contains(t) == true { keys[e.id, default: []].append((tick(t), posed, e.camera?.focalLength != nil ? rig(prim, at: t) : nil)) }
+                if times[e.id]?.contains(t) == true {
+                    let areaSample: AreaLight?
+                    if let baseArea = e.areaLight, let areaPrim = areaLightPrims[e.id].flatMap({ source.layer.index[$0] }) {
+                        areaSample = areaLightSample(areaPrim, shape: baseArea.shape, base: baseArea, at: t)
+                    } else {
+                        areaSample = nil
+                    }
+                    keys[e.id, default: []].append((tick(t), posed, e.camera?.focalLength != nil ? rig(prim, at: t) : nil, areaSample))
+                }
             }
         }
         var tracks: [PropertyTrack] = []
@@ -105,6 +121,31 @@ extension USDImportPlan {
                 }
             } else if !rigs.isEmpty {
                 report.warnings.append("\(e.id): lens samples outside Meridian's camera range are not animated")
+            }
+            let areas = samples.compactMap(\.3)
+            if let baseArea = e.areaLight, areas.count == samples.count {
+                add("areaLight.intensity", rest: [Double(baseArea.intensity)], areas.map { [Double($0.intensity)] })
+                add("areaLight.color",
+                    rest: [Double(baseArea.color.x), Double(baseArea.color.y), Double(baseArea.color.z)],
+                    areas.map { [Double($0.color.x), Double($0.color.y), Double($0.color.z)] })
+                switch baseArea.shape {
+                case .rectangle:
+                    add("areaLight.width", rest: [Double(baseArea.width)], areas.map { [Double($0.width)] })
+                    add("areaLight.height", rest: [Double(baseArea.height)], areas.map { [Double($0.height)] })
+                case .disk, .sphere:
+                    add("areaLight.radius", rest: [Double(baseArea.radius)], areas.map { [Double($0.radius)] })
+                case .tube:
+                    add("areaLight.width", rest: [Double(baseArea.width)], areas.map { [Double($0.width)] })
+                    add("areaLight.radius", rest: [Double(baseArea.radius)], areas.map { [Double($0.radius)] })
+                }
+                if baseArea.shape == .rectangle || baseArea.shape == .disk {
+                    add("areaLight.spread", rest: [Double(baseArea.resolvedSpread)], areas.map { [Double($0.resolvedSpread)] })
+                }
+                if areas.contains(where: { $0.isEnabled != baseArea.isEnabled }) {
+                    tracks.append(PropertyTrack(target: .entity(e.id), path: "areaLight.enabled",
+                                                keys: zip(samples, areas).map { ($0.0, [$1.isEnabled ? 1 : 0]) },
+                                                interpolation: .constant))
+                }
             }
         }
         guard !tracks.isEmpty else {

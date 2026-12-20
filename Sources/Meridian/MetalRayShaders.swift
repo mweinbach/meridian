@@ -17,6 +17,7 @@ struct PathObject {
     device const PathVertex *vertices;
     device const uint *indices;
     texture2d<float> albedo, normals, orm, emissive;
+    texture2d<float> clearcoatMap, sheenMap, transmissionMap, opacityMap;
     uint triangleCount;
     // First density of this draw in the emitter list, negative when it emits
     // nothing, and how finely each of its triangles is divided.
@@ -97,7 +98,13 @@ float3 pathShadow(ray r, instance_acceleration_structure world, device const Pat
             float3 sc = d.object.scale.xyz;
             float3 e1 = yaw((u - a) * sc, c, s), e2 = yaw((v - a) * sc, c, s);
             float3 face = unit(cross(e1, e2));
-            pass *= pbrShadowPass(d.object, dot(face, r.direction));
+            float opScale = 1.0f, trScale = 1.0f;
+            if ((flags & 6144u) != 0u) {
+                float2 uv = d.vertices[idx[0]].uv * (1.0f - b.x - b.y) + d.vertices[idx[1]].uv * b.x + d.vertices[idx[2]].uv * b.y;
+                if ((flags & 4096u) != 0u) opScale = saturate(d.opacityMap.sample(tiled, uv, level(0)).r);
+                if ((flags & 2048u) != 0u) trScale = saturate(d.transmissionMap.sample(tiled, uv, level(0)).r);
+            }
+            pass *= pbrShadowPass(d.object, dot(face, r.direction), opScale, trScale);
             if (max(pass.x, max(pass.y, pass.z)) < 0.001f) {
                 query.commit_triangle_intersection();
                 return float3(0.0f);
@@ -466,18 +473,51 @@ float3 samplePath(Finish s, float3 v, thread uint &state, thread bool &blurry) {
     return reflect(-v, basis * unit(h * stretch));
 }
 
+constant bool pathGuided [[function_constant(0)]];
+constant bool pathHasVolumesRaw [[function_constant(1)]];
+constant bool pathHasVolumes = is_function_constant_defined(pathHasVolumesRaw) ? pathHasVolumesRaw : false;
+constant bool pathAdaptiveRaw [[function_constant(2)]];
+constant bool pathAdaptive = is_function_constant_defined(pathAdaptiveRaw) ? pathAdaptiveRaw : false;
+constant bool pathHasAOVsRaw [[function_constant(3)]];
+constant bool pathHasAOVs = is_function_constant_defined(pathHasAOVsRaw) ? pathHasAOVsRaw : false;
+constant bool pathHasPrincipledRaw [[function_constant(4)]];
+constant bool pathHasPrincipled = is_function_constant_defined(pathHasPrincipledRaw) ? pathHasPrincipledRaw : true;
+constant bool pathHasLightLinkingRaw [[function_constant(5)]];
+constant bool pathHasLightLinking = is_function_constant_defined(pathHasLightLinkingRaw) ? pathHasLightLinkingRaw : false;
+
+struct PathDirectAOV {
+    float3 diffuse;
+    float unlitLuma;
+    float litLuma;
+};
+inline float aovLuma(float3 c) { return dot(c, float3(0.2126f, 0.7152f, 0.0722f)); }
+
+float3 directDiffuse(Finish s, float3 v, float3 l, bool leaf, float3 total) {
+    if (leaf && s.roughness >= 0.99f && s.normal.y < 0.0f) s.normal = -s.normal;
+    float nl = dot(s.normal, l);
+    if (nl <= 0.0f) return leaf ? max(float3(0.0f), total) : float3(0.0f);
+    float3 h = unit(v + l);
+    float3 fresnel = (leaf && s.roughness >= 0.99f) ? float3(0.0f)
+        : s.f0 + (1.0f - s.f0) * fifth(1.0f - saturate(dot(v, h)));
+    float3 lambert = (1.0f - fresnel) * s.base * (nl / M_PI_F);
+    return min(max(float3(0.0f), total), max(float3(0.0f), lambert));
+}
+
 float3 pathLight(Finish s, float3 p, float3 face, float3 v, float3 l, float distance, bool leaf,
                  instance_acceleration_structure world, device const PathObject *objects,
-                 thread float *visible = nullptr) {
+                 thread float *visible = nullptr, thread float3 *outPass = nullptr, thread float3 *outBrdf = nullptr) {
     float side = dot(face, l);
     if (!leaf && s.kind < skinKind && (side <= 0 || dot(s.normal, l) <= 0)) return 0;
     float bias = offsetScale(p);
     if (distance <= 2 * bias) return 0;
+    float3 brdf = (pathHasAOVs && outBrdf != nullptr) ? direct(s, v, l, leaf) : float3(0.0f);
+    if (pathHasAOVs && outBrdf != nullptr) *outBrdf = brdf;
     ray shadow(p + face * copysign(bias, side), l, 0, distance - 2 * bias);
     float3 pass = pathShadow(shadow, world, objects);
+    if (pathHasAOVs && outPass != nullptr) *outPass = pass;
     if (max(pass.x, max(pass.y, pass.z)) <= 0.0f) return 0;
     if (visible) *visible = max(pass.x, max(pass.y, pass.z));
-    return direct(s, v, l, leaf) * pass;
+    return ((pathHasAOVs && outBrdf != nullptr) ? brdf : direct(s, v, l, leaf)) * pass;
 }
 \(meridianRayLightSource)
 
@@ -487,6 +527,10 @@ struct PathPrincipled {
     bool frontFace, thinWalled, interiorExit;
     float ior, eta;
     float alphaB, aB2, visB;
+    float2 anisoA;
+    float avB;
+    bool useAniso, useMS;
+    float3 msScale;
     float alphaC, aC2, visC, coatWeight;
     float alphaS;
     float3 sheenColor;
@@ -512,27 +556,39 @@ float3 pathSampleVNDF(float3x3 basis, float3 v, float alpha, float u1, float u2)
     float3 m = cap + vh;
     return basis * unit(float3(alpha * m.x, alpha * m.y, max(0.0f, m.z)));
 }
+float3 pathSampleVNDFAniso(float3x3 basis, float3 v, float2 a, float u1, float u2) {
+    float3 vh = unit(float3(a.x * dot(v, basis[0]), a.y * dot(v, basis[1]), max(1e-5f, dot(v, basis[2]))));
+    float3 cap = pathSpherical(1.0f - u1 * (1.0f + vh.z), 2.0f * M_PI_F * u2);
+    float3 m = cap + vh;
+    return basis * unit(float3(a.x * m.x, a.y * m.y, max(0.0f, m.z)));
+}
 float pbrMax3(float3 v) { return max(v.x, max(v.y, v.z)); }
 
 PathPrincipled makePathPrincipled(Object o, float3 rawBase, float metalness, float rawRough,
-                                  float3 n, float3 face, float3 v, bool frontFace) {
+                                  float3 n, float3 face, float3 v, bool frontFace,
+                                  float3 mapWeights = float3(1.0f), float3 tangent = float3(0.0f)) {
     PathPrincipled pr;
-    pr.basis = pathBasis(n);
+    uint pbrFlags = uint(o.lights.z);
+    float2 anisoPair = unpack_unorm2x16_to_float(o.anisoPacked);
+    float anisotropy = anisoPair.x, anisoRot = anisoPair.y;
+    pr.useAniso = (pbrFlags & 128u) != 0u && anisotropy > 0.0f;
+    pr.useMS = (pbrFlags & 256u) != 0u;
+    pr.basis = pr.useAniso ? pbrTangentFrame(n, tangent, anisoRot) : pathBasis(n);
     pr.view = v;
     pr.face = face;
     pr.frontFace = frontFace;
     pr.base = saturate(rawBase);
     float specular = o.pbr0.x;
     pr.ior = o.pbr0.y;
-    float coat = o.pbr0.z, coatRough = o.pbr0.w;
+    float coat = o.pbr0.z * mapWeights.x, coatRough = o.pbr0.w;
     float3 specTint = o.pbr1.xyz;
-    float sheen = o.pbr1.w;
+    float sheen = o.pbr1.w * mapWeights.y;
     float3 sheenTint = o.pbr2.xyz;
     float sheenRough = o.pbr2.w;
-    float transmission = o.pbr3.x, attDist = o.pbr3.y, sss = o.pbr3.z;
+    float transmission = o.pbr3.x * mapWeights.z, attDist = o.pbr3.y, sss = o.pbr3.z;
     pr.sssScale = o.pbr3.w;
     pr.sssRadius = float3(o.pbr4.w, o.pbr5.x, o.pbr5.y);
-    pr.thinWalled = o.pbr5.z > 0.5f;
+    pr.thinWalled = (pbrFlags & 64u) != 0u;
     pr.extinction = pbrExtinction(o.pbr4.xyz, attDist, pr.thinWalled);
 
     float baseR = max(0.005f, rawRough);
@@ -540,10 +596,13 @@ PathPrincipled makePathPrincipled(Object o, float3 rawBase, float metalness, flo
     pr.aB2 = pr.alphaB * pr.alphaB;
     float nv = max(1e-4f, dot(n, v));
     pr.visB = pbrGGXVis(nv, pr.aB2);
+    pr.anisoA = pr.useAniso ? pbrAnisoRoughness(pr.alphaB, anisotropy) : float2(pr.alphaB);
+    pr.avB = pr.useAniso ? pbrGGXAnisoLambdaScale(v, pr.basis, pr.anisoA) : sqrt(pr.aB2 + (1.0f - pr.aB2) * nv * nv);
 
     if (!frontFace && !pr.thinWalled && transmission > 0.0f) {
         pr.interiorExit = true;
         pr.eta = pr.ior;
+        pr.msScale = float3(1.0f);
         pr.alphaC = 1.0f; pr.aC2 = 1.0f; pr.visC = 0.0f; pr.coatWeight = 0.0f;
         pr.alphaS = 0.25f; pr.sheenColor = float3(0.0f);
         pr.specF0 = float3(0.0f); pr.specF90 = float3(0.0f);
@@ -577,6 +636,9 @@ PathPrincipled makePathPrincipled(Object o, float3 rawBase, float metalness, flo
     float3 f0D = pbrDielectricF0(pr.ior, specular, specTint, f90D);
     pr.specF0 = pr.base * metalW + f0D * opaqueW;
     pr.specF90 = float3(metalW) + f90D * opaqueW;
+    float specSumW = metalW + opaqueW;
+    float3 f0Eff = specSumW > 1e-6f ? pr.specF0 / specSumW : float3(0.0f);
+    pr.msScale = pr.useMS ? pbrMSCompensation(f0Eff, nv, pr.alphaB) : float3(1.0f);
     float3 fDielNV = pbrSchlick3(nv, f0D, f90D);
     float3 underSpec = (1.0f - fDielNV) * opaqueW;
     pr.sssWeight = underSpec * sss;
@@ -584,7 +646,7 @@ PathPrincipled makePathPrincipled(Object o, float3 rawBase, float metalness, flo
 
     float eSh = sheen > 0.0f ? max(0.01f, pbrMax3(pr.sheenColor) * eSheen) : 0.0f;
     float eCo = coat > 0.0f ? max(0.01f, pr.coatWeight * coatFnv) : 0.0f;
-    float eSp = pbrMax3(pbrSchlick3(nv, pr.specF0, pr.specF90));
+    float eSp = pbrMax3(pbrSchlick3(nv, pr.specF0, pr.specF90) * pr.msScale);
     float eGl = pr.glassWeight;
     float eDi = pbrMax3(pr.diffWeight);
     float eSS = pbrMax3(pr.sssWeight * pr.base);
@@ -629,15 +691,22 @@ float3 evalPathPrincipled(PathPrincipled pr, float3 l, thread float &pdf) {
         }
     }
     if (pr.pSpec > 0.0f || pr.pGlass > 0.0f) {
-        float sPDF = pbrGGXPDF(nh, pr.aB2, pr.visB);
-        float g1 = pbrGGXG1(nl, pr.aB2);
+        float sPDF, sFactor;
+        if (pr.useAniso || pr.useMS) {
+            float2 ev = pbrGGXAnisoEval(pr.basis, nv, nl, l, h, pr.anisoA, pr.avB);
+            sFactor = ev.x;
+            sPDF = ev.y;
+        } else {
+            sPDF = pbrGGXPDF(nh, pr.aB2, pr.visB);
+            sFactor = sPDF * pbrGGXG1(nl, pr.aB2);
+        }
         if (pr.pSpec > 0.0f) {
-            factor += pbrSchlick3(vh, pr.specF0, pr.specF90) * (sPDF * g1);
+            factor += pbrSchlick3(vh, pr.specF0, pr.specF90) * pr.msScale * sFactor;
             pdf += pr.pSpec * sPDF;
         }
         if (pr.pGlass > 0.0f) {
             float fg = pbrFresnelDielectric(vh, pr.eta);
-            factor += float3(pr.glassWeight * fg * sPDF * g1);
+            factor += float3(pr.glassWeight * fg * sFactor);
             pdf += pr.pGlass * fg * sPDF;
         }
     }
@@ -668,7 +737,9 @@ PathPrincipledSample makeReflectPrincipled(PathPrincipled pr, float3 dir, bool b
 PathPrincipledSample samplePathPrincipled(PathPrincipled pr, thread uint &state) {
     float choice = variate(state), u1 = variate(state), u2 = variate(state);
     if (pr.interiorExit) {
-        float3 h = pathSampleVNDF(pr.basis, pr.view, pr.alphaB, u1, u2);
+        float3 h = pr.useAniso
+            ? pathSampleVNDFAniso(pr.basis, pr.view, pr.anisoA, u1, u2)
+            : pathSampleVNDF(pr.basis, pr.view, pr.alphaB, u1, u2);
         float vh = saturate(dot(pr.view, h));
         float fg = pbrFresnelDielectric(vh, pr.eta);
         if (variate(state) < fg) {
@@ -695,12 +766,16 @@ PathPrincipledSample samplePathPrincipled(PathPrincipled pr, thread uint &state)
     }
     cursor += pr.pSpec;
     if (choice < cursor) {
-        float3 h = pathSampleVNDF(pr.basis, pr.view, pr.alphaB, u1, u2);
+        float3 h = pr.useAniso
+            ? pathSampleVNDFAniso(pr.basis, pr.view, pr.anisoA, u1, u2)
+            : pathSampleVNDF(pr.basis, pr.view, pr.alphaB, u1, u2);
         return makeReflectPrincipled(pr, h * (2.0f * dot(h, pr.view)) - pr.view, pr.alphaB > 0.04f, pr.alphaB);
     }
     cursor += pr.pGlass;
     if (choice < cursor) {
-        float3 h = pathSampleVNDF(pr.basis, pr.view, pr.alphaB, u1, u2);
+        float3 h = pr.useAniso
+            ? pathSampleVNDFAniso(pr.basis, pr.view, pr.anisoA, u1, u2)
+            : pathSampleVNDF(pr.basis, pr.view, pr.alphaB, u1, u2);
         float vh = saturate(dot(pr.view, h));
         float fg = pbrFresnelDielectric(vh, pr.eta);
         if (variate(state) < fg) {
@@ -742,12 +817,41 @@ PathPrincipledSample samplePathPrincipled(PathPrincipled pr, thread uint &state)
     return {0u, 0, 0, 0, 0, false, false, false};
 }
 
+float3 evalPathPrincipledDiffuse(PathPrincipled pr, float3 l, float3 total) {
+    if (pr.interiorExit) return float3(0.0f);
+    float nl = dot(pr.basis[2], l);
+    bool thinSSS = (pr.thinWalled || pr.sssScale <= 0.0f) && pr.pSSS > 0.0f;
+    if (nl <= 0.0f) {
+        if (thinSSS && dot(pr.face, l) < 0.0f) {
+            float3 sss = pr.sssWeight * pr.base * (-0.5f * nl / M_PI_F);
+            return min(max(float3(0.0f), total), max(float3(0.0f), sss));
+        }
+        return float3(0.0f);
+    }
+    if (dot(pr.face, l) <= 0.0f) return float3(0.0f);
+    float dPDF = nl / M_PI_F;
+    float3 diff = pr.diffWeight * dPDF;
+    if (thinSSS) diff += pr.sssWeight * pr.base * (0.5f * dPDF);
+    if (pr.pSheen > 0.0f) {
+        float3 sumVL = pr.view + l;
+        float len2 = dot(sumVL, sumVL);
+        if (len2 > 1e-12f) {
+            float3 h = sumVL * rsqrt(len2);
+            float nv = max(1e-4f, dot(pr.basis[2], pr.view));
+            float nh = saturate(dot(pr.basis[2], h));
+            diff += pr.sheenColor * pbrCharlie(nv, nl, nh, pr.alphaS);
+        }
+    }
+    return min(max(float3(0.0f), total), max(float3(0.0f), diff));
+}
+
 float3 pathDirectPrincipled(PathPrincipled pr, float3 p, bool continuation, bool submerged,
                             constant Frame &f, instance_acceleration_structure world, device const PathObject *objects,
                             constant PathEmitters &lights, device const PathPatch *patches, device const float *densities,
                             texture2d<float> panorama, constant PathEnvironment &env,
                             device const float *envRows, device const float *envCols, device const float *envDensity,
-                            constant AreaLights &areaLights, thread uint &state) {
+                            constant AreaLights &areaLights, thread uint &state,
+                            uint receiverMask = 0xffffffffu, thread PathDirectAOV *daov = nullptr) {
     float3 sum = float3(0.0f);
     if (pr.interiorExit) return sum;
     float bias = offsetScale(p);
@@ -757,10 +861,18 @@ float3 pathDirectPrincipled(PathPrincipled pr, float3 p, bool continuation, bool
         float3 factor = evalPathPrincipled(pr, l, pdf);
         if (any(factor > 0.0f)) {
             float3 pass = pathShadow(ray(p + pr.face * copysign(bias, dot(pr.face, l)), l, 0.0f, f.sun.w), world, objects);
-            sum += f.radiance.rgb * factor * pass;
+            float3 unlit = f.radiance.rgb * factor;
+            float3 lit = unlit * pass;
+            sum += lit;
+            if (pathHasAOVs && daov != nullptr) {
+                daov->unlitLuma += max(0.0f, aovLuma(unlit));
+                daov->litLuma += max(0.0f, aovLuma(lit));
+                daov->diffuse += f.radiance.rgb * evalPathPrincipledDiffuse(pr, l, factor) * pass;
+            }
         }
     }
     for (uint i = 0; i < uint(f.effects.w); ++i) {
+        if (pathHasLightLinking && !lightLinked(pointLinkBit(i, areaLights), receiverMask)) continue;
         float4 light = f.lights[i].position;
         float3 delta = light.xyz - p;
         float d2 = dot(delta, delta), fade = 1.0f - saturate(d2 * light.w);
@@ -774,11 +886,20 @@ float3 pathDirectPrincipled(PathPrincipled pr, float3 p, bool continuation, bool
         if (any(factor > 0.0f) && dist > 2.0f * bias) {
             bool castShadow = (areaLights.counts.z & (1u << i)) != 0u;
             float3 pass = castShadow ? pathShadow(ray(p + pr.face * copysign(bias, dot(pr.face, l)), l, 0.0f, dist - 2.0f * bias), world, objects) : float3(1.0f);
-            sum += f.lights[i].power.rgb * factor * pass * (cone * fade * fade / max(0.01f, d2));
+            float3 incident = f.lights[i].power.rgb * (cone * fade * fade / max(0.01f, d2));
+            float3 unlit = incident * factor;
+            float3 lit = unlit * pass;
+            sum += lit;
+            if (pathHasAOVs && daov != nullptr) {
+                daov->unlitLuma += max(0.0f, aovLuma(unlit));
+                daov->litLuma += max(0.0f, aovLuma(lit));
+                daov->diffuse += incident * evalPathPrincipledDiffuse(pr, l, factor) * pass;
+            }
         }
     }
     uint areaCount = min(areaLights.counts.x, 16u);
     for (uint i = 0u; i < areaCount; ++i) {
+        if (pathHasLightLinking && !lightLinked(areaLinkBit(i, areaLights), receiverMask)) continue;
         float u1 = variate(state);
         float u2 = variate(state);
         AreaSample sample = sampleAreaCandidate(areaLights.lights[i], p, u1, u2);
@@ -795,10 +916,21 @@ float3 pathDirectPrincipled(PathPrincipled pr, float3 p, bool continuation, bool
                 pass = pathShadow(ray(p + pr.face * copysign(bias, dot(pr.face, l)), l, 0.0f, reach), world, objects);
             }
         }
-        if (max(pass.x, max(pass.y, pass.z)) <= 0.0f) continue;
         float w = (continuation && bpdf > 0.0f) ? powerWeight(sample.pdf, bpdf) : 1.0f;
-        float3 contrib = sample.emitted * factor * pass * (w / sample.pdf);
-        if (all(isfinite(contrib))) sum += contrib;
+        float3 incident = sample.emitted * (w / sample.pdf);
+        float3 unlit = incident * factor;
+        if (pathHasAOVs && daov != nullptr && all(isfinite(unlit))) {
+            daov->unlitLuma += max(0.0f, aovLuma(unlit));
+        }
+        if (max(pass.x, max(pass.y, pass.z)) <= 0.0f) continue;
+        float3 contrib = unlit * pass;
+        if (all(isfinite(contrib))) {
+            sum += contrib;
+            if (pathHasAOVs && daov != nullptr) {
+                daov->litLuma += max(0.0f, aovLuma(contrib));
+                daov->diffuse += incident * evalPathPrincipledDiffuse(pr, l, factor) * pass;
+            }
+        }
     }
     if (lights.total > 0.0f) {
         float target = variate(state) * lights.total;
@@ -833,7 +965,15 @@ float3 pathDirectPrincipled(PathPrincipled pr, float3 p, bool continuation, bool
                 if (lpdf > 0.0f && any(factor > 0.0f) && reach > 2.0f * bias) {
                     float3 pass = pathShadow(ray(p + pr.face * copysign(bias, dot(pr.face, l)), l, 0.0f, reach - 2.0f * bias), world, objects);
                     float w = continuation && bpdf > 0.0f ? powerWeight(lpdf, bpdf) : 1.0f;
-                    sum += emitted * factor * pass * (w / lpdf);
+                    float3 incident = emitted * (w / lpdf);
+                    float3 unlit = incident * factor;
+                    float3 lit = unlit * pass;
+                    sum += lit;
+                    if (pathHasAOVs && daov != nullptr) {
+                        daov->unlitLuma += max(0.0f, aovLuma(unlit));
+                        daov->litLuma += max(0.0f, aovLuma(lit));
+                        daov->diffuse += incident * evalPathPrincipledDiffuse(pr, l, factor) * pass;
+                    }
                 }
             }
         }
@@ -847,7 +987,15 @@ float3 pathDirectPrincipled(PathPrincipled pr, float3 p, bool continuation, bool
             if (any(factor > 0.0f)) {
                 float3 pass = pathShadow(ray(p + pr.face * copysign(bias, dot(pr.face, l)), l, 0.0f, f.sun.w), world, objects);
                 float w = continuation && bpdf > 0.0f ? powerWeight(lpdf, bpdf) : 1.0f;
-                sum += probeRadiance(l, f, panorama, 0.0f) * factor * pass * (w / lpdf);
+                float3 incident = probeRadiance(l, f, panorama, 0.0f) * (w / lpdf);
+                float3 unlit = incident * factor;
+                float3 lit = unlit * pass;
+                sum += lit;
+                if (pathHasAOVs && daov != nullptr) {
+                    daov->unlitLuma += max(0.0f, aovLuma(unlit));
+                    daov->litLuma += max(0.0f, aovLuma(lit));
+                    daov->diffuse += incident * evalPathPrincipledDiffuse(pr, l, factor) * pass;
+                }
             }
         }
     }
@@ -859,7 +1007,7 @@ float3 pathDirectLambert(float3 p, float3 face, float3 n, bool submerged,
                          constant PathEmitters &lights, device const PathPatch *patches, device const float *densities,
                          texture2d<float> panorama, constant PathEnvironment &env,
                          device const float *envRows, device const float *envCols, device const float *envDensity,
-                         constant AreaLights &areaLights, thread uint &state) {
+                         constant AreaLights &areaLights, thread uint &state, uint receiverMask = 0xffffffffu) {
     Object matte;
     matte.lights = float4(0, 0, 1, 1);
     matte.pbr0 = float4(0, 1.5f, 0, 0.03f);
@@ -867,10 +1015,12 @@ float3 pathDirectLambert(float3 p, float3 face, float3 n, bool submerged,
     matte.pbr2 = float4(1, 1, 1, 0.5f);
     matte.pbr3 = float4(0, 0, 0, 0);
     matte.pbr4 = float4(1, 1, 1, 1);
-    matte.pbr5 = float4(0.2f, 0.1f, 0, 0);
+    matte.pbr5 = packed_float2(0.2f, 0.1f);
+    matte.anisoPacked = 0u;
+    matte.lightMask = receiverMask;
     PathPrincipled pr = makePathPrincipled(matte, float3(1.0f), 0.0f, 1.0f, n, face, n, true);
     return pathDirectPrincipled(pr, p, true, submerged, f, world, objects, lights, patches, densities,
-                                panorama, env, envRows, envCols, envDensity, areaLights, state);
+                                panorama, env, envRows, envCols, envDensity, areaLights, state, receiverMask);
 }
 
 bool pathRandomWalk(uint inst, float3 start, float3 dir, float3 base, float3 radius, float scale,
@@ -922,15 +1072,92 @@ bool pathRandomWalk(uint inst, float3 start, float3 dir, float3 base, float3 rad
     }
     return false;
 }
-constant bool pathGuided [[function_constant(0)]];
-constant bool pathHasVolumesRaw [[function_constant(1)]];
-constant bool pathHasVolumes = is_function_constant_defined(pathHasVolumesRaw) ? pathHasVolumesRaw : false;
 struct SeaMedium { float3 extinction, tint; };
 struct PathFirstHit {
     uint2 geometry;
     float4 material;
 };
+struct PathAdaptiveParams {
+    float threshold;
+    uint minSamples;
+    uint width;
+    uint pad;
+};
+struct PathAdaptiveState {
+    float mean;
+    float m2;
+    uint count;
+    uint converged;
+};
+struct PathAOVParams {
+    uint mask;
+    uint width;
+    uint stride;
+    float aoRadius;
+    int posOffset;
+    int uvOffset;
+    int aoOffset;
+    int mistOffset;
+    int shadowOffset;
+    int diffOffset;
+    int specOffset;
+    int indOffset;
+    int emitOffset;
+    int pad0;
+    int pad1;
+    int pad2;
+};
+struct PathAOVSample {
+    float3 position;
+    float2 uv;
+    float ao;
+    float mist;
+    float shadow;
+    float3 diffuse;
+    float3 specular;
+    float3 indirect;
+    float3 emission;
+    bool hitPrimary;
+};
+inline bool adaptiveConverged(float mean, float m2, uint count, float threshold, uint minSamples) {
+    uint floorCount = max(2u, minSamples);
+    if (count < floorCount) return false;
+    if (count != floorCount && (count & 3u) != 0u) return false;
+    float variance = max(0.0f, m2) / float(count - 1u);
+    float stdErr = sqrt(variance / float(count));
+    float scale = max(mean, 0.01f);
+    return (stdErr / scale) <= threshold;
+}
+inline float traceAOSample(float3 p, float3 face, float3 n, float radius, uint aoSeed,
+                           instance_acceleration_structure world, device const PathObject *objects) {
+    uint s = aoSeed;
+    float u1 = variate(s);
+    float u2 = variate(s);
+    float3x3 basis = pathBasis(n);
+    float3 dir = basis * pathSpherical(sqrt(u1), 2.0f * M_PI_F * u2);
+    if (dot(dir, face) <= 0.0f) dir = face;
+    float bias = max(1e-4f, offsetScale(p));
+    return pathQuery(ray(p + face * bias, unit(dir), 0.0f, radius), world, objects, true).distance < 0.0f ? 1.0f : 0.0f;
+}
+inline void blendAOV1(device float *buf, uint base, int off, float value, uint prevCount, uint newCount) {
+    if (off < 0) return;
+    uint idx = base + uint(off);
+    float total = prevCount > 0u ? (buf[idx] * float(prevCount) + value) : value;
+    buf[idx] = total / float(newCount);
+}
+inline void blendAOV3(device float *buf, uint base, int off, float3 value, uint prevCount, uint newCount) {
+    if (off < 0) return;
+    uint idx = base + uint(off);
+    float3 prev = prevCount > 0u ? float3(buf[idx], buf[idx + 1u], buf[idx + 2u]) * float(prevCount) : float3(0.0f);
+    float3 avg = (prev + value) / float(newCount);
+    buf[idx] = avg.x; buf[idx + 1u] = avg.y; buf[idx + 2u] = avg.z;
+}
 
+// Keep `tracePath` out-of-line so Apple GPU codegen on macOS 27 (AGXMetalG17X)
+// isolates `pathIntegrate`'s running `sum` accumulator from the path tracer's
+// register frame (inlining with principled direct-lighting shadow queries
+// intermittently zeroed a single RGB channel across a 32-lane SIMDgroup).
+__attribute__((noinline))
 float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acceleration_structure world,
                  device const PathObject *objects, uint count, thread uint &state,
                  bool firstSample, thread PathFirstHit &guide, texture2d<float> panorama,
@@ -939,7 +1166,8 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
                  constant PathEnvironment &environment, device const float *environmentRows,
                  device const float *environmentColumns, device const float *environmentDensity,
                  constant AreaLights &areaLights, float cap,
-                 constant VolumeBatch &volumeBatch, array<texture3d<float>, 8> volumeTextures) {
+                 constant VolumeBatch &volumeBatch, array<texture3d<float>, 8> volumeTextures,
+                 uint aovMask, float aoRadius, uint aoSeed, thread PathAOVSample &aov) {
     float3 origin = 0;
     if (f.optics.z > 0) {
         float2 iris = pathDisk(state) * f.optics.z;
@@ -965,6 +1193,7 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
         medium = seaMedium.tint * diffuseSky * 0.5f;
     }
     uint plates = 0, passthroughs = 0;
+    uint lastReceiverMask = 0xffffffffu;
     bool inGlass = false;
     float3 glassSigma = float3(0.0f);
     float traveled = 0, foamBed = -1;
@@ -976,7 +1205,7 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
             float3 areaEmit = float3(0.0f);
             float maxT = hit.distance < 0 ? r.max_distance : hit.distance;
             if (intersectAreaLights(r.origin, r.direction, r.min_distance, maxT, bounce == 0u, previousPDF,
-                                    areaLights, areaT, areaEmit)) {
+                                    areaLights, areaT, areaEmit, lastReceiverMask)) {
                 if (!inGlass && !submerged && f.radiance.w > 0.0f) {
                     float seg = areaT - traveled;
                     float3 ap = r.origin + areaT * r.direction;
@@ -995,7 +1224,12 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
                         throughput *= vol.a;
                     }
                 }
-                result += throughput * areaEmit;
+                float3 emitContrib = throughput * areaEmit;
+                result += emitContrib;
+                if (pathHasAOVs && bounce == 0u && plates == 0u && !aov.hitPrimary) {
+                    aov.emission += emitContrib;
+                    aov.hitPrimary = true;
+                }
                 if (pending) { sharp = result; blurred = true; }
                 break;
             }
@@ -1053,13 +1287,17 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
             throughput *= transmission;
         }
         uint pbrFlags = uint(d.object.lights.z);
-        if ((pbrFlags & 32u) != 0u && d.object.lights.w < 1.0f && variate(state) >= d.object.lights.w) {
-            if (++passthroughs > 32u) break;
-            width += cone * segment;
-            traveled = hit.distance;
-            r.min_distance = nextafter(max(hit.distance, r.min_distance), INFINITY);
-            if (r.min_distance >= r.max_distance) break;
-            continue;
+        if ((pbrFlags & 32u) != 0u) {
+            float op = d.object.lights.w;
+            if ((pbrFlags & 4096u) != 0u) op *= saturate(d.opacityMap.sample(tiled, t.uv, level(0)).r);
+            if (op < 1.0f && variate(state) >= op) {
+                if (++passthroughs > 32u) break;
+                width += cone * segment;
+                traveled = hit.distance;
+                r.min_distance = nextafter(max(hit.distance, r.min_distance), INFINITY);
+                if (r.min_distance >= r.max_distance) break;
+                continue;
+            }
         }
         float weight = 1;
         float3 emitted = d.object.emission.rgb;
@@ -1080,9 +1318,14 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
                 weight = powerWeight(previousPDF, pdf);
             }
         }
-        result += throughput * (weight * emitted);
+        float3 emitContrib = throughput * (weight * emitted);
+        result += emitContrib;
+        if (pathHasAOVs && bounce == 0u && plates == 0u && !aov.hitPrimary) {
+            aov.emission += emitContrib;
+        }
         if (pending && d.object.material.x != whitewaterKind) { sharp = result; blurred = true; pending = false; }
         width += cone * segment;
+        uint receiverMask = d.object.lightMask;
         if (d.object.material.x == whitewaterKind) {
             float3 N = dot(t.normal,v) >= 0 ? t.normal : -t.normal;
             float3 R = reflect(-v,N);
@@ -1094,6 +1337,7 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
             float3 key = pathQuery(shadow,world,objects,true).distance < 0 ? f.radiance.xyz : float3(0);
             float3 localLight = 0;
             for (uint i = 0; i < uint(f.effects.w); ++i) {
+                if (pathHasLightLinking && !lightLinked(pointLinkBit(i, areaLights), receiverMask)) continue;
                 float3 delta = f.lights[i].position.xyz-p;
                 float d2 = dot(delta,delta), fade = 1-saturate(d2*f.lights[i].position.w);
                 localLight += f.lights[i].power.xyz*(fade*fade*spotWeight(f.lights[i],unit(delta))/max(0.12f,d2));
@@ -1132,7 +1376,20 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
         bool leaf = d.object.material.x == foliageKind;
         bool water = d.object.material.x == waterKind || d.object.material.x == liquidKind;
         bool pane = d.object.material.x == glassKind;
-        bool usePrincipled = (pbrFlags & 31u) != 0u && !water && !pane;
+        bool usePrincipled = pathHasPrincipled && (pbrFlags & 415u) != 0u && !water && !pane;
+        bool recordPrimary = pathHasAOVs && bounce == 0u && plates == 0u && !aov.hitPrimary;
+        if (recordPrimary) {
+            aov.hitPrimary = true;
+            if (firstSample && (aovMask & 1u) != 0u) aov.position = p;
+            if (firstSample && (aovMask & 2u) != 0u) aov.uv = t.uv;
+            if ((aovMask & 4u) != 0u) aov.ao = traceAOSample(p, face, s.normal, aoRadius, aoSeed, world, objects);
+            if ((aovMask & 8u) != 0u) {
+                aov.mist = f.radiance.w > 0.0f
+                    ? saturate(1.0f - exp(-f.radiance.w * hit.distance))
+                    : saturate((dot(p, f.forward.xyz) - f.forward.w) / max(1e-4f, f.sun.w - f.forward.w));
+            }
+        }
+        bool recDirect = recordPrimary && (aovMask & (16u | 32u | 64u | 128u)) != 0u;
         if (pathGuided && firstSample && bounce == 0 && plates == 0 && !any(d.object.emission.rgb > 0)) {
             // The center sample is identical across all batch sizes. Reserve
             // zero depth for the sky and self-lit surfaces; never diffuse those.
@@ -1160,17 +1417,41 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
         if (usePrincipled) {
             float det = d.object.scale.x * d.object.scale.y * d.object.scale.z;
             bool frontFace = (dot(areaVector, v) >= 0.0f) == (det >= 0.0f);
-            PathPrincipled pr = makePathPrincipled(d.object, rawPBR.rgb, rawMetal, rawPBR.a, s.normal, face, v, frontFace);
+            float3 pbrMapWeights = float3(1.0f);
+            if ((pbrFlags & 3584u) != 0u) {
+                float triArea = length(areaVector);
+                float sp = width / max(1e-12f, triArea * sqrt(max(0.04f, dot(face, v))));
+                float2 fp = float2(length(t.edge2 * t.du.x - t.edge1 * t.dv.x),
+                                   length(t.edge2 * t.du.y - t.edge1 * t.dv.y)) * sp;
+                if ((pbrFlags & 512u) != 0u) pbrMapWeights.x = saturate(pathTexel(d.clearcoatMap, t.uv, fp).r);
+                if ((pbrFlags & 1024u) != 0u) pbrMapWeights.y = saturate(pathTexel(d.sheenMap, t.uv, fp).r);
+                if ((pbrFlags & 2048u) != 0u) pbrMapWeights.z = saturate(pathTexel(d.transmissionMap, t.uv, fp).r);
+            }
+            float3 pbrTangent = float3(0.0f);
+            if ((pbrFlags & 128u) != 0u) {
+                float uvDet = t.du.x * t.dv.y - t.du.y * t.dv.x;
+                if (abs(uvDet) > 1e-12f) pbrTangent = (t.edge1 * t.dv.y - t.edge2 * t.du.y) / uvDet;
+            }
+            PathPrincipled pr = makePathPrincipled(d.object, rawPBR.rgb, rawMetal, rawPBR.a, s.normal, face, v, frontFace,
+                                                   pbrMapWeights, pbrTangent);
             bool closes = bounce == bounces && (total > 0 || environment.width > 0 || areaLights.counts.x > 0u);
-            result += throughput * pathDirectPrincipled(pr, p, bounce < bounces || closes, submerged, f, world, objects,
-                                                        lights, patches, densities, panorama, environment,
-                                                        environmentRows, environmentColumns, environmentDensity, areaLights, state);
+            PathDirectAOV daov = {float3(0.0f), 0.0f, 0.0f};
+            float3 directCol = pathDirectPrincipled(pr, p, bounce < bounces || closes, submerged, f, world, objects,
+                                                    lights, patches, densities, panorama, environment,
+                                                    environmentRows, environmentColumns, environmentDensity, areaLights, state,
+                                                    receiverMask, recDirect ? &daov : nullptr);
+            result += throughput * directCol;
+            if (recDirect) {
+                aov.diffuse += throughput * daov.diffuse;
+                aov.specular += throughput * max(float3(0.0f), directCol - daov.diffuse);
+                aov.shadow = daov.unlitLuma > 1e-6f ? saturate(daov.litLuma / daov.unlitLuma) : 1.0f;
+            }
             if (closes) {
                 PathPrincipledSample gs = samplePathPrincipled(pr, state);
                 if (gs.kind == 1u && gs.pdf > 0.0f) {
                     result += throughput * gs.weight * s.occlusion
                         * gatherLight(p + face * offsetScale(p), gs.direction, gs.pdf, submerged, f, world, objects,
-                                      lights, patches, densities, panorama, environment, environmentDensity, areaLights);
+                                      lights, patches, densities, panorama, environment, environmentDensity, areaLights, receiverMask);
                 }
             }
             if (bounce == bounces) break;
@@ -1209,7 +1490,8 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
                     throughput *= walkW;
                     result += throughput * pathDirectLambert(exitPos, exitFace, exitNormal, submerged, f, world, objects,
                                                              lights, patches, densities, panorama, environment,
-                                                             environmentRows, environmentColumns, environmentDensity, areaLights, state);
+                                                             environmentRows, environmentColumns, environmentDensity, areaLights, state,
+                                                             receiverMask);
                     float u1 = variate(state), u2 = variate(state);
                     nextDir = pathBasis(exitNormal) * pathSpherical(sqrt(u1), 2.0f * M_PI_F * u2);
                     float nl = dot(exitNormal, nextDir);
@@ -1233,45 +1515,85 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
                 throughput /= survival;
             }
             r = ray(nextOrigin, unit(nextDir), 0.0f, f.sun.w);
+            lastReceiverMask = receiverMask;
             ++bounce;
             continue;
         }
         float sunVisible = 0;
+        PathDirectAOV daov = {float3(0.0f), 0.0f, 0.0f};
+        float3 directCol = float3(0.0f);
         if (any(f.radiance.rgb > 0)) {
-            float3 light = pathBasis(f.sun.xyz) * float3(pathDisk(state) * (f.viewport.w >= 0 ? f.viewport.w : 0.00465f), 1);
-            result += throughput * f.radiance.rgb * pathLight(s, p, face, v, unit(light), f.sun.w, leaf, world, objects, &sunVisible);
+            float3 light = unit(pathBasis(f.sun.xyz) * float3(pathDisk(state) * (f.viewport.w >= 0 ? f.viewport.w : 0.00465f), 1));
+            if (recDirect) {
+                float3 pass = 0, brdf = 0;
+                float3 resp = pathLight(s, p, face, v, light, f.sun.w, leaf, world, objects, &sunVisible, &pass, &brdf);
+                float3 unlit = f.radiance.rgb * brdf;
+                float3 lit = f.radiance.rgb * resp;
+                directCol += lit;
+                daov.unlitLuma += max(0.0f, aovLuma(unlit));
+                daov.litLuma += max(0.0f, aovLuma(lit));
+                daov.diffuse += f.radiance.rgb * directDiffuse(s, v, light, leaf, brdf) * pass;
+            } else {
+                directCol += f.radiance.rgb * pathLight(s, p, face, v, light, f.sun.w, leaf, world, objects, &sunVisible);
+            }
         }
         for (uint i = 0; i < uint(f.effects.w); ++i) {
+            if (pathHasLightLinking && !lightLinked(pointLinkBit(i, areaLights), receiverMask)) continue;
             float4 light = f.lights[i].position;
             float3 delta = light.xyz - p;
             float d2 = dot(delta, delta), fade = 1 - saturate(d2 * light.w);
             if (fade <= 0 || d2 < 1e-12f) continue;
-            float cone = spotWeight(f.lights[i], unit(delta));
+            float3 ld = unit(delta);
+            float cone = spotWeight(f.lights[i], ld);
             if (cone <= 0) continue;
             float3 incident = f.lights[i].power.rgb * (cone * fade * fade / max(0.01f, d2));
-            float3 ld = unit(delta);
             bool castShadow = (areaLights.counts.z & (1u << i)) != 0u;
             if (castShadow) {
-                result += throughput * incident * pathLight(s, p, face, v, ld, sqrt(d2), leaf, world, objects);
+                if (recDirect) {
+                    float3 pass = 0, brdf = 0;
+                    float3 resp = pathLight(s, p, face, v, ld, sqrt(d2), leaf, world, objects, nullptr, &pass, &brdf);
+                    float3 unlit = incident * brdf;
+                    float3 lit = incident * resp;
+                    directCol += lit;
+                    daov.unlitLuma += max(0.0f, aovLuma(unlit));
+                    daov.litLuma += max(0.0f, aovLuma(lit));
+                    daov.diffuse += incident * directDiffuse(s, v, ld, leaf, brdf) * pass;
+                } else {
+                    directCol += incident * pathLight(s, p, face, v, ld, sqrt(d2), leaf, world, objects);
+                }
             } else if (leaf || s.kind >= skinKind || (dot(face, ld) > 0 && dot(s.normal, ld) > 0)) {
-                result += throughput * incident * direct(s, v, ld, leaf);
+                float3 brdf = direct(s, v, ld, leaf);
+                float3 lit = incident * brdf;
+                directCol += lit;
+                if (recDirect) {
+                    float lu = max(0.0f, aovLuma(lit));
+                    daov.unlitLuma += lu;
+                    daov.litLuma += lu;
+                    daov.diffuse += incident * directDiffuse(s, v, ld, leaf, brdf);
+                }
             }
         }
         // The last vertex still looks along one scattered ray for the lights
         // it sampled, so a direct sample never stands alone on a near-mirror.
         bool closes = bounce == bounces && !water && !pane && (total > 0 || environment.width > 0 || areaLights.counts.x > 0u);
         if (areaLights.counts.x > 0u && !water && !pane) {
-            result += throughput * sampleAreaLightsStandard(s, p, face, v, leaf, bounce < bounces || closes, world,
-                                                            objects, areaLights, state);
+            directCol += sampleAreaLightsStandard(s, p, face, v, leaf, bounce < bounces || closes, world,
+                                                  objects, areaLights, state, receiverMask, recDirect ? &daov : nullptr);
         }
         if (total > 0 && !water && !pane) {
-            result += throughput * sampleEmitter(s, p, face, v, leaf, bounce < bounces || closes, world, objects, lights,
-                                                 patches, densities, state);
+            directCol += sampleEmitter(s, p, face, v, leaf, bounce < bounces || closes, world, objects, lights,
+                                       patches, densities, state, recDirect ? &daov : nullptr);
         }
         if (environment.width > 0 && !water && !pane && !submerged) {
-            result += throughput * sampleImageLight(s, p, face, v, leaf, bounce < bounces || closes, world, objects, f,
-                                                    panorama, environment, environmentRows, environmentColumns,
-                                                    environmentDensity, state);
+            directCol += sampleImageLight(s, p, face, v, leaf, bounce < bounces || closes, world, objects, f,
+                                          panorama, environment, environmentRows, environmentColumns,
+                                          environmentDensity, state, recDirect ? &daov : nullptr);
+        }
+        result += throughput * directCol;
+        if (recDirect) {
+            aov.diffuse += throughput * daov.diffuse;
+            aov.specular += throughput * max(float3(0.0f), directCol - daov.diffuse);
+            aov.shadow = daov.unlitLuma > 1e-6f ? saturate(daov.litLuma / daov.unlitLuma) : 1.0f;
         }
         if (closes) {
             bool blurry;
@@ -1280,7 +1602,7 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
             if (pdf > 0) {
                 result += throughput * direct(s, v, g, false) * (s.occlusion / pdf)
                     * gatherLight(p + face * offsetScale(p), g, pdf, submerged, f, world, objects, lights,
-                                  patches, densities, panorama, environment, environmentDensity, areaLights);
+                                  patches, densities, panorama, environment, environmentDensity, areaLights, receiverMask);
             }
         }
         if (bounce == bounces && !pane) break;
@@ -1364,6 +1686,7 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
             throughput /= survival;
         }
         r = ray(p + face * copysign(offsetScale(p), dot(l, face)), unit(l), 0, f.sun.w);
+        lastReceiverMask = receiverMask;
         ++bounce;
     }
     if (blurred) {
@@ -1371,7 +1694,11 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
         float level = dot(late, float3(0.2126f, 0.7152f, 0.0722f));
         if (level > cap) result = sharp + late * (cap / level);
     }
-    return max(float3(0), result);
+    float3 finalColor = max(float3(0), result);
+    if (pathHasAOVs && (aovMask & 128u) != 0u) {
+        aov.indirect = max(float3(0.0f), finalColor - aov.diffuse - aov.specular - aov.emission);
+    }
+    return finalColor;
 }
 
 // Pixel/ordinal seeds, not dispatch order, determine each path. Offline bands
@@ -1394,11 +1721,26 @@ void addPaths(texture2d<float, access::read_write> image, uint2 pixel, float4 su
 kernel void pathSky(constant Frame &f [[buffer(0)]], constant uint4 &batch [[buffer(1)]],
                     constant uint &seed [[buffer(6)]], constant AreaLights &areaLights [[buffer(15)]],
                     constant VolumeBatch &volumeBatch [[buffer(16), function_constant(pathHasVolumes)]],
+                    constant PathAdaptiveParams &adaptive [[buffer(17), function_constant(pathAdaptive)]],
+                    device PathAdaptiveState *adaptiveState [[buffer(18), function_constant(pathAdaptive)]],
+                    constant PathAOVParams &aovParams [[buffer(19), function_constant(pathHasAOVs)]],
+                    device float *aovBuffer [[buffer(20), function_constant(pathHasAOVs)]],
                     texture2d<float> panorama [[texture(3)]],
                     array<texture3d<float>, 8> volumeTextures [[texture(5), function_constant(pathHasVolumes)]],
                     texture2d<float, access::read_write> image [[texture(0)]], uint2 pixel [[thread_position_in_grid]]) {
     pixel.y += batch.w;
+    PathAdaptiveState st = {0.0f, 0.0f, batch.x, 0u};
+    uint aIdx = 0u;
+    if (pathAdaptive) {
+        aIdx = pixel.y * adaptive.width + pixel.x;
+        st = (batch.x == 0u) ? PathAdaptiveState{0.0f, 0.0f, 0u, 0u} : adaptiveState[aIdx];
+        if (batch.x > 0u && st.converged != 0u) return;
+    }
+    uint prevCount = pathAdaptive ? st.count : batch.x;
+    uint taken = 0u;
     float3 sum = 0;
+    float3 emitSum = 0;
+    float3 indSum = 0;
     for (uint i = 0; i < batch.y; ++i) {
         uint state;
         float3 rayDir = pathDirection(pixel, batch.x + i, seed, f, state);
@@ -1417,8 +1759,54 @@ kernel void pathSky(constant Frame &f [[buffer(0)]], constant uint4 &batch [[buf
             }
         }
         sum += bg;
+        taken += 1u;
+        if (pathHasAOVs) {
+            float3 em = hitArea ? areaEmit : float3(0.0f);
+            emitSum += em;
+            indSum += max(float3(0.0f), bg - em);
+        }
+        if (pathAdaptive) {
+            float luma = aovLuma(bg);
+            st.count += 1u;
+            float delta = luma - st.mean;
+            st.mean += delta / float(st.count);
+            st.m2 += delta * (luma - st.mean);
+            if (adaptiveConverged(st.mean, st.m2, st.count, adaptive.threshold, adaptive.minSamples)) {
+                st.converged = 1u;
+                break;
+            }
+        }
     }
-    addPaths(image, pixel, float4(sum, 0), batch);
+    uint newCount = pathAdaptive ? st.count : (batch.x + batch.y);
+    if (pathAdaptive) adaptiveState[aIdx] = st;
+    if (pathAdaptive) {
+        if (taken > 0u) {
+            float4 total = prevCount > 0u ? (image.read(pixel) * float(prevCount) + float4(sum, 0.0f)) : float4(sum, 0.0f);
+            image.write(total / float(newCount), pixel);
+        }
+    } else {
+        addPaths(image, pixel, float4(sum, 0), batch);
+    }
+    if (pathHasAOVs && taken > 0u) {
+        uint base = (pixel.y * aovParams.width + pixel.x) * aovParams.stride;
+        if (prevCount == 0u) {
+            if (aovParams.posOffset >= 0) {
+                uint o = base + uint(aovParams.posOffset);
+                aovBuffer[o] = 0.0f; aovBuffer[o + 1u] = 0.0f; aovBuffer[o + 2u] = 0.0f;
+            }
+            if (aovParams.uvOffset >= 0) {
+                uint o = base + uint(aovParams.uvOffset);
+                aovBuffer[o] = 0.0f; aovBuffer[o + 1u] = 0.0f;
+            }
+        }
+        blendAOV1(aovBuffer, base, aovParams.aoOffset, float(taken), prevCount, newCount);
+        blendAOV1(aovBuffer, base, aovParams.mistOffset, float(taken), prevCount, newCount);
+        blendAOV1(aovBuffer, base, aovParams.shadowOffset, float(taken), prevCount, newCount);
+        blendAOV3(aovBuffer, base, aovParams.diffOffset, float3(0.0f), prevCount, newCount);
+        blendAOV3(aovBuffer, base, aovParams.specOffset, float3(0.0f), prevCount, newCount);
+        blendAOV3(aovBuffer, base, aovParams.indOffset, indSum, prevCount, newCount);
+        blendAOV3(aovBuffer, base, aovParams.emitOffset, emitSum, prevCount, newCount);
+    }
 }
 kernel void pathIntegrate(constant Frame &f [[buffer(0)]], constant uint4 &batch [[buffer(1)]],
                           instance_acceleration_structure world [[buffer(2)]], device const PathObject *objects [[buffer(3)]],
@@ -1432,6 +1820,10 @@ kernel void pathIntegrate(constant Frame &f [[buffer(0)]], constant uint4 &batch
                           constant float &limit [[buffer(14)]],
                           constant AreaLights &areaLights [[buffer(15)]],
                           constant VolumeBatch &volumeBatch [[buffer(16), function_constant(pathHasVolumes)]],
+                          constant PathAdaptiveParams &adaptive [[buffer(17), function_constant(pathAdaptive)]],
+                          device PathAdaptiveState *adaptiveState [[buffer(18), function_constant(pathAdaptive)]],
+                          constant PathAOVParams &aovParams [[buffer(19), function_constant(pathHasAOVs)]],
+                          device float *aovBuffer [[buffer(20), function_constant(pathHasAOVs)]],
                           texture2d<float, access::read_write> image [[texture(0)]],
                           texture2d<uint, access::write> guideGeometry [[texture(1), function_constant(pathGuided)]],
                           texture2d<float, access::write> guideMaterial [[texture(2), function_constant(pathGuided)]],
@@ -1439,22 +1831,92 @@ kernel void pathIntegrate(constant Frame &f [[buffer(0)]], constant uint4 &batch
                           array<texture3d<float>, 8> volumeTextures [[texture(5), function_constant(pathHasVolumes)]],
                           uint2 pixel [[thread_position_in_grid]]) {
     pixel.y += batch.w;
+    PathAdaptiveState st = {0.0f, 0.0f, batch.x, 0u};
+    uint aIdx = 0u;
+    if (pathAdaptive) {
+        aIdx = pixel.y * adaptive.width + pixel.x;
+        st = (batch.x == 0u) ? PathAdaptiveState{0.0f, 0.0f, 0u, 0u} : adaptiveState[aIdx];
+        if (batch.x > 0u && st.converged != 0u) return;
+    }
+    uint prevCount = pathAdaptive ? st.count : batch.x;
+    uint taken = 0u;
     float4 sum = 0;
     PathFirstHit guide = {uint2(0), float4(0)};
+    float3 pos0 = 0;
+    float2 uv0 = 0;
+    float aoSum = 0, mistSum = 0, shadowSum = 0;
+    float3 diffSum = 0, specSum = 0, indSum = 0, emitSum = 0;
+    uint aovMask = pathHasAOVs ? aovParams.mask : 0u;
+    float aoRadius = pathHasAOVs ? aovParams.aoRadius : 1.0f;
     for (uint i = 0; i < batch.y; ++i) {
+        uint ordinal = batch.x + i;
         uint state;
-        float3 direction = pathDirection(pixel, batch.x + i, seed, f, state);
-        float3 color = tracePath(direction, f, batch.z, world, objects, count, state, batch.x + i == 0, guide, panorama,
+        float3 direction = pathDirection(pixel, ordinal, seed, f, state);
+        uint aoSeed = pathHasAOVs ? (pathHash(pixel.x | (pixel.y << 16)) ^ pathHash(ordinal + 1u) ^ pathHash(seed ^ 0x414f5f31u)) : 0u;
+        PathAOVSample aov = {float3(0.0f), float2(0.0f), 1.0f, 1.0f, 1.0f,
+                             float3(0.0f), float3(0.0f), float3(0.0f), float3(0.0f), false};
+        float3 color = tracePath(direction, f, batch.z, world, objects, count, state, ordinal == 0u, guide, panorama,
                                  shoreline, seaMedium, lights, patches, densities, environment, environmentRows,
-                                 environmentColumns, environmentDensity, areaLights, limit, volumeBatch, volumeTextures);
-        float y = pathGuided ? dot(color, float3(0.2126f, 0.7152f, 0.0722f)) : 0;
-        sum += float4(color, y * y);
+                                 environmentColumns, environmentDensity, areaLights, limit, volumeBatch, volumeTextures,
+                                 aovMask, aoRadius, aoSeed, aov);
+        float y = (pathGuided || pathAdaptive) ? aovLuma(color) : 0.0f;
+        sum += float4(color, pathGuided ? y * y : 0.0f);
+        taken += 1u;
+        if (pathHasAOVs) {
+            if (ordinal == 0u) { pos0 = aov.position; uv0 = aov.uv; }
+            aoSum += aov.ao;
+            mistSum += aov.mist;
+            shadowSum += aov.shadow;
+            diffSum += aov.diffuse;
+            specSum += aov.specular;
+            indSum += aov.indirect;
+            emitSum += aov.emission;
+        }
+        if (pathAdaptive) {
+            st.count += 1u;
+            float delta = y - st.mean;
+            st.mean += delta / float(st.count);
+            st.m2 += delta * (y - st.mean);
+            if (adaptiveConverged(st.mean, st.m2, st.count, adaptive.threshold, adaptive.minSamples)) {
+                st.converged = 1u;
+                break;
+            }
+        }
     }
-    if (pathGuided && batch.x == 0) {
+    if (pathGuided && batch.x == 0u) {
         guideGeometry.write(uint4(guide.geometry, 0, 0), pixel);
         guideMaterial.write(guide.material, pixel);
     }
-    addPaths(image, pixel, sum, batch);
+    uint newCount = pathAdaptive ? st.count : (batch.x + batch.y);
+    if (pathAdaptive) {
+        adaptiveState[aIdx] = st;
+        if (taken > 0u) {
+            float4 total = prevCount > 0u ? (image.read(pixel) * float(prevCount) + sum) : sum;
+            image.write(total / float(newCount), pixel);
+        }
+    } else {
+        addPaths(image, pixel, sum, batch);
+    }
+    if (pathHasAOVs && taken > 0u) {
+        uint base = (pixel.y * aovParams.width + pixel.x) * aovParams.stride;
+        if (prevCount == 0u) {
+            if (aovParams.posOffset >= 0) {
+                uint o = base + uint(aovParams.posOffset);
+                aovBuffer[o] = pos0.x; aovBuffer[o + 1u] = pos0.y; aovBuffer[o + 2u] = pos0.z;
+            }
+            if (aovParams.uvOffset >= 0) {
+                uint o = base + uint(aovParams.uvOffset);
+                aovBuffer[o] = uv0.x; aovBuffer[o + 1u] = uv0.y;
+            }
+        }
+        blendAOV1(aovBuffer, base, aovParams.aoOffset, aoSum, prevCount, newCount);
+        blendAOV1(aovBuffer, base, aovParams.mistOffset, mistSum, prevCount, newCount);
+        blendAOV1(aovBuffer, base, aovParams.shadowOffset, shadowSum, prevCount, newCount);
+        blendAOV3(aovBuffer, base, aovParams.diffOffset, diffSum, prevCount, newCount);
+        blendAOV3(aovBuffer, base, aovParams.specOffset, specSum, prevCount, newCount);
+        blendAOV3(aovBuffer, base, aovParams.indOffset, indSum, prevCount, newCount);
+        blendAOV3(aovBuffer, base, aovParams.emitOffset, emitSum, prevCount, newCount);
+    }
 }
 """
 #endif

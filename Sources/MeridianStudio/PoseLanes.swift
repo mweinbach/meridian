@@ -81,6 +81,12 @@ extension PoseConstraintKind {
         case .limitScale: "Limit scale"
         case .floor: "Floor"
         case .followPath: "Follow path"
+        case .splineIK: "Spline IK"
+        case .stretchTo: "Stretch to"
+        case .dampedTrack: "Damped track"
+        case .limitDistance: "Limit distance"
+        case .copyLocation: "Copy location"
+        case .copyRotation: "Copy rotation"
         }
     }
 }

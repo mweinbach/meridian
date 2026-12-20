@@ -398,6 +398,7 @@ private struct Outliner: View {
                     Button("Force Field") { editor.addForceField() }
                     Button("Smoke Domain") { editor.addSmokeDomain() }
                     Button("Smoke Emitter") { editor.addSmokeEmitter() }
+                    Button("Particle System") { editor.addParticleSystem() }
                     Button("Area Light") { editor.addAreaLight() }
                     Button("Point Light", action: editor.addLight)
                     Button("Camera", action: editor.addCamera)
@@ -428,7 +429,8 @@ private struct Outliner: View {
                             let isSmoke = editor.game.entities[node.id]?.smokeVolume != nil
                             let isEmitter = editor.game.entities[node.id]?.smokeEmitter != nil
                             let isAreaLight = editor.game.entities[node.id]?.areaLight != nil
-                            let symbol = wall ? "rectangle.split.3x3" : isAreaLight ? "light.panel" : isField ? "hurricane" : isSmoke ? "cloud.fill" : isEmitter ? "flame.fill" : node.branch ? "square.stack.3d.up" : "cube"
+                            let isParticles = editor.game.entities[node.id]?.particles != nil
+                            let symbol = wall ? "rectangle.split.3x3" : isAreaLight ? "light.panel" : isField ? "hurricane" : isSmoke ? "cloud.fill" : isEmitter ? "flame.fill" : isParticles ? "sparkles" : node.branch ? "square.stack.3d.up" : "cube"
                             row(node.id, symbol: symbol, target: .entity(node.id),
                                 color: (wall || isAreaLight) ? Ink.gold : node.branch ? Ink.text : Ink.muted, node: node, order: order).id(node.id)
                         }

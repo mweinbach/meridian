@@ -164,6 +164,26 @@ public struct ConstraintTransform: Codable, Hashable, Sendable {
     }
 }
 
+/// Evaluation space for `copyLocation` and `copyRotation` constraints.
+public enum ConstraintSpace: String, Codable, Hashable, Sendable, CaseIterable {
+    case world, local
+}
+
+/// Clamping behavior for `limitDistance` constraints.
+public enum LimitDistanceMode: String, Codable, Hashable, Sendable, CaseIterable {
+    case inside, outside, onSurface
+}
+
+/// Volume preservation axes for `stretchTo` constraints.
+public enum StretchVolumeMode: String, Codable, Hashable, Sendable, CaseIterable {
+    case none, xz, x, z
+}
+
+/// Length scaling mode along the bone Y axis for `splineIK` constraints.
+public enum SplineYScaleMode: String, Codable, Hashable, Sendable, CaseIterable {
+    case none, fitCurve, boneOriginal
+}
+
 public enum PoseConstraintKind: String, Codable, Sendable, CaseIterable {
     /// N-bone IK from root to joint, bending towards a pole, within limits.
     case chain
@@ -187,6 +207,18 @@ public enum PoseConstraintKind: String, Codable, Sendable, CaseIterable {
     case floor
     /// Place a joint (or whole entity) along a named curve shape asset by arc length.
     case followPath
+    /// Align a bone chain of `chainLength` joints along a named curve shape asset.
+    case splineIK
+    /// Aim and scale a joint (or whole entity) along +Y to reach the target with optional volume preservation.
+    case stretchTo
+    /// Rotate a joint (or whole entity) by the shortest swing aligning `trackAxis` with the target.
+    case dampedTrack
+    /// Clamp the distance between a joint (or whole entity) and the target (`inside`, `outside`, `onSurface`).
+    case limitDistance
+    /// Copy the target's translation with per-axis enable, inversion, offset and space controls.
+    case copyLocation
+    /// Copy the target's rotation with per-axis enable, inversion, offset and space controls.
+    case copyRotation
 }
 
 /// Yaw, pitch and roll bounds in radians, as offsets from the rest pose.
@@ -236,13 +268,54 @@ public struct PoseConstraint: Codable, Equatable, Sendable {
     public var followCurve: Bool?
     /// Wrap `followPath` offset modulo 1 when true (default false clamps to 0...1).
     public var loop: Bool?
+    /// Per-axis enable toggles for `copyLocation` and `copyRotation`, default true.
+    public var useX, useY, useZ: Bool?
+    /// Per-axis sign inversion toggles for `copyLocation` and `copyRotation`, default false.
+    public var invertX, invertY, invertZ: Bool?
+    /// Add the copied translation or rotation onto the owner's current transform (default false).
+    public var useOffset: Bool?
+    /// Evaluation spaces for `copyLocation` and `copyRotation`, default `.world`.
+    public var ownerSpace, targetSpace: ConstraintSpace?
+    /// Distance threshold in meters (`>= 0`) for `limitDistance`.
+    public var distance: Double?
+    /// Distance clamping mode for `limitDistance`, default `.inside`.
+    public var limitMode: LimitDistanceMode?
+    /// Cardinal track axis (`+X`, `-X`, `+Y`, `-Y`, `+Z`, `-Z`) for `dampedTrack`, default `+Y`.
+    public var trackAxis: String?
+    /// Rest length in meters (`> 0`) for `stretchTo`. Auto-computed from rest pose when omitted.
+    public var restLength: Double?
+    /// Volume preservation mode for `stretchTo`, default `.xz`.
+    /// Note: pass `StretchVolumeMode.none` explicitly in Swift so it does not bind to `Optional.none`.
+    public var volumeMode: StretchVolumeMode?
+    /// Volume variation exponent (`>= 0`, default `1`) for `stretchTo`.
+    public var volumeVariation: Double?
+    /// Optional minimum and maximum bulge scale factors (`> 0`, `bulgeMin <= bulgeMax`) for `stretchTo`.
+    public var bulgeMin, bulgeMax: Double?
+    /// Number of joints (`1...64`, default `1`) in a `splineIK` chain ending at `joint`.
+    public var chainLength: Int?
+    /// Distribute `splineIK` joints evenly along arc length when true (default false uses rest proportions).
+    public var evenDivisions: Bool?
+    /// Length scaling mode along the bone Y axis for `splineIK`, default `.fitCurve`.
+    /// Note: pass `SplineYScaleMode.none` explicitly in Swift so it does not bind to `Optional.none`.
+    public var yScaleMode: SplineYScaleMode?
+
+    public static let cardinalAxisLabels = ["+X", "-X", "+Y", "-Y", "+Z", "-Z"]
+    public static let maximumSplineChain = 64
 
     public init(kind: PoseConstraintKind, joint: String? = nil, root: String? = nil, target: PoseTarget? = nil,
                 pole: PoseTarget? = nil, axis: V3? = nil, up: V3? = nil, position: Bool? = nil, rotation: Bool? = nil,
                 scale: Bool? = nil, limits: [JointLimit]? = nil, iterations: Int? = nil, influence: Curve? = nil,
                 inverse: ConstraintTransform? = nil, axes: [Bool]? = nil, min: [Double]? = nil, max: [Double]? = nil,
                 floorOffset: Double? = nil, curve: String? = nil, offset: Curve? = nil,
-                followCurve: Bool? = nil, loop: Bool? = nil) {
+                followCurve: Bool? = nil, loop: Bool? = nil,
+                useX: Bool? = nil, useY: Bool? = nil, useZ: Bool? = nil,
+                invertX: Bool? = nil, invertY: Bool? = nil, invertZ: Bool? = nil,
+                useOffset: Bool? = nil, ownerSpace: ConstraintSpace? = nil, targetSpace: ConstraintSpace? = nil,
+                distance: Double? = nil, limitMode: LimitDistanceMode? = nil,
+                trackAxis: String? = nil, restLength: Double? = nil,
+                volumeMode: StretchVolumeMode? = nil, volumeVariation: Double? = nil,
+                bulgeMin: Double? = nil, bulgeMax: Double? = nil,
+                chainLength: Int? = nil, evenDivisions: Bool? = nil, yScaleMode: SplineYScaleMode? = nil) {
         self.kind = kind
         self.joint = joint
         self.root = root
@@ -265,12 +338,35 @@ public struct PoseConstraint: Codable, Equatable, Sendable {
         self.offset = offset
         self.followCurve = followCurve
         self.loop = loop
+        self.useX = useX
+        self.useY = useY
+        self.useZ = useZ
+        self.invertX = invertX
+        self.invertY = invertY
+        self.invertZ = invertZ
+        self.useOffset = useOffset
+        self.ownerSpace = ownerSpace
+        self.targetSpace = targetSpace
+        self.distance = distance
+        self.limitMode = limitMode
+        self.trackAxis = trackAxis
+        self.restLength = restLength
+        self.volumeMode = volumeMode
+        self.volumeVariation = volumeVariation
+        self.bulgeMin = bulgeMin
+        self.bulgeMax = bulgeMax
+        self.chainLength = chainLength
+        self.evenDivisions = evenDivisions
+        self.yScaleMode = yScaleMode
     }
 
     private enum CodingKeys: String, CodingKey {
         case kind, joint, root, target, pole, axis, up, position, rotation, scale
         case limits, iterations, influence, inverse, axes, min, max, floorOffset
         case curve, offset, followCurve, loop
+        case useX, useY, useZ, invertX, invertY, invertZ, useOffset, ownerSpace, targetSpace
+        case distance, limitMode, trackAxis, restLength, volumeMode, volumeVariation, bulgeMin, bulgeMax
+        case chainLength, evenDivisions, yScaleMode
     }
 
     /// Map a cardinal axis shorthand (`+X`, `-X`, `+Y`, `-Y`, `+Z`, `-Z`) to a unit vector.
@@ -315,9 +411,39 @@ public struct PoseConstraint: Codable, Equatable, Sendable {
         max = try c.decodeIfPresent([Double].self, forKey: .max)
         floorOffset = try c.decodeIfPresent(Double.self, forKey: .floorOffset)
         curve = try c.decodeIfPresent(String.self, forKey: .curve)
-        offset = try c.decodeIfPresent(Curve.self, forKey: .offset)
+        useOffset = try c.decodeIfPresent(Bool.self, forKey: .useOffset)
+        if (kind == .copyLocation || kind == .copyRotation),
+           let boolOffset = try? c.decodeIfPresent(Bool.self, forKey: .offset) {
+            if useOffset != nil {
+                throw DecodingError.dataCorruptedError(forKey: .offset, in: c,
+                    debugDescription: "Specify either offset or useOffset, not both")
+            }
+            useOffset = boolOffset
+            offset = nil
+        } else {
+            offset = try c.decodeIfPresent(Curve.self, forKey: .offset)
+        }
         followCurve = try c.decodeIfPresent(Bool.self, forKey: .followCurve)
         loop = try c.decodeIfPresent(Bool.self, forKey: .loop)
+        useX = try c.decodeIfPresent(Bool.self, forKey: .useX)
+        useY = try c.decodeIfPresent(Bool.self, forKey: .useY)
+        useZ = try c.decodeIfPresent(Bool.self, forKey: .useZ)
+        invertX = try c.decodeIfPresent(Bool.self, forKey: .invertX)
+        invertY = try c.decodeIfPresent(Bool.self, forKey: .invertY)
+        invertZ = try c.decodeIfPresent(Bool.self, forKey: .invertZ)
+        ownerSpace = try c.decodeIfPresent(ConstraintSpace.self, forKey: .ownerSpace)
+        targetSpace = try c.decodeIfPresent(ConstraintSpace.self, forKey: .targetSpace)
+        distance = try c.decodeIfPresent(Double.self, forKey: .distance)
+        limitMode = try c.decodeIfPresent(LimitDistanceMode.self, forKey: .limitMode)
+        trackAxis = try c.decodeIfPresent(String.self, forKey: .trackAxis)
+        restLength = try c.decodeIfPresent(Double.self, forKey: .restLength)
+        volumeMode = try c.decodeIfPresent(StretchVolumeMode.self, forKey: .volumeMode)
+        volumeVariation = try c.decodeIfPresent(Double.self, forKey: .volumeVariation)
+        bulgeMin = try c.decodeIfPresent(Double.self, forKey: .bulgeMin)
+        bulgeMax = try c.decodeIfPresent(Double.self, forKey: .bulgeMax)
+        chainLength = try c.decodeIfPresent(Int.self, forKey: .chainLength)
+        evenDivisions = try c.decodeIfPresent(Bool.self, forKey: .evenDivisions)
+        yScaleMode = try c.decodeIfPresent(SplineYScaleMode.self, forKey: .yScaleMode)
     }
 
     var targets: [PoseTarget] { [target, pole].compactMap { $0 } }
@@ -325,9 +451,24 @@ public struct PoseConstraint: Codable, Equatable, Sendable {
     var isWholeEntityConstraint: Bool {
         guard joint == nil else { return false }
         switch kind {
-        case .copyTransform, .childOf, .copyScale, .limitLocation, .limitScale, .floor, .followPath: return true
-        case .chain, .aim, .limitRotation: return false
+        case .copyTransform, .childOf, .copyScale, .limitLocation, .limitScale, .floor, .followPath,
+             .copyLocation, .copyRotation, .limitDistance, .dampedTrack, .stretchTo: return true
+        case .chain, .aim, .limitRotation, .splineIK: return false
         }
+    }
+
+    /// Walk `length` links upward from `tip`, returning links ordered root-to-tip.
+    /// Returns `nil` when `tip` does not have enough ancestors.
+    static func ancestorChain(rig: GLTFRig, tip: Int, length: Int) -> [Int]? {
+        guard length >= 1, rig.links.indices.contains(tip) else { return nil }
+        var path: [Int] = [tip]
+        var cursor = rig.links[tip].parent
+        while path.count < length {
+            guard cursor >= 0 else { return nil }
+            path.append(cursor)
+            cursor = rig.links[cursor].parent
+        }
+        return path.reversed()
     }
 }
 
@@ -350,10 +491,12 @@ public struct PoseStack: Codable, Equatable, Sendable {
     /// Only whole-entity constraints apply to an entity without a skin.
     var posesJoints: Bool {
         !(layers ?? []).isEmpty || !(joints ?? []).isEmpty
-            || (constraints ?? []).contains { $0.joint != nil || $0.kind == .limitRotation }
+            || (constraints ?? []).contains { $0.joint != nil || $0.kind == .limitRotation || $0.kind == .splineIK }
     }
     var needsScene: Bool {
-        (constraints ?? []).contains { $0.kind == .followPath || $0.targets.contains { $0.entity != nil || $0.camera == true } }
+        (constraints ?? []).contains {
+            $0.kind == .followPath || $0.kind == .splineIK || $0.targets.contains { $0.entity != nil || $0.camera == true }
+        }
     }
     var follows: [PoseConstraint] { (constraints ?? []).filter(\.isWholeEntityConstraint) }
 
@@ -371,12 +514,13 @@ public struct PoseStack: Codable, Equatable, Sendable {
     }
 
     func referencesCurve(_ key: String) -> Bool {
-        (constraints ?? []).contains { $0.kind == .followPath && $0.curve == key }
+        (constraints ?? []).contains { ($0.kind == .followPath || $0.kind == .splineIK) && $0.curve == key }
     }
 
     func renamingCurve(_ old: String, to name: String) -> Self {
         var copy = self
-        for i in (constraints ?? []).indices where constraints![i].kind == .followPath && constraints![i].curve == old {
+        for i in (constraints ?? []).indices where (constraints![i].kind == .followPath || constraints![i].kind == .splineIK)
+            && constraints![i].curve == old {
             copy.constraints![i].curve = name
         }
         return copy

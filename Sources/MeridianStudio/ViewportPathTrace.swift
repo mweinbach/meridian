@@ -25,6 +25,16 @@ struct ViewportRenderSettings: Equatable, Sendable {
     var clamp: Float? = nil
     /// Resolution scale reserved for reduced-resolution interactive previews (`0.25...1.0`).
     var interactiveScale: Float = 0.5
+    /// Optional session-only live viewport view transform override (`nil` follows the active grade or Filmic).
+    var viewTransform: DisplayTransform? = nil
+    /// Whether the active scene/shot `CompositeStack` runs live in the viewport.
+    var liveGrade: Bool = true
+    /// Optional relative standard error threshold (`0.0001...1.0`) for deterministic adaptive sampling.
+    var noiseThreshold: Float? = nil
+    /// Optional minimum samples per pixel (`1...samples`) when `noiseThreshold` is set.
+    var minSamples: Int? = nil
+
+    static let liveTransforms: [DisplayTransform] = [.filmic, .agx, .agxPunchy]
 
     /// Returns a copy with all fields clamped to valid bounds.
     /// Non-positive, `NaN`, or infinite `clamp` values normalize to `nil` (off).
@@ -40,11 +50,40 @@ struct ViewportRenderSettings: Equatable, Sendable {
         } else {
             copy.clamp = nil
         }
+        if let threshold = noiseThreshold, threshold.isFinite, threshold > 0 {
+            let bounds = AdaptiveSampling.thresholdRange
+            copy.noiseThreshold = min(bounds.upperBound, max(bounds.lowerBound, threshold))
+            if let floor = minSamples {
+                copy.minSamples = min(copy.samples, max(1, floor))
+            }
+        } else {
+            copy.noiseThreshold = nil
+            copy.minSamples = nil
+        }
         return copy
     }
 
     mutating func toggleMode() {
         mode = mode == .raster ? .pathTrace : .raster
+    }
+
+    /// Resolve the live viewport view transform and `CompositeStack` for the current frame.
+    /// Strict precedence for grade: shot > scene environment (`Compositor.activeGrade`).
+    /// Strict precedence for transform: session override > explicit shot transform > active grade transform > `.filmic`.
+    func resolvedPresentation(shot: Shot?, environment: SceneEnvironment) -> (transform: DisplayTransform, grade: CompositeStack?) {
+        let active = Compositor.activeGrade(item: nil, shot: shot?.grade, environment: environment.grade)
+        let grade = liveGrade ? active : nil
+        let transform: DisplayTransform
+        if let override = viewTransform {
+            transform = override
+        } else if let shotTransform = shot?.transform {
+            transform = shotTransform
+        } else if liveGrade, let gradeTransform = active?.transform {
+            transform = gradeTransform
+        } else {
+            transform = .filmic
+        }
+        return (transform, grade)
     }
 
     /// Parses a user-entered clamp field. Blank text clears the clamp (`nil`).
@@ -59,6 +98,31 @@ struct ViewportRenderSettings: Equatable, Sendable {
         guard let value, value.isFinite, value > 0 else { return "" }
         if value.rounded() == value, value < 1_000_000 { return String(Int(value)) }
         return String(format: "%.3g", value)
+    }
+
+    /// Parses a user-entered adaptive noise threshold. Blank or non-positive disables adaptive sampling.
+    static func parseNoiseThreshold(_ text: String) -> Float? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let value = Float(trimmed), value.isFinite, value > 0 else { return nil }
+        let bounds = AdaptiveSampling.thresholdRange
+        return min(bounds.upperBound, max(bounds.lowerBound, value))
+    }
+
+    static func formatNoiseThreshold(_ value: Float?) -> String {
+        guard let value, value.isFinite, value > 0 else { return "" }
+        return String(format: "%.4g", value)
+    }
+
+    /// Parses a user-entered minimum sample count. Blank resets to the default (`min(samples, 16)`).
+    static func parseMinSamples(_ text: String, samples: Int) -> Int? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let value = Int(trimmed) else { return nil }
+        return min(max(1, samples), max(1, value))
+    }
+
+    static func formatMinSamples(_ value: Int?) -> String {
+        guard let value, value >= 1 else { return "" }
+        return String(value)
     }
 }
 
@@ -136,6 +200,8 @@ extension Editor {
                     || viewportRender.bounces != previous.bounces
                     || viewportRender.denoise != previous.denoise
                     || viewportRender.clamp != previous.clamp
+                    || viewportRender.noiseThreshold != previous.noiseThreshold
+                    || viewportRender.minSamples != previous.minSamples
                     || viewportRender.samples < (pathTraceStatus.progress?.completed ?? 0) {
             viewport?.resetPathTracer()
             pathTraceStatus.update(completed: 0, target: viewportRender.samples)
@@ -149,6 +215,63 @@ extension Editor {
     func toggleViewportPathTrace() {
         guard !playing else { return }
         viewportRender.toggleMode()
+    }
+}
+
+/// Compact adaptive-sampling controls embedded inside `ViewportRenderPopover`.
+struct ViewportAdaptiveSamplingFields: View {
+    @ObservedObject var editor: Editor
+    @State private var thresholdText: String
+    @State private var minSamplesText: String
+
+    init(editor: Editor) {
+        self.editor = editor
+        _thresholdText = State(initialValue: ViewportRenderSettings.formatNoiseThreshold(editor.viewportRender.noiseThreshold))
+        _minSamplesText = State(initialValue: ViewportRenderSettings.formatMinSamples(editor.viewportRender.minSamples))
+    }
+
+    var body: some View {
+        HStack {
+            Text("Noise limit").foregroundStyle(Ink.muted)
+            Spacer()
+            TextField("Off", text: $thresholdText)
+                .textFieldStyle(.roundedBorder).frame(width: 84).multilineTextAlignment(.trailing)
+                .onSubmit(commitThreshold)
+                .onChange(of: editor.viewportRender.noiseThreshold) { _, next in
+                    let formatted = ViewportRenderSettings.formatNoiseThreshold(next)
+                    if ViewportRenderSettings.parseNoiseThreshold(thresholdText) != next { thresholdText = formatted }
+                }
+                .help("Relative luminance standard error threshold 0.0001...1.0 (blank = off)")
+        }
+        if editor.viewportRender.noiseThreshold != nil {
+            HStack {
+                Text("Min samples").foregroundStyle(Ink.muted)
+                Spacer()
+                TextField("\(min(editor.viewportRender.samples, AdaptiveSampling.defaultMinSamples))", text: $minSamplesText)
+                    .textFieldStyle(.roundedBorder).frame(width: 84).multilineTextAlignment(.trailing)
+                    .onSubmit(commitMinSamples)
+                    .onChange(of: editor.viewportRender.minSamples) { _, next in
+                        let formatted = ViewportRenderSettings.formatMinSamples(next)
+                        if ViewportRenderSettings.parseMinSamples(minSamplesText, samples: editor.viewportRender.samples) != next {
+                            minSamplesText = formatted
+                        }
+                    }
+                    .help("Minimum samples per pixel before adaptive halting (blank = default)")
+            }
+        }
+    }
+
+    private func commitThreshold() {
+        let parsed = ViewportRenderSettings.parseNoiseThreshold(thresholdText)
+        editor.viewportRender.noiseThreshold = parsed
+        if parsed == nil { editor.viewportRender.minSamples = nil; minSamplesText = "" }
+        thresholdText = ViewportRenderSettings.formatNoiseThreshold(parsed)
+    }
+
+    private func commitMinSamples() {
+        let parsed = ViewportRenderSettings.parseMinSamples(minSamplesText, samples: editor.viewportRender.samples)
+        editor.viewportRender.minSamples = parsed
+        minSamplesText = ViewportRenderSettings.formatMinSamples(parsed)
     }
 }
 #endif

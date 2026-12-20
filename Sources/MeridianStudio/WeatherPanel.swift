@@ -300,6 +300,42 @@ struct WeatherPanel: View {
                 Toggle("Bloom and edge smoothing", isOn: Binding(get: { effects.bloom }, set: { enabled in
                     editor.environment { $0.effects?.bloom = enabled }
                 }))
+                Divider()
+                let ao = effects.ambientOcclusion
+                Toggle("Horizon AO (GTAO)", isOn: Binding(get: { ao?.enabled == true }, set: { enabled in
+                    editor.environment { env in
+                        var next = env.effects?.ambientOcclusion ?? AmbientOcclusionSettings()
+                        next.enabled = enabled
+                        env.effects?.ambientOcclusion = enabled ? next : (next == AmbientOcclusionSettings() ? nil : next)
+                    }
+                })).help("Deterministic horizon-based GTAO. Replaces the legacy contact shading probe when enabled.")
+                if let ao, ao.enabled {
+                    number("Radius · m", Double(ao.radius)) { v in
+                        let clamped = Float(min(20, max(0.05, v)))
+                        editor.environment { $0.effects?.ambientOcclusion?.radius = clamped }
+                    }
+                    number("Strength", Double(ao.strength)) { v in
+                        let clamped = Float(min(4, max(0, v)))
+                        editor.environment { $0.effects?.ambientOcclusion?.strength = clamped }
+                    }
+                    number("Bias", Double(ao.bias)) { v in
+                        let clamped = Float(min(0.5, max(0, v)))
+                        editor.environment { $0.effects?.ambientOcclusion?.bias = clamped }
+                    }
+                    number("Directions", Double(ao.directions)) { v in
+                        editor.environment { $0.effects?.ambientOcclusion?.directions = min(8, max(1, Int(v.rounded()))) }
+                    }
+                    number("Steps", Double(ao.steps)) { v in
+                        editor.environment { $0.effects?.ambientOcclusion?.steps = min(12, max(2, Int(v.rounded()))) }
+                    }
+                    number("Falloff", Double(ao.falloff)) { v in
+                        let clamped = Float(min(100, max(0.1, v)))
+                        editor.environment { $0.effects?.ambientOcclusion?.falloff = clamped }
+                    }
+                    Toggle("Bilateral filter", isOn: Binding(get: { ao.bilateral }, set: { on in
+                        editor.environment { $0.effects?.ambientOcclusion?.bilateral = on }
+                    }))
+                }
             }
         }.controlSize(.small)
     }

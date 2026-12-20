@@ -198,6 +198,7 @@ public final class AgentSession {
         if Catalog.remeshCommands[op] != nil { return try remeshOperation(op, a) }
         if Catalog.sculptCommands[op] != nil { return try sculptOperation(op, a, renderer: renderer) }
         if Catalog.poseCommands[op] != nil { return try poseOperation(op, a) }
+        if Catalog.motionPathCommands[op] != nil { return try motionPathOperation(op, a) }
         if Catalog.rigCommands[op] != nil { return try rigOperation(op, a) }
         if Catalog.shotCommands[op] != nil { return try shotOperation(op, a) }
         if Catalog.compositeCommands[op] != nil { return try compositeOperation(op, a, renderer: renderer) }
@@ -206,6 +207,7 @@ public final class AgentSession {
         if Catalog.deformableCommands[op] != nil { return try deformableOperation(op, a) }
         if Catalog.cellFractureCommands[op] != nil { return try cellFractureOperation(op, a, renderer: renderer) }
         if Catalog.smokeCommands[op] != nil { return try smokeOperation(op, a) }
+        if Catalog.particleCommands[op] != nil { return try particleOperation(op, a) }
         if Catalog.areaLightCommands[op] != nil { return try areaLightOperation(op, a) }
         if Catalog.generatorCommands[op] != nil { return try generatorOperation(op, a) }
         if op == "put" { return try putEntity(a) }
@@ -432,6 +434,7 @@ public final class AgentSession {
             return changed(camera)
         case "environment":
             let environment = try editedEnvironment(a)
+            try game.validateLightLinks(replacingEnvironment: environment)
             game.environment = environment
             return changed(environment)
         case "environmentPreset":
@@ -766,6 +769,13 @@ public final class AgentSession {
         if args.fields["castsShadow"] != nil {
             light.castsShadow = try args.bool("castsShadow", default: false)
         }
+        if args.fields["includeCollections"] != nil {
+            light.includeCollections = try args.optionalStringList("includeCollections")
+        }
+        if args.fields["excludeCollections"] != nil {
+            light.excludeCollections = try args.optionalStringList("excludeCollections")
+        }
+        if let reason = light.linkFault { throw Fault(reason) }
         return light
     }
 
@@ -777,6 +787,9 @@ public final class AgentSession {
         environment.emitterBudget = try a.patch("emitterBudget", environment.emitterBudget)
         environment.textureBudgetMiB = try a.patch("textureBudgetMiB", environment.textureBudgetMiB)
         environment.effects = try a.patch("effects", environment.effects, schema: Catalog.effects)
+        if let ao = environment.effects?.ambientOcclusion {
+            do { try ao.validate() } catch { throw Fault(error.localizedDescription) }
+        }
         environment.skin = try a.patch("skin", environment.skin, schema: Catalog.skin)
         if let sky = environment.skyLight, game.environmentProbe(sky.map) == nil {
             throw Fault("Register an environment asset named \(sky.map) first.", code: "notFound")
@@ -826,8 +839,18 @@ public final class AgentSession {
         }
         recipe.skin = try a.patch("skin", nil)
         recipe.edits = try a.patch("edits", nil)
-        recipe.source = try a.optionalString("source")
-        recipe.sourcePart = try a.patch("sourcePart", nil)
+        let sourceName = try a.optionalString("source")
+        let modelName = try a.optionalString("model")
+        guard sourceName == nil || modelName == nil else {
+            throw Fault("shape takes source or model, not both")
+        }
+        recipe.source = sourceName ?? modelName
+        let explicitPart: ModelPartReference? = try a.patch("sourcePart", nil)
+        let aliasPart: ModelPartReference? = try a.patch("part", nil)
+        guard explicitPart == nil || aliasPart == nil else {
+            throw Fault("shape takes sourcePart or part, not both")
+        }
+        recipe.sourcePart = explicitPart ?? aliasPart
         if a.fields["smoothing"] != nil { recipe.smoothing = try a.float("smoothing", default: 0) }
         recipe.curve = try a.patch("curve", nil)
         recipe.text = try a.patch("text", nil)
@@ -1175,13 +1198,20 @@ public final class AgentSession {
         let png = try destination("png"), exr = try destination("exr")
         let camera = try a.viewpoint(default: game.viewCamera)
         let scene = game.scene(indirect: !trace, from: camera, aspect: settings.renderAspect, forRender: true)
+        let noiseThreshold: Float? = a.fields["noiseThreshold"] == nil ? nil : try a.float("noiseThreshold", default: 0)
+        let minSamples: Int? = a.fields["minSamples"] == nil ? nil : try a.integer("minSamples", default: 0)
         let (image, label) = try renderer.render(scene, settings: settings, backend: a.string("backend", default: "software"),
                                                  samples: trace ? samples : nil, bounces: bounces, denoise: a.bool("denoise", default: false),
-                                                 clamp: a.fields["clamp"] == nil ? nil : a.float("clamp", default: 0))
-        let metrics = try FrameMetrics(image, settings: settings, scene: scene, tick: game.tick,
+                                                 clamp: a.fields["clamp"] == nil ? nil : a.float("clamp", default: 0),
+                                                 noiseThreshold: noiseThreshold, minSamples: minSamples)
+        var metrics = try FrameMetrics(image, settings: settings, scene: scene, tick: game.tick,
                                        samples: trace ? samples : nil, bounces: trace ? bounces : nil, renderer: label,
                                        textureResidency: renderer.lastTextureResidency,
                                        emitters: trace ? nil : scene.emitterReport)
+        if let stats = renderer.lastAdaptiveStats {
+            metrics.averageSamples = stats.averageSamples
+            metrics.convergedFraction = stats.convergedFraction
+        }
         if let ppm { try image.ppm(settings: settings).write(to: ppm, options: .atomic) }
         if let pfm { try image.pfm().write(to: pfm, options: .atomic) }
         if let hdr { try image.radiance().write(to: hdr, options: .atomic) }

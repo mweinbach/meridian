@@ -2,13 +2,14 @@ import Foundation
 import Meridian
 
 extension Catalog {
-    static let driverTarget = Operation("Property channel or shape key written by a driver.", [
-        "kind": "property | shapeKey (inferred from fields when omitted)",
+    static let driverTarget = Operation("Property channel, shape key or rig joint channel written by a driver.", [
+        "kind": "property | shapeKey | joint (inferred from fields when omitted)",
         "target": "for property: entity:<id> | light:<index> | material:<name> | environment | camera",
         "path": "for property: animatable property path",
-        "channel": "for property: 0-based channel index, default 0",
-        "entity": "for shapeKey: entity ID",
-        "shapeKey": "for shapeKey: shape key name on the entity's model"
+        "channel": "for property: 0-based channel index, default 0; for joint: rotX | rotY | rotZ | posX | posY | posZ",
+        "entity": "for shapeKey or joint: entity ID",
+        "shapeKey": "for shapeKey: shape key name on the entity's model",
+        "joint": "for joint: rig joint name on the entity's bound skeleton"
     ])
 
     static let driverVariable = Operation("One named scalar input to a property driver.", required: ["name", "kind"], [
@@ -189,8 +190,13 @@ extension MCPServer {
         case ("setDriver", "clampMin"), ("setDriver", "clampMax"):
             return ["type": .string("number")]
         case ("driverTarget", "kind"):
-            return choices(["property", "shapeKey"])
-        case ("driverTarget", "channel"), ("driverVariable", "channel"):
+            return choices(["property", "shapeKey", "joint"])
+        case ("driverTarget", "channel"):
+            return ["anyOf": .array([
+                .object(["type": .string("integer"), "minimum": .integer(0), "maximum": .integer(2)]),
+                .object(choices(DriverJointChannel.allCases.map(\.rawValue)))
+            ])]
+        case ("driverVariable", "channel"):
             return ["type": .string("integer"), "minimum": .integer(0), "maximum": .integer(2)]
         case ("driverVariable", "kind"):
             return choices(DriverVariableKind.allCases.map(\.rawValue))

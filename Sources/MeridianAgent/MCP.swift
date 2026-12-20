@@ -37,6 +37,7 @@ public final class MCPServer {
         if let tool = Catalog.deformableParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.cellFractureParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.smokeParameter(name, description, operation: operation) { return tool }
+        if let tool = Catalog.particleParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.areaLightParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.textureGraphParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.generatorParameter(name, description, operation: operation) { return tool }
@@ -65,6 +66,7 @@ public final class MCPServer {
             return .object(shape)
         }
         if let film = filmParameter(name, operation: operation) ?? poseParameter(name, operation: operation)
+            ?? motionPathParameter(name, operation: operation)
             ?? driverParameter(name, operation: operation)
             ?? collectionParameter(name, operation: operation)
             ?? usdParameter(name, operation: operation) ?? jointParameter(name, operation: operation)
@@ -85,6 +87,7 @@ public final class MCPServer {
         case "select" where operation == "shapeTopology": shape["type"] = .string("object")
         case "source" where operation == "shape": shape = ["type": .string("string"), "pattern": .string(#"\S"#)]
         case "sourcePart" where operation == "shape": shape = ["type": .array([.string("integer"), .string("string")]), "minimum": .integer(0)]
+        case "part" where operation == "shape": shape = ["type": .array([.string("integer"), .string("string")]), "minimum": .integer(0)]
         case "action" where operation == "shapeEdits": shape = choices(Catalog.stackActions)
         case "index" where operation == "shapeEdits", "count" where operation == "shapeEdits",
              "upTo" where operation == "shapeTopology" || operation == "shapeEdits":
@@ -327,6 +330,15 @@ public final class MCPServer {
             shape = number(0, name == "buoyancy" ? 20 : name == "waterDrag" ? 10 : name == "waveDamping" ? 4 : 1)
             shape["type"] = .array([.string("number"), .string("null")])
         case "effects" where operation == "environment": return schema(Catalog.effects, name: name, nullable: true, description: description)
+        case "ambientOcclusion" where operation == "effects": return schema(Catalog.ambientOcclusion, name: name, nullable: true, description: description)
+        case "enabled" where operation == "ambientOcclusion", "bilateral" where operation == "ambientOcclusion":
+            shape["type"] = .string("boolean")
+        case "radius" where operation == "ambientOcclusion": shape = number(0.05, 20.0)
+        case "strength" where operation == "ambientOcclusion": shape = number(0, 4.0)
+        case "bias" where operation == "ambientOcclusion": shape = number(0, 0.5)
+        case "directions" where operation == "ambientOcclusion": shape = number(1, 8, integer: true)
+        case "steps" where operation == "ambientOcclusion": shape = number(2, 12, integer: true)
+        case "falloff" where operation == "ambientOcclusion": shape = number(0.1, 100.0)
         case "sunAngle": shape = number(0, 0.62)
         case "occlusion" where operation == "effects", "saturation": shape = number(0, 2)
         case "vignette": shape = number(0, 1)
@@ -551,7 +563,7 @@ public final class MCPServer {
         case "denoise": shape["type"] = .string("boolean")
         case "ticks":
             let preview = ["render", "reviewWork", "weatherReport", "jointPosition", "oceanSample", "oceanHit",
-                           "oceanVolumeReport", "oceanVolumeSample", "smokeReport", "smokeSample",
+                           "oceanVolumeReport", "oceanVolumeSample", "smokeReport", "smokeSample", "particleReport",
                            "liquidReport", "clothReport", "bodyReport", "basinReport", "basinSample",
                            "fluidContact", "acoustics", "acousticPath", "vibrationReport"]
             shape = preview.contains(operation) ? number(0, 216000, integer: true) : number(1, 3600, integer: true)

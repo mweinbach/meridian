@@ -162,8 +162,8 @@ final class SculptHeadTests: XCTestCase {
         let head = try SculptHead.load()
         XCTAssertGreaterThanOrEqual(head.strokes.count, 60)
         for stroke in head.strokes { XCTAssertEqual(stroke.stroke.symmetry, BrushSymmetry(mirror: ["x"]), "\(stroke.brush) is not mirrored in X") }
-        // Every brush but `restore` and `simplify`, which have nothing to change on a fresh fixed-topology surface.
-        XCTAssertEqual(Set(head.strokes.map(\.brush)), Set(SculptBrush.allCases).subtracting([.restore, .simplify]))
+        // Every brush but `restore`, `simplify`, and `cloth` (added after the fixture was recorded).
+        XCTAssertEqual(Set(head.strokes.map(\.brush)), Set(SculptBrush.allCases).subtracting([.restore, .simplify, .cloth]))
         let start = try head.start(), sculpt = try head.sculpt()
         XCTAssertEqual(sculpt.vertexCount, head.vertices)
         XCTAssertGreaterThan(sculpt.vertexCount, 300_000)

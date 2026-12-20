@@ -50,7 +50,26 @@ extension MCPServer {
             return ["type": .string("array"), "items": .object(boolean), "minItems": .integer(3), "maxItems": .integer(3)]
         case ("poseConstraint", "min"), ("poseConstraint", "max"): return vector(-1e13, 1e13)
         case ("poseConstraint", "floorOffset"): return number(-1e13, 1e13)
-        case ("poseConstraint", "scale"), ("poseConstraint", "followCurve"), (_, "keyInfluence"): return boolean
+        case ("poseConstraint", "scale"), ("poseConstraint", "followCurve"), (_, "keyInfluence"),
+             ("poseConstraint", "useX"), ("poseConstraint", "useY"), ("poseConstraint", "useZ"),
+             ("poseConstraint", "invertX"), ("poseConstraint", "invertY"), ("poseConstraint", "invertZ"),
+             ("poseConstraint", "useOffset"), ("poseConstraint", "evenDivisions"): return boolean
+        case ("poseConstraint", "ownerSpace"), ("poseConstraint", "targetSpace"):
+            return choices(ConstraintSpace.allCases.map(\.rawValue))
+        case ("poseConstraint", "limitMode"):
+            return choices(LimitDistanceMode.allCases.map(\.rawValue))
+        case ("poseConstraint", "volumeMode"):
+            return choices(StretchVolumeMode.allCases.map(\.rawValue))
+        case ("poseConstraint", "yScaleMode"):
+            return choices(SplineYScaleMode.allCases.map(\.rawValue))
+        case ("poseConstraint", "trackAxis"):
+            return choices(PoseConstraint.cardinalAxisLabels)
+        case ("poseConstraint", "distance"): return number(0, 1e13)
+        case ("poseConstraint", "restLength"): return ["type": .string("number"), "exclusiveMinimum": .real(0), "maximum": .real(1e13)]
+        case ("poseConstraint", "volumeVariation"): return number(0, 100)
+        case ("poseConstraint", "bulgeMin"), ("poseConstraint", "bulgeMax"):
+            return ["type": .string("number"), "exclusiveMinimum": .real(0), "maximum": .real(1e4)]
+        case ("poseConstraint", "chainLength"): return number(1, Double(PoseConstraint.maximumSplineChain), integer: true)
         case ("constraintTransform", "offset"): return vector(-1e13, 1e13)
         case ("constraintTransform", "turn"): return vector(-1000, 1000)
         case ("constraintTransform", "scale"): return vector(-1e9, 1e9)

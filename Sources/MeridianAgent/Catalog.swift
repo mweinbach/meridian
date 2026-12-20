@@ -44,7 +44,9 @@ struct Catalog: Encodable {
         "position": "[x,y,z]", "color": "[r,g,b] in 0...65504, default white",
         "intensity": "float in 0...1e9, default 20", "radius": "cutoff in 0.001...1e6 meters, default 10",
         "cone": "optional spot cone with direction and half angles",
-        "castsShadow": "boolean, default false in raster (spot lights only); true in path tracers unless false"
+        "castsShadow": "boolean, default false in raster (spot lights only); true in path tracers unless false",
+        "includeCollections": "optional array of trimmed non-empty collection names restricting illumination (null clears; at most 32 linked lights per scene)",
+        "excludeCollections": "optional array of trimmed non-empty collection names excluded from illumination (null clears; cannot overlap includeCollections)"
     ])
     static let cone = Operation("Soft spotlight. Inner angle must be below the outer angle.", required: ["direction"], [
         "direction": "nonzero axis pointing out of the fixture",
@@ -239,7 +241,9 @@ struct Catalog: Encodable {
             "name": "mesh key", "kind": (ShapeRecipe.kinds + ["mesh"]).joined(separator: " | "),
             "edits": "optional " + Catalog.polyEditGuide,
             "source": "mesh kind only: cube, sphere, an OBJ mesh asset key, a model, or another shape whose polygons the edits start from",
-            "sourcePart": "mesh kind with a model source: the part to start from, a zero-based index or a material name",
+            "model": "mesh kind alias for source when extracting from a registered glTF/GLB model asset",
+            "sourcePart": "mesh kind with a model source: the part to start from, a zero-based index, glTF node name, or material name",
+            "part": "mesh kind alias for sourcePart: zero-based index, glTF node name, or material name",
             "smoothing": "auto-smooth angle of an edited shape in radians, 0...π, default 0.5236",
             "radius": "XZ radius, half-width, hair root disk radius or torus centerline radius, default 0.5",
             "height": "Y span (capsule at least diameter), hair rise along +Y or plane Z depth, default 1",
@@ -417,6 +421,8 @@ struct Catalog: Encodable {
         "render": Operation("Render a frame with software or Metal. Adding samples selects path tracing. Preview a sequence and advance ticks on an isolated copy. Returns timing position, renderer, dimensions, visible geometry, HDR luminance and fingerprint. A rasterised frame of a scene with emitting surfaces adds emitters: shapes found, lights kept, shapes merged and emitters shadowed.", [
             "viewpoint": "private shot override with position, lookAt, fovY and optional lens (uses camera pitch when omitted: negative pitch looks from above, positive from below)",
             "backend": "software (portable default) or metal (Apple GPU)", "denoise": "denoise Metal path tracing", "clamp": Catalog.clampNote,
+            "noiseThreshold": Catalog.noiseThresholdNote,
+            "minSamples": Catalog.minSamplesNote,
             "sequence": "optional cutscene to start on the copy", "ticks": "advance the preview by 0...216000 ticks",
             "hud": "include gameplay HUD or cinematic subtitles on PNG and inline previews, default false",
             "samples": "path tracing samples per pixel, integer \(RayRenderer.sampleRange); omit for rasterization",
@@ -455,6 +461,7 @@ struct Catalog: Encodable {
         .merging(Catalog.splineCommands) { a, _ in a }
         .merging(Catalog.colliderCommands) { a, _ in a }
         .merging(Catalog.poseCommands) { a, _ in a }
+        .merging(Catalog.motionPathCommands) { a, _ in a }
         .merging(Catalog.shotCommands) { a, _ in a }
         .merging(Catalog.modifierCommands) { a, _ in a }
         .merging(Catalog.jointCommands) { a, _ in a }
@@ -462,6 +469,7 @@ struct Catalog: Encodable {
         .merging(Catalog.deformableCommands) { a, _ in a }
         .merging(Catalog.cellFractureCommands) { a, _ in a }
         .merging(Catalog.smokeCommands) { a, _ in a }
+        .merging(Catalog.particleCommands) { a, _ in a }
         .merging(Catalog.areaLightCommands) { a, _ in a }
         .merging(Catalog.generatorCommands) { a, _ in a }
         .merging(Catalog.environmentCommands) { a, _ in a }

@@ -72,7 +72,9 @@ public enum AppleTimedMovie {
         }
         let overlays = edit.edit.overlays
         let duration = edit.timeline.duration
+        let frameRange = try plan.editClosedFrameRange(totalFrames: edit.frames)
         return try await write(plan, to: url, settings: plan.settings, transform: transform, ticks: duration,
+                               frameRange: frameRange,
                                sound: sound, overlays: overlays, texture: edit.scene.texture,
                                overlayTick: { min(duration - 1, max(0, Int(plan.sampler.open($0).rounded(.down)))) },
                                picture: { try edit.frame($0, renderer: frames, settings: plan.settings, display: true) },
@@ -81,6 +83,7 @@ public enum AppleTimedMovie {
 
     /// Encode `picture` for every frame, then `sound` for every tick, and publish the movie at `url`.
     nonisolated(nonsending) static func write(_ plan: RenderJobPlan, to url: URL, settings: RenderSettings, transform: DisplayTransform, ticks: Int,
+                      frameRange: ClosedRange<Int>? = nil,
                       sound: ((Int) throws -> [Float])?,
                       overlays: [EditOverlay]? = nil,
                       texture: ((String) -> Texture2D?)? = nil,
@@ -93,6 +96,17 @@ public enum AppleTimedMovie {
         else { throw AppleMovie.Failure.invalidSettings }
         let meter = plan.hdr?.measure == true ? LightMeter(transform) : nil
         let count = MovieShutter(ticks: ticks, fps: fps, degrees: plan.shutter).frames
+        let activeRange: Range<Int>
+        if let frameRange {
+            guard count > 0, frameRange.lowerBound >= 0, frameRange.upperBound < count else {
+                throw AppleMovie.Failure.invalidSettings
+            }
+            activeRange = frameRange.lowerBound..<(frameRange.upperBound + 1)
+        } else {
+            activeRange = 0..<count
+        }
+        let startSample = activeRange.lowerBound * 48_000 / fps
+        let endSample = min(ticks * 800, activeRange.upperBound * 48_000 / fps)
         let movie = url.pathExtension.lowercased() == "mov"
         let temp = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + "." + url.pathExtension)
         let files = FileManager.default
@@ -113,13 +127,15 @@ public enum AppleTimedMovie {
             pixelFormatType: CVPixelFormatType(rawValue: deep ? kCVPixelFormatType_64ARGB : kCVPixelFormatType_32BGRA),
             size: CVImageSize(width: w, height: h))
         let pictures = writer.inputPixelBufferReceiver(for: video, pixelBufferAttributes: format)
-        let end = CMTime(value: Int64(ticks), timescale: 60)
+        let end = frameRange == nil
+            ? CMTime(value: Int64(ticks), timescale: 60)
+            : CMTime(value: Int64(max(1, endSample - startSample)), timescale: 48_000)
         var renders = 0, integrated = 0
         do {
             try writer.start()
             writer.startSession(atSourceTime: .zero)
             guard let pool = pictures.pixelBufferPool else { throw AppleMovie.Failure.missingBuffer }
-            for frame in 0..<count {
+            for frame in activeRange {
                 try Task.checkCancellation()
                 let made = try autoreleasepool { try picture(frame) }
                 renders += made.renders
@@ -141,8 +157,9 @@ public enum AppleTimedMovie {
                     }
                     return try AppleMovie.pixelBuffer(pool, rgba: &rgba, width: w, height: h)
                 }
-                try await pictures.append(pixels, with: CMTime(value: Int64(frame), timescale: Int32(fps)))
-                progress(frame, count)
+                let outIndex = frame - activeRange.lowerBound
+                try await pictures.append(pixels, with: CMTime(value: Int64(outIndex), timescale: Int32(fps)))
+                progress(outIndex, activeRange.count)
                 await Task.yield()
             }
             writer.endSession(atSourceTime: end)
@@ -150,7 +167,8 @@ public enum AppleTimedMovie {
             await writer.finishWriting()
             guard writer.status == .completed else { throw writer.error ?? AppleMovie.Failure.incomplete }
             if let sound {
-                try await soundtrack(ticks: ticks, to: audioURL, end: end, mix: sound)
+                let sampleSlice = frameRange == nil ? nil : (startSample..<endSample)
+                try await soundtrack(ticks: ticks, to: audioURL, end: end, sampleRange: sampleSlice, mix: sound)
                 try await AppleMovie.combine(video: videoURL, audio: audioURL, end: end, destination: temp, type: movie ? .mov : .mp4)
             }
         } catch {
@@ -161,7 +179,7 @@ public enum AppleTimedMovie {
         if let meter { try await AppleMovie.stamp(temp, light: meter.light) }
         if files.fileExists(atPath: url.path) { _ = try files.replaceItemAt(url, withItemAt: temp) }
         else { try files.moveItem(at: temp, to: url) }
-        return AppleMovie.Report(frames: count, integratedFrames: integrated, renderedPoses: renders, light: meter?.light)
+        return AppleMovie.Report(frames: activeRange.count, integratedFrames: integrated, renderedPoses: renders, light: meter?.light)
     }
 
     /// A copy of the clip at its first tick, for sound.
@@ -177,7 +195,9 @@ public enum AppleTimedMovie {
     }
 
     /// `mix` returns 800 stereo frames at 48 kHz for each tick in turn.
-    nonisolated(nonsending) static func soundtrack(ticks: Int, to url: URL, end: CMTime, mix: (Int) throws -> [Float]) async throws {
+    nonisolated(nonsending) static func soundtrack(ticks: Int, to url: URL, end: CMTime,
+                                                   sampleRange: Range<Int>? = nil,
+                                                   mix: (Int) throws -> [Float]) async throws {
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         let track = AVAssetWriterInput(mediaType: .audio, outputSettings: [
             AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 192000
@@ -188,12 +208,19 @@ public enum AppleTimedMovie {
             mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked, mBytesPerPacket: 8,
             mFramesPerPacket: 1, mBytesPerFrame: 8, mChannelsPerFrame: 2, mBitsPerChannel: 32, mReserved: 0)
         let pcm = try CMAudioFormatDescription(audioStreamBasicDescription: stream)
+        let limitTick = sampleRange.map { min(ticks, ($0.upperBound + 799) / 800) } ?? ticks
         try writer.start()
         writer.startSession(atSourceTime: .zero)
         do {
-            for tick in 0..<ticks {
+            for tick in 0..<limitTick {
                 try Task.checkCancellation()
-                try await sound.append(AppleMovie.audioBuffer(mix(tick), format: pcm, tick: tick))
+                let samples = try mix(tick)
+                if let sampleRange {
+                    try await AppleEditMovie.appendTrimmedAudio(samples, tick: tick, startSample: sampleRange.lowerBound,
+                                                                endSample: sampleRange.upperBound, format: pcm, to: sound)
+                } else {
+                    try await sound.append(AppleMovie.audioBuffer(samples, format: pcm, tick: tick))
+                }
                 if tick.isMultiple(of: 60) { await Task.yield() }
             }
             writer.endSession(atSourceTime: end)

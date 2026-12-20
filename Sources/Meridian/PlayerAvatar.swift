@@ -138,8 +138,10 @@ extension Game {
     /// Posed joint origin, in world meters. Use the same clip clock as
     /// skinning, cutscenes, attached props and the third-person driver.
     public func jointPosition(_ joint: String, on id: String) -> D3? {
-        guard let entity = presentedEntity(id) else { return nil }
-        return jointPosition(joint, on: entity, clock: poseClock)
+        withDriverStage {
+            guard let entity = presentedEntity(id) else { return nil }
+            return jointPosition(joint, on: entity, clock: poseClock)
+        }
     }
 
     func jointPosition(_ joint: String, on entity: Entity, clock: PoseClock) -> D3? {

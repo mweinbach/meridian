@@ -138,13 +138,15 @@ bool intersectSingleArea(PackedAreaLight light, float3 origin, float3 dir, float
 }
 
 bool intersectAreaLights(float3 origin, float3 dir, float tMin, float tMax, bool primary, float previousPDF,
-                         constant AreaLights &areaLights, thread float &outT, thread float3 &outRadiance) {
+                         constant AreaLights &areaLights, thread float &outT, thread float3 &outRadiance,
+                         uint receiverMask = 0xffffffffu) {
     uint count = min(areaLights.counts.x, 16u);
     if (count == 0u) return false;
     float bestT = tMax;
     float3 bestRad = float3(0.0f);
     bool hitAny = false;
     for (uint i = 0u; i < count; ++i) {
+        if (pathHasLightLinking && !primary && !lightLinked(areaLinkBit(i, areaLights), receiverMask)) continue;
         PackedAreaLight light = areaLights.lights[i];
         uint flags = uint(light.params.y);
         if (primary && (flags & 2u) == 0u) continue;
@@ -302,12 +304,14 @@ AreaSample sampleAreaCandidate(PackedAreaLight light, float3 p, float u1, float 
 
 float3 sampleAreaLightsStandard(Finish s, float3 p, float3 face, float3 v, bool leaf, bool continuation,
                                 instance_acceleration_structure world, device const PathObject *objects,
-                                constant AreaLights &areaLights, thread uint &state) {
+                                constant AreaLights &areaLights, thread uint &state,
+                                uint receiverMask = 0xffffffffu, thread PathDirectAOV *daov = nullptr) {
     uint count = min(areaLights.counts.x, 16u);
     if (count == 0u) return float3(0.0f);
     float3 sum = float3(0.0f);
     float bias = offsetScale(p);
     for (uint i = 0u; i < count; ++i) {
+        if (pathHasLightLinking && !lightLinked(areaLinkBit(i, areaLights), receiverMask)) continue;
         float u1 = variate(state);
         float u2 = variate(state);
         AreaSample sample = sampleAreaCandidate(areaLights.lights[i], p, u1, u2);
@@ -325,11 +329,23 @@ float3 sampleAreaLightsStandard(Finish s, float3 p, float3 face, float3 v, bool 
                 pass = pathShadow(ray(p + face * copysign(bias, side), l, 0.0f, reach), world, objects);
             }
         }
-        if (max(pass.x, max(pass.y, pass.z)) <= 0.0f) continue;
         float bpdf = pathPDF(s, v, l);
         float w = (continuation && bpdf > 0.0f) ? powerWeight(sample.pdf, bpdf) : 1.0f;
-        float3 contrib = sample.emitted * brdf * pass * (w / sample.pdf);
-        if (all(isfinite(contrib))) sum += contrib;
+        float scale = w / sample.pdf;
+        float3 unlit = sample.emitted * brdf * scale;
+        if (pathHasAOVs && daov != nullptr && all(isfinite(unlit))) {
+            daov->unlitLuma += max(0.0f, aovLuma(unlit));
+        }
+        if (max(pass.x, max(pass.y, pass.z)) <= 0.0f) continue;
+        float3 contrib = unlit * pass;
+        if (all(isfinite(contrib))) {
+            sum += contrib;
+            if (pathHasAOVs && daov != nullptr) {
+                float3 dBrdf = directDiffuse(s, v, l, leaf, brdf);
+                daov->diffuse += sample.emitted * dBrdf * pass * scale;
+                daov->litLuma += max(0.0f, aovLuma(contrib));
+            }
+        }
     }
     return sum;
 }
@@ -364,7 +380,7 @@ float3 pathEmission(device const PathObject &d, PathTriangle t, float2 bary, flo
 float3 sampleEmitter(Finish s, float3 p, float3 face, float3 v, bool leaf, bool continuation,
                      instance_acceleration_structure world, device const PathObject *objects,
                      constant PathEmitters &lights, device const PathPatch *patches, device const float *densities,
-                     thread uint &state) {
+                     thread uint &state, thread PathDirectAOV *daov = nullptr) {
     float target = variate(state) * lights.total;
     uint lo = 0, hi = lights.count - 1;
     while (lo < hi) {
@@ -399,7 +415,18 @@ float3 sampleEmitter(Finish s, float3 p, float3 face, float3 v, bool leaf, bool 
     // grazing ray that hair is long, and without it the emitter shadows itself.
     float distance = sqrt(d2), cosine = abs(dot(areaVector, l)) / max(1e-30f, length(areaVector));
     float reach = distance - min(0.5f * distance, 4 * offsetScale(p + delta) / max(1e-4f, cosine));
-    return emitted * (weight / pdf) * pathLight(s, p, face, v, l, reach, leaf, world, objects);
+    float3 incident = emitted * (weight / pdf);
+    if (pathHasAOVs && daov != nullptr) {
+        float3 pass = 0, brdf = 0;
+        float3 resp = pathLight(s, p, face, v, l, reach, leaf, world, objects, nullptr, &pass, &brdf);
+        float3 unlit = brdf * incident;
+        float3 lit = resp * incident;
+        daov->unlitLuma += max(0.0f, aovLuma(unlit));
+        daov->litLuma += max(0.0f, aovLuma(lit));
+        daov->diffuse += directDiffuse(s, v, l, leaf, brdf) * incident * pass;
+        return lit;
+    }
+    return incident * pathLight(s, p, face, v, l, reach, leaf, world, objects);
 }
 
 // Probability per steradian that sampleEnvironment returns this direction.
@@ -419,13 +446,13 @@ float3 gatherLight(float3 origin, float3 l, float pdf, bool submerged, constant 
                    instance_acceleration_structure world, device const PathObject *objects,
                    constant PathEmitters &lights, device const PathPatch *patches, device const float *densities,
                    texture2d<float> panorama, constant PathEnvironment &e, device const float *environmentDensity,
-                   constant AreaLights &areaLights) {
+                   constant AreaLights &areaLights, uint receiverMask = 0xffffffffu) {
     PathHit seen = pathQuery(ray(origin, l, 0, f.sun.w), world, objects, false, 2u);
     if (areaLights.counts.x > 0u) {
         float areaT = 0.0f;
         float3 areaRad = float3(0.0f);
         float maxT = seen.distance < 0 ? f.sun.w : seen.distance;
-        if (intersectAreaLights(origin, l, 0.0f, maxT, false, pdf, areaLights, areaT, areaRad)) {
+        if (intersectAreaLights(origin, l, 0.0f, maxT, false, pdf, areaLights, areaT, areaRad, receiverMask)) {
             return areaRad;
         }
     }
@@ -471,10 +498,23 @@ float3 sampleEnvironment(constant Frame &f, constant PathEnvironment &e, device 
 float3 sampleImageLight(Finish s, float3 p, float3 face, float3 v, bool leaf, bool continuation,
                         instance_acceleration_structure world, device const PathObject *objects, constant Frame &f,
                         texture2d<float> panorama, constant PathEnvironment &e, device const float *rows,
-                        device const float *columns, device const float *density, thread uint &state) {
+                        device const float *columns, device const float *density, thread uint &state,
+                        thread PathDirectAOV *daov = nullptr) {
     float pdf = 0;
     float3 l = sampleEnvironment(f, e, rows, columns, density, state, pdf);
     if (pdf <= 0) return 0;
+    if (pathHasAOVs && daov != nullptr) {
+        float3 pass = 0, brdf = 0;
+        float3 response = pathLight(s, p, face, v, l, f.sun.w, leaf, world, objects, nullptr, &pass, &brdf);
+        float weight = continuation ? powerWeight(pdf, pathPDF(s, v, l)) : 1.0f;
+        float3 incident = probeRadiance(l, f, panorama, 0) * (weight / pdf);
+        float3 unlit = brdf * incident;
+        float3 lit = response * incident;
+        daov->unlitLuma += max(0.0f, aovLuma(unlit));
+        daov->litLuma += max(0.0f, aovLuma(lit));
+        daov->diffuse += directDiffuse(s, v, l, leaf, brdf) * incident * pass;
+        return lit;
+    }
     float3 response = pathLight(s, p, face, v, l, f.sun.w, leaf, world, objects);
     if (!any(response > 0)) return 0;
     float weight = continuation ? powerWeight(pdf, pathPDF(s, v, l)) : 1.0f;

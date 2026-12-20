@@ -36,6 +36,8 @@ public struct ConformEvent: Sendable, Equatable {
     public let dissolve, fadeIn, fadeOut: Int?
     /// Playback speed multiplier when different from 1.0.
     public let speed: Double?
+    /// Optional speed ramp curve when authored on the clip.
+    public let speedCurve: Curve?
 }
 
 public enum EditExport {
@@ -75,7 +77,8 @@ public enum EditExport {
                                 dissolve: try span.clip.dissolve.map { try frames($0, "\(label) dissolve") },
                                 fadeIn: try span.clip.fadeIn.map { try frames($0, "\(label) fadeIn") },
                                 fadeOut: try span.clip.fadeOut.map { try frames($0, "\(label) fadeOut") },
-                                speed: span.clip.speed.flatMap { $0 == 1.0 ? nil : $0 })
+                                speed: span.clip.speed.flatMap { $0 == 1.0 ? nil : $0 },
+                                speedCurve: span.clip.speedCurve)
         }
         // A dissolve plays the outgoing clip past its out point: the media must hold it.
         if let (a, b, ticks) = timeline.dissolveHandles.first(where: { $0.ticks > conform.handles }) {
@@ -119,6 +122,7 @@ public enum EditExport {
             var rows = (from.map { ["* FROM CLIP NAME: \($0.name)", "* TO CLIP NAME: \(e.name)"] } ?? ["* FROM CLIP NAME: \(e.name)"])
                 + ["* SOURCE FILE: \(e.path)"]
             if let speed = e.speed { rows.append(String(format: "* SPEED: %.4gx", speed)) }
+            if let curve = e.speedCurve { rows.append("* SPEED RAMP: \(curve.keys.count) keys") }
             return rows
         }
         for (i, e) in events.enumerated() {
@@ -196,6 +200,13 @@ public enum EditExport {
                     "OTIO_SCHEMA": "LinearTimeWarp.1", "name": "Speed",
                     "effect_name": "LinearTimeWarp", "time_scalar": speed,
                     "metadata": [String: Any]()
+                ] as [String: Any]]
+            } else if let curve = e.speedCurve {
+                let encoded = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(curve))) ?? [:]
+                clip["effects"] = [[
+                    "OTIO_SCHEMA": "TimeEffect.1", "name": "SpeedRamp",
+                    "effect_name": "TimeWarp",
+                    "metadata": ["meridian": ["speedCurve": encoded]]
                 ] as [String: Any]]
             }
             children.append(clip)

@@ -115,6 +115,25 @@ extension Editor {
         applyMeshEdit(edit)
     }
 
+    func meshCurves(for key: String) -> [String] {
+        let readers = Set(game.shapeDependants(of: key))
+        return game.shapes.keys.sorted().filter { name in
+            name != key && !readers.contains(name) && game.shapes[name]?.kind == "curve"
+        }
+    }
+
+    func addMeshExtrudeAlongPath() {
+        guard let session = meshSession, session.operation == nil else { return }
+        guard let curve = meshCurves(for: session.key).first else {
+            message = "Extrude along curve needs a curve shape in the scene."
+            return
+        }
+        runMeshEdit("extrudeAlongPath", needs: "Select faces to extrude along the curve.") { edit, _ in
+            edit.modifier.curve = curve
+            edit.modifier.steps = 16
+        }
+    }
+
     private func operandBounds(_ name: String) -> (low: V3, high: V3) {
         let points = (game.mesh(name).map { [$0] } ?? game.model(name)?.parts.map(\.mesh) ?? []).flatMap { $0.vertices.map(\.position) }
         guard let first = points.first else { return (V3(repeating: -0.5), V3(repeating: 0.5)) }
@@ -172,6 +191,9 @@ extension MeshTool {
             let frame = session.selectionFrame, n = frame.normal
             let across = normalized(cross(n, abs(n.y) < 0.9 ? V3(0, 1, 0) : V3(1, 0, 0)))
             edit.modifier.path = [.zero, n * frame.size, n * (frame.size * 1.5) + across * (frame.size * 0.5)]
+        },
+        MeshTool("extrudeAlongPath", PolyEdit.titles["extrudeAlongPath"]!, symbol: PolyEdit.symbols["extrudeAlongPath"], in: .modifiers) {
+            $0.addMeshExtrudeAlongPath()
         },
         .edit("deform", in: .modifiers, whole: true) { edit, _ in
             edit.mode = "twist"

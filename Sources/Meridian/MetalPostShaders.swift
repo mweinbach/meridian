@@ -212,5 +212,17 @@ fragment float4 composite(Screen in [[stage_in]], texture2d<float> image [[textu
     color = min(color + glow, float3(65504));
     return capture ? float4(color, 1) : displayTransform(color, params.z, params.w);
 }
+
+fragment float4 compositeTransformed(Screen in [[stage_in]], texture2d<float> image [[texture(0)]],
+                                     texture2d<float> nearGlow [[texture(1)]], texture2d<float> midGlow [[texture(2)]],
+                                     texture2d<float> farGlow [[texture(3)]], texture2d<float> veil [[texture(4)]],
+                                     constant DisplayUniforms &u [[buffer(0)]]) {
+    float4 params = u.params;
+    float3 color = any(params.xy > 1.0f) ? resolve(image, in, params.xy) : antialias(image, in.uv);
+    float3 glow = nearGlow.sample(postLinear, in.uv).rgb * 0.027f + midGlow.sample(postLinear, in.uv).rgb * 0.023f
+                + farGlow.sample(postLinear, in.uv).rgb * 0.018f + veil.sample(postLinear, in.uv).rgb * 0.012f;
+    color = min(color + glow, float3(65504));
+    return displayTransformMode(color, params.z, params.w, u.mode);
+}
 """
 #endif

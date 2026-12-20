@@ -32,6 +32,13 @@ extension Catalog {
             "subsurfaceRadius": "per-channel mean free path in meters (0.0001...10), or null for [1, 0.2, 0.1]",
             "subsurfaceScale": "multiplier on subsurfaceRadius in meters (0...10), or null for 0.02",
             "opacity": "smooth geometric opacity in 0...1, or null for 1",
+            "anisotropy": "anisotropic GGX strength in 0...1, or null for 0 (isotropic)",
+            "anisotropyRotation": "anisotropic tangent frame rotation in 0...1 turns (0...2*pi radians), or null for 0",
+            "energyCompensation": "enable Turquin multiple-scattering GGX energy compensation (bool or null for false)",
+            "clearcoatMap": "single-channel (red) texture key multiplying clearcoat, or null",
+            "sheenMap": "single-channel (red) texture key multiplying sheen, or null",
+            "transmissionMap": "single-channel (red) texture key multiplying transmission, or null",
+            "opacityMap": "single-channel (red) texture key multiplying opacity, or null",
             "to": "rename: new key", "entities": "assign: entity IDs", "entity": "extract: entity whose inline look becomes the material",
             "keepOverrides": "assign: keep each entity's inline look as overrides, default true; false resets it to neutral"
         ])
@@ -56,7 +63,9 @@ extension AgentSession {
                                "specular", "specularTint", "ior", "clearcoat", "clearcoatRoughness",
                                "sheen", "sheenRoughness", "sheenTint",
                                "transmission", "attenuationColor", "attenuationDistance", "thinWalled",
-                               "subsurface", "subsurfaceRadius", "subsurfaceScale", "opacity"]
+                               "subsurface", "subsurfaceRadius", "subsurfaceScale", "opacity",
+                               "anisotropy", "anisotropyRotation", "energyCompensation",
+                               "clearcoatMap", "sheenMap", "transmissionMap", "opacityMap"]
         case "rename": allowed = ["name", "to"]
         case "assign": allowed = ["name", "entities", "keepOverrides"]
         case "extract": allowed = ["name", "entity"]
@@ -166,6 +175,13 @@ extension AgentSession {
             m.subsurfaceRadius = try a.patch("subsurfaceRadius", m.subsurfaceRadius)
             m.subsurfaceScale = try a.patch("subsurfaceScale", m.subsurfaceScale)
             m.opacity = try a.patch("opacity", m.opacity)
+            m.anisotropy = try a.patch("anisotropy", m.anisotropy)
+            m.anisotropyRotation = try a.patch("anisotropyRotation", m.anisotropyRotation)
+            m.energyCompensation = try a.patch("energyCompensation", m.energyCompensation)
+            m.clearcoatMap = try a.mapName("clearcoatMap", keeping: m.clearcoatMap)
+            m.sheenMap = try a.mapName("sheenMap", keeping: m.sheenMap)
+            m.transmissionMap = try a.mapName("transmissionMap", keeping: m.transmissionMap)
+            m.opacityMap = try a.mapName("opacityMap", keeping: m.opacityMap)
             if let reason = m.validationError { throw Fault(reason) }
             try game.setVisualMaterial(m, named: name)
             return changed(m)
@@ -197,13 +213,14 @@ extension MCPServer {
         case "subsurfaceRadius": return nullableVec3(0.0001, 10)
         case "metallic", "roughness": return number(0, 1)
         case "alphaCutoff", "clearcoat", "clearcoatRoughness", "sheen", "sheenRoughness",
-             "transmission", "subsurface", "opacity": return number(0, 1, nullable: true)
+             "transmission", "subsurface", "opacity", "anisotropy", "anisotropyRotation": return number(0, 1, nullable: true)
         case "specular": return number(0, 2, nullable: true)
         case "ior": return number(1, 3, nullable: true)
         case "attenuationDistance": return number(0.0001, 1_000_000, nullable: true)
         case "subsurfaceScale": return number(0, 10, nullable: true)
-        case "thinWalled": return ["type": .array([.string("boolean"), .string("null")])]
-        case "texture", "normalMap", "orm", "height", "physicalMaterial", "emissionMap": return nullableString
+        case "thinWalled", "energyCompensation": return ["type": .array([.string("boolean"), .string("null")])]
+        case "texture", "normalMap", "orm", "height", "physicalMaterial", "emissionMap",
+             "clearcoatMap", "sheenMap", "transmissionMap", "opacityMap": return nullableString
         case "emissionStrength": return number(0, 65504, nullable: true)
         case "name" where operation == "material": return nullableString
         case "shading":

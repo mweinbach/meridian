@@ -25,7 +25,7 @@ struct PolyEditField: Identifiable {
         case text((PolyEdit) -> String, (inout PolyEdit, String) -> Void)
     }
     /// Which assets an asset field offers.
-    enum AssetList { case operand, texture }
+    enum AssetList { case operand, texture, curve }
     let id: String
     let control: Control
 }

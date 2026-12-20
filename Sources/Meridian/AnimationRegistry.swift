@@ -227,7 +227,9 @@ public enum AnimationRegistry {
         scalar("subsurface", 0...1, "subsurface scattering weight; default 0", { $0.subsurface ?? 0 }, { $0.subsurface = $1 == 0 ? nil : $1 }),
         triple("subsurfaceRadius", .vector, 0.0001...10, "per-channel subsurface mean free path in meters", { $0.subsurfaceRadius ?? VisualMaterial.defaultSubsurfaceRadius }, { $0.subsurfaceRadius = $1 }),
         scalar("subsurfaceScale", 0...10, "subsurface radius multiplier in meters; default 0.02", { $0.subsurfaceScale ?? 0.02 }, { $0.subsurfaceScale = $1 }),
-        scalar("opacity", 0...1, "smooth geometric opacity; default 1", { $0.opacity ?? 1 }, { $0.opacity = $1 == 1 ? nil : $1 })
+        scalar("opacity", 0...1, "smooth geometric opacity; default 1", { $0.opacity ?? 1 }, { $0.opacity = $1 == 1 ? nil : $1 }),
+        scalar("anisotropy", 0...1, "anisotropic GGX strength; default 0", { $0.anisotropy ?? 0 }, { $0.anisotropy = $1 == 0 ? nil : $1 }),
+        scalar("anisotropyRotation", 0...1, "anisotropic tangent rotation in turns (0...1 = 0...2*pi rad); default 0", { $0.anisotropyRotation ?? 0 }, { $0.anisotropyRotation = $1 == 0 ? nil : $1 })
     ]
 
     static let entityPaths = index(entity), lightPaths = index(light), materialPaths = index(material)

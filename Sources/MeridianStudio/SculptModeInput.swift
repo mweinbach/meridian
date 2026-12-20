@@ -135,6 +135,11 @@ extension Editor {
         switch mode.tool {
         case .boxMask: bench.gesture = .box(start: p, end: p, erase: erase)
         case .lassoMask: bench.gesture = .lasso([p], erase: erase)
+        case .gradientMask:
+            let facing = sculptObjectNormal(-D3(view.camera.forward))
+            let mid = (bench.shown.bounds.low + bench.shown.bounds.high) * 0.5
+            let startPoint = sculptHit(p, view: view)?.position ?? sculptPlanePoint(p, view: view, plane: (mid, facing)) ?? mid
+            bench.gesture = .gradientMask(start: p, end: p, startPoint: startPoint, erase: erase)
         case .boxTrim: bench.gesture = .trimBox(start: p, end: p, keep: erase)
         case .lassoTrim: bench.gesture = .trimLasso([p], keep: erase)
         case .transform:
@@ -161,6 +166,8 @@ extension Editor {
         case .lasso(var points, let erase):
             if let last = points.last, screenLength(p - last) >= 2 { points.append(p) }
             bench.gesture = .lasso(points, erase: erase)
+        case .gradientMask(let start, _, let startPoint, let erase):
+            bench.gesture = .gradientMask(start: start, end: p, startPoint: startPoint, erase: erase)
         case .trimBox(let start, _, let keep): bench.gesture = .trimBox(start: start, end: p, keep: keep)
         case .trimLasso(var points, let keep):
             if let last = points.last, screenLength(p - last) >= 2 { points.append(p) }
@@ -195,6 +202,14 @@ extension Editor {
         case .lasso(let points, let erase):
             bench.gesture = nil
             if points.count >= 3 { maskSculptOutline(points, view: view, erase: erase) }
+        case .gradientMask(let start, let end, let startPoint, let erase):
+            bench.gesture = nil
+            if screenLength(end - start) >= 3 {
+                let facing = sculptObjectNormal(-D3(view.camera.forward))
+                if let endPoint = sculptPlanePoint(end, view: view, plane: (startPoint, facing)) ?? sculptHit(end, view: view)?.position {
+                    maskSculptGradient(from: startPoint, to: endPoint, erase: erase)
+                }
+            }
         case .trimBox(let start, let end, let keep):
             bench.gesture = nil
             let low = pointwiseMin(start, end), high = pointwiseMax(start, end)

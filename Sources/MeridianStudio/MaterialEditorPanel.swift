@@ -61,7 +61,7 @@ struct MaterialEditorPanel: View {
                 }.help("Alpha test threshold for the albedo map. Zero disables it.")
             }
             GroupPanel("Specular & IOR", "sparkle",
-                       expanded: look.specular != nil || look.specularTint != nil || look.ior != nil) {
+                       expanded: look.specular != nil || look.specularTint != nil || look.ior != nil || look.energyCompensation == true) {
                 factorSlider(editor, "Specular", look.specular ?? 1, maximum: 2, label: "Edit \(name) specular") { v in
                     change("specular") { $0.specular = abs(v - 1) < 1e-4 ? nil : v }
                 }.keyable(editor, target, "specular")
@@ -74,8 +74,26 @@ struct MaterialEditorPanel: View {
                     change("IOR") { $0.ior = abs(v - 1.5) < 1e-4 ? nil : v }
                 }.keyable(editor, target, "ior")
                     .help("Dielectric index of refraction (default 1.5, F0 = 0.04).")
-                resetRow(disabled: look.specular == nil && look.specularTint == nil && look.ior == nil) {
-                    change("specular & IOR") { $0.specular = nil; $0.specularTint = nil; $0.ior = nil }
+                Toggle("Energy compensation", isOn: Binding(get: { look.energyCompensation == true }, set: { on in
+                    change("energy compensation") { $0.energyCompensation = on ? true : nil }
+                })).controlSize(.small)
+                    .help("Turquin multiple-scattering GGX compensation to avoid darkening rough metals.")
+                resetRow(disabled: look.specular == nil && look.specularTint == nil && look.ior == nil && look.energyCompensation == nil) {
+                    change("specular & IOR") { $0.specular = nil; $0.specularTint = nil; $0.ior = nil; $0.energyCompensation = nil }
+                }
+            }
+            GroupPanel("Anisotropy", "lines.measurement.horizontal",
+                       expanded: look.anisotropy != nil || look.anisotropyRotation != nil) {
+                factorSlider(editor, "Strength", look.anisotropy ?? 0, label: "Edit \(name) anisotropy") { v in
+                    change("anisotropy") { $0.anisotropy = v > 0 ? v : nil }
+                }.keyable(editor, target, "anisotropy")
+                    .help("Stretches the GGX specular highlight along the tangent frame.")
+                factorSlider(editor, "Rotation", look.anisotropyRotation ?? 0, label: "Edit \(name) anisotropy rotation") { v in
+                    change("anisotropy rotation") { $0.anisotropyRotation = v > 0 ? v : nil }
+                }.keyable(editor, target, "anisotropyRotation")
+                    .help("Turns the tangent frame in 0 to 1 full turns (0 to 360 degrees).")
+                resetRow(disabled: look.anisotropy == nil && look.anisotropyRotation == nil) {
+                    change("anisotropy") { $0.anisotropy = nil; $0.anisotropyRotation = nil }
                 }
             }
             GroupPanel("Clearcoat", "drop.halffull",
@@ -171,6 +189,10 @@ struct MaterialEditorPanel: View {
                 map("Normal", look.normalMap, kind: "normal") { key in change("normal map") { $0.normalMap = key } }
                 map("ORM", look.orm, kind: "orm") { key in change("ORM map") { $0.orm = key } }
                 map("Emission", look.emissionMap, kind: "texture") { key in change("emission map") { $0.emissionMap = key } }
+                map("Clearcoat", look.clearcoatMap, kind: "texture") { key in change("clearcoat map") { $0.clearcoatMap = key } }
+                map("Sheen", look.sheenMap, kind: "texture") { key in change("sheen map") { $0.sheenMap = key } }
+                map("Transmission", look.transmissionMap, kind: "texture") { key in change("transmission map") { $0.transmissionMap = key } }
+                map("Opacity", look.opacityMap, kind: "texture") { key in change("opacity map") { $0.opacityMap = key } }
                 map("Height", look.height, kind: "height") { key in change("height map") { $0.height = key } }
                     .help("Saved, validated and exported as USD displacement. Renderers do not displace with it yet.")
             }

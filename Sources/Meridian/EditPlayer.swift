@@ -9,6 +9,10 @@ public final class EditPlayer {
         let game: Game
         var sound = GameSound()
         var tick: Int
+        /// Dedicated monotonic audio fork and rendered 60 Hz stereo chunks used only for speed-ramped clips.
+        var audioGame: Game?
+        var audioTick = 0
+        var audioChunks: [Int: [Float]] = [:]
         init(_ game: Game, tick: Int = 0) {
             self.game = game
             self.tick = tick
@@ -297,6 +301,14 @@ public final class EditPlayer {
     public func sound() throws -> [Float] {
         var mix = [Float](repeating: 0, count: 1600)
         for voice in timeline.audio(at: tick) {
+            let span = timeline.spans[voice.clip]
+            if let ramp = span.speedRamp {
+                let (a, b) = voice.gain
+                guard a > 0 || b > 0 else { continue }
+                let source = try self.source(voice.clip, at: voice.tick)
+                try renderRampedAudio(source: source, span: span, ramp: ramp, gain: (a, b), into: &mix)
+                continue
+            }
             let source = try self.source(voice.clip, at: voice.tick)
             source.sound.update(source.game)
             let samples = source.sound.render(frames: 800)
@@ -310,6 +322,61 @@ public final class EditPlayer {
         }
         EditAudioMixer.mix(edit.audioTracks, at: tick, editDuration: duration, into: &mix, sound: base.sound)
         return mix
+    }
+
+    private func renderRampedAudio(source: Source, span: EditTimeline.Span, ramp: EditSpeedRamp,
+                                   gain: (Double, Double), into mix: inout [Float]) throws {
+        let isTail = tick >= span.record.upperBound
+        let baseLocal = isTail ? Double(tick - span.record.upperBound) : Double(tick - span.record.lowerBound)
+        let maxTick = span.sequenceDuration
+        let srcStart = isTail
+            ? Double(span.source.upperBound) + ramp.tailOffset(after: baseLocal)
+            : Double(span.source.lowerBound) + ramp.sourceOffset(at: baseLocal)
+        let srcEnd = isTail
+            ? Double(span.source.upperBound) + ramp.tailOffset(after: baseLocal + 1.0)
+            : Double(span.source.lowerBound) + ramp.sourceOffset(at: baseLocal + 1.0)
+        let firstNeeded = max(0, Int(srcStart.rounded(.down)) - 1)
+        let lastNeeded = min(max(0, maxTick - 1), Int(srcEnd.rounded(.down)) + 1)
+
+        if source.audioGame == nil || source.audioTick > firstNeeded && source.audioChunks[firstNeeded] == nil {
+            let audioGame = try Self.start(base, span: span)
+            let warm = max(0, firstNeeded - warmup)
+            source.sound = GameSound()
+            source.audioChunks.removeAll(keepingCapacity: true)
+            for t in 0..<firstNeeded {
+                if t >= warm {
+                    source.sound.update(audioGame)
+                    _ = source.sound.render(frames: 800)
+                }
+                audioGame.step(Input())
+            }
+            source.audioGame = audioGame
+            source.audioTick = firstNeeded
+        }
+        let audioGame = source.audioGame!
+        while source.audioTick < firstNeeded {
+            source.sound.update(audioGame)
+            _ = source.sound.render(frames: 800)
+            audioGame.step(Input())
+            source.audioTick += 1
+        }
+        while source.audioTick <= lastNeeded {
+            source.sound.update(audioGame)
+            source.audioChunks[source.audioTick] = source.sound.render(frames: 800)
+            audioGame.step(Input())
+            source.audioTick += 1
+        }
+        for key in source.audioChunks.keys.filter({ $0 < firstNeeded }) {
+            source.audioChunks.removeValue(forKey: key)
+        }
+        let dMax = Double(maxTick)
+        EditAudioMixer.resample(chunks: source.audioChunks, sourceTick: { frame in
+            let local = baseLocal + (Double(frame) + 0.5) / Double(EditAudioMixer.framesPerTick)
+            let raw = isTail
+                ? Double(span.source.upperBound) + ramp.tailOffset(after: local)
+                : Double(span.source.lowerBound) + ramp.sourceOffset(at: local)
+            return min(dMax, max(0, raw))
+        }, gain: gain, into: &mix)
     }
 
     /// Clips whose source must keep its shutter: a change of clips is a cut.

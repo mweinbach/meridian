@@ -22,6 +22,9 @@ public final class PassSamples {
     private let depth, nearest: UnsafeMutableBufferPointer<Float>
     private let motion: UnsafeMutableBufferPointer<V2>
     private let matte: UnsafeMutableBufferPointer<(id: UInt32, coverage: Float)>
+    private let position, diffuse, specular, indirect: UnsafeMutableBufferPointer<V3>
+    private let uv: UnsafeMutableBufferPointer<V2>
+    private let ao, mist, shadow: UnsafeMutableBufferPointer<Float>
 
     public init(width: Int, height: Int, passes: Set<RenderPass>) {
         precondition(RenderSettings.validSize(width, height))
@@ -40,12 +43,20 @@ public final class PassSamples {
         nearest = buffer(nil, .infinity)
         motion = buffer(.motion, .zero)
         matte = buffer(.object, (0, 0), per: Self.slots)
+        position = buffer(.position, .zero)
+        uv = buffer(.uv, .zero)
+        ao = buffer(.ao, 0)
+        mist = buffer(.mist, 0)
+        shadow = buffer(.shadow, 0)
+        diffuse = buffer(.diffuse, .zero)
+        specular = buffer(.specular, .zero)
+        indirect = buffer(.indirect, .zero)
     }
 
     deinit {
-        for buffer in [albedo, emission, normal] { buffer.deallocate() }
-        for buffer in [depth, nearest] { buffer.deallocate() }
-        motion.deallocate()
+        for buffer in [albedo, emission, normal, position, diffuse, specular, indirect] { buffer.deallocate() }
+        for buffer in [depth, nearest, ao, mist, shadow] { buffer.deallocate() }
+        for buffer in [motion, uv] { buffer.deallocate() }
         matte.deallocate()
     }
 
@@ -58,8 +69,13 @@ public final class PassSamples {
         let world = tracer.cache.world(scene.allDraws)
         let trace = PassTrace(scene, previous: previous, world: world, width: width, height: height)
         let optics = scene.camera.opticalParameters(height: height)
-        let lighting = albedo.isEmpty && normal.isEmpty ? nil
+        let needsDirect = !shadow.isEmpty || !diffuse.isEmpty || !specular.isEmpty
+        let needsLighting = !albedo.isEmpty || !normal.isEmpty || !ao.isEmpty || needsDirect || !indirect.isEmpty
+        let lighting = !needsLighting ? nil
             : SoftwareLighting(scene, extent: V2(Float(width), Float(height)) * 0.5 * trace.pixelSize, shadows: nil, reflection: nil)
+        let rayLights = needsDirect ? RayLights(scene, sampling: true) : nil
+        let eye = scene.camera.position
+        let fog = max(0, scene.fogDensity)
         let footprint = trace.pixelSize / Float(samples).squareRoot(), share = weight / Float(samples)
         let width = width
         nonisolated(unsafe) let out = self
@@ -68,6 +84,9 @@ public final class PassSamples {
             for x in 0..<width {
                 let i = y * width + x
                 var colour = V3.zero, light = V3.zero, near = Float.infinity, facing = V3.zero
+                var nearPos = V3.zero, nearUV = V2.zero
+                var aoSum: Float = 0, mistSum: Float = 0, shadowSum: Float = 0
+                var diffSum = V3.zero, specSum = V3.zero, indSum = V3.zero
                 var closest: (origin: V3, direction: V3, hit: RayHit?)?
                 seen.removeAll(keepingCapacity: true)
                 for s in 0..<samples {
@@ -76,22 +95,57 @@ public final class PassSamples {
                     let ray = trace.ray(x, y, offset: offset, optics: optics, rng: &rng)
                     let hit = world.hit(origin: ray.origin, direction: ray.direction, minimum: ray.minimum, maximum: ray.maximum)
                     var z = PassFrame.background, n = V3.zero, id: UInt32 = 0
+                    var hitPos = V3.zero, hitUV = V2.zero
                     if let hit {
                         let position = ray.origin + ray.direction * hit.distance, draw = world.draws[hit.draw]
                         z = dot(position, trace.forward)
                         id = draw.object
+                        hitPos = V3(eye + D3(position))
+                        hitUV = hit.uv
                         light += draw.material.tracedEmission(hit, draw: draw, direction: ray.direction,
                                                               footprint: hit.distance * footprint, primary: true)
+                        if !out.mist.isEmpty {
+                            mistSum += computeMist(distance: hit.distance, axialDepth: z,
+                                                   near: trace.near, far: trace.far, fogDensity: fog)
+                        }
                         if let lighting {
                             let surface = SoftwareSurface.traced(hit, draw: draw, view: -ray.direction, position: position,
                                                                  footprint: hit.distance * footprint, lighting: lighting)
                             colour += surface.base
                             n = normalized(surface.normal)
+                            if !out.ao.isEmpty {
+                                var aoRng = RaySampler(pixel: i, sample: s, seed: seed ^ RayAOVMask.aoSeedSalt)
+                                aoSum += traceAmbientOcclusionSample(world: world, position: position, face: hit.geometric,
+                                                                     normal: surface.normal, radius: RayAOVMask.defaultAORadius,
+                                                                     rng: &aoRng)
+                            }
+                            if let rayLights {
+                                let vertex = RayVertex(position: position, face: hit.geometric, view: -ray.direction,
+                                                       surface: surface, kind: draw.material.kind,
+                                                       frontFace: hit.frontFace, lightMask: draw.lightMask)
+                                let rec = rayLights.directRecording(world, vertex, &rng, last: true)
+                                shadowSum += rec.shadowVisibility
+                                diffSum += rec.diffuse
+                                specSum += pointwiseMax(.zero, rec.specular)
+                            }
+                            if !out.indirect.isEmpty {
+                                let env = lighting.imageLighting?.irradiance(surface.normal) ?? lighting.sky(surface.normal)
+                                indSum += pointwiseMax(.zero, surface.base * env * (surface.occlusion / Float.pi))
+                            }
+                        }
+                    } else {
+                        if !out.ao.isEmpty { aoSum += 1 }
+                        if !out.mist.isEmpty { mistSum += 1 }
+                        if !out.shadow.isEmpty { shadowSum += 1 }
+                        if !out.indirect.isEmpty, let lighting {
+                            indSum += pointwiseMax(.zero, lighting.sky(ray.direction))
                         }
                     }
                     if z < near {
                         near = z
                         facing = n
+                        nearPos = hitPos
+                        nearUV = hitUV
                         closest = (ray.origin, ray.direction, hit)
                     }
                     if out.matte.isEmpty { continue }
@@ -100,10 +154,18 @@ public final class PassSamples {
                 }
                 if !out.albedo.isEmpty { out.albedo[i] += colour * share }
                 if !out.emission.isEmpty { out.emission[i] += light * share }
+                if !out.ao.isEmpty { out.ao[i] += aoSum * share }
+                if !out.mist.isEmpty { out.mist[i] += mistSum * share }
+                if !out.shadow.isEmpty { out.shadow[i] += shadowSum * share }
+                if !out.diffuse.isEmpty { out.diffuse[i] += diffSum * share }
+                if !out.specular.isEmpty { out.specular[i] += specSum * share }
+                if !out.indirect.isEmpty { out.indirect[i] += indSum * share }
                 if near < out.nearest[i] {
                     out.nearest[i] = near
                     if !out.depth.isEmpty { out.depth[i] = near }
                     if !out.normal.isEmpty { out.normal[i] = facing }
+                    if !out.position.isEmpty { out.position[i] = nearPos }
+                    if !out.uv.isEmpty { out.uv[i] = nearUV }
                     if !out.motion.isEmpty, let closest {
                         out.motion[i] = trace.motion(origin: closest.origin, ray: closest.direction, hit: closest.hit, world: world) * motionScale
                     }
@@ -133,6 +195,14 @@ public final class PassSamples {
         frame.motion = Array(motion)
         frame.albedo = albedo.map { $0 * scale }
         frame.emission = emission.map { $0 * scale }
+        if !position.isEmpty { frame.position = Array(position) }
+        if !uv.isEmpty { frame.uv = Array(uv) }
+        if !ao.isEmpty { frame.ao = ao.map { $0 * scale } }
+        if !mist.isEmpty { frame.mist = mist.map { $0 * scale } }
+        if !shadow.isEmpty { frame.shadow = shadow.map { $0 * scale } }
+        if !diffuse.isEmpty { frame.diffuse = diffuse.map { $0 * scale } }
+        if !specular.isEmpty { frame.specular = specular.map { $0 * scale } }
+        if !indirect.isEmpty { frame.indirect = indirect.map { $0 * scale } }
         guard !matte.isEmpty else { return frame }
         frame.matte.reserveCapacity(width * height * PassFrame.matteRanks)
         for i in 0..<(width * height) {

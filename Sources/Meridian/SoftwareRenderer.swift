@@ -57,11 +57,13 @@ public final class SoftwareRenderer: Sendable {
         let lighting = SoftwareLighting(scene, extent: view.extent, shadows: shadows, reflection: reflection,
                                         emitters: emitters, areaLights: areaLights, localShadows: localShadows)
         let filter = !scene.clipBelowWater && scene.camera.needsOpticalPass(draws, height: view.height)
+        let ao = scene.clipBelowWater ? nil : scene.effects?.activeAmbientOcclusion
         let grade = scene.clipBelowWater ? nil : scene.effects?.cameraParameters(scene.camera, height: view.height)
-        nonisolated(unsafe) let depth = (filter || grade != nil) ? UnsafeMutablePointer<Float>.allocate(capacity: view.width * view.height) : nil
+        nonisolated(unsafe) let depth = (filter || grade != nil || ao != nil) ? UnsafeMutablePointer<Float>.allocate(capacity: view.width * view.height) : nil
         defer { depth?.deallocate() }
         let hasVolumes = !scene.volumes.isEmpty
-        nonisolated(unsafe) let opaqueZ = (transBatch != nil || hasVolumes) ? UnsafeMutablePointer<Float>.allocate(capacity: view.width * view.height) : nil
+        let hasParticles = !scene.particles.isEmpty
+        nonisolated(unsafe) let opaqueZ = (transBatch != nil || hasVolumes || hasParticles) ? UnsafeMutablePointer<Float>.allocate(capacity: view.width * view.height) : nil
         defer { opaqueZ?.deallocate() }
         var views = SoftwareModeling(draws, exposure: exposure, right: view.right, up: view.up, forward: view.forward,
                                      rowStep: view.rowStep, width: view.width, height: view.height)
@@ -119,10 +121,19 @@ public final class SoftwareRenderer: Sendable {
                 extent: view.extent, near: view.near, far: view.far
             )
         }
+        if hasParticles, let rawOpaqueZ = opaqueZ {
+            SoftwareParticles.composite(
+                scene: scene, into: &composed, opaqueInvZ: rawOpaqueZ,
+                width: view.width, height: view.height,
+                forward: view.forward, right: view.right, up: view.up,
+                extent: view.extent, near: view.near, far: view.far
+            )
+        }
         var result: [V3]
         if let depth {
             let depths = UnsafeBufferPointer(start: depth, count: composed.count)
-            let graded = grade.map { SceneEffects.finish(composed, depth: depths, width: view.width, height: view.height, params: $0) } ?? composed
+            let occluded = ao.map { SceneEffects.applyGTAO(composed, depth: depths, width: view.width, height: view.height, fovY: scene.camera.fovY, settings: $0) } ?? composed
+            let graded = grade.map { SceneEffects.finish(occluded, depth: depths, width: view.width, height: view.height, params: $0) } ?? occluded
             result = filter ? LensFilter.apply(graded, depth: depths, width: view.width, height: view.height,
                                                optics: scene.camera.opticalParameters(height: view.height)) : graded
         } else {
@@ -972,6 +983,7 @@ private extension Triangle {
                 surface.filterNormal(sample)
             }
             if material.kind == .hair { surface.character.orient(basis.bitangent, normal: surface.normal) }
+            if (material.anisotropy ?? 0) > 0 { surface.tangent = basis.tangent }
         }
         surface.applyWeather(weather.wetness)
         if crown { surface.roughness = 1 }

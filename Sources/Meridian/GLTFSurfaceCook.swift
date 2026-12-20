@@ -26,7 +26,8 @@ extension SurfaceCook {
         let glb = data.count != json.count
         let known = ["KHR_mesh_quantization", "KHR_texture_transform", "KHR_materials_emissive_strength",
                      "KHR_materials_ior", "KHR_materials_specular", "KHR_materials_clearcoat",
-                     "KHR_materials_sheen", "KHR_materials_transmission", "KHR_materials_volume"]
+                     "KHR_materials_sheen", "KHR_materials_transmission", "KHR_materials_volume",
+                     "KHR_materials_anisotropy"]
         let extensions = fields["extensionsUsed"] as? [String] ?? []
         guard extensions.allSatisfy(known.contains),
               !glb || data.count == 20 + json.count + (bin.map { 8 + $0.count } ?? 0) else {

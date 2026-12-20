@@ -212,7 +212,9 @@ final class TimedEditTests: XCTestCase {
         let held = "sub-tick sampling renders a sequence, a shot or an edit; animatics and contact sheets hold whole ticks"
         XCTAssertEqual(error { $0.animatic = true; $0.shutterSamples = 1 }, held)
         XCTAssertEqual(error { $0.output = "sheet.png"; $0.contactSheet = true; $0.subTick = .blend }, held)
-        XCTAssertEqual(error { $0.frameRange = [1, 4] }, "frameRange applies to sequence and shot renders")
+        XCTAssertNil(error { $0.frameRange = [1, 4] })
+        XCTAssertEqual(error { $0.animatic = true; $0.frameRange = [1, 4] },
+                       "frameRange applies to sequence, shot and edit renders")
         XCTAssertEqual(error { $0.shutterSamples = 2; $0.shutter = 90; $0.cache = "take.mcache" },
                        "an edit's cache names one file per sequence with {sequence}")
     }

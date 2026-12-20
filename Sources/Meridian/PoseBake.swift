@@ -60,7 +60,12 @@ extension Game {
                     i = rig.links[i].parent
                 }
                 path.reversed().forEach(add)
-            case .aim, .copyTransform, .childOf, .copyScale, .limitLocation, .limitScale, .floor, .followPath: add(c.joint)
+            case .splineIK:
+                guard let tip = c.joint.flatMap({ rig.byName[$0] }),
+                      let chain = PoseConstraint.ancestorChain(rig: rig, tip: tip, length: c.chainLength ?? 1) else { continue }
+                for link in chain { add(rig.links[link].name) }
+            case .aim, .copyTransform, .childOf, .copyScale, .limitLocation, .limitScale, .floor, .followPath,
+                 .stretchTo, .dampedTrack, .limitDistance, .copyLocation, .copyRotation: add(c.joint)
             case .limitRotation: (c.limits ?? []).forEach { add($0.joint) }
             }
         }
@@ -92,7 +97,7 @@ extension Game {
             throw TrackError("\(id) has no pose stack to bake")
         }
         guard let rig = assets.models[entity.mesh]?.scene?.rig else { throw TrackError("\(id) has no skinned model") }
-        let baked = (stack.constraints ?? []).filter { $0.joint != nil || $0.kind == .limitRotation }
+        let baked = (stack.constraints ?? []).filter { $0.joint != nil || $0.kind == .limitRotation || $0.kind == .splineIK }
         let names = Self.constrainedJoints(baked, rig: rig)
         guard !names.isEmpty else { throw TrackError("\(id) has no joint constraints to bake") }
         var samples = Array(repeating: JointSamples(), count: names.count)
@@ -119,7 +124,7 @@ extension Game {
         }
         guard tracks.count <= PoseStack.maximumJointTracks else { throw TrackError("Baking would exceed \(PoseStack.maximumJointTracks) joint tracks") }
         stack.joints = tracks
-        let kept = (stack.constraints ?? []).filter { $0.joint == nil && $0.kind != .limitRotation }
+        let kept = (stack.constraints ?? []).filter { $0.joint == nil && $0.kind != .limitRotation && $0.kind != .splineIK }
         stack.constraints = kept.isEmpty ? nil : kept
         if let sequence { try setPoseStack(stack, on: id, in: sequence) } else { try setPoseStack(stack, on: id) }
         return names

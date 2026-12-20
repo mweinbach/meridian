@@ -35,7 +35,7 @@ final class PoseAnimationDocTests: XCTestCase {
             XCTAssertTrue(reply.ok, "\(trimmed) -> \(String(decoding: reply.response, as: UTF8.self))")
             current.append(try JSONDecoder().decode(JSON.self, from: reply.response).at("/result") ?? .null)
         }
-        XCTAssertEqual(blocks.count, 2)
+        XCTAssertEqual(blocks.count, 3)
         let ext = blocks[1]
         XCTAssertEqual(ext.count, 15)
         XCTAssertEqual(try XCTUnwrap(ext[13].at("/position/0")?.number), 2.0, accuracy: 1e-6)
@@ -43,5 +43,20 @@ final class PoseAnimationDocTests: XCTestCase {
         let bx = try XCTUnwrap(ext[7].at("/worldBefore/offset/0")?.number)
         let ax = try XCTUnwrap(ext[7].at("/worldAfter/offset/0")?.number)
         XCTAssertEqual(bx, ax, accuracy: 1e-5)
+        let phase3 = blocks[2]
+        XCTAssertEqual(phase3.count, 13)
+        let fx = try XCTUnwrap(phase3[7].at("/position/0")?.number)
+        let fy = try XCTUnwrap(phase3[7].at("/position/1")?.number)
+        XCTAssertEqual((fx * fx + fy * fy).squareRoot(), 2.0, accuracy: 1e-6)
+        XCTAssertEqual(fx, -2.0 * (2.0 / 13.0.squareRoot()), accuracy: 1e-6)
+        XCTAssertEqual(try XCTUnwrap(phase3[10].at("/joints")), .array([
+            .string("mixamorig:RightArm"), .string("mixamorig:RightForeArm"), .string("mixamorig:RightHand")
+        ]))
+        guard case .array(let samples) = try phase3[12].at("/samples") else { return XCTFail("Missing samples") }
+        XCTAssertEqual(samples.count, 5)
+        XCTAssertEqual(try samples[0].at("/isKeyframe"), .bool(true))
+        XCTAssertEqual(try samples[2].at("/isKeyframe"), .bool(false))
+        XCTAssertEqual(try XCTUnwrap(samples[2].at("/velocity/0")?.number), 6.0, accuracy: 1e-6)
+        XCTAssertEqual(try samples[4].at("/isKeyframe"), .bool(true))
     }
 }

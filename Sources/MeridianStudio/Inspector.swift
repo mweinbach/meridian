@@ -328,6 +328,7 @@ struct Inspector: View {
         if CellFracturePanel.shows(item) { CellFracturePanel(editor: editor, item: item) }
         ForceFieldPanel(editor: editor, item: item)
         SmokeVolumePanel(editor: editor, item: item)
+        ParticlePanel(editor: editor, item: item)
         AreaLightPanel(editor: editor, item: item)
         if let basin = item.basin {
             BasinPanel(editor: editor, id: item.id, settings: basin)
@@ -609,6 +610,10 @@ struct Inspector: View {
             })).controlSize(.small)
             Text("Half angles from the beam axis. The light fades between the two rings.")
                 .foregroundStyle(Ink.muted).font(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
+        }
+        LightLinkingFields(collections: (editor.game.collections ?? []).map(\.name).sorted(),
+                           include: light.includeCollections, exclude: light.excludeCollections) { inc, exc in
+            editor.modifyLight { $0.includeCollections = inc; $0.excludeCollections = exc }
         }
     }
 

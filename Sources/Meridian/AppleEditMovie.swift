@@ -14,6 +14,7 @@ public enum AppleEditMovie {
                               fps: Int = 24, shutter: Double = 0, hud: Bool = false, audio: Bool = true, codec: MovieCodec = .h264,
                               transform: DisplayTransform = .filmic, hdr: MovieHDR? = nil, animatic: Bool = false,
                               grade: CompositeStack? = nil, assetRoot: URL? = nil,
+                              frameRange: ClosedRange<Int>? = nil,
                               progress: (Int, Int) -> Void = { _, _ in }) async throws -> AppleMovie.Report {
         let w = settings.width, h = settings.height, ticks = player.duration
         guard url.isFileURL, ["mp4", "mov"].contains(url.pathExtension.lowercased()), player.tick == 0,
@@ -29,6 +30,17 @@ public enum AppleEditMovie {
         let uniformOutput = settings.scale != 1 && player.hasAnyGrade(jobGrade: grade)
         try MovieShutter.validate(shutter, fps: fps)
         let schedule = MovieShutter(ticks: ticks, fps: fps, degrees: animatic ? 0 : shutter)
+        let activeRange: Range<Int>
+        if let frameRange {
+            guard schedule.frames > 0, frameRange.lowerBound >= 0, frameRange.upperBound < schedule.frames else {
+                throw AppleMovie.Failure.invalidSettings
+            }
+            activeRange = frameRange.lowerBound..<(frameRange.upperBound + 1)
+        } else {
+            activeRange = 0..<schedule.frames
+        }
+        let startSample = activeRange.lowerBound * 48_000 / fps
+        let endSample = min(ticks * 800, activeRange.upperBound * 48_000 / fps)
         let movie = url.pathExtension.lowercased() == "mov"
         let temp = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + "." + url.pathExtension)
         let files = FileManager.default
@@ -65,91 +77,109 @@ public enum AppleEditMovie {
         let stills = animatic ? try RenderEdit.stills(player, base: base, renderer: frames, settings: settings,
                                                       display: true, grade: grade, assetRoot: assetRoot) : nil
         var masterTracer: PassTracer?
-        var frame = 0, integrated = 0, renders = stills?.count ?? 0
+        var frame = 0, written = 0, integrated = 0, renders = stills?.count ?? 0
         var exposure = MovieExposure(), previous: EditPlayer.Pose?, masterPassData: PassFrame?
         var overlay: MissionOverlay.Snapshot?
-        let end = CMTime(value: Int64(ticks), timescale: 60)
+        let end = frameRange == nil
+            ? CMTime(value: Int64(ticks), timescale: 60)
+            : CMTime(value: Int64(max(1, endSample - startSample)), timescale: 48_000)
         do {
             try writer.start()
             try soundtrack?.start()
             writer.startSession(atSourceTime: .zero)
             soundtrack?.startSession(atSourceTime: .zero)
             guard let pool = pictures.pixelBufferPool else { throw AppleMovie.Failure.missingBuffer }
+            let lastAudioTick = sound == nil ? 0 : (endSample + 799) / 800
             for tick in 0..<ticks {
+                if frame >= activeRange.upperBound && (sound == nil || tick >= lastAudioTick) { break }
                 try Task.checkCancellation()
                 var mixed: HDRFrame?
-                while frame < schedule.frames, schedule[frame].first <= tick {
-                    let window = schedule[frame]
+                while frame < activeRange.upperBound, schedule[frame].first <= tick {
+                    let window = schedule[frame], inRange = activeRange.contains(frame)
                     if previous?.continues(into: player) != false {
-                        if exposure.samples == 0 {
-                            if hud { overlay = player.caption.map { MissionOverlay.Snapshot(caption: $0) } }
-                            if !masterNeeded.isEmpty {
-                                masterPassData = try player.traceMasterPasses(for: masterNeeded, settings: settings,
-                                                                              indirect: frames.indirect, tracer: &masterTracer)
-                            }
-                        }
-                        if mixed == nil {
-                            if let stills { mixed = RenderEdit.held(stills, player.layers, settings: settings) }
-                            else {
-                                mixed = try autoreleasepool {
-                                    try player.picture(frames, settings: settings, display: true,
-                                                       grade: grade, frameIndex: frame, assetRoot: assetRoot,
-                                                       applyMasterGrade: false)
+                        if inRange {
+                            if exposure.samples == 0 {
+                                if hud { overlay = player.caption.map { MissionOverlay.Snapshot(caption: $0) } }
+                                if !masterNeeded.isEmpty {
+                                    masterPassData = try player.traceMasterPasses(for: masterNeeded, settings: settings,
+                                                                                  indirect: frames.indirect, tracer: &masterTracer)
                                 }
-                                renders += player.layers.filter { $0.weight > 0 }.count
                             }
+                            if mixed == nil {
+                                if let stills { mixed = RenderEdit.held(stills, player.layers, settings: settings) }
+                                else {
+                                    mixed = try autoreleasepool {
+                                        try player.picture(frames, settings: settings, display: true,
+                                                           grade: grade, frameIndex: frame, assetRoot: assetRoot,
+                                                           applyMasterGrade: false)
+                                    }
+                                    renders += player.layers.filter { $0.weight > 0 }.count
+                                }
+                            }
+                            let sample = uniformOutput && mixed!.width != settings.width ? mixed!.resampled(to: settings) : mixed!
+                            exposure.add(sample, weight: window.weight(at: tick))
                         }
-                        let sample = uniformOutput && mixed!.width != settings.width ? mixed!.resampled(to: settings) : mixed!
-                        exposure.add(sample, weight: window.weight(at: tick))
                         if tick < window.last {
-                            previous = player.pose
+                            if inRange { previous = player.pose }
                             break
                         }
                     }
-                    let image: HDRFrame
-                    if let masterGrade {
-                        image = try autoreleasepool {
-                            try Compositor.applyIfActive(masterGrade, to: exposure.image, settings: settings,
-                                                         passes: masterPassData, frameIndex: frame, assetRoot: assetRoot)
-                        }
-                    } else {
-                        image = exposure.image
-                    }
-                    let pixels: CVReadOnlyPixelBuffer
-                    if deep {
-                        var heads: (plain: [UInt8], drawn: [UInt8])?
-                        if let overlay { heads = try await AppleMovie.deepHeads(overlay, image, settings: settings, transform: transform) }
-                        pixels = try autoreleasepool {
-                            if hasOverlays {
-                                return try deepBuffer(pool, image, hud: heads, overlays: player.edit.overlays,
-                                                      overlayTick: window.first, texture: base.texture,
-                                                      settings: settings, transform: transform, meter: meter)
+                    if inRange {
+                        let image: HDRFrame
+                        if let masterGrade {
+                            image = try autoreleasepool {
+                                try Compositor.applyIfActive(masterGrade, to: exposure.image, settings: settings,
+                                                             passes: masterPassData, frameIndex: frame, assetRoot: assetRoot)
                             }
-                            return try AppleMovie.deepBuffer(pool, image, hud: heads, settings: settings, transform: transform, meter: meter)
+                        } else {
+                            image = exposure.image
                         }
-                    } else {
-                        var rgba = image.rgba8(settings: settings)
-                        if hasOverlays {
-                            EditOverlayRenderer.apply(player.edit.overlays, at: window.first, toRGBA8: &rgba,
-                                                      width: w, height: h, transform: transform, texture: base.texture)
+                        let pixels: CVReadOnlyPixelBuffer
+                        if deep {
+                            var heads: (plain: [UInt8], drawn: [UInt8])?
+                            if let overlay { heads = try await AppleMovie.deepHeads(overlay, image, settings: settings, transform: transform) }
+                            pixels = try autoreleasepool {
+                                if hasOverlays {
+                                    return try deepBuffer(pool, image, hud: heads, overlays: player.edit.overlays,
+                                                          overlayTick: window.first, texture: base.texture,
+                                                          settings: settings, transform: transform, meter: meter)
+                                }
+                                return try AppleMovie.deepBuffer(pool, image, hud: heads, settings: settings, transform: transform, meter: meter)
+                            }
+                        } else {
+                            var rgba = image.rgba8(settings: settings)
+                            if hasOverlays {
+                                EditOverlayRenderer.apply(player.edit.overlays, at: window.first, toRGBA8: &rgba,
+                                                          width: w, height: h, transform: transform, texture: base.texture)
+                            }
+                            if let overlay { rgba = try await AppleMovie.heads(overlay, over: rgba, settings: settings) }
+                            pixels = try autoreleasepool { try AppleMovie.pixelBuffer(pool, rgba: &rgba, width: w, height: h) }
                         }
-                        if let overlay { rgba = try await AppleMovie.heads(overlay, over: rgba, settings: settings) }
-                        pixels = try autoreleasepool { try AppleMovie.pixelBuffer(pool, rgba: &rgba, width: w, height: h) }
+                        let outIndex = frame - activeRange.lowerBound
+                        try await pictures.append(pixels, with: CMTime(value: Int64(outIndex), timescale: Int32(fps)))
+                        written += 1
+                        progress(outIndex, activeRange.count)
+                        if exposure.samples > 1 { integrated += 1 }
                     }
-                    try await pictures.append(pixels, with: CMTime(value: Int64(frame), timescale: Int32(fps)))
-                    progress(frame, schedule.frames)
-                    if exposure.samples > 1 { integrated += 1 }
                     exposure = MovieExposure()
                     previous = nil
                     overlay = nil
                     masterPassData = nil
                     frame += 1
                 }
-                if let sound { try await sound.append(AppleMovie.audioBuffer(player.sound(), format: pcm, tick: tick)) }
+                if let sound, tick < lastAudioTick {
+                    let samples = try player.sound()
+                    if frameRange == nil {
+                        try await sound.append(AppleMovie.audioBuffer(samples, format: pcm, tick: tick))
+                    } else {
+                        try await appendTrimmedAudio(samples, tick: tick, startSample: startSample, endSample: endSample,
+                                                     format: pcm, to: sound)
+                    }
+                }
                 if stills != nil && sound == nil { player.skip() } else { try player.step() }
                 if tick.isMultiple(of: 6) { await Task.yield() }
             }
-            guard frame == schedule.frames else { throw AppleMovie.Failure.incomplete }
+            guard frame == activeRange.upperBound else { throw AppleMovie.Failure.incomplete }
             writer.endSession(atSourceTime: end)
             soundtrack?.endSession(atSourceTime: end)
             pictures.finish()
@@ -170,7 +200,27 @@ public enum AppleEditMovie {
         if let meter { try await AppleMovie.stamp(temp, light: meter.light) }
         if files.fileExists(atPath: url.path) { _ = try files.replaceItemAt(url, withItemAt: temp) }
         else { try files.moveItem(at: temp, to: url) }
-        return AppleMovie.Report(frames: frame, integratedFrames: integrated, renderedPoses: renders, light: meter?.light)
+        return AppleMovie.Report(frames: written, integratedFrames: integrated, renderedPoses: renders, light: meter?.light)
+    }
+
+    /// Append the slice of one 800-frame stereo 48 kHz tick buffer overlapping `[startSample, endSample)`.
+    nonisolated(nonsending) static func appendTrimmedAudio(
+        _ samples: [Float], tick: Int, startSample: Int, endSample: Int,
+        format: CMAudioFormatDescription, to receiver: AVAssetWriterInput.SampleBufferReceiver
+    ) async throws {
+        let tickStart = tick * 800
+        let lo = max(startSample, tickStart)
+        let hi = min(endSample, tickStart + 800)
+        guard lo < hi else { return }
+        let slice = Array(samples[((lo - tickStart) * 2)..<((hi - tickStart) * 2)])
+        let data = try CMBlockBuffer(length: slice.count * MemoryLayout<Float>.stride)
+        try slice.withUnsafeBytes { try data.replaceDataBytes(with: $0) }
+        let timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 48_000),
+                                        presentationTimeStamp: CMTime(value: Int64(lo - startSample), timescale: 48_000),
+                                        decodeTimeStamp: .invalid)
+        let sample = try CMSampleBuffer(dataBuffer: data, formatDescription: format, numSamples: slice.count / 2,
+                                        sampleTimings: [timing], sampleSizes: [8])
+        try await receiver.append(CMReadySampleBuffer(unsafeBuffer: sample))
     }
 
     /// 16-bit big-endian ARGB with display transform, edit overlays and optional HUD applied.

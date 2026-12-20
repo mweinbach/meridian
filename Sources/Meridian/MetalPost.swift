@@ -5,9 +5,11 @@ import MetalKit
 /// One set of pipelines and bloom levels per serial render queue, not per presentation slot.
 /// Composite straight into the drawable or capture buffer: no second full-size HDR scene.
 final class MetalPost {
-    struct Uniforms {
+    struct Uniforms: BitwiseCopyable {
         let params: V4
         let inverseDepth: V2
+        let mode: UInt32
+        let pad: UInt32
     }
 
     struct Pass {
@@ -17,7 +19,8 @@ final class MetalPost {
         let params: V4?
         var secondary: (any MTLTexture)? = nil
         var inverseDepth: V2 = .zero
-        var uniforms: Uniforms? { params.map { Uniforms(params:$0,inverseDepth:inverseDepth) } }
+        var mode: UInt32 = 0
+        var uniforms: Uniforms? { params.map { Uniforms(params: $0, inverseDepth: inverseDepth, mode: mode, pad: 0) } }
 
         func bind(_ set: (any MTLTexture, Int) -> Void) {
             set(source, 0)
@@ -30,10 +33,17 @@ final class MetalPost {
     }
 
     private let compile: (String, MTLPixelFormat) throws -> any MTLRenderPipelineState
+    private let makeComposite: (() throws -> MetalComposite)?
+    private let makeAO: (() throws -> MetalAO)?
     private var displays = [MTLPixelFormat: any MTLRenderPipelineState]()
+    private var displaysTransformed = [MTLPixelFormat: any MTLRenderPipelineState]()
     private var composites = [MTLPixelFormat: any MTLRenderPipelineState]()
+    private var compositesTransformed = [MTLPixelFormat: any MTLRenderPipelineState]()
     private var highlights, scatter: (any MTLRenderPipelineState)?
     private var levels = [any MTLTexture]()
+    private var bloomLinear: (any MTLTexture)?
+    private var compositeEngine: MetalComposite?
+    private var aoEngine: MetalAO?
     private let opticsPipeline: any MTLRenderPipelineState
     private var farPipeline: (any MTLRenderPipelineState)?
     private var background: (any MTLTexture)?
@@ -57,8 +67,18 @@ final class MetalPost {
     }
     private var readback: MetalReadback?
 
-    init(compile: @escaping (String, MTLPixelFormat) throws -> any MTLRenderPipelineState) throws {
+    var lastCompositeError: String? { compositeEngine?.lastError }
+    var debugCompositeTextureCount: Int { (compositeEngine?.allocatedTextureCount ?? 0) + (bloomLinear == nil ? 0 : 1) }
+    var debugAOTextureCount: Int { aoEngine?.allocatedTextureCount ?? 0 }
+    var debugCurveUploads: Int { compositeEngine?.curveUploadCount ?? 0 }
+    var debugLUTUploads: Int { compositeEngine?.lutUploadCount ?? 0 }
+
+    init(compile: @escaping (String, MTLPixelFormat) throws -> any MTLRenderPipelineState,
+         makeComposite: (() throws -> MetalComposite)? = nil,
+         makeAO: (() throws -> MetalAO)? = nil) throws {
         self.compile = compile
+        self.makeComposite = makeComposite
+        self.makeAO = makeAO
         opticsPipeline = try compile("opticalResolve", .rgba16Float)
     }
 
@@ -76,16 +96,26 @@ final class MetalPost {
     }
 
     func optics(_ targets: MetalTargets, frame: MetalFrame, usage: MTLTextureUsage = [],
-                draw: (Pass) throws -> Void) throws -> any MTLTexture {
+                draw: (Pass) throws -> Void,
+                drawAO: ((MetalComposite.Pass) throws -> Void)? = nil) throws -> any MTLTexture {
         let source = targets.color
         var image = source
+        if let ao = frame.ambientOcclusion, ao.enabled, ao.strength > 0, let drawAO, let makeAO {
+            if aoEngine == nil { aoEngine = try makeAO() }
+            let aoUsage: MTLTextureUsage = (frame.grade == nil && frame.optics == nil) ? usage : []
+            image = try aoEngine!.apply(color: image, depth: targets.depth, focal: frame.focal,
+                                        inverseDepth: frame.main.inverseDepth, settings: ao,
+                                        usage: aoUsage, draw: drawAO)
+        } else {
+            aoEngine = nil
+        }
         if let grade = frame.grade {
             if cameraPipeline == nil { cameraPipeline = try compile("cameraFinish", .rgba16Float) }
             if graded?.width != source.width || graded?.height != source.height || graded?.usage.contains(usage) != true {
                 graded = try metalTarget(.rgba16Float, width: source.width, height: source.height, device: source.device,
                                          usage: usage.union(.shaderRead))
             }
-            try draw(Pass(pipeline: cameraPipeline!, source: source, target: graded!, levels: [], params: grade,
+            try draw(Pass(pipeline: cameraPipeline!, source: image, target: graded!, levels: [], params: grade,
                           secondary: targets.depth, inverseDepth: frame.main.inverseDepth))
             image = graded!
         } else { graded = nil }
@@ -191,22 +221,80 @@ final class MetalPost {
         return pipeline
     }
 
+    private func compositeTransformed(_ format: MTLPixelFormat) throws -> any MTLRenderPipelineState {
+        if let pipeline = compositesTransformed[format] { return pipeline }
+        let pipeline = try compile("compositeTransformed", format)
+        compositesTransformed[format] = pipeline
+        return pipeline
+    }
+
+    private func displayPipeline(_ format: MTLPixelFormat, transform: DisplayTransform) throws -> any MTLRenderPipelineState {
+        if transform != .filmic {
+            if let pipeline = displaysTransformed[format] { return pipeline }
+            let pipeline = try compile("displayTransformed", format)
+            displaysTransformed[format] = pipeline
+            return pipeline
+        }
+        if let pipeline = displays[format] { return pipeline }
+        let pipeline = try compile("display", format)
+        displays[format] = pipeline
+        return pipeline
+    }
+
     func present(_ image: any MTLTexture, to target: any MTLTexture, enabled: Bool,
-                 exposure: Float, headroom: Float, draw: (Pass) throws -> Void) throws {
+                 exposure: Float, headroom: Float,
+                 transform: DisplayTransform = .filmic,
+                 grade: CompositeStack? = nil,
+                 depth: MetalCompositeDepth? = nil,
+                 objectID: (any MTLTexture)? = nil,
+                 frameIndex: Int = 0,
+                 assetRoot: URL? = nil,
+                 draw: (Pass) throws -> Void,
+                 drawComposite: ((MetalComposite.Pass) throws -> Void)? = nil) throws {
         readback = nil
         let format = target.pixelFormat
-        let pipeline: any MTLRenderPipelineState
+        guard let activeGrade = grade, activeGrade.hasActiveLiveGrade else {
+            compositeEngine = nil
+            bloomLinear = nil
+            let pipeline: any MTLRenderPipelineState
+            if enabled {
+                try bloom(image, draw: draw)
+                pipeline = transform != .filmic ? try compositeTransformed(format) : try composite(format)
+            } else {
+                levels.removeAll()
+                pipeline = try displayPipeline(format, transform: transform)
+            }
+            let params = V4(Float(image.width) / Float(target.width), Float(image.height) / Float(target.height),
+                            exp2f(exposure), headroom)
+            try draw(Pass(pipeline: pipeline, source: image, target: target, levels: levels,
+                          params: params, mode: transform.gpuMode))
+            return
+        }
+        var input = image
         if enabled {
             try bloom(image, draw: draw)
-            pipeline = try composite(format)
+            if bloomLinear?.width != image.width || bloomLinear?.height != image.height {
+                bloomLinear = try metalTarget(.rgba16Float, width: image.width, height: image.height,
+                                              device: image.device, usage: .shaderRead)
+            }
+            let params = V4(1, 0, 1, -1)
+            try draw(Pass(pipeline: try composite(.rgba16Float), source: image, target: bloomLinear!,
+                          levels: levels, params: params))
+            input = bloomLinear!
         } else {
             levels.removeAll()
-            if displays[format] == nil { displays[format] = try compile("display", format) }
-            pipeline = displays[format]!
+            bloomLinear = nil
         }
-        let params = V4(Float(image.width) / Float(target.width), Float(image.height) / Float(target.height),
+        if let drawComposite, let makeComposite {
+            if compositeEngine == nil { compositeEngine = try makeComposite() }
+            input = try compositeEngine!.apply(activeGrade, to: input, depth: depth, objectID: objectID,
+                                               frameIndex: frameIndex, assetRoot: assetRoot, draw: drawComposite)
+        }
+        let pipeline = try displayPipeline(format, transform: transform)
+        let params = V4(Float(input.width) / Float(target.width), Float(input.height) / Float(target.height),
                         exp2f(exposure), headroom)
-        try draw(Pass(pipeline: pipeline, source: image, target: target, levels: levels, params: params))
+        try draw(Pass(pipeline: pipeline, source: input, target: target, levels: [],
+                      params: params, mode: transform.gpuMode))
     }
 
     func capture(_ image: any MTLTexture, to output: MetalReadback, draw: (Pass) throws -> Void,

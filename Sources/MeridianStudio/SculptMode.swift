@@ -74,6 +74,7 @@ struct SculptBrushSettings: Codable, Equatable {
         var settings = SculptBrushSettings()
         switch brush {
         case .grab, .elastic, .snakeHook, .thumb, .mask, .group, .restore: settings.strength = 1
+        case .cloth: settings.strength = 0.7; settings.spacing = 0.25
         case .simplify: settings.strength = 0.5
         case .inflate: settings.strength = 0.3
         case .crease, .blob: settings.strength = 0.4
@@ -92,7 +93,7 @@ struct SculptBrushSettings: Codable, Equatable {
 /// What the pointer does in sculpt mode: a brush, an outline mask or trim, or the transform handles.
 enum SculptTool: Hashable {
     case brush(SculptBrush)
-    case boxMask, lassoMask
+    case boxMask, lassoMask, gradientMask
     case boxTrim, lassoTrim
     case transform
     case form, landmark, measure
@@ -135,6 +136,8 @@ struct SculptToolEntry: Equatable {
                         hint: "Draw vertices toward the stroke"),
         SculptToolEntry(tool: .brush(.simplify), title: "Simplify", symbol: "triangle", key: "4", shift: true,
                         hint: "Refine or coarsen triangles to the dynamic topology detail size"),
+        SculptToolEntry(tool: .brush(.cloth), title: "Cloth", symbol: "tshirt", key: "5", shift: true,
+                        hint: "Pull and pinch the surface with cloth-like folds"),
         SculptToolEntry(tool: .brush(.grab), title: "Grab", symbol: "hand.raised", key: "g", hint: "Drag what was under the press"),
         SculptToolEntry(tool: .brush(.elastic), title: "Elastic", symbol: "hand.draw", key: "g", shift: true,
                         hint: "Drag as through an elastic solid"),
@@ -150,6 +153,8 @@ struct SculptToolEntry: Equatable {
                         hint: "Paint a face group"),
         SculptToolEntry(tool: .boxMask, title: "Box mask", symbol: "rectangle.dashed", key: "b", hint: "Mask what a dragged box covers"),
         SculptToolEntry(tool: .lassoMask, title: "Lasso mask", symbol: "lasso", key: "l", hint: "Mask what a drawn outline covers"),
+        SculptToolEntry(tool: .gradientMask, title: "Gradient mask", symbol: "square.lefthalf.filled", key: "6", shift: true,
+                        hint: "Drag between two points for a linear mask gradient. Command subtracts"),
         SculptToolEntry(tool: .boxTrim, title: "Box trim", symbol: "crop", key: "b", shift: true,
                         hint: "Cut away what a dragged box covers and close the cut. Command keeps the inside"),
         SculptToolEntry(tool: .lassoTrim, title: "Lasso trim", symbol: "scissors", key: "l", shift: true,

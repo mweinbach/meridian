@@ -178,14 +178,15 @@ public enum RenderEdit {
         let uniformOutput = settings.scale != 1 && player.hasAnyGrade(jobGrade: plan.item.grade)
         let transform = plan.transform(forEdit: player.edit, environment: game.currentEnvironment)
         let schedule = MovieShutter(ticks: player.duration, fps: plan.fps, degrees: plan.animatic ? 0 : plan.shutter)
+        let indices = try plan.editFrameRange(totalFrames: schedule.frames)
         let files = FileManager.default
         func url(_ path: String) -> URL { URL(fileURLWithPath: path, relativeTo: base).standardizedFileURL }
         var skip = [Bool](repeating: false, count: schedule.frames)
-        for frame in 0..<schedule.frames where files.fileExists(atPath: url(plan.path(frame: frame)).path) && !plan.overwrite {
+        for frame in indices where files.fileExists(atPath: url(plan.path(frame: frame)).path) && !plan.overwrite {
             guard plan.resume else { throw RenderJobError("\(url(plan.path(frame: frame)).path) exists; set resume or overwrite") }
             skip[frame] = FrameFile.isComplete(url(plan.path(frame: frame)))
         }
-        try files.createDirectory(at: url(plan.path(frame: 0)).deletingLastPathComponent(), withIntermediateDirectories: true)
+        try files.createDirectory(at: url(plan.path(frame: indices.lowerBound)).deletingLastPathComponent(), withIntermediateDirectories: true)
         let stills: [HDRFrame]?
         if plan.animatic {
             do {
@@ -196,10 +197,12 @@ public enum RenderEdit {
         var masterTracer: PassTracer?
         var frame = 0, written = 0, integrated = 0, renders = stills?.count ?? 0, renderSeconds = 0.0
         var exposure = MovieExposure(), previous: EditPlayer.Pose?, masterPassData: PassFrame?, started = clock.now
+        let firstNeededTick = indices.isEmpty ? player.duration : schedule[indices.lowerBound].first
         for _ in 0..<player.duration {
+            if frame >= indices.upperBound { break }
             var mixed: HDRFrame?
-            while frame < schedule.frames, schedule[frame].first <= player.tick {
-                let window = schedule[frame], skipping = skip[frame]
+            while frame < indices.upperBound, schedule[frame].first <= player.tick {
+                let window = schedule[frame], inRange = indices.contains(frame), skipping = !inRange || skip[frame]
                 if previous?.continues(into: player) != false {
                     if !skipping {
                         if exposure.samples == 0 {
@@ -224,7 +227,7 @@ public enum RenderEdit {
                         exposure.add(sample, weight: window.weight(at: player.tick))
                     }
                     if player.tick < window.last {
-                        previous = player.pose
+                        if inRange { previous = player.pose }
                         break
                     }
                 }
@@ -242,20 +245,23 @@ public enum RenderEdit {
                     written += 1
                     renderSeconds += (clock.now - started).seconds
                 }
-                progress(RenderProgress(item: item, name: plan.name, frame: frame, frames: schedule.frames,
-                                        written: !skipping, seconds: skipping ? 0 : (clock.now - started).seconds))
+                if inRange {
+                    progress(RenderProgress(item: item, name: plan.name, frame: frame, frames: schedule.frames,
+                                            written: !skipping, seconds: skipping ? 0 : (clock.now - started).seconds))
+                }
                 exposure = MovieExposure()
                 previous = nil
                 masterPassData = nil
                 frame += 1
             }
-            // Animatic stills hold; only a movie's sound needs the clips to run.
-            if stills == nil { try player.step() } else { player.skip() }
+            if frame >= indices.upperBound { break }
+            // Animatic stills hold; frames before `indices` are skipped directly to `firstNeededTick`.
+            if stills != nil || player.tick + 1 < firstNeededTick { player.skip() } else { try player.step() }
         }
-        guard frame == schedule.frames else { throw RenderJobError("\(plan.name): incomplete edit") }
+        guard frame == indices.upperBound else { throw RenderJobError("\(plan.name): incomplete edit") }
         return RenderItemReport(name: plan.name, output: plan.output, renderer: renderer.name, width: settings.width,
-                                height: settings.height, fps: plan.fps, ticks: player.duration, frames: frame, written: written,
-                                skipped: frame - written, renderedPoses: renders, integratedFrames: integrated,
+                                height: settings.height, fps: plan.fps, ticks: player.duration, frames: indices.count, written: written,
+                                skipped: indices.count - written, renderedPoses: renders, integratedFrames: integrated,
                                 samples: renderer.samples, bounces: renderer.bounces, passes: [],
                                 secondsPerFrame: written > 0 ? renderSeconds / Double(written) : nil, seconds: (clock.now - began).seconds)
     }

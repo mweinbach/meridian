@@ -37,6 +37,7 @@ private final class Guides: NSView {
     private var drag: Drag?
     private var look = V2.zero
     private var lastError: String?
+    private var lastCompositeError: String?
     private var cursor: V2?
     private var feedback: (message: String, until: CFTimeInterval)?
     private var aim = false
@@ -212,14 +213,28 @@ private final class Guides: NSView {
                 settings: editor.viewportRender, playing: editor.playing, hasEditMix: mixed != nil,
                 interacting: isInteracting, wasTracing: wasPathTracing, hasRenderer: rayRenderer != nil
             )
+            let look = editor.viewportRender.resolvedPresentation(shot: editor.activeShot, environment: editor.game.environment)
+            let frameIndex = editor.game.tick
+            let assetRoot = editor.root
+            var compositeError: String? = nil
             switch decision.action {
             case .raster:
                 if decision.shouldReleaseRenderer { releasePathTracer() }
                 editor.pathTraceStatus.clear()
-                if mixed == nil { try renderer.present(scene, settings: settings, in: metal, edr: false) }
+                if mixed == nil {
+                    try renderer.present(scene, settings: settings, in: metal, edr: false,
+                                         transform: look.transform, grade: look.grade,
+                                         frameIndex: frameIndex, assetRoot: assetRoot)
+                    compositeError = renderer.lastCompositeError
+                }
             case .rasterFallback:
                 if decision.shouldResetHistory { resetPathTracer() }
-                if mixed == nil { try renderer.present(scene, settings: settings, in: metal, edr: false) }
+                if mixed == nil {
+                    try renderer.present(scene, settings: settings, in: metal, edr: false,
+                                         transform: look.transform, grade: look.grade,
+                                         frameIndex: frameIndex, assetRoot: assetRoot)
+                    compositeError = renderer.lastCompositeError
+                }
                 if editor.playing || mixed != nil {
                     editor.pathTraceStatus.clear()
                 } else {
@@ -229,9 +244,16 @@ private final class Guides: NSView {
             case let .trace(samples, bounces, denoise, clamp):
                 do {
                     let tracer = try pathTracer()
+                    let config = editor.viewportRender.clamped()
                     tracer.clamp = clamp
-                    let presented = try tracer.present(scene, settings: settings, samples: samples,
-                                                       bounces: bounces, in: metal, edr: false, denoise: denoise)
+                    tracer.noiseThreshold = config.noiseThreshold
+                    tracer.minSamples = config.minSamples
+                    let traceScene = scene.particles.isEmpty ? scene : scene.expandingParticles()
+                    let presented = try tracer.present(traceScene, settings: settings, samples: samples,
+                                                       bounces: bounces, in: metal, edr: false, denoise: denoise,
+                                                       transform: look.transform, grade: look.grade,
+                                                       frameIndex: frameIndex, assetRoot: assetRoot)
+                    compositeError = tracer.lastCompositeError
                     if presented {
                         wasPathTracing = true
                         let done = tracer.accumulatedSamples
@@ -244,8 +266,19 @@ private final class Guides: NSView {
                     lastError = String(describing: error)
                     editor.report(error)
                     editor.viewportRender.mode = .raster
-                    try renderer.present(scene, settings: settings, in: metal, edr: false)
+                    try renderer.present(scene, settings: settings, in: metal, edr: false,
+                                         transform: look.transform, grade: look.grade,
+                                         frameIndex: frameIndex, assetRoot: assetRoot)
+                    compositeError = renderer.lastCompositeError
                 }
+            }
+            if compositeError != lastCompositeError {
+                if let compositeError {
+                    editor.message = compositeError
+                } else if editor.message == lastCompositeError {
+                    editor.message = nil
+                }
+                lastCompositeError = compositeError
             }
             editor.updatePictureInPicture(renderer: renderer)
             lastError = nil
@@ -313,7 +346,8 @@ private final class Guides: NSView {
             let tracer = try pathTracer()
             let config = editor.viewportRender.clamped()
             tracer.clamp = config.clamp
-            let frame = try tracer.render(scene, settings: settings, samples: config.samples,
+            let traceScene = scene.particles.isEmpty ? scene : scene.expandingParticles()
+            let frame = try tracer.render(traceScene, settings: settings, samples: config.samples,
                                           bounces: config.bounces, denoise: config.denoise)
             editor.pathTraceStatus.update(completed: config.samples, target: config.samples)
             return (frame, settings)
@@ -811,6 +845,7 @@ private final class Guides: NSView {
         if editor.drawSculptMode(view: rays, in: bounds) { return }
         if meshInput.draw(view: rays, in: bounds, backing: window?.backingScaleFactor) { return }
         if editor.drawBoneEdit(view: rays, badge: badge) { return }
+        editor.drawMotionPathAndOnionSkin(view: rays)
         if editor.posed != nil { editor.drawPose(view: rays, badge: badge); return }
         if editor.drawWeights(view: rays, in: bounds) { return }
         if editor.drawCurves(view: rays) { return }

@@ -34,7 +34,10 @@ struct Object {
     float4 material; // kind, alpha cutoff, has ORM map, indirect strength
     float4 chartOrigin, chartDensity, chartSize;
     float4 lights; // emitter lights (xy: bits 0-15, 16-31), principled flags (z), opacity (w)
-    float4 pbr0, pbr1, pbr2, pbr3, pbr4, pbr5; // unread when lights.z == 0
+    float4 pbr0, pbr1, pbr2, pbr3, pbr4; // unread when lights.z == 0
+    packed_float2 pbr5;
+    uint anisoPacked; // unorm2x16: anisotropy (low), anisotropyRotation (high)
+    uint lightMask; // light-linking receiver mask (0xffffffff = all lights)
 };
 struct VertexIn {
     float3 position [[attribute(0)]];
@@ -1117,7 +1120,7 @@ float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, flo
 \(area ? "    float4 localVis = evalLocalShadows(in.relative, unit(in.normal), areaLights, localShadows);\n" : "")    while (mask != 0) {
         uint i = ctz(mask);
         mask &= mask - 1;
-        float4 light = f.lights[i].position;
+\(area ? "        if (areaLights.counts.w != 0u && !lightLinked(pointLinkBit(i, areaLights), o.lightMask)) continue;\n" : "")        float4 light = f.lights[i].position;
         float3 delta = light.xyz - in.relative;
         float d2 = dot(delta, delta), fade = 1 - saturate(d2 * light.w);
         if (fade <= 0 || d2 < 1e-12f) continue;
@@ -1127,7 +1130,7 @@ float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, flo
     }
 \(area ? """
     if (areaLights.counts.x > 0u && s.kind != waterKind && s.kind != liquidKind && s.kind != glassKind) {
-        lit += areaLightStandard(s, v, in.relative, areaLights, localVis);
+        lit += areaLightStandard(s, v, in.relative, areaLights, localVis, o.lightMask);
     }
 """ : "")
 \(emitters ? """
@@ -1200,6 +1203,130 @@ float4 displayTransform(float3 color, float exposure, float headroom) {
 }
 fragment float4 display(Screen in [[stage_in]], texture2d<float> image [[texture(0)]], constant float4 &params [[buffer(0)]]) {
     return displayTransform(resolve(image, in, params.xy), params.z, params.w);
+}
+
+struct DisplayUniforms {
+    float4 params;
+    float2 inverseDepth;
+    uint mode;
+    uint pad;
+};
+
+float3 displaySRGBToLinear(float3 y) {
+    float3 c = saturate(y);
+    float3 lo = c / 12.92f;
+    float3 hi = powr((c + 0.055f) / 1.055f, float3(2.4f));
+    return select(hi, lo, c <= 0.04045f);
+}
+
+float3 displayAgXSigmoid(float3 x) {
+    float3 x2 = x * x;
+    float3 x4 = x2 * x2;
+    float3 t6 = 15.5f * x4 * x2;
+    float3 t5 = -40.14f * x4 * x;
+    float3 t4 = 31.96f * x4;
+    float3 t3 = -6.868f * x2 * x;
+    float3 t2 = 0.4298f * x2;
+    float3 t1 = 0.1191f * x - 0.00232f;
+    return saturate(t6 + t5 + t4 + t3 + t2 + t1);
+}
+
+float3 displayRec2020(float3 c) {
+    return float3(0.627404f * c.x + 0.329283f * c.y + 0.043313f * c.z,
+                  0.069097f * c.x + 0.919540f * c.y + 0.011362f * c.z,
+                  0.016391f * c.x + 0.088013f * c.y + 0.895595f * c.z);
+}
+
+float3 displayShoulder(float3 x, float knee, float limit) {
+    float range = limit - knee;
+    float3 pos = select(float3(0.0f), x, x > 0.0f);
+    float3 rolled = knee + range * (1.0f - exp(-(pos - knee) / range));
+    return select(pos, rolled, pos > knee);
+}
+
+float3 displayPQ(float3 y) {
+    const float m1 = 2610.0f / 16384.0f;
+    const float m2 = 2523.0f / 4096.0f * 128.0f;
+    const float c1 = 3424.0f / 4096.0f;
+    const float c2 = 2413.0f / 4096.0f * 32.0f;
+    const float c3 = 2392.0f / 4096.0f * 32.0f;
+    float3 pos = select(float3(0.0f), y, y > 0.0f);
+    float3 p = select(float3(0.0f), powr(pos, float3(m1)), pos > 0.0f);
+    float3 ratio = (c1 + c2 * p) / (1.0f + c3 * p);
+    return select(float3(0.0f), powr(ratio, float3(m2)), ratio > 0.0f);
+}
+
+float3 displayHLG(float3 e) {
+    const float a = 0.17883277f;
+    const float b = 0.28466892f;
+    const float c = 0.55991073f;
+    float3 pos = select(float3(0.0f), e, e > 0.0f);
+    float3 lo = sqrt(3.0f * pos);
+    float3 hi = a * log(max(12.0f * pos - b, float3(1e-20f))) + c;
+    return select(hi, lo, pos <= (1.0f / 12.0f));
+}
+
+// Converts scene-linear Rec.709 color to linear sRGB attachment values (the sRGB
+// drawable performs the sRGB transfer automatically; EDR layers expect linear).
+float4 displayTransformMode(float3 color, float exposure, float headroom, uint mode) {
+    if (mode == 0u) return displayTransform(color, exposure, headroom);
+    if (mode == 6u) return float4(color, 1.0f);
+    float3 scaled = color * exposure;
+    float3 x = select(float3(0.0f), scaled, scaled > 0.0f);
+    if (mode == 2u || mode == 3u) {
+        const float minEV = -12.47393f;
+        const float maxEV = 4.026069f;
+        const float invSpan = 1.0f / (maxEV - minEV);
+        float3 inset = float3(
+            0.84236416f * x.x + 0.07842290f * x.y + 0.07921294f * x.z,
+            0.04232981f * x.x + 0.87850114f * x.y + 0.07916906f * x.z,
+            0.04237768f * x.x + 0.07843735f * x.y + 0.87918497f * x.z
+        );
+        float3 logged = saturate((log2(max(float3(1e-10f), inset)) - minEV) * invSpan);
+        float3 s = displayAgXSigmoid(logged);
+        if (mode == 3u) {
+            float3 p = select(float3(0.0f), powr(s, float3(1.35f)), s > 0.0f);
+            float luma = 0.2126f * p.x + 0.7152f * p.y + 0.0722f * p.z;
+            s = luma + 1.4f * (p - luma);
+        }
+        float3 outset = saturate(float3(
+            1.19704227f * s.x - 0.09801725f * s.y - 0.09902501f * s.z,
+            -0.05290407f * s.x + 1.15186052f * s.y - 0.09895645f * s.z,
+            -0.05297886f * s.x - 0.09803982f * s.y + 1.15101868f * s.z
+        ));
+        float3 linearOut = select(float3(0.0f), powr(outset, float3(2.2f)), outset > 0.0f);
+        if (headroom > 1.0f) {
+            float span = headroom - 1.0f;
+            float peak = max(x.x, max(x.y, x.z));
+            float excess = max(peak - 1.0f, 0.0f);
+            linearOut *= 1.0f + span * (1.0f - exp(-excess / span));
+        }
+        return float4(linearOut, 1.0f);
+    }
+    if (mode == 1u) {
+        if (headroom > 0.0f) return float4(displayShoulder(x, 0.75f, max(headroom, 0.76f)), 1.0f);
+        float3 c = saturate(x * (2.51f * x + 0.03f) / (x * (2.43f * x + 0.59f) + 0.14f));
+        float3 sig = select(float3(0.0f), powr(c, float3(1.0f / 2.4f)), c > 0.0f);
+        return float4(displaySRGBToLinear(sig), 1.0f);
+    }
+    if (mode == 4u) {
+        if (headroom > 0.0f) return float4(displayShoulder(x, 0.75f, max(headroom, 0.76f)), 1.0f);
+        float3 nits = displayRec2020(x) * 203.0f;
+        float3 sig = displayPQ(displayShoulder(nits, 600.0f, 1000.0f) / 10000.0f);
+        return float4(displaySRGBToLinear(sig), 1.0f);
+    }
+    if (mode == 5u) {
+        if (headroom > 0.0f) return float4(displayShoulder(x, 0.75f, max(headroom, 0.76f)), 1.0f);
+        float3 e = displayRec2020(x) * 0.26496f;
+        float3 sig = displayHLG(displayShoulder(e, 0.6f, 1.0f));
+        return float4(displaySRGBToLinear(sig), 1.0f);
+    }
+    return displayTransform(color, exposure, headroom);
+}
+
+fragment float4 displayTransformed(Screen in [[stage_in]], texture2d<float> image [[texture(0)]],
+                                   constant DisplayUniforms &u [[buffer(0)]]) {
+    return displayTransformMode(resolve(image, in, u.params.xy), u.params.z, u.params.w, u.mode);
 }
 """
 #endif

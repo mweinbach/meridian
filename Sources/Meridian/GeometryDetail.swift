@@ -207,7 +207,7 @@ extension Model {
             let mesh = prepared[key] ?? part.mesh.preparingDetail()
             prepared[key] = mesh
             if mesh !== part.mesh {
-                result[i] = Part(mesh: mesh, material: part.material, materialName: part.materialName)
+                result[i] = Part(mesh: mesh, material: part.material, materialName: part.materialName, nodeName: part.nodeName)
             }
         }
         return result
@@ -221,7 +221,7 @@ extension Draw {
               worldError > 0, worldError.isFinite else { return self }
         let stretch = max(abs(scale.x), abs(scale.y), abs(scale.z))
         guard let level = mesh.detailLevels.last(where: { $0.error * stretch <= worldError }) else { return self }
-        var draw = Draw(mesh: level.mesh, material: material, offset: offset, scale: scale, yaw: yaw)
+        var draw = Draw(mesh: level.mesh, material: material, offset: offset, scale: scale, yaw: yaw, lightMask: lightMask)
         draw.irradiance = irradiance
         return draw
     }

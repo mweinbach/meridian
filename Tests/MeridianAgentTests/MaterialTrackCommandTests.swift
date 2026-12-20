@@ -35,7 +35,8 @@ final class MaterialTrackCommandTests: XCTestCase {
             "color", "emission", "emissionStrength", "metallic", "roughness",
             "specular", "specularTint", "ior", "clearcoat", "clearcoatRoughness",
             "sheen", "sheenRoughness", "sheenTint", "transmission", "attenuationColor",
-            "attenuationDistance", "subsurface", "subsurfaceRadius", "subsurfaceScale", "opacity"
+            "attenuationDistance", "subsurface", "subsurfaceRadius", "subsurfaceScale", "opacity",
+            "anisotropy", "anisotropyRotation"
         ])
         try send(#"{"op":"animatable","target":"material:Missing"}"#, ok: false)
         try send(#"{"op":"trackKey","loop":"shine","target":"material:steel","path":"roughness","tick":0,"value":0.2,"duration":60}"#, ok: false)

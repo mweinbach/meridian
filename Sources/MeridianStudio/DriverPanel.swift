@@ -261,8 +261,14 @@ private struct DriverCard: View {
     }
 
     @ViewBuilder private var targetEditor: some View {
-        let isShapeKey: Bool = { if case .shapeKey = driver.target { return true }; return false }()
-        choice("Target", value: isShapeKey ? "Shape key" : "Property", options: ["Property", "Shape key"], optional: false) { pick in
+        let targetKindLabel: String = {
+            switch driver.target {
+            case .property: "Property"
+            case .shapeKey: "Shape key"
+            case .joint: "Joint"
+            }
+        }()
+        choice("Target", value: targetKindLabel, options: ["Property", "Shape key", "Joint"], optional: false) { pick in
             guard let pick else { return }
             var next = driver
             if pick == "Shape key" {
@@ -270,6 +276,11 @@ private struct DriverCard: View {
                 let sk = shapeKeys(for: ent).first ?? ""
                 guard !sk.isEmpty else { validationError = "No entity with a shape key in this scene."; return }
                 next.target = .shapeKey(entity: ent, shapeKey: sk)
+            } else if pick == "Joint" {
+                let ent = entityIDs.first { !jointNames(for: $0).isEmpty } ?? ""
+                let joint = jointNames(for: ent).first ?? ""
+                guard !ent.isEmpty, !joint.isEmpty else { validationError = "No rigged entity in this scene."; return }
+                next.target = .joint(entity: ent, joint: joint, channel: .rotX)
             } else {
                 let ent = entityIDs.first ?? ""
                 next.target = .property(target: ent.isEmpty ? .environment : .entity(ent), path: ent.isEmpty ? "fogDensity" : "yaw")
@@ -317,6 +328,28 @@ private struct DriverCard: View {
                 var next = driver
                 next.target = .shapeKey(entity: ent, shapeKey: pick)
                 commit(next, label: "Driver shape key")
+            }
+        case .joint(let ent, let joint, let channel):
+            let rigged = entityIDs.filter { !jointNames(for: $0).isEmpty }
+            choice("Entity", value: ent, options: rigged.isEmpty ? [ent] : rigged, optional: false) { pick in
+                guard let pick else { return }
+                let nextJoint = jointNames(for: pick).first ?? joint
+                var next = driver
+                next.target = .joint(entity: pick, joint: nextJoint, channel: channel)
+                commit(next, label: "Driver target entity")
+            }
+            let joints = jointNames(for: ent)
+            choice("Joint", value: joint, options: joints.isEmpty ? [joint] : joints, optional: false) { pick in
+                guard let pick else { return }
+                var next = driver
+                next.target = .joint(entity: ent, joint: pick, channel: channel)
+                commit(next, label: "Driver target joint")
+            }
+            choice("Channel", value: channel.rawValue, options: DriverJointChannel.allCases.map(\.rawValue), optional: false) { pick in
+                guard let pick, let ch = DriverJointChannel(rawValue: pick) else { return }
+                var next = driver
+                next.target = .joint(entity: ent, joint: joint, channel: ch)
+                commit(next, label: "Driver target channel")
             }
         }
     }

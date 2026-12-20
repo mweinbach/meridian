@@ -97,13 +97,26 @@ extension PolyEdit {
             return all
         case "limitedDissolve": return [Self.number("Angle · °", \.angle, default: 0.0873, in: 0...Self.halfTurn, scale: Self.degrees)]
         case "spin":
-            return [Self.sweep("Angle · °", default: 2 * .pi), Self.whole("Steps", \.count, 1...1024, default: 12),
+            let isFull = abs(abs(modifier.sweep ?? angle ?? 2 * .pi) - 2 * .pi) <= 1e-5
+            return [Self.sweep("Angle · °", default: 2 * .pi),
+                    Field(id: "Steps", control: .integer(1...256, { $0.modifier.steps ?? $0.count ?? 12 }, { edit, n in
+                        let clamped = min(256, max(1, n))
+                        edit.count = clamped
+                        edit.modifier.steps = nil
+                    })),
                     Field(id: "Axis", control: .vector({ D3($0.normal ?? V3(0, 1, 0)) }, { edit, v in
                         // A zero axis has no direction; keep the last one.
                         let next = V3(D3(min(1e6, max(-1e6, v.x)), min(1e6, max(-1e6, v.y)), min(1e6, max(-1e6, v.z))))
                         if length(next) > 0 { edit.normal = next }
                     })),
-                    Self.bounded("Axis point · m", \.pivot)]
+                    Self.bounded("Axis point · m", \.pivot),
+                    Field(id: "Duplicate", control: .toggle({ $0.modifier.duplicate == true }, {
+                        $0.modifier.duplicate = $1 ? true : nil
+                    })),
+                    Field(id: "Auto merge", control: .toggle({ $0.modifier.autoMerge ?? isFull }, {
+                        $0.modifier.autoMerge = $1 == isFull ? nil : $1
+                    })),
+                    Self.number("Merge distance · m", \.modifier.mergeDistance, default: 1e-5, in: 0...1e6)]
         case "extrudeAlong":
             return [Field(id: "Path · m", control: .points(2...4096, { $0.modifier.path ?? [] }, { edit, points in
                         edit.modifier.path = points.map { V3(min(1e6, max(-1e6, $0.x)), min(1e6, max(-1e6, $0.y)), min(1e6, max(-1e6, $0.z))) }
@@ -112,6 +125,19 @@ extension PolyEdit {
                         $0.modifier.sweep = $1 == 0 ? nil : Float(min(Self.sweepLimit, max(-Self.sweepLimit, $1)) / Self.degrees)
                     })),
                     Self.number("End scale", \.amount, default: 1, in: 1e-3...1000)]
+        case "extrudeAlongPath":
+            return [Field(id: "Curve", control: .asset(.curve, none: nil, { $0.modifier.curve }, { $0.modifier.curve = $1 })),
+                    Field(id: "Steps", control: .integer(1...256, { $0.modifier.steps ?? $0.count ?? 16 }, {
+                        $0.modifier.steps = min(256, max(1, $1))
+                        $0.count = nil
+                    })),
+                    Field(id: "Twist · °", control: .number({ Double($0.modifier.twist ?? 0) * Self.degrees }, {
+                        $0.modifier.twist = $1 == 0 ? nil : Float(min(Self.sweepLimit, max(-Self.sweepLimit, $1)) / Self.degrees)
+                    })),
+                    Self.number("Taper", \.modifier.taper, default: 1, in: 0.01...10),
+                    Field(id: "Flip normals", control: .toggle({ $0.modifier.flipNormals == true }, {
+                        $0.modifier.flipNormals = $1 ? true : nil
+                    }))]
         case "deform":
             let how = mode ?? "twist"
             var all = [Field(id: "Deform", control: .choice(["twist", "bend", "taper", "stretch", "shear"], { $0.mode ?? "twist" }, { edit, next in
@@ -282,12 +308,18 @@ extension PolyEdit {
             if let size = modifier.resolution { parts.append("\(size) px") }
         case "limitedDissolve": parts.append("under \(Self.degrees(angle ?? 0.0873))")
         case "spin":
-            let steps = count ?? 12
-            parts.append("\(Self.degrees(modifier.sweep ?? 2 * .pi)) · \(steps) step\(steps == 1 ? "" : "s")")
+            let steps = modifier.steps ?? count ?? 12
+            parts.append("\(Self.degrees(modifier.sweep ?? angle ?? 2 * .pi)) · \(steps) step\(steps == 1 ? "" : "s")")
+            if modifier.duplicate == true { parts.append("duplicate") }
         case "extrudeAlong":
             parts.append("\(modifier.path?.count ?? 0) points")
             if let sweep = modifier.sweep, sweep != 0 { parts.append("twist \(Self.degrees(sweep))") }
             if let amount, amount != 1 { parts.append(String(format: "end × %.3g", amount)) }
+        case "extrudeAlongPath":
+            let steps = modifier.steps ?? count ?? 16
+            parts.append("along \(modifier.curve ?? "nothing") · \(steps) step\(steps == 1 ? "" : "s")")
+            if let twist = modifier.twist, twist != 0 { parts.append("twist \(Self.degrees(twist))") }
+            if let taper = modifier.taper, taper != 1 { parts.append(String(format: "taper × %.3g", taper)) }
         case "deform":
             let along = "along \((axis ?? "y").uppercased())"
             if mode == "taper" { parts.append(String(format: "taper to %.3g", amount ?? 1) + " " + along) }

@@ -1,4 +1,5 @@
 #if os(macOS)
+import Meridian
 import SwiftUI
 
 /// Compact `Raster` / `Rendered` toggle and settings popover for the Studio header.
@@ -132,6 +133,19 @@ private struct ViewportRenderPopover: View {
                         if ViewportRenderSettings.parseClamp(clampText) != next { clampText = formatted }
                     }
                     .help("Max bounced luminance past the first blurry surface (blank = off)")
+            }
+            ViewportAdaptiveSamplingFields(editor: editor)
+            Divider()
+            row("View") {
+                Picker("", selection: $editor.viewportRender.viewTransform) {
+                    Text("Default").tag(DisplayTransform?.none)
+                    ForEach(ViewportRenderSettings.liveTransforms, id: \.self) { t in
+                        Text(t.title).tag(DisplayTransform?.some(t))
+                    }
+                }.labelsHidden().frame(width: 118)
+            }
+            row("Live grade") {
+                Toggle("", isOn: $editor.viewportRender.liveGrade).labelsHidden().toggleStyle(.switch).controlSize(.mini)
             }
             if editor.viewportRender.mode == .pathTrace {
                 Divider()

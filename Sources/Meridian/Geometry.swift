@@ -293,6 +293,10 @@ public struct Material: Sendable {
     public var subsurfaceRadius: V3?
     public var subsurfaceScale: Float?
     public var opacity: Float?
+    public var anisotropy: Float?
+    public var anisotropyRotation: Float?
+    public var energyCompensation: Bool?
+    public var clearcoatMap, sheenMap, transmissionMap, opacityMap: Texture2D?
     /// A depth-averaged basin has one interface. A closed particle shell
     /// can have a second water-to-air crossing around a droplet or a jet.
     @_spi(MeridianShaders) public var liquidIsOpen = false
@@ -326,6 +330,12 @@ public struct Material: Sendable {
             || transmission != nil || attenuationColor != nil || attenuationDistance != nil || thinWalled != nil
             || subsurface != nil || subsurfaceRadius != nil || subsurfaceScale != nil
             || opacity != nil
+            || anisotropy != nil || anisotropyRotation != nil || energyCompensation != nil
+            || hasPrincipledMaps
+    }
+
+    var hasPrincipledMaps: Bool {
+        clearcoatMap != nil || sheenMap != nil || transmissionMap != nil || opacityMap != nil
     }
 
     /// Whether any principled layer differs from its neutral default and affects shading.
@@ -339,7 +349,8 @@ public struct Material: Sendable {
     /// Whether the rasterizers must draw this surface in the translucent backdrop pass.
     var isPrincipledTranslucent: Bool {
         guard kind != .water && kind != .liquid && kind != .glass && kind != .whitewater && kind != .rain else { return false }
-        return (opacity ?? 1) < 0.999 || ((transmission ?? 0) > 0 && metallic < 1)
+        let hasTrans = (transmission ?? (transmissionMap != nil ? 1 : 0)) > 0
+        return (opacity ?? 1) < 0.999 || opacityMap != nil || (hasTrans && metallic < 1)
     }
 
     /// Whether shadow maps include this surface. Matches `kind.castsShadow` whenever
@@ -353,22 +364,33 @@ public struct Material: Sendable {
 
     /// Whether path-tracer shadow rays pass partially through this surface instead of blocking outright.
     var hasTransparentShadow: Bool {
-        (opacity ?? 1) < 1 || ((transmission ?? 0) > 0 && metallic < 1)
+        let hasTrans = (transmission ?? (transmissionMap != nil ? 1 : 0)) > 0
+        return (opacity ?? 1) < 1 || opacityMap != nil || (hasTrans && metallic < 1)
     }
 
     /// Compact bitmask of active principled layers shared by CPU and Metal.
     /// Zero guarantees the legacy shading path runs without extra reads.
     var principledFlags: UInt32 {
         var f: UInt32 = 0
+        let allowVolume = kind != .glass && kind != .water && kind != .liquid
         if (specular != nil && specular != 1)
             || (specularTint != nil && specularTint != V3(repeating: 1))
             || (ior != nil && ior != 1.5) { f |= 1 }
-        if (clearcoat ?? 0) > 0 { f |= 2 }
-        if (sheen ?? 0) > 0 { f |= 4 }
-        if (transmission ?? 0) > 0 && kind != .glass && kind != .water && kind != .liquid { f |= 8 }
-        if (subsurface ?? 0) > 0 && kind != .glass && kind != .water && kind != .liquid { f |= 16 }
-        if (opacity ?? 1) < 1 { f |= 32 }
+        let effCoat = clearcoat ?? (clearcoatMap != nil ? 1 : 0)
+        if effCoat > 0 { f |= 2 }
+        let effSheen = sheen ?? (sheenMap != nil ? 1 : 0)
+        if effSheen > 0 { f |= 4 }
+        let effTrans = allowVolume ? (transmission ?? (transmissionMap != nil ? 1 : 0)) : 0
+        if effTrans > 0 { f |= 8 }
+        if (subsurface ?? 0) > 0 && allowVolume { f |= 16 }
+        if (opacity ?? 1) < 1 || opacityMap != nil { f |= 32 }
         if thinWalled == true { f |= 64 }
+        if (anisotropy ?? 0) > 0 { f |= 128 }
+        if energyCompensation == true { f |= 256 }
+        if clearcoatMap != nil && effCoat > 0 { f |= 512 }
+        if sheenMap != nil && effSheen > 0 { f |= 1024 }
+        if transmissionMap != nil && effTrans > 0 { f |= 2048 }
+        if opacityMap != nil { f |= 4096 }
         // Keep 0 when only thinWalled is set without transmission or subsurface.
         if f == 64 { f = 0 }
         return f
@@ -383,10 +405,14 @@ public struct Material: Sendable {
             && attenuationDistance == other.attenuationDistance && thinWalled == other.thinWalled
             && subsurface == other.subsurface && subsurfaceRadius == other.subsurfaceRadius
             && subsurfaceScale == other.subsurfaceScale && opacity == other.opacity
+            && anisotropy == other.anisotropy && anisotropyRotation == other.anisotropyRotation
+            && energyCompensation == other.energyCompensation
+            && clearcoatMap === other.clearcoatMap && sheenMap === other.sheenMap
+            && transmissionMap === other.transmissionMap && opacityMap === other.opacityMap
     }
 
     /// Overlay non-nil principled layer fields from a resolved `VisualMaterial`.
-    public mutating func applyLayers(from look: VisualMaterial) {
+    public mutating func applyLayers(from look: VisualMaterial, textures: [String: Texture2D] = [:]) {
         if let v = look.specular { specular = v }
         if let v = look.specularTint { specularTint = v }
         if let v = look.ior { ior = v }
@@ -403,6 +429,13 @@ public struct Material: Sendable {
         if let v = look.subsurfaceRadius { subsurfaceRadius = v }
         if let v = look.subsurfaceScale { subsurfaceScale = v }
         if let v = look.opacity { opacity = v }
+        if let v = look.anisotropy { anisotropy = v }
+        if let v = look.anisotropyRotation { anisotropyRotation = v }
+        if let v = look.energyCompensation { energyCompensation = v }
+        if let k = look.clearcoatMap, let t = textures[k] { clearcoatMap = t }
+        if let k = look.sheenMap, let t = textures[k] { sheenMap = t }
+        if let k = look.transmissionMap, let t = textures[k] { transmissionMap = t }
+        if let k = look.opacityMap, let t = textures[k] { opacityMap = t }
     }
 
     public init(color: V3 = V3(repeating: 1), metallic: Float = 0, roughness: Float = 0.7,
@@ -414,7 +447,10 @@ public struct Material: Sendable {
                 sheen: Float? = nil, sheenRoughness: Float? = nil, sheenTint: V3? = nil,
                 transmission: Float? = nil, attenuationColor: V3? = nil, attenuationDistance: Float? = nil,
                 thinWalled: Bool? = nil, subsurface: Float? = nil, subsurfaceRadius: V3? = nil,
-                subsurfaceScale: Float? = nil, opacity: Float? = nil) {
+                subsurfaceScale: Float? = nil, opacity: Float? = nil,
+                anisotropy: Float? = nil, anisotropyRotation: Float? = nil, energyCompensation: Bool? = nil,
+                clearcoatMap: Texture2D? = nil, sheenMap: Texture2D? = nil,
+                transmissionMap: Texture2D? = nil, opacityMap: Texture2D? = nil) {
         self.emissionMap = emissionMap
         self.color = color
         self.metallic = metallic
@@ -442,6 +478,13 @@ public struct Material: Sendable {
         self.subsurfaceRadius = subsurfaceRadius
         self.subsurfaceScale = subsurfaceScale
         self.opacity = opacity
+        self.anisotropy = anisotropy
+        self.anisotropyRotation = anisotropyRotation
+        self.energyCompensation = energyCompensation
+        self.clearcoatMap = clearcoatMap
+        self.sheenMap = sheenMap
+        self.transmissionMap = transmissionMap
+        self.opacityMap = opacityMap
     }
 }
 
@@ -455,6 +498,8 @@ public struct Draw: Sendable {
     public internal(set) var irradiance: Irradiance?
     /// Cryptomatte hash of the owning entity ID, or 0 for terrain, water and effects.
     public internal(set) var object: UInt32 = 0
+    /// Light-linking visibility bitmask (default `.max` receives every linked light).
+    public var lightMask: UInt32 = .max
     /// How a modeling view shows this draw in place of its material. Nil draws it as the scene does.
     public var display: ModelingDisplay?
     /// The runs of indices of a live mesh that one view can see, where
@@ -462,19 +507,21 @@ public struct Draw: Sendable {
     var spans: [Range<Int>]?
     let cosine, sine: Float
 
-    public init(mesh: Mesh, material: Material, offset: V3, scale: V3 = V3(repeating: 1), yaw: Float = 0) {
+    public init(mesh: Mesh, material: Material, offset: V3, scale: V3 = V3(repeating: 1), yaw: Float = 0,
+                lightMask: UInt32 = .max) {
         self.mesh = mesh
         self.material = material
         self.offset = offset
         self.scale = scale
         self.yaw = yaw
+        self.lightMask = lightMask
         cosine = cosf(yaw)
         sine = sinf(yaw)
     }
 
     /// The same draw of another mesh, with everything a renderer was told about it.
     func replacing(mesh: Mesh) -> Draw {
-        var draw = Draw(mesh: mesh, material: material, offset: offset, scale: scale, yaw: yaw)
+        var draw = Draw(mesh: mesh, material: material, offset: offset, scale: scale, yaw: yaw, lightMask: lightMask)
         draw.irradiance = irradiance
         draw.object = object
         draw.display = display
@@ -543,12 +590,20 @@ public struct RenderScene: Sendable {
     public var skin: SkinSettings?
     /// Active heterogeneous smoke, fire, and static fog volumes (camera-relative, up to 8).
     public var volumes: [RenderVolume] = []
+    /// Active deterministic instanced particle batches (camera-relative; empty for path tracers when expanded to `draws`).
+    public var particles: [ParticleBatch] = []
     var shelters: [WeatherShelter] = []
     var bloomEnabled: Bool { effects?.bloom ?? (waterLevel != nil) }
     public let time: Float
     public let lights: [PointLight]
     /// Up to `AreaLight.maximumActive` (16) resolved analytic area lights in world space.
     public var areaLights: [SceneAreaLight] = []
+    /// Per-active-point-light link bit (`0` = unlinked, `1 << bit` = linked). Empty when unused.
+    public internal(set) var pointLightLinkBits: [UInt32] = []
+    /// Per-active-area-light link bit (`0` = unlinked, `1 << bit` = linked). Empty when unused.
+    public internal(set) var areaLightLinkBits: [UInt32] = []
+    /// `true` when at least one active light specifies collection-based light linking.
+    public var hasLightLinking: Bool { !pointLightLinkBits.isEmpty || !areaLightLinkBits.isEmpty }
     public let waterLevel: Double?
     public let weather: Weather?
     public let cloudOffset: V2
@@ -595,7 +650,7 @@ public struct RenderScene: Sendable {
         let reflected = allDraws.compactMap { draw -> Draw? in
             guard draw.material.kind != .water else { return nil }
             var copy = Draw(mesh: draw.mesh, material: draw.material, offset: draw.offset + displacement,
-                            scale: draw.scale, yaw: draw.yaw)
+                            scale: draw.scale, yaw: draw.yaw, lightMask: draw.lightMask)
             copy.irradiance = draw.irradiance
             copy.display = draw.display
             return copy
@@ -620,7 +675,10 @@ public struct RenderScene: Sendable {
         scene.skin = skin
         scene.shelters = shelters.map { $0.shifted(by: displacement) }
         if !volumes.isEmpty { scene.volumes = volumes.map { $0.shifted(by: displacement) } }
+        if !particles.isEmpty { scene.particles = particles.map { $0.shifted(by: displacement) } }
         scene.areaLights = areaLights
+        scene.pointLightLinkBits = pointLightLinkBits
+        scene.areaLightLinkBits = areaLightLinkBits
         return scene
     }
 

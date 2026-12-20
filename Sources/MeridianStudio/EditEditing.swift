@@ -122,8 +122,95 @@ extension Editor {
             guard edit.clips.indices.contains(index) else { return edit }
             var next = edit
             next.clips[index].speed = normalized
+            next.clips[index].speedCurve = nil
             return next
         }
+    }
+
+    func setClipSpeedCurve(_ curve: Curve?, on index: Int, label: String = "Clip speed ramp") {
+        updateEdit(label) { edit in
+            guard edit.clips.indices.contains(index) else { return edit }
+            var next = edit
+            if let curve {
+                next.clips[index].speed = nil
+                next.clips[index].speedCurve = curve
+            } else {
+                next.clips[index].speedCurve = nil
+            }
+            return next
+        }
+    }
+
+    func toggleClipSpeedCurve(on index: Int) {
+        guard let current = openEdit, current.clips.indices.contains(index) else { return }
+        if current.clips[index].speedCurve != nil {
+            let avg = openEditTimeline?.spans[safe: index]?.speedRamp?.averageSpeed ?? 1.0
+            setClipSpeed(avg, on: index)
+        } else {
+            let speed = current.clips[index].effectiveSpeed
+            let length = Double(max(1, openEditTimeline?.spans[safe: index]?.length ?? 60))
+            let curve = Curve(keys: [
+                CurveKey(tick: 0, value: speed, interpolation: .linear),
+                CurveKey(tick: length, value: speed, interpolation: .linear)
+            ])
+            setClipSpeedCurve(curve, on: index, label: "Enable speed ramp")
+        }
+    }
+
+    func addClipSpeedKey(on index: Int, tick: Double, value: Double) {
+        updateEdit("Add speed key") { edit in
+            guard edit.clips.indices.contains(index), var curve = edit.clips[index].speedCurve else { return edit }
+            let clamped = min(EditClip.speedRange.upperBound, max(EditClip.speedRange.lowerBound, value))
+            let t = max(0, tick)
+            guard !curve.keys.contains(where: { abs($0.tick - t) < 0.05 }) else { return edit }
+            curve.keys.append(CurveKey(tick: t, value: clamped, interpolation: .linear))
+            curve.keys.sort { $0.tick < $1.tick }
+            var next = edit
+            next.clips[index].speedCurve = curve
+            return next
+        }
+    }
+
+    func moveClipSpeedKey(on index: Int, key keyIndex: Int, tick: Double, value: Double, from startCurve: Curve, startEdit: Edit) {
+        dragEdit(from: startEdit) { edit in
+            guard edit.clips.indices.contains(index), startCurve.keys.indices.contains(keyIndex) else { return edit }
+            var curve = startCurve
+            let lo = keyIndex > 0 ? curve.keys[keyIndex - 1].tick + 0.05 : 0
+            let hi = keyIndex + 1 < curve.keys.count ? curve.keys[keyIndex + 1].tick - 0.05 : max(lo, tick)
+            curve.keys[keyIndex].tick = min(hi, max(lo, tick))
+            curve.keys[keyIndex].value = min(EditClip.speedRange.upperBound, max(EditClip.speedRange.lowerBound, value))
+            var next = edit
+            next.clips[index].speedCurve = curve
+            return next
+        }
+    }
+
+    func removeClipSpeedKey(on index: Int, key keyIndex: Int) {
+        updateEdit("Remove speed key") { edit in
+            guard edit.clips.indices.contains(index), var curve = edit.clips[index].speedCurve,
+                  curve.keys.count > 1, curve.keys.indices.contains(keyIndex) else { return edit }
+            curve.keys.remove(at: keyIndex)
+            var next = edit
+            next.clips[index].speedCurve = curve
+            return next
+        }
+    }
+
+    func setClipSpeedKeyInterpolation(on index: Int, key keyIndex: Int, _ interpolation: CurveInterpolation) {
+        updateEdit("Speed key interpolation") { edit in
+            guard edit.clips.indices.contains(index), var curve = edit.clips[index].speedCurve,
+                  curve.keys.indices.contains(keyIndex) else { return edit }
+            curve.keys[keyIndex].interpolation = interpolation
+            if interpolation != .linear { curve.keys[keyIndex].easing = nil }
+            var next = edit
+            next.clips[index].speedCurve = curve
+            return next
+        }
+    }
+
+    func setOverlayTrack(_ track: Int, on index: Int) {
+        let clamped = min(EditOverlay.trackRange.upperBound, max(EditOverlay.trackRange.lowerBound, track))
+        updateOverlay(index, label: "Overlay track") { $0.track = clamped == 0 ? nil : clamped }
     }
 
     func setClipGrade(_ grade: CompositeStack?, on index: Int, label: String = "Clip grade") {
@@ -270,6 +357,65 @@ extension Editor {
             var next = edit
             next.audioTracks = list.isEmpty ? nil : list
             return next
+        }
+    }
+
+    func toggleAudioGainCurve(on index: Int, duration: Double) {
+        guard let track = openEdit?.audioTracks?[safe: index] else { return }
+        if track.gainCurve != nil {
+            updateAudioTrack(index, label: "Clear gain curve") { $0.gainCurve = nil }
+        } else {
+            let endTick = max(1, duration)
+            let curve = Curve(keys: [
+                CurveKey(tick: 0, value: 1.0, interpolation: .linear),
+                CurveKey(tick: endTick, value: 1.0, interpolation: .linear)
+            ])
+            updateAudioTrack(index, label: "Enable gain curve") { $0.gainCurve = curve }
+        }
+    }
+
+    func addAudioGainKey(on index: Int, tick: Double, value: Double) {
+        updateAudioTrack(index, label: "Add gain key") { track in
+            guard var curve = track.gainCurve else { return }
+            let clamped = min(Double(EditAudioClip.gainRange.upperBound), max(0, value))
+            let t = max(0, tick)
+            guard !curve.keys.contains(where: { abs($0.tick - t) < 0.05 }) else { return }
+            curve.keys.append(CurveKey(tick: t, value: clamped, interpolation: .linear))
+            curve.keys.sort { $0.tick < $1.tick }
+            track.gainCurve = curve
+        }
+    }
+
+    func moveAudioGainKey(on index: Int, key keyIndex: Int, tick: Double, value: Double, from startCurve: Curve, startEdit: Edit) {
+        dragEdit(from: startEdit) { edit in
+            guard var list = edit.audioTracks, list.indices.contains(index),
+                  startCurve.keys.indices.contains(keyIndex) else { return edit }
+            var curve = startCurve
+            let lo = keyIndex > 0 ? curve.keys[keyIndex - 1].tick + 0.05 : 0
+            let hi = keyIndex + 1 < curve.keys.count ? curve.keys[keyIndex + 1].tick - 0.05 : max(lo, tick)
+            curve.keys[keyIndex].tick = min(hi, max(lo, tick))
+            curve.keys[keyIndex].value = min(Double(EditAudioClip.gainRange.upperBound), max(0, value))
+            list[index].gainCurve = curve
+            var next = edit
+            next.audioTracks = list
+            return next
+        }
+    }
+
+    func removeAudioGainKey(on index: Int, key keyIndex: Int) {
+        updateAudioTrack(index, label: "Remove gain key") { track in
+            guard var curve = track.gainCurve, curve.keys.count > 1, curve.keys.indices.contains(keyIndex) else { return }
+            curve.keys.remove(at: keyIndex)
+            track.gainCurve = curve
+        }
+    }
+
+    func setAudioGainKeyInterpolation(on index: Int, key keyIndex: Int, _ interpolation: CurveInterpolation) {
+        updateAudioTrack(index, label: "Gain key interpolation") { track in
+            guard var curve = track.gainCurve, curve.keys.indices.contains(keyIndex) else { return }
+            curve.keys[keyIndex].interpolation = interpolation
+            if interpolation != .linear { curve.keys[keyIndex].easing = nil }
+            track.gainCurve = curve
         }
     }
 

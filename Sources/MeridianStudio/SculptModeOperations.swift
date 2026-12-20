@@ -383,6 +383,13 @@ extension Editor {
         sculptEdit("Mask group \(group)", .mask(SculptMask(.group, combine: .add, groups: [group])))
     }
 
+    /// Apply a linear mask gradient between two object-space points; `erase` subtracts from the existing mask.
+    func maskSculptGradient(from: V3, to: V3, erase: Bool) {
+        guard from != to else { return }
+        let mask = SculptMask(.gradient, combine: erase ? .subtract : .replace, from: from, to: to)
+        sculptEdit(erase ? "Subtract gradient mask" : "Gradient mask", .mask(mask))
+    }
+
     /// Mask where the surface faces the eye, where it is hollow, or the paint group.
     func maskSculptBy(_ kind: SculptMask.Kind) {
         guard sculptMode != nil else { return }
