@@ -432,6 +432,7 @@ public final class AgentSession {
             return changed(camera)
         case "environment":
             let environment = try editedEnvironment(a)
+            try game.validateLightLinks(replacingEnvironment: environment)
             game.environment = environment
             return changed(environment)
         case "environmentPreset":
@@ -766,6 +767,13 @@ public final class AgentSession {
         if args.fields["castsShadow"] != nil {
             light.castsShadow = try args.bool("castsShadow", default: false)
         }
+        if args.fields["includeCollections"] != nil {
+            light.includeCollections = try args.optionalStringList("includeCollections")
+        }
+        if args.fields["excludeCollections"] != nil {
+            light.excludeCollections = try args.optionalStringList("excludeCollections")
+        }
+        if let reason = light.linkFault { throw Fault(reason) }
         return light
     }
 
@@ -1175,13 +1183,20 @@ public final class AgentSession {
         let png = try destination("png"), exr = try destination("exr")
         let camera = try a.viewpoint(default: game.viewCamera)
         let scene = game.scene(indirect: !trace, from: camera, aspect: settings.renderAspect, forRender: true)
+        let noiseThreshold: Float? = a.fields["noiseThreshold"] == nil ? nil : try a.float("noiseThreshold", default: 0)
+        let minSamples: Int? = a.fields["minSamples"] == nil ? nil : try a.integer("minSamples", default: 0)
         let (image, label) = try renderer.render(scene, settings: settings, backend: a.string("backend", default: "software"),
                                                  samples: trace ? samples : nil, bounces: bounces, denoise: a.bool("denoise", default: false),
-                                                 clamp: a.fields["clamp"] == nil ? nil : a.float("clamp", default: 0))
-        let metrics = try FrameMetrics(image, settings: settings, scene: scene, tick: game.tick,
+                                                 clamp: a.fields["clamp"] == nil ? nil : a.float("clamp", default: 0),
+                                                 noiseThreshold: noiseThreshold, minSamples: minSamples)
+        var metrics = try FrameMetrics(image, settings: settings, scene: scene, tick: game.tick,
                                        samples: trace ? samples : nil, bounces: trace ? bounces : nil, renderer: label,
                                        textureResidency: renderer.lastTextureResidency,
                                        emitters: trace ? nil : scene.emitterReport)
+        if let stats = renderer.lastAdaptiveStats {
+            metrics.averageSamples = stats.averageSamples
+            metrics.convergedFraction = stats.convergedFraction
+        }
         if let ppm { try image.ppm(settings: settings).write(to: ppm, options: .atomic) }
         if let pfm { try image.pfm().write(to: pfm, options: .atomic) }
         if let hdr { try image.radiance().write(to: hdr, options: .atomic) }

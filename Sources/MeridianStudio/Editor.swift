@@ -1009,6 +1009,8 @@ enum StudioError: LocalizedError {
         change(&env)
         guard env != game.environment else { return }
         guard env.isValid else { message = "Check light values, wind speed, fog and the order of the daylight keys."; return }
+        do { try game.validateLightLinks(replacingEnvironment: env) }
+        catch { message = error.localizedDescription; return }
         edit { $0.environment = env }
     }
 

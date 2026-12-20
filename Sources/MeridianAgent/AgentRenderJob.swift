@@ -3,6 +3,8 @@ import Meridian
 
 extension Catalog {
     static let clampNote = "cap on the bounced light one path sample adds past its first blurry surface, above 0; biased, omit for the true image"
+    static let noiseThresholdNote = "relative standard error threshold 0.0001...1.0 for deterministic adaptive path sampling; requires samples, omit to trace every sample"
+    static let minSamplesNote = "minimum path samples per pixel 1...samples when noiseThreshold is set; defaults to min(samples, 16)"
     static let renderJob = Operation("Run an ordered render job: EXR or PNG frame sequences with optional passes, and movies. Items without a scene render a copy of the live session. Sequences resume by skipping complete frames. Software and cpuPath sequences run in-process on any platform; Metal renderers and movies use meridian-metal beside the CLI. Returns per-item frames written, skipped, seconds per frame and samples. See Docs/FilmOutput.md.", [
         "job": "renderJob object {items:[renderJobItem]}; paths are project-relative",
         "path": "project-relative .json render job file; use instead of job"
@@ -20,7 +22,9 @@ extension Catalog {
         "samples": "path samples per pose \(RayRenderer.sampleRange), default 64", "bounces": "path bounces \(RayRenderer.bounceRange), default 3",
         "denoise": "denoise metalPath poses, default false",
         "clamp": Catalog.clampNote,
-        "passes": "any of depth, normal, albedo, emission, motion, object (Cryptomatte) for sequences",
+        "noiseThreshold": Catalog.noiseThresholdNote,
+        "minSamples": Catalog.minSamplesNote,
+        "passes": "any of " + RenderPass.allCases.map(\.rawValue).joined(separator: ", ") + " for sequences",
         "passFiles": "also write each pass as its own EXR (always on for PNG sequences with passes)",
         "matteSamples": "object coverage samples per pixel axis 1...8, default 3",
         "passSamples": "rays per pixel 1...256 for passes sampled like the beauty: its sub-pixel offsets, lens and shutter samples; omit for pixel centres",

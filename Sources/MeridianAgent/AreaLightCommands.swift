@@ -21,7 +21,9 @@ extension Catalog {
                 "range": "optional smooth cutoff radius in meters, 0.01...1e6; null is unclipped in path tracers and auto-estimated in raster",
                 "castsShadow": "shadow toggle: null (default) is false in raster and true in path tracers; true enables shadows (rectangle/disk in raster up to 4 slots); false disables shadows",
                 "shadowBias": "shadow normal/depth bias in meters, 0...0.1, default 0.002; null resets",
-                "enabled": "enable the area light, default true; null resets"
+                "enabled": "enable the area light, default true; null resets",
+                "includeCollections": "optional array of trimmed non-empty collection names restricting illumination; null resets (at most 32 linked lights per scene)",
+                "excludeCollections": "optional array of trimmed non-empty collection names excluded from illumination; null resets (cannot overlap includeCollections)"
             ]
         ),
         "clearAreaLight": Operation(
@@ -73,6 +75,14 @@ extension Catalog {
         case "range": shape = num(0.01, 1e6, nullable: true)
         case "shadowBias": shape = num(0, 0.1, nullable: true)
         case "normalize", "twoSided", "visibleInCamera", "castsShadow", "enabled": shape = nullableBool
+        case "includeCollections", "excludeCollections":
+            let list: JSON = .object([
+                "type": .string("array"),
+                "items": .object(["type": .string("string"), "pattern": .string(#"\S"#),
+                                  "maxLength": .integer(SceneCollection.maximumNameLength)]),
+                "uniqueItems": .bool(true)
+            ])
+            shape = ["anyOf": .array([list, .object(["type": .string("null")])])]
         default: shape = ["type": .string("string")]
         }
         shape["description"] = .string(description)
@@ -148,9 +158,35 @@ extension AgentSession {
         if let val = a.fields["enabled"] {
             light.enabled = val == .null ? nil : try a.bool("enabled", default: true)
         }
+        if a.fields["includeCollections"] != nil {
+            light.includeCollections = try a.optionalStringList("includeCollections")
+        }
+        if a.fields["excludeCollections"] != nil {
+            light.excludeCollections = try a.optionalStringList("excludeCollections")
+        }
         if let fault = light.fault { throw Fault(fault) }
         entity.areaLight = light
+        try game.validateLightLinks(replacing: name, entity: entity)
         try game.upsert(entity)
         return changed(game.entities[name])
+    }
+}
+
+extension Arguments {
+    /// Decode an optional nullable array of strings (for `includeCollections` / `excludeCollections`).
+    func optionalStringList(_ key: String) throws -> [String]? {
+        guard let raw = fields[key], raw != .null else { return nil }
+        guard case .array(let items) = raw else {
+            throw Fault("\(key) must be an array of collection names or null")
+        }
+        var result = [String]()
+        result.reserveCapacity(items.count)
+        for item in items {
+            guard case .string(let s) = item else {
+                throw Fault("\(key) must contain only strings")
+            }
+            result.append(s)
+        }
+        return result
     }
 }

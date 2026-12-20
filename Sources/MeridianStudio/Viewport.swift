@@ -229,7 +229,10 @@ private final class Guides: NSView {
             case let .trace(samples, bounces, denoise, clamp):
                 do {
                     let tracer = try pathTracer()
+                    let config = editor.viewportRender.clamped()
                     tracer.clamp = clamp
+                    tracer.noiseThreshold = config.noiseThreshold
+                    tracer.minSamples = config.minSamples
                     let presented = try tracer.present(scene, settings: settings, samples: samples,
                                                        bounces: bounces, in: metal, edr: false, denoise: denoise)
                     if presented {

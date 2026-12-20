@@ -163,12 +163,23 @@ import Meridian
         } else if plan.renderer == .metalPath {
             let tracer = try MetalRayRenderer()
             tracer.clamp = plan.clamp
+            tracer.noiseThreshold = plan.noiseThreshold
+            tracer.minSamples = plan.minSamples
             inner = FrameRenderer(name: "Metal path tracing", indirect: false, samples: plan.samples, bounces: plan.bounces) {
                 scene, settings, seed in
-                try tracer.render(scene, settings: settings, samples: plan.samples, bounces: plan.bounces, denoise: plan.denoise, seed: seed)
+                try tracer.render(scene, settings: settings, samples: plan.samples, bounces: plan.bounces,
+                                  denoise: plan.denoise, seed: seed, noiseThreshold: plan.noiseThreshold,
+                                  minSamples: plan.minSamples)
             }
             inner.traced = { scene, settings, seed, count in
-                try tracer.render(scene, settings: settings, samples: count, bounces: plan.bounces, denoise: plan.denoise, seed: seed)
+                try tracer.render(scene, settings: settings, samples: count, bounces: plan.bounces,
+                                  denoise: plan.denoise, seed: seed, noiseThreshold: plan.noiseThreshold,
+                                  minSamples: AdaptiveSampling.clampedMinSamples(plan.minSamples, for: count))
+            }
+            inner.renderWithPasses = { scene, settings, seed, passes in
+                try tracer.renderWithPasses(scene, settings: settings, samples: plan.samples, bounces: plan.bounces,
+                                            denoise: plan.denoise, seed: seed, noiseThreshold: plan.noiseThreshold,
+                                            minSamples: plan.minSamples, passes: passes)
             }
         } else {
             inner = try FrameRenderer.portable(plan)
@@ -182,6 +193,12 @@ import Meridian
             frames.traced = {
                 try Task.checkCancellation()
                 return try traced($0, $1, $2, $3)
+            }
+        }
+        if let renderWithPasses = inner.renderWithPasses {
+            frames.renderWithPasses = {
+                try Task.checkCancellation()
+                return try renderWithPasses($0, $1, $2, $3)
             }
         }
         return frames

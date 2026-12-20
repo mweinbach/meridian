@@ -133,6 +133,7 @@ private struct ViewportRenderPopover: View {
                     }
                     .help("Max bounced luminance past the first blurry surface (blank = off)")
             }
+            ViewportAdaptiveSamplingFields(editor: editor)
             if editor.viewportRender.mode == .pathTrace {
                 Divider()
                 HStack(spacing: 6) {

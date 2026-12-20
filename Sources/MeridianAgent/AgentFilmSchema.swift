@@ -29,6 +29,20 @@ extension MCPServer {
         case "scale" where item: return number(0.1, 4)
         case "clamp" where item || operation == "render":
             return ["type": .string("number"), "exclusiveMinimum": .integer(0), "maximum": .integer(65504)]
+        case "noiseThreshold" where item || operation == "render" || operation == "previewAsset":
+            return number(Double(AdaptiveSampling.thresholdRange.lowerBound),
+                          Double(AdaptiveSampling.thresholdRange.upperBound))
+        case "minSamples" where item || operation == "render" || operation == "previewAsset":
+            return number(Double(RayRenderer.sampleRange.lowerBound),
+                          Double(RayRenderer.sampleRange.upperBound), integer: true)
+        case "includeCollections", "excludeCollections" where operation == "pointLight" || operation == "light":
+            let list: JSON = .object([
+                "type": .string("array"),
+                "items": .object(["type": .string("string"), "pattern": .string(#"\S"#),
+                                  "maxLength": .integer(SceneCollection.maximumNameLength)]),
+                "uniqueItems": .bool(true)
+            ])
+            return ["anyOf": .array([list, .object(["type": .string("null")])])]
         case "shutter" where item: return number(0, 360)
         case "ticks" where item: return number(1, 216_000, integer: true)
         case "startTick" where item: return number(0, 216_000, integer: true)

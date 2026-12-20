@@ -22,6 +22,8 @@ struct RenderDraft: Equatable {
     var renderer = RenderJobRenderer.metal
     var samples = 64, bounces = 3
     var denoise = false
+    var noiseThreshold: Float? = nil
+    var minSamples: Int? = nil
     var passes = Set<RenderPass>()
     var output = Output.mov
     var codec = MovieCodec.h264
@@ -66,6 +68,8 @@ struct RenderDraft: Equatable {
             item.samples = samples
             item.bounces = bounces
             item.denoise = denoise ? true : nil
+            item.noiseThreshold = noiseThreshold
+            item.minSamples = noiseThreshold == nil ? nil : minSamples
         }
         item.passes = passes.isEmpty || movie ? nil : passes.sorted()
         // EXR keeps scene-linear values; display transforms apply to PNG and movies.

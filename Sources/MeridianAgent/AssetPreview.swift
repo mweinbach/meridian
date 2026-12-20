@@ -12,6 +12,8 @@ extension Catalog {
         "bounces": "indirect segments, integer \(RayRenderer.bounceRange), default 4; requires samples",
         "denoise": "denoise Metal path tracing, default false",
         "clamp": Catalog.clampNote,
+        "noiseThreshold": Catalog.noiseThresholdNote,
+        "minSamples": Catalog.minSamplesNote,
         "reach": "optional named two-bone reach in model space",
         "material": "a material set to draw a mesh or model with in place of its own, such as a bake or a flattened paint document: <material>/color, /normal and /orm, and /emission when the set has one",
         "png": "optional output path"
@@ -73,19 +75,26 @@ extension AgentSession {
         let bounces = try a.integer("bounces", default: 4)
         let denoise = try a.bool("denoise", default: false)
         let clamp: Float? = a.fields["clamp"] == nil ? nil : try a.float("clamp", default: 0)
+        let noiseThreshold: Float? = a.fields["noiseThreshold"] == nil ? nil : try a.float("noiseThreshold", default: 0)
+        let minSamples: Int? = a.fields["minSamples"] == nil ? nil : try a.integer("minSamples", default: 0)
         guard trace || a.fields["bounces"] == nil else { throw Fault("bounces requires samples") }
+        guard trace || (noiseThreshold == nil && minSamples == nil) else {
+            throw Fault("noiseThreshold and minSamples require samples")
+        }
         if let samples {
             guard RayRenderer.sampleRange.contains(samples), RayRenderer.bounceRange.contains(bounces) else {
                 throw Fault("Expected samples in \(RayRenderer.sampleRange) and bounces in \(RayRenderer.bounceRange)")
             }
         }
         var pictures: [PreviewPicture]?
+        var adaptiveStats: AdaptiveStats?
         if let chart {
             guard look.isScene, sides == nil else {
                 throw Fault("shading, matcap, cavity, wireframe, flat and views draw geometry; \(key) is a texture")
             }
-            guard samples == nil, a.fields["bounces"] == nil, !denoise, clamp == nil else {
-                throw Fault("samples, bounces, denoise and clamp trace geometry; \(key) is a texture")
+            guard samples == nil, a.fields["bounces"] == nil, !denoise, clamp == nil,
+                  noiseThreshold == nil, minSamples == nil else {
+                throw Fault("samples, bounces, denoise, clamp, noiseThreshold and minSamples trace geometry; \(key) is a texture")
             }
             guard a.fields["material"] == nil else { throw Fault("material dresses a mesh or model; \(key) is a texture") }
             let scale = max(Float(chart.levels[0].width) / Float(width), Float(chart.levels[0].height) / Float(height))
@@ -172,6 +181,7 @@ extension AgentSession {
                 do { cells = try PreviewSheet.cells(sides.count, width: width, height: height) }
                 catch let error as ModelingError { throw Fault(error.description) }
                 var tiles: [HDRFrame] = [], first: RenderScene?, drawn = ""
+                var totalPixels: Double = 0, weightedSamples: Double = 0, weightedConverged: Double = 0
                 pictures = []
                 for (side, cell) in zip(sides, cells) {
                     var turned = view
@@ -183,10 +193,26 @@ extension AgentSession {
                     let stage = staged(turned)
                     let tile = try RenderSettings(width: cell.width, height: cell.height, exposure: settings.exposure)
                     let (picture, name) = try renderer.render(stage, settings: tile, backend: backend,
-                                                              samples: samples, bounces: bounces, denoise: denoise, clamp: clamp)
+                                                              samples: samples, bounces: bounces, denoise: denoise,
+                                                              clamp: clamp, noiseThreshold: noiseThreshold,
+                                                              minSamples: minSamples)
+                    if let s = renderer.lastAdaptiveStats {
+                        let px = Double(cell.width * cell.height)
+                        totalPixels += px
+                        weightedSamples += s.averageSamples * px
+                        weightedConverged += s.convergedFraction * px
+                    }
                     tiles.append(picture)
                     pictures?.append(PreviewPicture(name: side.rawValue, view: turned, rect: cell.rect))
                     if first == nil { (first, drawn) = (stage, name) }
+                }
+                if totalPixels > 0, let samples {
+                    adaptiveStats = AdaptiveStats(
+                        averageSamples: weightedSamples / totalPixels,
+                        convergedFraction: weightedConverged / totalPixels,
+                        minSamples: minSamples ?? min(samples, AdaptiveSampling.defaultMinSamples),
+                        maxSamples: samples
+                    )
                 }
                 let sheet = PreviewSheet.assemble(tiles, in: cells, width: width, height: height, backdrop: backdrop * 0.35)
                 image = PreviewSheet.marked(sheet, cells: cells, labels: sides.map(\.label), grid: grid, exposure: settings.exposure)
@@ -196,7 +222,10 @@ extension AgentSession {
                 scene = stage
                 let drawn: HDRFrame
                 (drawn, label) = try renderer.render(stage, settings: settings, backend: backend,
-                                                     samples: samples, bounces: bounces, denoise: denoise, clamp: clamp)
+                                                     samples: samples, bounces: bounces, denoise: denoise,
+                                                     clamp: clamp, noiseThreshold: noiseThreshold,
+                                                     minSamples: minSamples)
+                adaptiveStats = renderer.lastAdaptiveStats
                 let whole = [PreviewSheet.Cell(x: 0, y: 0, width: width, height: height)]
                 image = grid ? PreviewSheet.marked(drawn, cells: whole, labels: [nil], grid: true, exposure: settings.exposure) : drawn
                 pictures = [PreviewPicture(name: "view", view: view, rect: whole[0].rect)]
@@ -210,6 +239,10 @@ extension AgentSession {
                                        samples: samples, bounces: trace ? bounces : nil,
                                        renderer: label, textureResidency: chart == nil ? renderer.lastTextureResidency : nil)
         metrics.pictures = pictures
+        if let adaptiveStats {
+            metrics.averageSamples = adaptiveStats.averageSamples
+            metrics.convergedFraction = adaptiveStats.convergedFraction
+        }
         return metrics
     }
 }

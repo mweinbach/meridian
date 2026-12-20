@@ -610,6 +610,10 @@ struct Inspector: View {
             Text("Half angles from the beam axis. The light fades between the two rings.")
                 .foregroundStyle(Ink.muted).font(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
         }
+        LightLinkingFields(collections: (editor.game.collections ?? []).map(\.name).sorted(),
+                           include: light.includeCollections, exclude: light.excludeCollections) { inc, exc in
+            editor.modifyLight { $0.includeCollections = inc; $0.excludeCollections = exc }
+        }
     }
 
     @ViewBuilder private var world: some View {
