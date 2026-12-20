@@ -41,6 +41,7 @@ struct PoseSample: Hashable, Sendable {
     var reaches: [ReachSample] = []
     var layers: [LayerSample] = []
     var keys: [JointSample] = []
+    var driverJoints: [DriverJointSample] = []
     var constraints: [ConstraintSample] = []
     var ragdoll: RagdollSample?
     /// Shape key values set on the entity, in name order.
@@ -224,7 +225,7 @@ extension Model {
             // A retarget returns its joints as matrices, which layers, joint keys
             // and constraints skip as fixed. It only turns and moves a rest
             // transform, so the components can be recovered without loss.
-            if !sample.layers.isEmpty || !sample.keys.isEmpty || !sample.constraints.isEmpty {
+            if !sample.layers.isEmpty || !sample.keys.isEmpty || !sample.driverJoints.isEmpty || !sample.constraints.isEmpty {
                 for n in local.indices where local[n].matrix != nil && scene.poses[n].matrix == nil {
                     local[n].setLocal(local[n].transform)
                 }
@@ -235,6 +236,7 @@ extension Model {
             local = try scene.sampled(sample)
         }
         try scene.layer(sample, onto: &local)
+        if !sample.driverJoints.isEmpty { scene.apply(sample.driverJoints, to: &local) }
         for reach in sample.reaches {
             let goal = reach.goal
             guard let rig = scene.rig, let chain = LimbChain(rig, root: goal.root, joint: goal.joint, end: goal.end)

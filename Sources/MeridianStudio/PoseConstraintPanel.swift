@@ -143,6 +143,97 @@ struct PoseConstraintPanel: View {
                     Toggle("Follow curve", isOn: Binding(get: { c.followCurve != false }, set: { on in editor.updatePoseConstraint(i, "Follow curve") { $0.followCurve = on ? nil : false } }))
                     Toggle("Loop", isOn: Binding(get: { c.loop == true }, set: { on in editor.updatePoseConstraint(i, "Loop path") { $0.loop = on ? true : nil } }))
                 }
+            case .copyLocation, .copyRotation:
+                target(i, c)
+                copyAxisEditor(i, c)
+            case .limitDistance:
+                target(i, c)
+                number("Dist · m", c.distance ?? 1.0) { v in
+                    editor.updatePoseConstraint(i, "Limit distance") { $0.distance = Swift.max(0, v) }
+                }
+                choice("Mode", value: (c.limitMode ?? .inside).rawValue,
+                       options: LimitDistanceMode.allCases.map(\.rawValue), optional: false) { pick in
+                    guard let pick, let mode = LimitDistanceMode(rawValue: pick) else { return }
+                    editor.updatePoseConstraint(i, "Distance mode") { $0.limitMode = mode == .inside ? nil : mode }
+                }
+            case .dampedTrack:
+                target(i, c)
+                choice("Track", value: c.trackAxis ?? "+Y",
+                       options: PoseConstraint.cardinalAxisLabels, optional: false) { pick in
+                    guard let pick else { return }
+                    editor.updatePoseConstraint(i, "Track axis") { $0.trackAxis = pick == "+Y" ? nil : pick }
+                }
+            case .stretchTo:
+                target(i, c)
+                HStack(spacing: 4) {
+                    Toggle("Rest", isOn: Binding(get: { c.restLength != nil }, set: { on in
+                        editor.updatePoseConstraint(i, "Rest length") { $0.restLength = on ? 1.0 : nil }
+                    })).toggleStyle(.checkbox)
+                    if let rl = c.restLength {
+                        NumberField(value: rl, fieldLabel: "Rest length m") { v in
+                            editor.updatePoseConstraint(i, "Rest length") { $0.restLength = Swift.max(1e-4, v) }
+                        }
+                    } else {
+                        Text("Auto").font(.system(size: 10)).foregroundStyle(Ink.muted)
+                    }
+                    Spacer()
+                }
+                choice("Volume", value: (c.volumeMode ?? .xz).rawValue,
+                       options: StretchVolumeMode.allCases.map(\.rawValue), optional: false) { pick in
+                    guard let pick, let mode = StretchVolumeMode(rawValue: pick) else { return }
+                    editor.updatePoseConstraint(i, "Volume mode") { $0.volumeMode = mode == .xz ? nil : mode }
+                }
+                number("Variation", c.volumeVariation ?? 1.0) { v in
+                    editor.updatePoseConstraint(i, "Volume variation") {
+                        let clamped = Swift.min(100, Swift.max(0, v))
+                        $0.volumeVariation = clamped == 1.0 ? nil : clamped
+                    }
+                }
+                HStack(spacing: 4) {
+                    Toggle("Min", isOn: Binding(get: { c.bulgeMin != nil }, set: { on in
+                        editor.updatePoseConstraint(i, "Bulge min") { $0.bulgeMin = on ? 0.5 : nil }
+                    })).toggleStyle(.checkbox)
+                    if let lo = c.bulgeMin {
+                        NumberField(value: lo, fieldLabel: "Bulge min") { v in
+                            editor.updatePoseConstraint(i, "Bulge min") {
+                                let clamped = Swift.min(1e4, Swift.max(1e-4, v))
+                                $0.bulgeMin = $0.bulgeMax.map { Swift.min(clamped, $0) } ?? clamped
+                            }
+                        }
+                    }
+                    Toggle("Max", isOn: Binding(get: { c.bulgeMax != nil }, set: { on in
+                        editor.updatePoseConstraint(i, "Bulge max") { $0.bulgeMax = on ? 2.0 : nil }
+                    })).toggleStyle(.checkbox)
+                    if let hi = c.bulgeMax {
+                        NumberField(value: hi, fieldLabel: "Bulge max") { v in
+                            editor.updatePoseConstraint(i, "Bulge max") {
+                                let clamped = Swift.min(1e4, Swift.max(1e-4, v))
+                                $0.bulgeMax = $0.bulgeMin.map { Swift.max(clamped, $0) } ?? clamped
+                            }
+                        }
+                    }
+                }
+            case .splineIK:
+                let curves = editor.game.shapes.keys.sorted().filter { editor.game.shapes[$0]?.curve?.splines.isEmpty == false }
+                choice("Curve", value: c.curve, options: curves.isEmpty ? [c.curve ?? ""] : curves, optional: false) { pick in
+                    guard let pick, !pick.isEmpty else { return }
+                    editor.updatePoseConstraint(i, "Spline IK curve") { $0.curve = pick }
+                }
+                let maxDepth = c.joint.map { 1 + (editor.presentedRig()?.ancestors(of: $0).count ?? 0) } ?? 1
+                let cap = Swift.min(PoseConstraint.maximumSplineChain, Swift.max(1, maxDepth))
+                number("Chain", Double(c.chainLength ?? 1)) { v in
+                    editor.updatePoseConstraint(i, "Chain length") {
+                        $0.chainLength = Swift.min(cap, Swift.max(1, Int(v.rounded())))
+                    }
+                }
+                choice("Y scale", value: (c.yScaleMode ?? .fitCurve).rawValue,
+                       options: SplineYScaleMode.allCases.map(\.rawValue), optional: false) { pick in
+                    guard let pick, let mode = SplineYScaleMode(rawValue: pick) else { return }
+                    editor.updatePoseConstraint(i, "Y scale mode") { $0.yScaleMode = mode == .fitCurve ? nil : mode }
+                }
+                Toggle("Even divisions", isOn: Binding(get: { c.evenDivisions == true }, set: { on in
+                    editor.updatePoseConstraint(i, "Even divisions") { $0.evenDivisions = on ? true : nil }
+                }))
             }
         }.padding(8).well()
     }
@@ -203,6 +294,50 @@ struct PoseConstraintPanel: View {
         if v.z > 0.7 { return "+Z" }
         if v.z < -0.7 { return "-Z" }
         return "+Y"
+    }
+
+    @ViewBuilder private func copyAxisEditor(_ i: Int, _ c: PoseConstraint) -> some View {
+        let ux = c.useX ?? true, uy = c.useY ?? true, uz = c.useZ ?? true
+        HStack(spacing: 6) {
+            Text("Use").foregroundStyle(Ink.muted).frame(width: 36, alignment: .leading)
+            Toggle("X", isOn: Binding(get: { ux }, set: { on in
+                guard on || uy || uz else { return }
+                editor.updatePoseConstraint(i, "Copy axis X") { $0.useX = on ? nil : false }
+            }))
+            Toggle("Y", isOn: Binding(get: { uy }, set: { on in
+                guard on || ux || uz else { return }
+                editor.updatePoseConstraint(i, "Copy axis Y") { $0.useY = on ? nil : false }
+            }))
+            Toggle("Z", isOn: Binding(get: { uz }, set: { on in
+                guard on || ux || uy else { return }
+                editor.updatePoseConstraint(i, "Copy axis Z") { $0.useZ = on ? nil : false }
+            }))
+        }
+        HStack(spacing: 6) {
+            Text("Invert").foregroundStyle(Ink.muted).frame(width: 36, alignment: .leading)
+            Toggle("X", isOn: Binding(get: { c.invertX == true }, set: { on in
+                editor.updatePoseConstraint(i, "Invert axis X") { $0.invertX = on ? true : nil }
+            }))
+            Toggle("Y", isOn: Binding(get: { c.invertY == true }, set: { on in
+                editor.updatePoseConstraint(i, "Invert axis Y") { $0.invertY = on ? true : nil }
+            }))
+            Toggle("Z", isOn: Binding(get: { c.invertZ == true }, set: { on in
+                editor.updatePoseConstraint(i, "Invert axis Z") { $0.invertZ = on ? true : nil }
+            }))
+        }
+        Toggle("Offset", isOn: Binding(get: { c.useOffset == true }, set: { on in
+            editor.updatePoseConstraint(i, "Copy offset") { $0.useOffset = on ? true : nil }
+        }))
+        choice("Owner", value: (c.ownerSpace ?? .world).rawValue,
+               options: ConstraintSpace.allCases.map(\.rawValue), optional: false) { pick in
+            guard let pick, let sp = ConstraintSpace(rawValue: pick) else { return }
+            editor.updatePoseConstraint(i, "Owner space") { $0.ownerSpace = sp == .world ? nil : sp }
+        }
+        choice("Target sp", value: (c.targetSpace ?? .world).rawValue,
+               options: ConstraintSpace.allCases.map(\.rawValue), optional: false) { pick in
+            guard let pick, let sp = ConstraintSpace(rawValue: pick) else { return }
+            editor.updatePoseConstraint(i, "Target space") { $0.targetSpace = sp == .world ? nil : sp }
+        }
     }
 
     @ViewBuilder private func boundsEditor(_ i: Int, _ c: PoseConstraint, isScale: Bool) -> some View {

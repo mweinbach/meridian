@@ -110,6 +110,9 @@ extension GLTFScene {
             frames.refresh(from: j, local: local)
             try clamp(limits, frames: &frames, local: &local)
             return
+        case .copyLocation, .copyRotation, .limitDistance, .dampedTrack, .stretchTo, .splineIK:
+            try applyExtended(c, rig: rig, joint: j, limits: limits, frames: &frames, local: &local)
+            return
         case .chain, .aim, .copyTransform, .childOf, .copyScale:
             break
         case .limitRotation:
@@ -191,7 +194,8 @@ extension GLTFScene {
             }
             local[node] = pose
             frames.refresh(from: j, local: local)
-        case .limitRotation, .limitLocation, .limitScale, .floor, .followPath:
+        case .limitRotation, .limitLocation, .limitScale, .floor, .followPath,
+             .copyLocation, .copyRotation, .limitDistance, .dampedTrack, .stretchTo, .splineIK:
             break
         }
     }
@@ -200,7 +204,7 @@ extension GLTFScene {
         v.map { TrackRotation($0).normalized }
     }
 
-    private func resolve(_ target: ResolvedTarget, _ frames: PoseFrames) throws -> (point: V3, rotation: V4?, scale: V3) {
+    func resolve(_ target: ResolvedTarget, _ frames: PoseFrames) throws -> (point: V3, rotation: V4?, scale: V3) {
         guard let joint = target.joint else { return (target.point, target.rotation, target.scale) }
         guard let rig, let i = rig.byName[joint] else { throw GLTFError("Unknown target joint \(joint)") }
         let parts = frames.frames[i].decomposed
@@ -257,7 +261,7 @@ extension GLTFScene {
     }
 
     /// Clamp joints' offsets from rest to their yaw, pitch and roll bounds.
-    private func clamp(_ limits: [JointLimit], only link: Int? = nil, frames: inout PoseFrames, local: inout [GLTFPose]) throws {
+    func clamp(_ limits: [JointLimit], only link: Int? = nil, frames: inout PoseFrames, local: inout [GLTFPose]) throws {
         guard let rig else { return }
         for limit in limits {
             guard let i = rig.byName[limit.joint], link == nil || link == i else { continue }

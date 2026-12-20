@@ -66,6 +66,7 @@ public final class MCPServer {
             return .object(shape)
         }
         if let film = filmParameter(name, operation: operation) ?? poseParameter(name, operation: operation)
+            ?? motionPathParameter(name, operation: operation)
             ?? driverParameter(name, operation: operation)
             ?? collectionParameter(name, operation: operation)
             ?? usdParameter(name, operation: operation) ?? jointParameter(name, operation: operation)

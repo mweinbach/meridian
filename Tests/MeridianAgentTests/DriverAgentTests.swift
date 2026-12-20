@@ -112,5 +112,34 @@ final class DriverAgentTests: XCTestCase {
         XCTAssertNotNil(try? fields("poseStack").at("/stack/properties/constraints/items/properties/offset/properties/keys"))
         XCTAssertTrue(ToolIndex.readOnly.contains("listDrivers"))
         XCTAssertTrue(ToolIndex.readOnly.contains("evaluateDrivers"))
+        XCTAssertTrue(ToolIndex.readOnly.contains("sampleMotionPath"))
+        XCTAssertNoThrow(try fields("sampleMotionPath"))
+        XCTAssertEqual(try fields("setDriver").at("/target/properties/kind/enum"),
+                       .array([.string("property"), .string("shapeKey"), .string("joint")]))
+        XCTAssertEqual(try fields("poseStack").at("/stack/properties/constraints/items/properties/chainLength/maximum"),
+                       .integer(64))
+    }
+
+    func testJointDriverSixConstraintsAndMotionPathOps() throws {
+        try send(#"{"op":"reset","terrain":false}"#)
+        try send(#"{"op":"asset","name":"courier","kind":"model","path":"Courier.gltf"}"#)
+        try send(#"{"op":"put","name":"hero","mesh":"courier","position":[0,0,0]}"#)
+        try send(#"{"op":"put","name":"slider","mesh":"cube","position":[0.4,0,0]}"#)
+        try send(#"{"op":"put","name":"goal","mesh":"sphere","position":[0,2,2]}"#)
+
+        let drv = try send(#"{"op":"setDriver","name":"armX","target":{"kind":"joint","entity":"hero","joint":"mixamorig:RightArm","channel":"rotX"},"variables":[{"name":"x","kind":"property","target":"entity:slider","path":"position","channel":0}],"expression":"x * 1.5"}"#)
+        XCTAssertEqual(try XCTUnwrap(drv.at("/result/value")?.number), 0.6, accuracy: 1e-6)
+        // Cycle rejected.
+        try send(#"{"op":"setDriver","name":"badCycle","target":{"kind":"joint","entity":"hero","joint":"mixamorig:RightArm","channel":"rotY"},"variables":[{"name":"a","kind":"jointAngle","entity":"hero","joint":"mixamorig:RightArm","axis":"angle"}],"expression":"a"}"#, ok: false)
+
+        // All six new constraint kinds accepted via poseStack.
+        try send(#"{"op":"shape","name":"arc","kind":"curve","curve":{"splines":[{"kind":"poly","points":[[0,1.2,0],[0.3,1.5,0.2],[0.7,1.4,0.4]]}],"bevel":{"radius":0.01}}}"#)
+        try send(#"{"op":"poseStack","entity":"hero","stack":{"constraints":[{"kind":"copyLocation","joint":"mixamorig:LeftHand","target":{"entity":"goal"},"useX":true,"useY":false,"useZ":false,"invertX":true,"useOffset":false,"ownerSpace":"local","targetSpace":"world"},{"kind":"copyRotation","joint":"mixamorig:Head","target":{"entity":"goal"},"useX":true,"useY":true,"useZ":false},{"kind":"limitDistance","joint":"mixamorig:LeftHand","target":{"entity":"goal"},"distance":3,"limitMode":"inside"},{"kind":"dampedTrack","joint":"mixamorig:Spine1","target":{"entity":"goal"},"trackAxis":"+Y"},{"kind":"stretchTo","joint":"mixamorig:LeftForeArm","target":{"entity":"goal"},"volumeMode":"xz","volumeVariation":1},{"kind":"splineIK","joint":"mixamorig:RightHand","curve":"arc","chainLength":3,"evenDivisions":true,"yScaleMode":"fitCurve"}]}}"#)
+
+        let mp = try send(#"{"op":"sampleMotionPath","entity":"hero","joint":"mixamorig:RightHand","startTick":0,"endTick":10,"step":5}"#)
+        guard case .array(let samples) = try mp.at("/result/samples") else { return XCTFail() }
+        XCTAssertEqual(samples.count, 3)
+        // Over cap rejected.
+        try send(#"{"op":"sampleMotionPath","entity":"hero","startTick":0,"endTick":5000,"step":1}"#, ok: false)
     }
 }

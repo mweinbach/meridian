@@ -45,6 +45,7 @@ struct ConstraintSample: Hashable, Sendable {
     let followCurve: Bool
     let pathPoint: V3?
     let pathRotation: V4?
+    let extended: ExtendedConstraintSample?
 }
 
 extension Curve {
@@ -73,13 +74,18 @@ extension PoseClock {
         !skippedConstraints.isEmpty && skippedConstraints.contains(SkippedConstraint(entity: entityID, sequence: sequence, index: index))
     }
 
-    /// Add layers, joint keys and constraints to a base sample.
+    /// Add layers, joint keys, active joint drivers and constraints to a base sample.
     func stacked(_ base: PoseSample?, _ entity: Entity) -> PoseSample? {
         let stacks = stacks(for: entity.id, entity: entity), keys = ShapeKeySample.list(entity.shapeKeys)
-        guard !stacks.isEmpty || !keys.isEmpty else { return base }
+        let drivenMap = game?.driverStage?.joints[entity.id]
+        let driverJoints: [DriverJointSample] = drivenMap.map { map in
+            map.keys.sorted().map { map[$0]! }
+        } ?? []
+        guard !stacks.isEmpty || !keys.isEmpty || !driverJoints.isEmpty else { return base }
         var sample = base ?? PoseSample(current: ClipSample(clip: nil, time: 0, loop: false))
         sample.shapeKeys = keys
-        var changed = !keys.isEmpty
+        sample.driverJoints = driverJoints
+        var changed = !keys.isEmpty || !driverJoints.isEmpty
         for (stack, tick, sequenceName) in stacks {
             for layer in stack.layers ?? [] {
                 let weight = layer.weight?.weight(at: tick) ?? 1
@@ -108,6 +114,7 @@ extension PoseClock {
                 var deferredInverse: ConstraintTransform?
                 var pathPoint: V3?
                 var pathRotation: V4?
+                var extended: ExtendedConstraintSample?
                 switch constraint.kind {
                 case .limitRotation, .limitLocation, .limitScale:
                     break
@@ -181,6 +188,13 @@ extension PoseClock {
                     }
                 case .chain, .aim, .copyTransform, .copyScale:
                     guard resolvedTarget != nil else { continue }
+                case .copyLocation, .copyRotation, .limitDistance, .dampedTrack, .stretchTo:
+                    guard let rawTarget = constraint.target, resolvedTarget != nil else { continue }
+                    extended = sampleExtendedConstraint(constraint, rawTarget: rawTarget, actor: entity)
+                    if extended == nil { continue }
+                case .splineIK:
+                    guard let ext = sampleSplineIK(constraint, actor: entity, resolvedTarget: &resolvedTarget) else { continue }
+                    extended = ext
                 }
                 let effectiveFloorOffset: Double? = (constraint.kind == .floor && resolvedTarget?.joint == nil) ? 0 : constraint.floorOffset
                 sample.constraints.append(ConstraintSample(
@@ -191,7 +205,7 @@ extension PoseClock {
                     iterations: constraint.iterations ?? 16, influence: influence, inverse: deferredInverse,
                     axes: constraint.axes, min: constraint.min, max: constraint.max,
                     floorOffset: effectiveFloorOffset, followCurve: constraint.followCurve ?? true,
-                    pathPoint: pathPoint, pathRotation: pathRotation))
+                    pathPoint: pathPoint, pathRotation: pathRotation, extended: extended))
                 changed = true
             }
         }
@@ -393,11 +407,248 @@ extension PoseClock {
                         let own = entity.rotation
                         entity.orientation = influence >= 1 ? goalRot : own.slerp(to: goalRot, influence)
                     }
-                case .chain, .aim, .limitRotation:
+                case .copyLocation:
+                    guard let target = c.target else { continue }
+                    let tSpace = c.targetSpace ?? .world
+                    guard let tTransform = (tSpace == .local ? localTransform(target, for: entity) : worldTransform(target, for: entity)) else { continue }
+                    let goal = ExtendedConstraintMath.copyLocation(
+                        owner: entity.position, target: tTransform.translation,
+                        use: (c.useX ?? true, c.useY ?? true, c.useZ ?? true),
+                        invert: (c.invertX ?? false, c.invertY ?? false, c.invertZ ?? false),
+                        offset: c.useOffset == true
+                    )
+                    entity.position = entity.position + (goal - entity.position) * influence
+                case .copyRotation:
+                    guard let target = c.target else { continue }
+                    let tSpace = c.targetSpace ?? .world
+                    guard let tTransform = (tSpace == .local ? localTransform(target, for: entity) : worldTransform(target, for: entity)) else { continue }
+                    let own = entity.rotation
+                    let goal = ExtendedConstraintMath.copyRotation(
+                        owner: own, target: tTransform.quaternion,
+                        use: (c.useX ?? true, c.useY ?? true, c.useZ ?? true),
+                        invert: (c.invertX ?? false, c.invertY ?? false, c.invertZ ?? false),
+                        offset: c.useOffset == true
+                    )
+                    entity.orientation = influence >= 1 ? goal : own.slerp(to: goal, influence)
+                case .limitDistance:
+                    guard let target = c.target, let dist = c.distance, let tWorld = worldTransform(target, for: entity) else { continue }
+                    if let clamped = ExtendedConstraintMath.limitDistance(owner: entity.position, target: tWorld.translation,
+                                                                          distance: dist, mode: c.limitMode ?? .inside) {
+                        entity.position = entity.position + (clamped - entity.position) * influence
+                    }
+                case .dampedTrack:
+                    guard let target = c.target, let tWorld = worldTransform(target, for: entity) else { continue }
+                    let localAxis = D3(c.trackAxis.flatMap(PoseConstraint.cardinalAxis) ?? V3(0, 1, 0))
+                    let own = entity.rotation
+                    let current = own.rotate(localAxis)
+                    let want = tWorld.translation - entity.position
+                    guard ExtendedConstraintMath.norm(want) > 1e-12 else { continue }
+                    let swing = PoseConstraint.minimalSwing(from: current, to: want)
+                    let goal = (swing * own).normalized ?? own
+                    entity.orientation = influence >= 1 ? goal : own.slerp(to: goal, influence)
+                case .stretchTo:
+                    guard let target = c.target, let tWorld = worldTransform(target, for: entity) else { continue }
+                    let own = entity.rotation
+                    let want = tWorld.translation - entity.position
+                    let dist = ExtendedConstraintMath.norm(want)
+                    if dist > 1e-12 {
+                        let swing = PoseConstraint.minimalSwing(from: own.rotate(D3(0, 1, 0)), to: want)
+                        let goal = (swing * own).normalized ?? own
+                        entity.orientation = influence >= 1 ? goal : own.slerp(to: goal, influence)
+                    }
+                    let restLen = c.restLength ?? 1.0
+                    let factors = ExtendedConstraintMath.stretchFactors(
+                        distance: dist, restLength: restLen, mode: c.volumeMode ?? .xz,
+                        variation: c.volumeVariation ?? 1.0, bulgeMin: c.bulgeMin, bulgeMax: c.bulgeMax
+                    )
+                    let baseScale = D3(entity.scale)
+                    let wantScale = D3(baseScale.x * factors.x, baseScale.y * factors.y, baseScale.z * factors.z)
+                    let nextScale = influence >= 1 ? wantScale : baseScale + (wantScale - baseScale) * influence
+                    entity.scale = Self.clampedEntityScale(nextScale)
+                case .chain, .aim, .limitRotation, .splineIK:
                     break
                 }
             }
         }
+    }
+
+    /// Local transform of a target (pre-parent transform for entities, local offset from rest for joints).
+    private func localTransform(_ target: PoseTarget, for actor: Entity) -> ConstraintTransform? {
+        let offset = target.offset ?? .zero
+        if target.camera != true && target.entity == nil {
+            return target.joint == nil ? ConstraintTransform(translation: offset, quaternion: target.quaternion) : nil
+        }
+        if target.camera == true { return worldTransform(target, for: actor) }
+        guard let game, !game.resolvingPoseTargets else { return nil }
+        game.resolvingPoseTargets = true
+        defer { game.resolvingPoseTargets = false }
+        guard let id = target.entity, var entity = game.entities[id] else { return nil }
+        if id != actor.id { place(&entity) } else { entity = actor }
+        if let joint = target.joint {
+            guard let model = game.assets.models[entity.mesh], let scene = model.scene,
+                  let rig = scene.rig, let idx = rig.byName[joint] else { return nil }
+            let node = rig.links[idx].node
+            let local: [GLTFPose]
+            if let s = sample(entity) {
+                let binding = entity.retarget
+                let from = binding.flatMap { game.assets.models[$0.source] }
+                local = (try? model.pose(s, binding: binding, source: from)) ?? scene.poses
+            } else {
+                local = scene.poses
+            }
+            var posed = local[node]
+            if posed.matrix != nil && scene.poses[node].matrix == nil { posed.setLocal(posed.transform) }
+            let trans = D3(posed.translation - scene.poses[node].translation) + offset
+            let restQ = ExtendedConstraintMath.unpack(scene.poses[node].rotation)
+            let posedQ = ExtendedConstraintMath.unpack(posed.rotation)
+            let rot = (restQ.conjugate * posedQ * target.quaternion).normalized ?? .identity
+            return ConstraintTransform(translation: trans, quaternion: rot)
+        }
+        return ConstraintTransform(translation: entity.position + offset,
+                                   quaternion: (entity.rotation * target.quaternion).normalized ?? entity.rotation,
+                                   scale: D3(entity.scale))
+    }
+
+    private func sampleExtendedConstraint(_ c: PoseConstraint, rawTarget: PoseTarget,
+                                          actor: Entity) -> ExtendedConstraintSample? {
+        var ext = ExtendedConstraintSample()
+        ext.useX = c.useX ?? true
+        ext.useY = c.useY ?? true
+        ext.useZ = c.useZ ?? true
+        ext.invertX = c.invertX ?? false
+        ext.invertY = c.invertY ?? false
+        ext.invertZ = c.invertZ ?? false
+        ext.useOffset = c.useOffset == true
+        ext.ownerSpace = c.ownerSpace ?? .world
+        ext.targetSpace = c.targetSpace ?? .world
+        ext.distance = c.distance ?? 0
+        ext.limitMode = c.limitMode ?? .inside
+        ext.trackAxis = c.trackAxis.flatMap(PoseConstraint.cardinalAxis) ?? V3(0, 1, 0)
+        ext.restLength = c.restLength
+        ext.volumeMode = c.volumeMode ?? .xz
+        ext.volumeVariation = c.volumeVariation ?? 1.0
+        ext.bulgeMin = c.bulgeMin
+        ext.bulgeMax = c.bulgeMax
+        let isSelfJoint = rawTarget.entity == nil && rawTarget.camera != true && rawTarget.joint != nil
+        if c.kind == .copyLocation || c.kind == .copyRotation || c.kind == .limitDistance {
+            ext.actorPosition = actor.position
+            ext.actorRotation = ExtendedConstraintMath.pack(actor.rotation)
+            ext.actorScale = D3(actor.scale)
+            if !isSelfJoint {
+                if let tw = worldTransform(rawTarget, for: actor) {
+                    ext.targetWorldPosition = tw.translation
+                    ext.targetWorldRotation = ExtendedConstraintMath.pack(tw.quaternion)
+                }
+                if (c.kind == .copyLocation || c.kind == .copyRotation) && ext.targetSpace == .local {
+                    if let tl = localTransform(rawTarget, for: actor) {
+                        ext.targetLocalPosition = tl.translation
+                        ext.targetLocalRotation = ExtendedConstraintMath.pack(tl.quaternion)
+                    } else {
+                        return nil
+                    }
+                }
+            }
+        }
+        return ext
+    }
+
+    private func sampleSplineIK(_ c: PoseConstraint, actor: Entity,
+                                resolvedTarget: inout ResolvedTarget?) -> ExtendedConstraintSample? {
+        guard let curveName = c.curve,
+              let spline = game?.assets.shapes[curveName]?.curve?.splines.first,
+              let tipName = c.joint,
+              let rig = game?.assets.models[actor.mesh]?.scene?.rig,
+              let tipIdx = rig.byName[tipName] else { return nil }
+        let count = c.chainLength ?? 1
+        guard let chain = PoseConstraint.ancestorChain(rig: rig, tip: tipIdx, length: count) else { return nil }
+        let even = c.evenDivisions == true
+        let mode = c.yScaleMode ?? .fitCurve
+        let curve = SplineCurve(spline)
+        let table = curve.lengthTable()
+        let total = table.s.last ?? 0
+        let restLengths = ExtendedConstraintMath.splineRestLengths(rig: rig, chain: chain)
+        let isSelfJoint = c.target.map { $0.entity == nil && $0.camera != true && $0.joint != nil } == true
+        var anchor: ConstraintTransform?
+        if let rawTarget = c.target, !isSelfJoint {
+            guard let aw = worldTransform(rawTarget, for: actor) else { return nil }
+            anchor = aw
+        } else if isSelfJoint, resolvedTarget == nil {
+            return nil
+        }
+
+        let actorScale = D3(actor.scale)
+        let avgActorScale = (abs(actorScale.x) + abs(actorScale.y) + abs(actorScale.z)) / 3.0
+        let anchorScale = anchor?.factors ?? D3(1, 1, 1)
+        let avgAnchorScale = (abs(anchorScale.x) + abs(anchorScale.y) + abs(anchorScale.z)) / 3.0
+        let splineToModelScale = avgActorScale > 1e-12 ? avgAnchorScale / avgActorScale : 1.0
+
+        let distances: [Double]
+        var isLookup = false
+        if even {
+            distances = (0...count).map { k in total * (Double(k) / Double(count)) }
+        } else if mode == .boneOriginal {
+            let steps = 128
+            distances = (0...steps).map { k in total * (Double(k) / Double(steps)) }
+            isLookup = true
+        } else if mode == .fitCurve {
+            let sumL = restLengths.reduce(0, +)
+            var d = [0.0]
+            var acc = 0.0
+            for len in restLengths {
+                acc += sumL > 1e-12 ? total * (len / sumL) : 0
+                d.append(acc)
+            }
+            distances = d
+        } else {
+            // `.none`: walk rest bone lengths in spline units.
+            let modelToSpline = splineToModelScale > 1e-12 ? 1.0 / splineToModelScale : 1.0
+            var d = [0.0]
+            var acc = 0.0
+            for len in restLengths {
+                acc = Swift.min(total, acc + len * modelToSpline)
+                d.append(acc)
+            }
+            distances = d
+        }
+
+        let sampled = PoseConstraint.sampleSplineDistances(spline, distances: distances)
+        let invScale = ExtendedConstraintMath.invScale(actorScale)
+        let invRot = actor.rotation.conjugate
+        var points: [SplinePointSample] = []
+        points.reserveCapacity(sampled.points.count)
+        for i in sampled.points.indices {
+            let pt = sampled.points[i]
+            let tan = sampled.tangents[i]
+            if isSelfJoint {
+                points.append(SplinePointSample(point: pt, tangent: tan))
+            } else {
+                let worldPt: D3
+                let worldTan: D3
+                if let aw = anchor {
+                    let sp = D3(pt.x * aw.factors.x, pt.y * aw.factors.y, pt.z * aw.factors.z)
+                    worldPt = aw.translation + aw.quaternion.rotate(sp)
+                    worldTan = aw.quaternion.rotate(tan)
+                } else {
+                    worldPt = pt
+                    worldTan = tan
+                }
+                let unrotPt = invRot.rotate(worldPt - actor.position)
+                let modelPt = D3(unrotPt.x * invScale.x, unrotPt.y * invScale.y, unrotPt.z * invScale.z)
+                let modelTan = invRot.rotate(worldTan)
+                let tLen = ExtendedConstraintMath.norm(modelTan)
+                let unitTan = tLen > 1e-12 ? modelTan / tLen : D3(0, 1, 0)
+                points.append(SplinePointSample(point: modelPt, tangent: unitTan))
+            }
+        }
+        if !isSelfJoint { resolvedTarget = nil }
+        var ext = ExtendedConstraintSample()
+        ext.chainLength = count
+        ext.evenDivisions = even
+        ext.yScaleMode = mode
+        ext.splinePoints = points
+        ext.splineTotalLength = isSelfJoint ? sampled.totalLength : sampled.totalLength * splineToModelScale
+        ext.splineIsLookupTable = isLookup
+        return ext
     }
 
     private static func clampedEntityScale(_ v: D3) -> V3 {
