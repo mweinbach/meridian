@@ -89,13 +89,15 @@ public enum LightLinking {
         }
         guard !specs.isEmpty else { return ([], []) }
 
-        // Map each collection name to the set of hashed entity IDs it contains.
+        // Map each collection name to the set of hashed entity IDs it effectively contains
+        // (direct members plus all members of nested descendant collections).
         var collectionObjects = [String: Set<UInt32>]()
         if let collections {
             for collection in collections {
+                let effective = SceneCollection.effectiveEntities(of: collection.name, in: collections)
                 var ids = Set<UInt32>()
-                ids.reserveCapacity(collection.entities.count)
-                for entityID in collection.entities {
+                ids.reserveCapacity(effective.count)
+                for entityID in effective {
                     ids.insert(ObjectMatte.id(entityID))
                 }
                 collectionObjects[collection.name] = ids

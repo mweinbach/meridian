@@ -19,8 +19,13 @@ public enum SceneCollectionColor: String, Codable, CaseIterable, Sendable {
 public struct SceneCollection: Codable, Equatable, Sendable {
     public static let maximumCount = 256
     public static let maximumNameLength = 120
+    /// Maximum nesting depth below a root collection (roots have depth 0).
+    public static let maximumDepth = 16
 
     public var name: String
+    /// Optional parent collection name for nested hierarchies. Omitted when `nil`
+    /// so existing saved scenes remain bit-identical.
+    public var parent: String? = nil
     public var color: SceneCollectionColor?
     public var hidden: Bool?
     public var renderHidden: Bool?
@@ -34,8 +39,10 @@ public struct SceneCollection: Codable, Equatable, Sendable {
     public var effectiveColor: SceneCollectionColor { color ?? .none }
 
     public init(name: String, entities: [String] = [], color: SceneCollectionColor? = nil,
-                hidden: Bool? = nil, renderHidden: Bool? = nil, locked: Bool? = nil) {
+                hidden: Bool? = nil, renderHidden: Bool? = nil, locked: Bool? = nil,
+                parent: String? = nil) {
         self.name = name
+        self.parent = parent
         self.entities = Array(Set(entities)).sorted()
         self.color = color == SceneCollectionColor.none ? nil : color
         self.hidden = hidden == true ? true : nil
@@ -53,7 +60,148 @@ public struct SceneCollection: Codable, Equatable, Sendable {
     /// Canonical form with sorted, deduplicated entities and default flags omitted.
     public func normalized() -> SceneCollection {
         SceneCollection(name: name, entities: entities, color: color,
-                        hidden: hidden, renderHidden: renderHidden, locked: locked)
+                        hidden: hidden, renderHidden: renderHidden, locked: locked,
+                        parent: parent)
+    }
+
+    /// Validate that every parent link exists, has no self-parenting or cycles,
+    /// and stays within `maximumDepth`. Cycle errors are formatted deterministically
+    /// starting at the lexicographically smallest collection name in the cycle.
+    public static func validateHierarchy(_ collections: [SceneCollection], prefix: String = "") throws {
+        var byName = [String: SceneCollection](minimumCapacity: collections.count)
+        for item in collections { byName[item.name] = item }
+        for item in collections.sorted(by: { $0.name < $1.name }) {
+            guard let parentName = item.parent else { continue }
+            guard validName(parentName) else {
+                throw SceneError.invalidSnapshot(
+                    reason: "\(prefix)collection \(item.name) has an invalid parent name; must be non-blank, trimmed, and at most \(maximumNameLength) characters"
+                )
+            }
+            guard parentName != item.name else {
+                throw SceneError.invalidSnapshot(
+                    reason: "\(prefix)collection \(item.name) cannot be its own parent"
+                )
+            }
+            guard byName[parentName] != nil else {
+                throw SceneError.invalidSnapshot(
+                    reason: "\(prefix)collection \(item.name) references missing parent collection \(parentName)"
+                )
+            }
+            var chain: [String] = [item.name]
+            var seen: Set<String> = [item.name]
+            var cursor: String? = parentName
+            while let current = cursor {
+                if !seen.insert(current).inserted {
+                    if let start = chain.firstIndex(of: current) {
+                        let loop = Array(chain[start...])
+                        let minIndex = loop.indices.min(by: { loop[$0] < loop[$1] }) ?? 0
+                        let rotated = Array(loop[minIndex...]) + Array(loop[..<minIndex]) + [loop[minIndex]]
+                        let cycle = rotated.joined(separator: " -> ")
+                        throw SceneError.invalidSnapshot(
+                            reason: "\(prefix)collection hierarchy contains a cycle: \(cycle)"
+                        )
+                    }
+                }
+                chain.append(current)
+                let depth = chain.count - 1
+                guard depth <= maximumDepth else {
+                    throw SceneError.invalidSnapshot(
+                        reason: "\(prefix)collection \(item.name) exceeds maximum nesting depth of \(maximumDepth)"
+                    )
+                }
+                cursor = byName[current]?.parent
+            }
+        }
+    }
+
+    /// Nesting depth of `name` inside `collections` (0 for a root collection).
+    /// Cycle-safe; returns 0 when `name` is missing.
+    public static func depth(of name: String, in collections: [SceneCollection]) -> Int {
+        var byName = [String: SceneCollection](minimumCapacity: collections.count)
+        for item in collections { byName[item.name] = item }
+        var seen: Set<String> = [name]
+        var cursor = byName[name]?.parent
+        var count = 0
+        while let current = cursor, seen.insert(current).inserted, let parent = byName[current] {
+            count += 1
+            cursor = parent.parent
+        }
+        return count
+    }
+
+    /// Names of all descendant collections below `name` (excluding `name` itself).
+    public static func descendants(of name: String, in collections: [SceneCollection]) -> Set<String> {
+        var children = [String: [String]]()
+        for item in collections {
+            if let parent = item.parent { children[parent, default: []].append(item.name) }
+        }
+        var result = Set<String>()
+        var stack = children[name] ?? []
+        while let current = stack.popLast() {
+            guard current != name, result.insert(current).inserted else { continue }
+            if let nested = children[current] { stack.append(contentsOf: nested) }
+        }
+        return result
+    }
+
+    /// Sorted, deduplicated entity IDs belonging directly to `name` or any descendant collection.
+    public static func effectiveEntities(of name: String, in collections: [SceneCollection]) -> [String] {
+        var byName = [String: SceneCollection](minimumCapacity: collections.count)
+        var children = [String: [String]]()
+        for item in collections {
+            byName[item.name] = item
+            if let parent = item.parent { children[parent, default: []].append(item.name) }
+        }
+        guard byName[name] != nil else { return [] }
+        var visited = Set<String>()
+        var stack = [name]
+        var ids = Set<String>()
+        while let current = stack.popLast() {
+            guard visited.insert(current).inserted, let item = byName[current] else { continue }
+            ids.formUnion(item.entities)
+            if let nested = children[current] { stack.append(contentsOf: nested) }
+        }
+        return ids.sorted()
+    }
+
+    /// True when `collection` or any ancestor is hidden for the requested mode.
+    public static func isEffectivelyHidden(_ collection: SceneCollection, in collections: [SceneCollection],
+                                           forRender: Bool) -> Bool {
+        var byName = [String: SceneCollection](minimumCapacity: collections.count)
+        for item in collections { byName[item.name] = item }
+        return isEffectivelyHidden(collection, lookup: byName, forRender: forRender)
+    }
+
+    /// True when `collection` or any ancestor is locked.
+    public static func isEffectivelyLocked(_ collection: SceneCollection, in collections: [SceneCollection]) -> Bool {
+        var byName = [String: SceneCollection](minimumCapacity: collections.count)
+        for item in collections { byName[item.name] = item }
+        return isEffectivelyLocked(collection, lookup: byName)
+    }
+
+    fileprivate static func isEffectivelyHidden(_ collection: SceneCollection,
+                                                lookup: [String: SceneCollection],
+                                                forRender: Bool) -> Bool {
+        var seen: Set<String> = [collection.name]
+        var current: SceneCollection? = collection
+        while let item = current {
+            if forRender ? item.isRenderHidden : item.isHidden { return true }
+            guard let parent = item.parent, seen.insert(parent).inserted else { break }
+            current = lookup[parent]
+        }
+        return false
+    }
+
+    fileprivate static func isEffectivelyLocked(_ collection: SceneCollection,
+                                                lookup: [String: SceneCollection]) -> Bool {
+        var seen: Set<String> = [collection.name]
+        var current: SceneCollection? = collection
+        while let item = current {
+            if item.isLocked { return true }
+            guard let parent = item.parent, seen.insert(parent).inserted else { break }
+            current = lookup[parent]
+        }
+        return false
     }
 
     /// Fast sorted membership lookup.
@@ -76,16 +224,18 @@ struct CollectionVisibilityFilter {
 
     init(collections: [SceneCollection], forRender: Bool, soloCollection: String?) {
         if let soloName = soloCollection,
-           let solo = collections.first(where: { $0.name == soloName }) {
-            soloMembers = Set(solo.entities)
+           collections.contains(where: { $0.name == soloName }) {
+            soloMembers = Set(SceneCollection.effectiveEntities(of: soloName, in: collections))
             hiddenMembers = []
             return
         }
         soloMembers = nil
+        var lookup = [String: SceneCollection](minimumCapacity: collections.count)
+        for collection in collections { lookup[collection.name] = collection }
         var allMembers = Set<String>()
         var visibleMembers = Set<String>()
         for collection in collections {
-            let hidden = forRender ? collection.isRenderHidden : collection.isHidden
+            let hidden = SceneCollection.isEffectivelyHidden(collection, lookup: lookup, forRender: forRender)
             for id in collection.entities {
                 allMembers.insert(id)
                 if !hidden { visibleMembers.insert(id) }
@@ -121,19 +271,27 @@ extension Game {
             next.append(clean)
             next.sort { $0.name < $1.name }
         }
+        try SceneCollection.validateHierarchy(next)
         collections = next
     }
 
     /// Remove a collection by name without deleting its member entities.
+    /// Any direct child collections are atomically reparented to the removed
+    /// collection's parent (grandparent or `nil`).
     public func removeCollection(_ name: String) throws {
         guard var next = collections, let index = next.firstIndex(where: { $0.name == name }) else {
             throw SceneError.missingAsset(name)
         }
+        let grandparent = next[index].parent
         next.remove(at: index)
+        for i in next.indices where next[i].parent == name {
+            next[i].parent = grandparent
+        }
         collections = next.isEmpty ? nil : next
     }
 
-    /// Rename an existing collection, preserving its members and flags.
+    /// Rename an existing collection, preserving its members and flags and
+    /// updating any child collections whose `parent` referenced it.
     public func renameCollection(_ old: String, to new: String) throws {
         guard SceneCollection.validName(new) else {
             throw SceneError.invalidSnapshot(reason: "Collection name must be non-blank, trimmed, and at most \(SceneCollection.maximumNameLength) characters")
@@ -146,6 +304,9 @@ extension Game {
             throw SceneError.invalidSnapshot(reason: "A collection named \(new) already exists")
         }
         next[index].name = new
+        for i in next.indices where next[i].parent == old {
+            next[i].parent = new
+        }
         next.sort { $0.name < $1.name }
         collections = next
     }
@@ -183,19 +344,26 @@ extension Game {
     /// When `forRender` is `true`, `renderHidden` is checked (nil means visible).
     public func isHiddenByCollection(_ id: String, forRender: Bool) -> Bool {
         guard let collections, !collections.isEmpty else { return false }
+        var lookup = [String: SceneCollection](minimumCapacity: collections.count)
+        for collection in collections { lookup[collection.name] = collection }
         var inAny = false
         for collection in collections where collection.containsEntity(id) {
             inAny = true
-            let hidden = forRender ? collection.isRenderHidden : collection.isHidden
-            if !hidden { return false }
+            if !SceneCollection.isEffectivelyHidden(collection, lookup: lookup, forRender: forRender) {
+                return false
+            }
         }
         return inAny
     }
 
-    /// True when any collection containing `id` is locked.
+    /// True when any collection containing `id` (or one of its ancestors) is locked.
     public func isLockedByCollection(_ id: String) -> Bool {
         guard let collections, !collections.isEmpty else { return false }
-        return collections.contains { $0.isLocked && $0.containsEntity(id) }
+        var lookup = [String: SceneCollection](minimumCapacity: collections.count)
+        for collection in collections { lookup[collection.name] = collection }
+        return collections.contains {
+            $0.containsEntity(id) && SceneCollection.isEffectivelyLocked($0, lookup: lookup)
+        }
     }
 
     /// Replace an entity ID inside all collections when an entity is renamed.
@@ -250,6 +418,7 @@ extension Game {
             result.append(clean)
         }
         result.sort { $0.name < $1.name }
+        try SceneCollection.validateHierarchy(result, prefix: "The saved scene is invalid: ")
         return result
     }
 

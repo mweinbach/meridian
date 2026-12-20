@@ -8,6 +8,7 @@ extension Catalog {
             required: ["name"],
             [
                 "name": "unique non-blank collection name, 1...\(SceneCollection.maximumNameLength) characters",
+                "parent": "optional parent collection name for nesting (depth 0...\(SceneCollection.maximumDepth)), or null to move to root",
                 "rename": "optional new unused collection name when renaming an existing collection",
                 "entities": "optional array of entity IDs replacing the current member list (sorted and deduplicated); mutually exclusive with add/remove",
                 "add": "optional array of entity IDs to add to the collection; mutually exclusive with entities",
@@ -37,6 +38,7 @@ extension Catalog {
 
 struct CollectionSummary: Encodable {
     let name: String
+    let parent: String?
     let color: SceneCollectionColor?
     let hidden: Bool
     let renderHidden: Bool
@@ -46,6 +48,7 @@ struct CollectionSummary: Encodable {
 
     init(from collection: SceneCollection) {
         name = collection.name
+        parent = collection.parent
         color = collection.color
         hidden = collection.isHidden
         renderHidden = collection.isRenderHidden
@@ -108,6 +111,10 @@ extension AgentSession {
             let hidden = a.fields["hidden"] == nil ? existing?.hidden : (try a.bool("hidden", default: false) ? true : nil)
             let renderHidden = a.fields["renderHidden"] == nil ? existing?.renderHidden : (try a.bool("renderHidden", default: false) ? true : nil)
             let locked = a.fields["locked"] == nil ? existing?.locked : (try a.bool("locked", default: false) ? true : nil)
+            var parent = existing?.parent
+            if let rawParent = a.fields["parent"] {
+                parent = rawParent == .null ? nil : try a.string("parent")
+            }
 
             let targetName = rename ?? name
             guard SceneCollection.validName(name) else {
@@ -122,10 +129,28 @@ extension AgentSession {
                 }
             }
             let updated = SceneCollection(name: targetName, entities: members, color: color,
-                                          hidden: hidden, renderHidden: renderHidden, locked: locked)
+                                          hidden: hidden, renderHidden: renderHidden, locked: locked,
+                                          parent: parent)
             for id in updated.entities where game.entities[id] == nil {
                 throw SceneError.invalidEntity(id, reason: "does not exist; cannot add to collection \(targetName)")
             }
+            // Validate capacity and hierarchy before mutating so rename + parent stays atomic.
+            var candidate = game.collections ?? []
+            if let rename, rename != name, let idx = candidate.firstIndex(where: { $0.name == name }) {
+                candidate[idx].name = rename
+                for i in candidate.indices where candidate[i].parent == name {
+                    candidate[i].parent = rename
+                }
+            }
+            if let idx = candidate.firstIndex(where: { $0.name == targetName }) {
+                candidate[idx] = updated.normalized()
+            } else {
+                guard candidate.count < SceneCollection.maximumCount else {
+                    throw SceneError.invalidSnapshot(reason: "The scene already has \(SceneCollection.maximumCount) collections")
+                }
+                candidate.append(updated.normalized())
+            }
+            try SceneCollection.validateHierarchy(candidate)
             // All validation succeeded; apply atomically via Game helpers.
             if let rename, rename != name {
                 try game.renameCollection(name, to: rename)
@@ -161,6 +186,9 @@ extension MCPServer {
         switch (operation, name) {
         case ("setCollection", "name"), ("setCollection", "rename"), ("removeCollection", "name"):
             return ["type": .string("string"), "minLength": .integer(1), "maxLength": .integer(SceneCollection.maximumNameLength)]
+        case ("setCollection", "parent"):
+            return ["type": .array([.string("string"), .string("null")]),
+                    "minLength": .integer(1), "maxLength": .integer(SceneCollection.maximumNameLength)]
         case ("setCollection", "entities"), ("setCollection", "add"), ("setCollection", "remove"):
             return ["type": .string("array"), "items": .object(["type": .string("string")])]
         case ("setCollection", "color"):
