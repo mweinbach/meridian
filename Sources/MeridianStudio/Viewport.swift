@@ -811,6 +811,7 @@ private final class Guides: NSView {
         if editor.drawSculptMode(view: rays, in: bounds) { return }
         if meshInput.draw(view: rays, in: bounds, backing: window?.backingScaleFactor) { return }
         if editor.drawBoneEdit(view: rays, badge: badge) { return }
+        editor.drawMotionPathAndOnionSkin(view: rays)
         if editor.posed != nil { editor.drawPose(view: rays, badge: badge); return }
         if editor.drawWeights(view: rays, in: bounds) { return }
         if editor.drawCurves(view: rays) { return }

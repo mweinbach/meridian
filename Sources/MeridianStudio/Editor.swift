@@ -165,6 +165,10 @@ enum StudioError: LocalizedError {
     @Published var showingRenders = false
     @Published var renderDraft: RenderDraft?
     @Published var timeline = TimelineState() { didSet { invalidate() } }
+    /// Session-only viewport motion-path and onion-skin display toggles. Never saved.
+    @Published var motionPath = MotionPathSettings() { didSet { viewport?.refreshGuides(); invalidate() } }
+    /// Cached sampled motion path and onion-skin frames, invalidated by revision/tick/selection/settings.
+    var motionPathCache: MotionPathCache?
     /// The scene posed at the playhead for the viewport, rebuilt after each committed edit.
     var stage: PoseStage?
     /// Bone posing on a rigged object; see PoseMode.swift.

@@ -159,6 +159,7 @@ struct TimelineHeader: View {
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Keying set: \(state.keyingSet.rawValue)")
             GlyphButton("bookmark", "Add or remove a marker at the playhead  M", active: editor.markers.contains { $0.tick == editor.playhead },
                         action: editor.toggleMarker).disabled(doc == nil)
+            MotionPathControls(editor: editor)
             if state.loop == nil {
                 GlyphButton("video", "Look through the sequence camera", active: state.lookThrough) { editor.timeline.lookThrough.toggle() }
             }

@@ -18,7 +18,7 @@ struct PoseBar: View {
             } label: { Text(mode?.space.rawValue ?? "Local") }
                 .menuStyle(.borderlessButton).fixedSize().help("Space for the gizmo and axis keys")
             GlyphButton("square.3.layers.3d.top.filled", "Bones in front of the mesh", active: mode?.inFront == true) { update { $0.inFront.toggle() } }
-            GlyphButton("circle.dashed", "Onion skin: ghosts at the previous and next keys", active: mode?.onion == true) { update { $0.onion.toggle() } }
+            MotionPathControls(editor: editor)
             Divider().frame(height: 16).padding(.horizontal, 5)
             GlyphButton("point.topleft.down.to.point.bottomright.curvepath", "IK drag: move the active bone's chain to the pointer",
                         active: mode?.ik.enabled == true) { update { $0.ik.enabled.toggle() } }

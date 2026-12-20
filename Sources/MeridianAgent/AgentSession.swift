@@ -198,6 +198,7 @@ public final class AgentSession {
         if Catalog.remeshCommands[op] != nil { return try remeshOperation(op, a) }
         if Catalog.sculptCommands[op] != nil { return try sculptOperation(op, a, renderer: renderer) }
         if Catalog.poseCommands[op] != nil { return try poseOperation(op, a) }
+        if Catalog.motionPathCommands[op] != nil { return try motionPathOperation(op, a) }
         if Catalog.rigCommands[op] != nil { return try rigOperation(op, a) }
         if Catalog.shotCommands[op] != nil { return try shotOperation(op, a) }
         if Catalog.compositeCommands[op] != nil { return try compositeOperation(op, a, renderer: renderer) }

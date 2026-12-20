@@ -20,7 +20,7 @@ extension Editor {
             color.setStroke()
             path.stroke()
         }
-        if mode.onion { for (ghost, tint) in onionRigs(mode) { drawSticks(ghost, tint, view: view) } }
+        if mode.onion && !motionPath.showOnionSkin { for (ghost, tint) in onionRigs(mode) { drawSticks(ghost, tint, view: view) } }
         let solid = mode.inFront
         for bone in rig.bones {
             let corners = rig.octahedron(bone).map(view.project)
