@@ -433,13 +433,14 @@ struct MetalAreaLights {
     let views: [LocalShadowAtlas.View]
     let hasAreaLights: Bool
     var castsShadows: Bool { !views.isEmpty }
-    /// `true` when neither area lights nor local shadows are active, allowing the legacy shader path.
+    /// `true` when neither area lights, local shadows, nor light linking are active, allowing the legacy shader path.
     var isEmpty: Bool { !hasAreaLights && !castsShadows }
 
     init(_ scene: RenderScene, shadows: Bool) {
         let activeAreas = !scene.areaLights.isEmpty
         let hasShadows = shadows && scene.hasLocalShadowCasters
-        if !activeAreas && !hasShadows {
+        let hasLinks = scene.hasLightLinking
+        if !activeAreas && !hasShadows && !hasLinks {
             uniforms = .empty
             views = []
             hasAreaLights = false
@@ -455,10 +456,12 @@ struct MetalAreaLights {
             areaLights: packed,
             shadowSlots: plan.slots,
             pointShadowSlots: plan.pointSlotByIndex,
-            pointPathShadowMask: LocalShadowAtlas.pointPathShadowMask(scene)
+            pointPathShadowMask: LocalShadowAtlas.pointPathShadowMask(scene),
+            pointLinkBits: scene.pointLightLinkBits,
+            areaLinkBits: scene.areaLightLinkBits
         )
         views = plan.views
-        hasAreaLights = !packed.isEmpty || !plan.slots.isEmpty
+        hasAreaLights = !packed.isEmpty || !plan.slots.isEmpty || hasLinks
     }
 
     static func atlas(device: any MTLDevice) throws -> any MTLTexture {

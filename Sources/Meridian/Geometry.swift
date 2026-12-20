@@ -498,6 +498,8 @@ public struct Draw: Sendable {
     public internal(set) var irradiance: Irradiance?
     /// Cryptomatte hash of the owning entity ID, or 0 for terrain, water and effects.
     public internal(set) var object: UInt32 = 0
+    /// Light-linking visibility bitmask (default `.max` receives every linked light).
+    public var lightMask: UInt32 = .max
     /// How a modeling view shows this draw in place of its material. Nil draws it as the scene does.
     public var display: ModelingDisplay?
     /// The runs of indices of a live mesh that one view can see, where
@@ -505,19 +507,21 @@ public struct Draw: Sendable {
     var spans: [Range<Int>]?
     let cosine, sine: Float
 
-    public init(mesh: Mesh, material: Material, offset: V3, scale: V3 = V3(repeating: 1), yaw: Float = 0) {
+    public init(mesh: Mesh, material: Material, offset: V3, scale: V3 = V3(repeating: 1), yaw: Float = 0,
+                lightMask: UInt32 = .max) {
         self.mesh = mesh
         self.material = material
         self.offset = offset
         self.scale = scale
         self.yaw = yaw
+        self.lightMask = lightMask
         cosine = cosf(yaw)
         sine = sinf(yaw)
     }
 
     /// The same draw of another mesh, with everything a renderer was told about it.
     func replacing(mesh: Mesh) -> Draw {
-        var draw = Draw(mesh: mesh, material: material, offset: offset, scale: scale, yaw: yaw)
+        var draw = Draw(mesh: mesh, material: material, offset: offset, scale: scale, yaw: yaw, lightMask: lightMask)
         draw.irradiance = irradiance
         draw.object = object
         draw.display = display
@@ -594,6 +598,12 @@ public struct RenderScene: Sendable {
     public let lights: [PointLight]
     /// Up to `AreaLight.maximumActive` (16) resolved analytic area lights in world space.
     public var areaLights: [SceneAreaLight] = []
+    /// Per-active-point-light link bit (`0` = unlinked, `1 << bit` = linked). Empty when unused.
+    public internal(set) var pointLightLinkBits: [UInt32] = []
+    /// Per-active-area-light link bit (`0` = unlinked, `1 << bit` = linked). Empty when unused.
+    public internal(set) var areaLightLinkBits: [UInt32] = []
+    /// `true` when at least one active light specifies collection-based light linking.
+    public var hasLightLinking: Bool { !pointLightLinkBits.isEmpty || !areaLightLinkBits.isEmpty }
     public let waterLevel: Double?
     public let weather: Weather?
     public let cloudOffset: V2
@@ -640,7 +650,7 @@ public struct RenderScene: Sendable {
         let reflected = allDraws.compactMap { draw -> Draw? in
             guard draw.material.kind != .water else { return nil }
             var copy = Draw(mesh: draw.mesh, material: draw.material, offset: draw.offset + displacement,
-                            scale: draw.scale, yaw: draw.yaw)
+                            scale: draw.scale, yaw: draw.yaw, lightMask: draw.lightMask)
             copy.irradiance = draw.irradiance
             copy.display = draw.display
             return copy
@@ -667,6 +677,8 @@ public struct RenderScene: Sendable {
         if !volumes.isEmpty { scene.volumes = volumes.map { $0.shifted(by: displacement) } }
         if !particles.isEmpty { scene.particles = particles.map { $0.shifted(by: displacement) } }
         scene.areaLights = areaLights
+        scene.pointLightLinkBits = pointLightLinkBits
+        scene.areaLightLinkBits = areaLightLinkBits
         return scene
     }
 

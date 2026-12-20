@@ -276,7 +276,8 @@ float4 pbrRasterSurface(Surface in, float3 rawBase, float metalness, float rawRo
     float transmission = o.pbr3.x * pbrMap.z, attDist = o.pbr3.y, sss = o.pbr3.z, sssScale = o.pbr3.w;
     float3 attColor = o.pbr4.xyz;
     float3 sssRadius = float3(o.pbr4.w, o.pbr5.x, o.pbr5.y);
-    float anisotropy = o.pbr5.z, anisoRot = o.pbr5.w;
+    float2 anisoPair = unpack_unorm2x16_to_float(o.anisoPacked);
+    float anisotropy = anisoPair.x, anisoRot = anisoPair.y;
     bool thinWalled = (pbrFlags & 64u) != 0u;
     bool useAniso = (pbrFlags & 128u) != 0u && anisotropy > 0.0f;
     bool useMS = (pbrFlags & 256u) != 0u;
@@ -366,7 +367,7 @@ float4 pbrRasterSurface(Surface in, float3 rawBase, float metalness, float rawRo
 \(area ? "    float4 localVis = evalLocalShadows(in.relative, geom, areaLights, localShadows);\n" : "")    while (mask != 0) {
         uint i = ctz(mask);
         mask &= mask - 1;
-        float4 light = f.lights[i].position;
+\(area ? "        if (areaLights.counts.w != 0u && !lightLinked(pointLinkBit(i, areaLights), o.lightMask)) continue;\n" : "")        float4 light = f.lights[i].position;
         float3 delta = light.xyz - in.relative;
         float d2 = dot(delta, delta), fade = 1.0f - saturate(d2 * light.w);
         if (fade <= 0.0f || d2 < 1e-12f) continue;
@@ -384,7 +385,7 @@ float4 pbrRasterSurface(Surface in, float3 rawBase, float metalness, float rawRo
     if (areaLights.counts.x > 0u) {
         lit += areaLightPrincipled(n, v, in.relative, nv, diffuseKD, f0Base, f90Base, alphaB, aB2, visB,
                                    tr, eta, coat, alphaC, aC2, visC, sheenColor, alphaS, belowCoat, sheenAtten,
-                                   areaLights, localVis);
+                                   areaLights, localVis, o.lightMask);
     }
 """ : "")
     lit += extraEmit * belowCoat + o.emission.xyz * glow;

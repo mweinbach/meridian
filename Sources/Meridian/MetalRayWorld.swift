@@ -102,6 +102,7 @@ final class MetalRayWorld {
     private let empty: any MTLBuffer
     private var structure: (any MTLAccelerationStructure)?
     private var instanceCount: UInt32 = 0
+    private(set) var hasPrincipled = false
     let white: any MTLTexture
 
     init(device: any MTLDevice) throws {
@@ -122,7 +123,8 @@ final class MetalRayWorld {
             return true
         }
         for (a, b) in zip(draws, next) {
-            guard a.mesh === b.mesh, a.offset == b.offset, a.scale == b.scale, a.yaw == b.yaw else { return false }
+            guard a.mesh === b.mesh, a.offset == b.offset, a.scale == b.scale, a.yaw == b.yaw,
+                  a.lightMask == b.lightMask else { return false }
             let x = a.material, y = b.material
             guard x.color == y.color, x.metallic == y.metallic, x.roughness == y.roughness, x.emission == y.emission,
                   x.kind == y.kind, x.alphaCutoff == y.alphaCutoff, x.corneaRadius == y.corneaRadius,
@@ -151,6 +153,8 @@ final class MetalRayWorld {
         draws = next
         resources.removeAll(keepingCapacity: true)
         structure = nil
+        instanceCount = 0
+        hasPrincipled = false
         objects = nil
         patches = nil
         densities = nil
@@ -228,6 +232,7 @@ final class MetalRayWorld {
                 resources.append(primitive.mesh.indices)
             }
             descriptors[i] = instance(draw, primitive: index)
+            if draw.material.principledFlags != 0 { hasPrincipled = true }
             records[i] = try MetalRayObject(object: ObjectUniforms(draw), vertices: primitive.mesh.vertices.gpuAddress,
                                             indices: primitive.mesh.indices.gpuAddress, albedo: texture(draw.material.albedo),
                                             normals: texture(draw.material.normalMap), orm: texture(draw.material.orm),

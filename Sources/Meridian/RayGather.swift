@@ -33,7 +33,7 @@ extension RayPass {
         if lights.hasAreaLights,
            let area = lights.intersectArea(origin: origin, direction: direction, minimum: 0,
                                            maximum: hit?.distance ?? .infinity, primary: false,
-                                           previousPDF: response.pdf) {
+                                           previousPDF: response.pdf, receiverMask: vertex.lightMask) {
             return factor * area.radiance
         }
         guard let hit else {

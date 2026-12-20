@@ -34,7 +34,10 @@ struct Object {
     float4 material; // kind, alpha cutoff, has ORM map, indirect strength
     float4 chartOrigin, chartDensity, chartSize;
     float4 lights; // emitter lights (xy: bits 0-15, 16-31), principled flags (z), opacity (w)
-    float4 pbr0, pbr1, pbr2, pbr3, pbr4, pbr5; // unread when lights.z == 0
+    float4 pbr0, pbr1, pbr2, pbr3, pbr4; // unread when lights.z == 0
+    packed_float2 pbr5;
+    uint anisoPacked; // unorm2x16: anisotropy (low), anisotropyRotation (high)
+    uint lightMask; // light-linking receiver mask (0xffffffff = all lights)
 };
 struct VertexIn {
     float3 position [[attribute(0)]];
@@ -1117,7 +1120,7 @@ float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, flo
 \(area ? "    float4 localVis = evalLocalShadows(in.relative, unit(in.normal), areaLights, localShadows);\n" : "")    while (mask != 0) {
         uint i = ctz(mask);
         mask &= mask - 1;
-        float4 light = f.lights[i].position;
+\(area ? "        if (areaLights.counts.w != 0u && !lightLinked(pointLinkBit(i, areaLights), o.lightMask)) continue;\n" : "")        float4 light = f.lights[i].position;
         float3 delta = light.xyz - in.relative;
         float d2 = dot(delta, delta), fade = 1 - saturate(d2 * light.w);
         if (fade <= 0 || d2 < 1e-12f) continue;
@@ -1127,7 +1130,7 @@ float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, flo
     }
 \(area ? """
     if (areaLights.counts.x > 0u && s.kind != waterKind && s.kind != liquidKind && s.kind != glassKind) {
-        lit += areaLightStandard(s, v, in.relative, areaLights, localVis);
+        lit += areaLightStandard(s, v, in.relative, areaLights, localVis, o.lightMask);
     }
 """ : "")
 \(emitters ? """

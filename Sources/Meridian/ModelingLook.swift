@@ -93,7 +93,7 @@ extension Draw {
     var modelingReady: Draw {
         guard let display, display.view.shading != .scene, mesh.topology.strandColumns == 0,
               material.kind != .standard || material.alphaCutoff > 0 else { return self }
-        var plain = Draw(mesh: mesh, material: Material(color: material.color), offset: offset, scale: scale, yaw: yaw)
+        var plain = Draw(mesh: mesh, material: Material(color: material.color), offset: offset, scale: scale, yaw: yaw, lightMask: lightMask)
         plain.irradiance = irradiance
         plain.object = object
         plain.display = display

@@ -18,6 +18,24 @@ Surfaces that emit, from a colour or an emission map, and bright parts of an env
 
 Accumulation restarts on every pose. Each pose is seeded from its simulation tick (`seed = tick + 1`). As a result, noise does not repeat between frames, and re-rendering a frame reproduces it bit for bit.
 
+### Deterministic adaptive sampling
+
+Both `RayRenderer` and `MetalRayRenderer` support optional per-pixel adaptive sampling via `noiseThreshold` (finite float in `0.0001...1.0`) and `minSamples` (integer in `1...samples`, defaulting to `min(samples, 16)`). When `noiseThreshold` is omitted or `nil`, both tracers allocate no extra buffers, skip all convergence checks, and trace the full `samples` budget on every pixel.
+
+When active, each pixel tracks an online Welford luminance mean and variance (`M2`). Once a pixel reaches `max(2, minSamples)`, convergence is checked at `max(2, minSamples)` and every 4 samples thereafter:
+
+- `variance = M2 / (count - 1)`
+- `stdErr = sqrt(variance / count)`
+- `scale = max(mean, 0.01)` (the `0.01` luminance floor lets pure-black pixels halt cleanly)
+- A pixel halts when `stdErr / scale <= noiseThreshold`.
+
+Because sample ordinals and convergence checkpoints depend only on pixel index, seed, and sample count, identical input and thread count produce identical bytes. The agent `render` and `previewAsset` responses include `averageSamples` and `convergedFraction` when adaptive sampling is active (omitted when `nil`). Setting `minSamples` without `noiseThreshold`, passing values outside range, or passing either on a raster renderer is rejected with a clear error.
+
+Measured on Apple M5 Ultra (macOS 27.4, release build, warmed pipelines):
+
+- Adaptive sampling (`256x192`, 64 spp, 2 bounces, 1 area light, 2 cubes + floor + sky): `11.0 ms` full vs `6.2 ms` with `noiseThreshold: 0.015`, `minSamples: 4` (average `45.5 spp`, `33.4%` converged, 1.77x faster).
+- Expanded AOVs (`192x144`, 16 spp, 2 bounces): `3.5 ms` with no expanded AOVs vs `4.8 ms` writing all 8 expanded AOVs plus beauty-aligned `emission` (including per-sample AO rays and readback).
+
 With a nonzero `--shutter`, each output frame averages the real simulation poses inside the shutter window. No in-between poses are invented. A 180° shutter at 24 fps averages two or three 60 Hz poses per frame.
 
 With `--shutter-samples N`, frames instead open at their exact times (2.5 ticks apart at 24 fps), and each frame integrates N stratified time samples between ticks. Any shutter angle from 0 to 360° then works, and the path tracers split `--samples` across the time samples. `--cache` renders from a baked simulation cache instead of stepping. See [SimulationCache.md](SimulationCache.md).
@@ -58,6 +76,16 @@ The files are OpenEXR 2 scanline images with HALF and FLOAT channels and `lineOr
 | `emission.R` `.G` `.B` | `emission` | Emitted radiance: the emission colour times its map and strength |
 | `motion.u` `motion.v` | `motion` | Screen-space motion in output pixels, defined below |
 | `CryptoObject00.RGBA`, `CryptoObject01.RGBA` | `object` | Cryptomatte object IDs with coverage, four ranks |
+| `P.X` `P.Y` `P.Z` | `position` | World-space primary hit position in metres (sample 0). Background is 0. |
+| `UV.u` `UV.v` | `uv` | Primary hit texture coordinates (sample 0). Background is 0. |
+| `ao` | `ao` | Cosine-weighted ambient occlusion visibility in `0...1` (radius 1.0 m). Sky is 1. |
+| `mist` | `mist` | Distance mist factor in `0...1`: `1 - exp(-fogDensity * dist)` when fog is active, else `(z - near) / max(1e-4, far - near)`. Sky is 1. |
+| `shadow` | `shadow` | Direct-light visibility ratio `shadowedLuma / unshadowedLuma` in `0...1`. Sky and unlit surfaces are 1. |
+| `diffuse.R` `.G` `.B` | `diffuse` | Primary-hit direct diffuse scene-linear radiance |
+| `specular.R` `.G` `.B` | `specular` | Primary-hit direct specular scene-linear radiance (`direct - diffuse`) |
+| `indirect.R` `.G` `.B` | `indirect` | Remaining scene-linear radiance (`max(0, beauty - diffuse - specular - emission)`), including bounced light and sky |
+
+Unrequested passes allocate no buffers and incur zero shader work (on Metal, expanded AOVs are gated behind `function_constant(3)`). When rendering a `cpuPath` or `metalPath` sequence at `scale: 1`, the eight expanded passes are evaluated directly inside the path tracer alongside beauty (using an independent RNG stream for `ao` so beauty sampling is unaffected); on unclamped opaque scenes, `diffuse + specular + indirect + emission` equals `beauty` to floating-point precision (including when `emission` is paired with any lighting AOV). For raster renderers, scaled renders, or timed `PassSamples` sequences, `PassTracer` evaluates the eight passes on the CPU primary hit (8 deterministic cosine rays per pixel for `ao`, `RayLights` direct split for `shadow`/`diffuse`/`specular`, and ambient sky irradiance for `indirect`).
 
 The passes come from a CPU primary-visibility trace of the same scene the beauty pass renders, at the output resolution. They therefore match every renderer, including raster.
 
@@ -94,8 +122,8 @@ Each channel is stored as 16-bit half float or 32-bit float. With nothing set, t
 
 | Channels | Stored as | Why |
 | --- | --- | --- |
-| `R` `G` `B`, `albedo.*`, `emission.*`, `N.*` | half | Colour and unit vectors need about three significant digits, which a half holds (relative error at most 1/2048) up to 65504. |
-| `Z`, `motion.u` `motion.v` | float | The background depth of `1e10` does not fit a half, and a half holds a 40-pixel motion only to 1/32 pixel. |
+| `R` `G` `B`, `albedo.*`, `emission.*`, `N.*`, `ao`, `mist`, `shadow`, `diffuse.*`, `specular.*`, `indirect.*` | half | Colour, scalar visibility, and unit vectors need about three significant digits, which a half holds (relative error at most 1/2048) up to 65504. |
+| `Z`, `motion.u` `motion.v`, `P.X` `P.Y` `P.Z`, `UV.u` `UV.v` | float | The background depth of `1e10` does not fit a half, and half loses precision for sub-pixel motion, large world positions, and tiled UVs. |
 | `CryptoObject*` | float, always | A Cryptomatte ID is a bit pattern, not a number. |
 
 `pixelType` in a job, or `--exr-type`, overrides the rule for every channel except Cryptomatte: `float` stores them all as 32-bit float, which reproduces the files earlier versions wrote byte for byte, and `half` stores them all as half. A value is rounded to the nearest half, ties to even. A value past the largest half is stored as ±65504 instead of infinity, so one hot pixel stays a number a compositor can use; under `half`, that is also what happens to the background depth.
@@ -228,6 +256,8 @@ Progress is printed as one JSON line per frame, for example `{"progress":{"item"
 | `renderer` | `metal` | `metal` (raster), `software`, `metalPath`, `cpuPath` |
 | `samples`, `bounces`, `denoise` | 64, 3, false | Path renderers only; `denoise` is for `metalPath` only |
 | `clamp` | none | Path renderers only. Cap on the bounced light a sample adds past its first blurry surface, above 0. Biased; omit for the true image. |
+| `noiseThreshold` | none | Path renderers only. Finite float in `0.0001...1.0` enabling deterministic adaptive sampling. |
+| `minSamples` | `min(samples, 16)` | Path renderers only, requires `noiseThreshold`. Integer in `1...samples`. |
 | `passes`, `passFiles`, `matteSamples` | none, false, 3 | Sequences only |
 | `passSamples` | pixel centres | Rays per pixel for sampled passes, 1...256; needs `passes`, excludes `matteSamples` |
 | `codec`, `transform` | h264/filmic (movie), linear (EXR), filmic (PNG) | See above |
@@ -246,6 +276,15 @@ Progress is printed as one JSON line per frame, for example `{"progress":{"item"
 ## Agent operations
 
 `renderJob` accepts a job inline as `job` or as a project-relative `path`. Every `output` and `scene` must stay inside the project. An item without a `scene` renders a copy of the live session, and the session itself is never advanced. Portable items run in-process. If any item needs Metal or a movie, the whole job runs through `meridian-metal --job` next to the CLI. A value of the wrong type is reported with its path and what was expected, such as `items[0].width: expected a whole number, found a string`.
+
+```jsonl
+{"op":"createProject","path":"FilmDemo"}
+{"op":"reset","terrain":false}
+{"op":"put","name":"floor","mesh":"cube","position":[0,-0.5,0],"scale":[12,1,12],"color":[0.45,0.45,0.45],"roughness":0.85}
+{"op":"put","name":"ball","mesh":"cube","position":[0,0.5,0],"color":[0.8,0.2,0.15],"roughness":0.3}
+{"op":"render","backend":"software","width":64,"height":48,"samples":32,"bounces":2,"noiseThreshold":0.02,"minSamples":4}
+{"op":"renderJob","job":{"items":[{"output":"Renders/aov.####.exr","renderer":"cpuPath","width":64,"height":48,"samples":16,"bounces":2,"noiseThreshold":0.03,"minSamples":4,"ticks":2,"fps":30,"passes":["position","uv","ao","mist","shadow","diffuse","specular","indirect","emission"],"overwrite":true}]}}
+```
 
 ```sh
 "$m" call renderJob '{"job":{"items":[{"output":"Renders/shot.####.exr","renderer":"cpuPath","samples":8,"width":640,"height":360,"ticks":60,"fps":24,"shutter":180,"passes":["depth","motion","object"]}]}}' --project Examples/Sluice
@@ -287,7 +326,9 @@ What is not promised:
 
 ## Limits
 
-- Passes come from a CPU primary trace, not from the GPU tracer's own buffers. Without `passSamples` they are not anti-aliased, apart from Cryptomatte coverage, and they do not see depth of field or the shutter. With it they follow the beauty's pixel footprint, lens and shutter, but not refraction, transparency or the underwater clip: a pass sample stops at the first surface. Edits and movies carry no passes.
+- The six original passes (`depth`, `normal`, `albedo`, `emission`, `motion`, `object`) come from a CPU primary trace, not from the GPU tracer's own buffers, except `emission` when paired with a lighting AOV (`diffuse`, `specular`, or `indirect`) on an unscaled path-traced render. Without `passSamples` they are not anti-aliased, apart from Cryptomatte coverage, and they do not see depth of field or the shutter. With it they follow the beauty's pixel footprint, lens and shutter, but not refraction, transparency or the underwater clip: a pass sample stops at the first surface. Edits and movies carry no passes.
+- Under `noiseThreshold`, the `MetalRayRenderer` viewport denoiser uses the configured target `samples` budget when scaling guide variance; offline EXR captures default to `denoise: false`.
+- `position` and `uv` AOVs record sample 0 (the unjittered pixel center) so compositors receive exact surface points rather than blended coordinates across edges.
 - EXR compression is lossless only: DWA, B44 and PXR24 are neither written nor read, and neither are tiled, deep or multi-part files or integer channels. A single `--capture` to `.exr` is always uncompressed 32-bit float RGB.
 - HDR metadata is static. Dynamic metadata (HDR10+, authored Dolby Vision) is not written, and light levels are measured before compression.
 - `frameRange` applies to sequence and shot renders. Animatics and contact sheets hold whole ticks. An edit without `subTick` or `shutterSamples` steps whole ticks and uses caches only to start each clip.

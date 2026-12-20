@@ -185,6 +185,17 @@ struct AreaLightPanel: View {
                     }
                 }
 
+                LightLinkingFields(
+                    collections: (editor.game.collections ?? []).map(\.name).sorted(),
+                    include: light.includeCollections,
+                    exclude: light.excludeCollections
+                ) { inc, exc in
+                    update("lightLinking") {
+                        $0.includeCollections = inc
+                        $0.excludeCollections = exc
+                    }
+                }
+
                 if let refused {
                     Label(refused, systemImage: "exclamationmark.triangle")
                         .font(.system(size: 11)).foregroundStyle(Ink.gold)
@@ -206,6 +217,78 @@ struct AreaLightPanel: View {
         }
         .controlSize(.small)
         .onChange(of: item.id) { refused = nil }
+    }
+}
+
+/// Compact Include / Exclude collection menus shared by `AreaLightPanel` and `Inspector.lightFields`.
+struct LightLinkingFields: View {
+    let collections: [String]
+    let include: [String]?
+    let exclude: [String]?
+    let onChange: ([String]?, [String]?) -> Void
+
+    private func label(for list: [String]?, empty: String) -> String {
+        guard let list, !list.isEmpty else { return empty }
+        if list.count == 1 { return list[0] }
+        return "\(list.count) collections"
+    }
+
+    private func toggle(_ name: String, in target: Bool) {
+        var inc = include ?? []
+        var exc = exclude ?? []
+        if target {
+            if let idx = inc.firstIndex(of: name) {
+                inc.remove(at: idx)
+            } else {
+                inc.append(name)
+                exc.removeAll { $0 == name }
+            }
+        } else {
+            if let idx = exc.firstIndex(of: name) {
+                exc.remove(at: idx)
+            } else {
+                exc.append(name)
+                inc.removeAll { $0 == name }
+            }
+        }
+        onChange(inc.isEmpty ? nil : inc, exc.isEmpty ? nil : exc)
+    }
+
+    private func menuRow(_ title: String, list: [String]?, isInclude: Bool, empty: String) -> some View {
+        let allNames = Array(Set(collections).union(list ?? [])).sorted()
+        return HStack {
+            Text(title).foregroundStyle(list == nil ? Ink.muted : Ink.text)
+            Spacer()
+            Menu(label(for: list, empty: empty)) {
+                if allNames.isEmpty {
+                    Text("No collections in scene")
+                } else {
+                    ForEach(allNames, id: \.self) { name in
+                        let selected = list?.contains(name) == true
+                        Button {
+                            toggle(name, in: isInclude)
+                        } label: {
+                            if selected { Label(name, systemImage: "checkmark") } else { Text(name) }
+                        }
+                    }
+                    if list != nil {
+                        Divider()
+                        Button("Clear") {
+                            onChange(isInclude ? nil : include, isInclude ? exclude : nil)
+                        }
+                    }
+                }
+            }.menuStyle(.borderlessButton).fixedSize()
+        }
+    }
+
+    var body: some View {
+        if !collections.isEmpty || include != nil || exclude != nil {
+            menuRow("Include", list: include, isInclude: true, empty: "All")
+                .help("Only illuminate entities belonging to at least one selected collection (at most 32 linked lights per scene).")
+            menuRow("Exclude", list: exclude, isInclude: false, empty: "None")
+                .help("Skip illuminating entities belonging to any selected collection.")
+        }
     }
 }
 #endif

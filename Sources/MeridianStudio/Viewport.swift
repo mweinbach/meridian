@@ -244,7 +244,10 @@ private final class Guides: NSView {
             case let .trace(samples, bounces, denoise, clamp):
                 do {
                     let tracer = try pathTracer()
+                    let config = editor.viewportRender.clamped()
                     tracer.clamp = clamp
+                    tracer.noiseThreshold = config.noiseThreshold
+                    tracer.minSamples = config.minSamples
                     let traceScene = scene.particles.isEmpty ? scene : scene.expandingParticles()
                     let presented = try tracer.present(traceScene, settings: settings, samples: samples,
                                                        bounces: bounces, in: metal, edr: false, denoise: denoise,

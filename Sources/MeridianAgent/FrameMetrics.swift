@@ -18,6 +18,10 @@ struct FrameMetrics: Encodable {
     let meanLuminance: Double
     let peakLuminance: Double
     let fingerprint: String
+    /// Mean samples traced per pixel when adaptive sampling is active; omitted otherwise.
+    var averageSamples: Double?
+    /// Fraction of pixels (`0...1`) halted by `noiseThreshold` before `samples`; omitted otherwise.
+    var convergedFraction: Double?
     /// For a preview of geometry: each picture in the image, the view it was drawn with and where it lies.
     var pictures: [PreviewPicture]?
 

@@ -41,7 +41,7 @@ extension RenderJob {
         }
         let fields = Mirror(reflecting: RenderJobItem(output: "")).children
         let known = Set(fields.compactMap(\.label))
-        let whole = Set(fields.filter { $0.value is Int? || $0.value is [Int]? }.compactMap(\.label))
+        let whole = Set(fields.filter { type(of: $0.value) == Int?.self || type(of: $0.value) == [Int]?.self }.compactMap(\.label))
         var list = try container.nestedUnkeyedContainer(forKey: Key("items"))
         var items = [RenderJobItem]()
         while !list.isAtEnd {
@@ -130,6 +130,10 @@ public struct RenderJobItem: Codable, Sendable, Equatable {
     public var denoise: Bool?
     /// Cap on the bounced light a path sample adds past its first blurry surface. Omit for the unbiased image.
     public var clamp: Float?
+    /// Relative standard error threshold (`0.0001...1.0`) for deterministic adaptive sampling (path tracers only).
+    public var noiseThreshold: Float?
+    /// Minimum samples per pixel (`1...samples`) when `noiseThreshold` is set (default `min(samples, 16)`).
+    public var minSamples: Int?
     public var passes: [RenderPass]?
     /// Also write each pass to its own EXR beside the frame.
     public var passFiles: Bool?
@@ -209,6 +213,8 @@ public struct RenderJobPlan: Sendable, Equatable {
     public let renderer: RenderJobRenderer
     public let denoise, passFiles, resume, overwrite, audio, hud: Bool
     public let clamp: Float?
+    public let noiseThreshold: Float?
+    public let minSamples: Int?
     public let passes: [RenderPass]
     public let codec: MovieCodec
     public let transform: DisplayTransform
@@ -260,14 +266,24 @@ public struct RenderJobPlan: Sendable, Equatable {
         bounces = item.bounces ?? 3
         denoise = item.denoise ?? false
         clamp = item.clamp
+        noiseThreshold = item.noiseThreshold
+        minSamples = item.minSamples
         let traces = renderer.traces
         try check(item.clamp.map { traces && $0 > 0 && $0 <= 65504 } ?? true, "clamp is above 0, at most 65504, with metalPath or cpuPath")
         if !renderer.traces {
-            try check(item.samples == nil && item.bounces == nil && item.denoise == nil,
-                      "samples, bounces and denoise need the metalPath or cpuPath renderer")
+            try check(item.samples == nil && item.bounces == nil && item.denoise == nil
+                      && item.noiseThreshold == nil && item.minSamples == nil,
+                      "samples, bounces, denoise, noiseThreshold and minSamples need the metalPath or cpuPath renderer")
         }
         try check(RayRenderer.sampleRange.contains(samples), "samples must be \(RayRenderer.sampleRange)")
         try check(RayRenderer.bounceRange.contains(bounces), "bounces must be \(RayRenderer.bounceRange)")
+        if item.noiseThreshold != nil || item.minSamples != nil {
+            do {
+                _ = try AdaptiveSampling.resolve(noiseThreshold: item.noiseThreshold, minSamples: item.minSamples, samples: samples)
+            } catch let error as AdaptiveSamplingError {
+                throw RenderJobError(error.message)
+            }
+        }
         try check(!denoise || renderer == .metalPath, "denoise needs the metalPath renderer")
         passes = Array(Set(item.passes ?? [])).sorted()
         try check(passes.count == item.passes?.count ?? 0, "passes must not repeat")

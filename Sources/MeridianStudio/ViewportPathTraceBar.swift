@@ -134,6 +134,7 @@ private struct ViewportRenderPopover: View {
                     }
                     .help("Max bounced luminance past the first blurry surface (blank = off)")
             }
+            ViewportAdaptiveSamplingFields(editor: editor)
             Divider()
             row("View") {
                 Picker("", selection: $editor.viewportRender.viewTransform) {

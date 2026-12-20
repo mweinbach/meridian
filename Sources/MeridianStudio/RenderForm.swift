@@ -19,6 +19,16 @@ extension DisplayTransform {
     }
 }
 
+extension RenderPass {
+    var title: String {
+        switch self {
+        case .uv: "UV"
+        case .ao: "AO"
+        default: rawValue.capitalized
+        }
+    }
+}
+
 /// Shot, image, renderer and output settings for one render job.
 struct RenderForm: View {
     @ObservedObject var editor: Editor
@@ -78,6 +88,24 @@ struct RenderForm: View {
                 if draft.renderer.traces {
                     row("Samples") { NumberField(value: Double(draft.samples), fieldLabel: "Samples") { draft.samples = Int($0) }.frame(width: 110) }
                     row("Bounces") { NumberField(value: Double(draft.bounces), fieldLabel: "Bounces") { draft.bounces = Int($0) }.frame(width: 110) }
+                    row("Noise limit") {
+                        TextField("Off", text: Binding(
+                            get: { ViewportRenderSettings.formatNoiseThreshold(draft.noiseThreshold) },
+                            set: {
+                                let parsed = ViewportRenderSettings.parseNoiseThreshold($0)
+                                draft.noiseThreshold = parsed
+                                if parsed == nil { draft.minSamples = nil }
+                            }
+                        )).textFieldStyle(.roundedBorder).frame(width: 110).multilineTextAlignment(.trailing)
+                    }
+                    if draft.noiseThreshold != nil {
+                        row("Min samples") {
+                            TextField("\(min(draft.samples, AdaptiveSampling.defaultMinSamples))", text: Binding(
+                                get: { ViewportRenderSettings.formatMinSamples(draft.minSamples) },
+                                set: { draft.minSamples = ViewportRenderSettings.parseMinSamples($0, samples: draft.samples) }
+                            )).textFieldStyle(.roundedBorder).frame(width: 110).multilineTextAlignment(.trailing)
+                        }
+                    }
                     if draft.renderer == .metalPath { Toggle("Denoise", isOn: $draft.denoise) }
                 }
             }
@@ -111,7 +139,7 @@ struct RenderForm: View {
                     Text("Passes").foregroundStyle(Ink.muted)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), alignment: .leading)], alignment: .leading, spacing: 4) {
                         ForEach(RenderPass.allCases, id: \.self) { pass in
-                            Toggle(pass.rawValue.capitalized, isOn: Binding(get: { draft.passes.contains(pass) },
+                            Toggle(pass.title, isOn: Binding(get: { draft.passes.contains(pass) },
                                 set: { if $0 { draft.passes.insert(pass) } else { draft.passes.remove(pass) } }))
                         }
                     }

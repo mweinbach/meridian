@@ -668,15 +668,21 @@ struct ObjectUniforms {
     /// The emitter lights fitted to this draw (`xy`), principled layer bitmask (`z`), and opacity (`w`).
     private let lights: V4
     /// Packed principled PBR layers. Unread by shaders when `lights.z == 0`.
-    /// Total struct size is 16 `V4`s = 256 bytes, matching `DirectFrame`'s alignment stride.
-    private let pbr0, pbr1, pbr2, pbr3, pbr4, pbr5: V4
+    /// `anisoPacked` (unorm2x16 anisotropy + rotation) and `lightMask` share the last two
+    /// lanes of `pbr5` so total struct size stays 256 bytes, matching `DirectFrame`'s stride.
+    private let pbr0, pbr1, pbr2, pbr3, pbr4: V4
+    private let pbr5x, pbr5y: Float
+    private let anisoPacked: UInt32
+    private let lightMask: UInt32
 
     init(_ draw: Draw, strandGrade: V4? = nil, behindGlass: Bool = false, own: UInt32 = 0) {
         let m = draw.material
         let flags = m.principledFlags
         lights = V4(Float(own & 0xffff), Float(own >> 16), Float(flags), m.opacity ?? 1)
+        lightMask = draw.lightMask
         if flags == 0 {
-            pbr0 = .zero; pbr1 = .zero; pbr2 = .zero; pbr3 = .zero; pbr4 = .zero; pbr5 = .zero
+            pbr0 = .zero; pbr1 = .zero; pbr2 = .zero; pbr3 = .zero; pbr4 = .zero
+            pbr5x = 0; pbr5y = 0; anisoPacked = 0
         } else {
             let allowVolume = m.kind != .glass && m.kind != .water && m.kind != .liquid
             let specTint = m.specularTint ?? V3(repeating: 1)
@@ -689,7 +695,10 @@ struct ObjectUniforms {
             pbr3 = V4(allowVolume ? (m.transmission ?? (m.transmissionMap != nil ? 1 : 0)) : 0, m.attenuationDistance ?? 0,
                       allowVolume ? (m.subsurface ?? 0) : 0, m.subsurfaceScale ?? 0.02)
             pbr4 = V4(attColor, sssRad.x)
-            pbr5 = V4(sssRad.y, sssRad.z, m.anisotropy ?? 0, m.anisotropyRotation ?? 0)
+            pbr5x = sssRad.y; pbr5y = sssRad.z
+            let anisoLo = UInt32(max(0, min(1, m.anisotropy ?? 0)) * 65535 + 0.5)
+            let anisoHi = UInt32(max(0, min(1, m.anisotropyRotation ?? 0)) * 65535 + 0.5)
+            anisoPacked = anisoLo | (anisoHi << 16)
         }
         offset = V4(draw.offset, draw.cosine)
         scale = V4(draw.scale, draw.sine)

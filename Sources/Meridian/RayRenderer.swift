@@ -30,6 +30,20 @@ public final class RayRenderer {
     /// is limited. Nil, the default, is the unbiased image. A limit removes the
     /// bright single pixels of caustics, and with them the light they carry.
     public var clamp: Float?
+    /// Optional relative standard error threshold (`0.0001...1.0`) for deterministic
+    /// adaptive sampling. When `nil`, every pixel receives the full `samples` budget
+    /// with zero extra buffers and bit-identical output.
+    public var noiseThreshold: Float?
+    /// Optional minimum samples per pixel (`1...samples`) when `noiseThreshold` is set.
+    /// Defaults to `min(samples, 16)` when `nil`.
+    public var minSamples: Int?
+    /// Summary statistics from the most recent adaptive `render` / `renderWithPasses` call,
+    /// or `nil` when adaptive sampling was disabled.
+    public private(set) var lastAdaptiveStats: AdaptiveStats?
+    /// When `true` during an adaptive render, retains per-pixel sample counts in `lastSampleCounts`.
+    public var recordSampleCounts = false
+    /// Per-pixel sample counts from the most recent adaptive render when `recordSampleCounts == true`.
+    public private(set) var lastSampleCounts: [UInt32]?
     let cache = RayCache()
 
     public init() {}
@@ -39,39 +53,97 @@ public final class RayRenderer {
     /// Parallel transmission through a thin pane preserves the bounce budget.
     /// Seed 0 is the still-image sequence; sequences pass a per-frame seed.
     public func render(_ scene: RenderScene, settings: RenderSettings, samples: Int, bounces: Int,
-                       seed: UInt32 = 0) throws -> HDRFrame {
+                       seed: UInt32 = 0, noiseThreshold: Float? = nil, minSamples: Int? = nil) throws -> HDRFrame {
+        try renderCore(scene, settings: settings, samples: samples, bounces: bounces, seed: seed,
+                       noiseThreshold: noiseThreshold, minSamples: minSamples, passes: []).frame
+    }
+
+    /// Render the beauty frame alongside any requested expanded AOV passes
+    /// (`position`, `uv`, `ao`, `mist`, `shadow`, `diffuse`, `specular`, `indirect`,
+    /// plus beauty-aligned `emission` when paired with a lighting AOV). Unrequested
+    /// passes allocate zero bytes and remain empty in the returned `PassFrame`.
+    public func renderWithPasses(_ scene: RenderScene, settings: RenderSettings, samples: Int, bounces: Int,
+                                 seed: UInt32 = 0, noiseThreshold: Float? = nil, minSamples: Int? = nil,
+                                 passes: Set<RenderPass>) throws -> (frame: HDRFrame, passes: PassFrame) {
+        try renderCore(scene, settings: settings, samples: samples, bounces: bounces, seed: seed,
+                       noiseThreshold: noiseThreshold, minSamples: minSamples, passes: passes)
+    }
+
+    private func renderCore(_ scene: RenderScene, settings: RenderSettings, samples: Int, bounces: Int,
+                            seed: UInt32, noiseThreshold: Float?, minSamples: Int?,
+                            passes: Set<RenderPass>) throws -> (frame: HDRFrame, passes: PassFrame) {
         guard Self.sampleRange.contains(samples) else { throw RayRenderError.invalidSamples }
         guard Self.bounceRange.contains(bounces) else { throw RayRenderError.invalidBounces }
         guard scene.camera.isValid else { throw RayRenderError.invalidCamera }
+        let adaptive = try AdaptiveSampling.resolve(noiseThreshold: noiseThreshold ?? self.noiseThreshold,
+                                                    minSamples: minSamples ?? self.minSamples,
+                                                    samples: samples)
         let width = settings.renderWidth, height = settings.renderHeight
+        let pixelCount = width * height
         let world = cache.world(scene.allDraws)
+        let includeEmit = !passes.isDisjoint(with: RenderPass.lightingAOVs) && passes.contains(.emission)
+        let aovMask = RayAOVMask(passes, includeEmission: includeEmit)
+        let aovBuffers = aovMask.isEmpty ? nil : RayAOVBuffers(width: width, height: height, mask: aovMask)
         let pass = RayPass(scene, world: world, width: width, height: height, samples: samples, bounces: bounces, seed: seed,
-                           samplesLights: samplesLights, clamp: clamp)
+                           samplesLights: samplesLights, clamp: clamp, adaptive: adaptive, aovMask: aovMask)
         let side = 16, columns = (width + side - 1) / side
         let tiles = columns * ((height + side - 1) / side)
         let frost = SoftwareFrost(width: width, height: height, side: side, draws: scene.draws)
-        let pixels = [V3](unsafeUninitializedCapacity: width * height) { buffer, count in
-            // Tile rectangles are disjoint. concurrentPerform joins all workers
-            // before the uninitialized storage leaves this closure.
-            nonisolated(unsafe) let output = buffer.baseAddress!
-            let trace: @Sendable (Int) -> Void = { tile in
-                let left = (tile % columns) * side, top = (tile / columns) * side
-                for y in top..<min(height, top + side) {
-                    for x in left..<min(width, left + side) {
-                        let i = y * width + x
-                        output.advanced(by: i).initialize(to: pass.pixel(x, y, index: i, frost: frost))
+        var countsStorage = adaptive != nil ? [UInt32](repeating: 0, count: pixelCount) : []
+        var convergedStorage = adaptive != nil ? [UInt8](repeating: 0, count: pixelCount) : []
+        let pixels = countsStorage.withUnsafeMutableBufferPointer { countsBuf in
+            convergedStorage.withUnsafeMutableBufferPointer { convBuf in
+                [V3](unsafeUninitializedCapacity: pixelCount) { buffer, count in
+                    // Tile rectangles are disjoint. concurrentPerform joins all workers
+                    // before the uninitialized storage leaves this closure.
+                    nonisolated(unsafe) let output = buffer.baseAddress!
+                    nonisolated(unsafe) let countsPtr = adaptive != nil ? countsBuf.baseAddress : nil
+                    nonisolated(unsafe) let convPtr = adaptive != nil ? convBuf.baseAddress : nil
+                    let trace: @Sendable (Int) -> Void = { tile in
+                        let left = (tile % columns) * side, top = (tile / columns) * side
+                        for y in top..<min(height, top + side) {
+                            for x in left..<min(width, left + side) {
+                                let i = y * width + x
+                                if adaptive == nil && aovBuffers == nil {
+                                    output.advanced(by: i).initialize(to: pass.pixel(x, y, index: i, frost: frost))
+                                } else {
+                                    let (color, taken, conv) = pass.pixelExtended(x, y, index: i, frost: frost, aovBuffers: aovBuffers)
+                                    output.advanced(by: i).initialize(to: color)
+                                    if let countsPtr, let convPtr {
+                                        countsPtr[i] = UInt32(taken)
+                                        convPtr[i] = conv ? 1 : 0
+                                    }
+                                }
+                            }
+                        }
                     }
+                    #if canImport(Dispatch)
+                    DispatchQueue.concurrentPerform(iterations: tiles, execute: trace)
+                    #else
+                    for tile in 0..<tiles { trace(tile) }
+                    #endif
+                    frost?.resolve(into: output)
+                    count = pixelCount
                 }
             }
-            #if canImport(Dispatch)
-            DispatchQueue.concurrentPerform(iterations: tiles, execute: trace)
-            #else
-            for tile in 0..<tiles { trace(tile) }
-            #endif
-            frost?.resolve(into: output)
-            count = width * height
         }
-        return HDRFrame(width: width, height: height, pixels: pixels)
+        if let adaptive {
+            var totalSamples: UInt64 = 0
+            var convergedPixels: UInt64 = 0
+            for i in 0..<pixelCount {
+                totalSamples &+= UInt64(countsStorage[i])
+                if convergedStorage[i] != 0 { convergedPixels &+= 1 }
+            }
+            lastAdaptiveStats = AdaptiveStats.summarize(totalSamples: totalSamples, convergedPixels: convergedPixels,
+                                                        pixelCount: pixelCount, minSamples: adaptive.minSamples,
+                                                        maxSamples: samples)
+            lastSampleCounts = recordSampleCounts ? countsStorage : nil
+        } else {
+            lastAdaptiveStats = nil
+            lastSampleCounts = nil
+        }
+        let passFrame = aovBuffers?.finish() ?? PassFrame(width: width, height: height)
+        return (HDRFrame(width: width, height: height, pixels: pixels), passFrame)
     }
 }
 
@@ -88,15 +160,21 @@ struct RayPass: Sendable {
     let clip: Float?
     let softContact: Bool
     let clamp: Float?
+    let adaptive: AdaptiveSampling?
+    let aovMask: RayAOVMask
+    let cameraPosition: D3
 
     init(_ scene: RenderScene, world: RayWorld, width: Int, height: Int, samples: Int, bounces: Int, seed: UInt32,
-         samplesLights: Bool = true, clamp: Float? = nil) {
+         samplesLights: Bool = true, clamp: Float? = nil, adaptive: AdaptiveSampling? = nil, aovMask: RayAOVMask = []) {
         self.world = world
         self.clamp = clamp
+        self.adaptive = adaptive
+        self.aovMask = aovMask
         self.seed = seed
         self.samples = samples
         self.bounces = bounces
         let camera = scene.camera
+        self.cameraPosition = camera.position
         softContact = scene.ocean.map { $0.hasCoastalSurface && camera.position.y > $0.level } == true
             && scene.allDraws.contains { $0.material.kind == .water }
         optics = camera.opticalParameters(height: height)
@@ -158,8 +236,106 @@ struct RayPass: Sendable {
         return color / Float(samples)
     }
 
+    func pixelExtended(_ x: Int, _ y: Int, index: Int, frost: SoftwareFrost?,
+                       aovBuffers: RayAOVBuffers?) -> (color: V3, taken: Int, converged: Bool) {
+        var color = V3.zero
+        var transmitted = V4.zero, transmission = V3.zero, covered = 0
+        var mean: Float = 0, m2: Float = 0
+        var taken = 0, converged = false
+        var pos0 = V3.zero, uv0 = V2.zero
+        var aoSum: Float = 0, mistSum: Float = 0, shadowSum: Float = 0
+        var diffSum = V3.zero, specSum = V3.zero, indSum = V3.zero, emitSum = V3.zero
+        let corner = V2(Float(x), Float(y)) - center
+        let recordAOV = aovBuffers != nil && !aovMask.isEmpty
+        for s in 0..<samples {
+            var rng = RaySampler(pixel: index, sample: s, seed: seed)
+            let p = (corner + RaySampler.offset(pixel: index, sample: s, samples: samples, seed: seed)) * pixelSize
+            var ray = lighting.forward + lighting.right * p.x - lighting.up * p.y
+            var aperture = V3.zero
+            if optics.z > 0 {
+                let radius = optics.z * rng.next().squareRoot(), angle = 2 * Float.pi * rng.next()
+                aperture = (lighting.right * cosf(angle) + lighting.up * sinf(angle)) * radius
+                ray -= aperture / optics.y
+            }
+            let distance = length(ray)
+            let direction = ray / distance
+            var minimum = near * distance, maximum = far * distance
+            if let clip {
+                if direction.y > 0 { minimum = max(minimum, clip / direction.y) }
+                else if direction.y < 0 { maximum = min(maximum, clip / direction.y) }
+                else if clip > 0 { maximum = 0 }
+            }
+            var pane = PrimaryPane()
+            let light: V3
+            if recordAOV {
+                var sampleAOV = RayAOVSample()
+                var aoRng = RaySampler(pixel: index, sample: s, seed: seed ^ RayAOVMask.aoSeedSalt)
+                light = pathWithAOV(direction, aperture: aperture, minimum: minimum, maximum: maximum,
+                                    cone: spread / distance, rng: &rng, pane: &pane,
+                                    mask: aovMask, firstSample: s == 0, aoRng: &aoRng, aov: &sampleAOV)
+                if s == 0 {
+                    pos0 = sampleAOV.position
+                    uv0 = sampleAOV.uv
+                }
+                aoSum += sampleAOV.ao
+                mistSum += sampleAOV.mist
+                shadowSum += sampleAOV.shadow
+                diffSum += sampleAOV.diffuse
+                specSum += sampleAOV.specular
+                indSum += sampleAOV.indirect
+                emitSum += sampleAOV.emission
+            } else {
+                light = path(direction, aperture: aperture, minimum: minimum, maximum: maximum,
+                             cone: spread / distance, rng: &rng, pane: &pane)
+            }
+            if pane.radius > 0 {
+                transmitted += V4(light - pane.front, pane.radius)
+                transmission += pane.transmission
+                covered += 1
+            }
+            color += light
+            taken += 1
+            if let adaptive {
+                let luma = rayLuminance(light)
+                let delta = luma - mean
+                mean += delta / Float(taken)
+                m2 += delta * (luma - mean)
+                if adaptive.hasConverged(mean: mean, m2: m2, count: taken) {
+                    converged = true
+                    break
+                }
+            }
+        }
+        let inv = 1 / Float(max(1, taken))
+        if covered == taken {
+            frost?.store(transmitted * inv, transmission: transmission * inv, x: x, y: y)
+        }
+        if let aovBuffers {
+            if !aovBuffers.position.isEmpty { aovBuffers.position[index] = pos0 }
+            if !aovBuffers.uv.isEmpty { aovBuffers.uv[index] = uv0 }
+            if !aovBuffers.ao.isEmpty { aovBuffers.ao[index] = aoSum * inv }
+            if !aovBuffers.mist.isEmpty { aovBuffers.mist[index] = mistSum * inv }
+            if !aovBuffers.shadow.isEmpty { aovBuffers.shadow[index] = shadowSum * inv }
+            if !aovBuffers.diffuse.isEmpty { aovBuffers.diffuse[index] = diffSum * inv }
+            if !aovBuffers.specular.isEmpty { aovBuffers.specular[index] = specSum * inv }
+            if !aovBuffers.indirect.isEmpty { aovBuffers.indirect[index] = indSum * inv }
+            if !aovBuffers.emission.isEmpty { aovBuffers.emission[index] = emitSum * inv }
+        }
+        return (color * inv, taken, converged)
+    }
+
     func path(_ initial: V3, aperture: V3, minimum: Float, maximum: Float, cone: Float,
-                      rng: inout RaySampler, pane: inout PrimaryPane, reflected: (width: Float, pdf: Float)? = nil) -> V3 {
+              rng: inout RaySampler, pane: inout PrimaryPane, reflected: (width: Float, pdf: Float)? = nil) -> V3 {
+        var unused = RayAOVSample()
+        var unusedAO = RaySampler(pixel: 0, sample: 0, seed: 0)
+        return pathWithAOV(initial, aperture: aperture, minimum: minimum, maximum: maximum, cone: cone,
+                           rng: &rng, pane: &pane, reflected: reflected, mask: [], firstSample: false,
+                           aoRng: &unusedAO, aov: &unused)
+    }
+
+    private func pathWithAOV(_ initial: V3, aperture: V3, minimum: Float, maximum: Float, cone: Float,
+                             rng: inout RaySampler, pane: inout PrimaryPane, reflected: (width: Float, pdf: Float)? = nil,
+                             mask: RayAOVMask, firstSample: Bool, aoRng: inout RaySampler, aov: inout RayAOVSample) -> V3 {
         var radiance = V3.zero, throughput = V3(repeating: 1)
         var origin = aperture, direction = initial
         var width = reflected?.width ?? 0, divergence = cone, previousPDF = reflected?.pdf ?? 0
@@ -173,13 +349,15 @@ struct RayPass: Sendable {
         var lower = minimum, upper = maximum, traveled: Float = 0
         var foamBed: Float?
         var limit = RayClamp(clamp)
+        var lastReceiverMask: UInt32 = .max
+        let wantAOV = !mask.isEmpty
         while depth <= bounces {
             let hit = world.hit(origin: origin, direction: direction, minimum: lower, maximum: upper,
                                 oceanNormals: lighting.bedAbsorption != nil)
             if lights.hasAreaLights,
                let area = lights.intersectArea(origin: origin, direction: direction, minimum: lower,
                                                maximum: hit?.distance ?? upper, primary: depth == 0,
-                                               previousPDF: previousPDF) {
+                                               previousPDF: previousPDF, receiverMask: lastReceiverMask) {
                 if !volumes.isEmpty && !inGlass && water == nil {
                     let tMin = max(lower, traveled)
                     if area.distance > tMin {
@@ -195,9 +373,19 @@ struct RayPass: Sendable {
                 if fog > 0 && water == nil && !inGlass {
                     let (haze, tr) = lighting.pathFog(direction, distance: area.distance - traveled,
                                                       startY: origin.y + direction.y * traveled)
-                    radiance += throughput * (haze + tr * area.radiance)
+                    let emit = throughput * (haze + tr * area.radiance)
+                    radiance += emit
+                    if wantAOV && depth == 0 && !aov.hitPrimary {
+                        aov.emission += emit
+                        aov.hitPrimary = true
+                    }
                 } else {
-                    radiance += throughput * area.radiance
+                    let emit = throughput * area.radiance
+                    radiance += emit
+                    if wantAOV && depth == 0 && !aov.hitPrimary {
+                        aov.emission += emit
+                        aov.hitPrimary = true
+                    }
                 }
                 limit.arrived(radiance)
                 break
@@ -284,12 +472,44 @@ struct RayPass: Sendable {
             let surface = SoftwareSurface.traced(hit, draw: draw, view: view, position: position,
                                                  footprint: width, lighting: lighting)
             let vertex = RayVertex(position: position, face: hit.geometric, view: view,
-                                   surface: surface, kind: material.kind, frontFace: hit.frontFace)
+                                   surface: surface, kind: material.kind, frontFace: hit.frontFace,
+                                   lightMask: draw.lightMask)
             let emitted = material.tracedEmission(hit, draw: draw, direction: direction, footprint: width,
                                                   primary: previousPDF == 0 && depth == 0)
             let emission = lights.emission(emitted, hit: hit, view: view, previousPDF: previousPDF)
             let closes = depth == bounces && lights.gathers && !material.kind.isLiquid && material.kind != .glass
-            let direct = lights.direct(world, vertex, &rng, last: depth == bounces && !closes)
+            let recordPrimary = wantAOV && depth == 0 && !aov.hitPrimary
+            if recordPrimary {
+                aov.hitPrimary = true
+                if firstSample && mask.contains(.position) {
+                    aov.position = V3(cameraPosition + D3(position))
+                }
+                if firstSample && mask.contains(.uv) {
+                    aov.uv = hit.uv
+                }
+                if mask.contains(.ao) {
+                    aov.ao = traceAmbientOcclusionSample(world: world, position: position, face: hit.geometric,
+                                                         normal: surface.normal, radius: RayAOVMask.defaultAORadius,
+                                                         rng: &aoRng)
+                }
+                if mask.contains(.mist) {
+                    aov.mist = computeMist(distance: hit.distance, axialDepth: dot(position, lighting.forward),
+                                           near: near, far: far, fogDensity: fog)
+                }
+                if mask.needsLighting {
+                    aov.emission += throughput * emission
+                }
+            }
+            let direct: V3
+            if recordPrimary && mask.needsLighting && !mask.isDisjoint(with: [.shadow, .diffuse, .specular, .indirect]) {
+                let rec = lights.directRecording(world, vertex, &rng, last: depth == bounces && !closes)
+                direct = rec.total
+                aov.diffuse += throughput * rec.diffuse
+                aov.specular += throughput * pointwiseMax(.zero, rec.specular)
+                aov.shadow = rec.shadowVisibility
+            } else {
+                direct = lights.direct(world, vertex, &rng, last: depth == bounces && !closes)
+            }
             limit.arrived(radiance + throughput * emission)
             radiance += throughput * (emission + direct)
             if surface.seaFoam > 0 {
@@ -398,7 +618,8 @@ struct RayPass: Sendable {
                         // The continuation ray runs on the next iteration (depth + 1 <= bounces),
                         // so keep MIS enabled (`last: false`).
                         radiance += throughput * lights.directLambert(world, position: exit.position, face: exit.face,
-                                                                      normal: exit.normal, &rng, last: false)
+                                                                      normal: exit.normal, &rng, last: false,
+                                                                      lightMask: draw.lightMask)
                         let exitFrame = RayFrame(exit.normal)
                         let u1 = rng.next(), u2 = rng.next()
                         direction = exitFrame.world(RayFrame.spherical(sqrtf(u1), (2 * Float.pi) * u2))
@@ -421,6 +642,7 @@ struct RayPass: Sendable {
                     if rng.next() >= survive { break }
                     throughput /= survive
                 }
+                lastReceiverMask = draw.lightMask
                 depth += 1
                 lower = 0
                 upper = .infinity
@@ -444,12 +666,17 @@ struct RayPass: Sendable {
                 throughput /= survive
             }
             origin = vertex.offset(toward: direction)
+            lastReceiverMask = draw.lightMask
             depth += 1
             lower = 0
             upper = .infinity
             traveled = 0
         }
-        return limit.settled(radiance)
+        let settled = limit.settled(radiance)
+        if wantAOV && mask.contains(.indirect) {
+            aov.indirect = pointwiseMax(.zero, settled - aov.diffuse - aov.specular - aov.emission)
+        }
+        return settled
     }
 
     /// Isotropic random-walk subsurface scattering inside the struck draw using

@@ -46,20 +46,35 @@ public struct PointLight: Codable, Sendable, Equatable {
     /// Optional shadow toggle. `nil` disables shadows in rasterizers and keeps them enabled in path tracers.
     /// In rasterizers, local shadow maps apply only to spot lights (`cone != nil`).
     public var castsShadow: Bool?
+    /// Optional collection names this light restricts illumination to (omitted when `nil`).
+    public var includeCollections: [String]?
+    /// Optional collection names excluded from this light's illumination (omitted when `nil`).
+    public var excludeCollections: [String]?
 
     public init(position: D3, color: V3 = V3(repeating: 1), intensity: Float = 20, radius: Float = 10,
-                cone: SpotCone? = nil, castsShadow: Bool? = nil) {
+                cone: SpotCone? = nil, castsShadow: Bool? = nil,
+                includeCollections: [String]? = nil, excludeCollections: [String]? = nil) {
         self.position = position
         self.color = color
         self.intensity = intensity
         self.radius = radius
         self.cone = cone
         self.castsShadow = castsShadow
+        self.includeCollections = includeCollections
+        self.excludeCollections = excludeCollections
+    }
+
+    public var isLightLinked: Bool {
+        LightLinking.isLinked(include: includeCollections, exclude: excludeCollections)
+    }
+
+    public var linkFault: String? {
+        LightLinking.fault(include: includeCollections, exclude: excludeCollections)
     }
 
     public var isValid: Bool {
         position.inWorld && color.validRadiance && (0...1e9).contains(intensity) && (0.001...1e6).contains(radius)
-            && cone?.isValid != false
+            && cone?.isValid != false && linkFault == nil
     }
 
     public func attached(to entity: Entity) -> PointLight {

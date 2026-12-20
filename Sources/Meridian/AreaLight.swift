@@ -69,6 +69,10 @@ public struct AreaLight: Codable, Equatable, Sendable {
     public var shadowBias: Float?
     /// Whether the light is active (default `true`).
     public var enabled: Bool?
+    /// Optional collection names this light restricts illumination to (omitted when `nil`).
+    public var includeCollections: [String]?
+    /// Optional collection names excluded from this light's illumination (omitted when `nil`).
+    public var excludeCollections: [String]?
 
     public init(
         shape: AreaLightShape = .rectangle,
@@ -84,7 +88,9 @@ public struct AreaLight: Codable, Equatable, Sendable {
         range: Float? = nil,
         castsShadow: Bool? = nil,
         shadowBias: Float? = nil,
-        enabled: Bool? = nil
+        enabled: Bool? = nil,
+        includeCollections: [String]? = nil,
+        excludeCollections: [String]? = nil
     ) {
         self.shape = shape
         self.color = color
@@ -100,6 +106,8 @@ public struct AreaLight: Codable, Equatable, Sendable {
         self.castsShadow = castsShadow
         self.shadowBias = shadowBias
         self.enabled = enabled
+        self.includeCollections = includeCollections
+        self.excludeCollections = excludeCollections
     }
 
     public var isEnabled: Bool { enabled ?? true }
@@ -187,6 +195,9 @@ public struct AreaLight: Codable, Equatable, Sendable {
         }
         if let shadowBias, !shadowBias.isFinite || !Self.shadowBiasRange.contains(shadowBias) {
             return "areaLight shadowBias is \(shadowBias); expected 0...0.1 m"
+        }
+        if let reason = LightLinking.fault(include: includeCollections, exclude: excludeCollections) {
+            return "areaLight \(reason)"
         }
         return nil
     }
@@ -404,7 +415,7 @@ struct LocalShadowSlot: Sendable, BitwiseCopyable {
     let params: V4
 }
 
-/// Packed uniform block (2000 bytes, under Metal's 4 KB inline `setBytes` limit)
+/// Packed uniform block (2192 bytes, under Metal's 4 KB inline `setBytes` limit)
 /// shared by Metal rasterizers and the Metal path tracer.
 struct AreaLightUniforms: Sendable, BitwiseCopyable {
     private typealias SlotPack = (SIMD4<Int32>, SIMD4<Int32>, SIMD4<Int32>, SIMD4<Int32>,
@@ -412,9 +423,13 @@ struct AreaLightUniforms: Sendable, BitwiseCopyable {
     private typealias ShadowPack = (LocalShadowSlot, LocalShadowSlot, LocalShadowSlot, LocalShadowSlot)
     private typealias LightBank = (PackedAreaLight, PackedAreaLight, PackedAreaLight, PackedAreaLight)
     private typealias LightPack = (LightBank, LightBank, LightBank, LightBank)
+    private typealias PointLinkPack = (SIMD4<UInt32>, SIMD4<UInt32>, SIMD4<UInt32>, SIMD4<UInt32>,
+                                       SIMD4<UInt32>, SIMD4<UInt32>, SIMD4<UInt32>, SIMD4<UInt32>)
+    private typealias AreaLinkPack = (SIMD4<UInt32>, SIMD4<UInt32>, SIMD4<UInt32>, SIMD4<UInt32>)
 
     /// `x` = active area light count, `y` = active local shadow slot count,
-    /// `z` = path-tracer point-light shadow bitmask (bit `i` set when `lights[i].castsShadow != false`), `w` = 0.
+    /// `z` = path-tracer point-light shadow bitmask (bit `i` set when `lights[i].castsShadow != false`),
+    /// `w` = `1` when any active light uses collection-based light linking, else `0`.
     let counts: SIMD4<UInt32>
     /// 32 `Int32` raster shadow slot indices for `Frame.lights[0..<32]` (`-1` when unshadowed).
     private let pointSlots: SlotPack
@@ -422,18 +437,24 @@ struct AreaLightUniforms: Sendable, BitwiseCopyable {
     private let shadows: ShadowPack
     /// Up to 16 packed area lights.
     private let lights: LightPack
+    /// Per-point-light link bitmask (`0` = unlinked, `1 << bit` = linked) matching `Draw.lightMask`.
+    private let pointLinkMasks: PointLinkPack
+    /// Per-area-light link bitmask (`0` = unlinked, `1 << bit` = linked) matching `Draw.lightMask`.
+    private let areaLinkMasks: AreaLinkPack
 
     static let empty = AreaLightUniforms(
         areaLights: [], shadowSlots: [], pointShadowSlots: [], pointPathShadowMask: UInt32.max
     )
 
     init(areaLights: [PackedAreaLight], shadowSlots: [LocalShadowSlot],
-         pointShadowSlots: [Int], pointPathShadowMask: UInt32) {
+         pointShadowSlots: [Int], pointPathShadowMask: UInt32,
+         pointLinkBits: [UInt32] = [], areaLinkBits: [UInt32] = []) {
+        let hasLinks: UInt32 = (!pointLinkBits.isEmpty || !areaLinkBits.isEmpty) ? 1 : 0
         counts = SIMD4<UInt32>(
             UInt32(min(areaLights.count, AreaLight.maximumActive)),
             UInt32(min(shadowSlots.count, LocalShadowAtlas.maximumSlots)),
             pointPathShadowMask,
-            0
+            hasLinks
         )
         func pSlot(_ i: Int) -> Int32 {
             i < pointShadowSlots.count ? Int32(pointShadowSlots[i]) : -1
@@ -453,6 +474,12 @@ struct AreaLightUniforms: Sendable, BitwiseCopyable {
             (lItem(base), lItem(base + 1), lItem(base + 2), lItem(base + 3))
         }
         lights = (l4(0), l4(4), l4(8), l4(12))
+        func pl(_ i: Int) -> UInt32 { i < pointLinkBits.count ? pointLinkBits[i] : 0 }
+        func pl4(_ base: Int) -> SIMD4<UInt32> { SIMD4<UInt32>(pl(base), pl(base + 1), pl(base + 2), pl(base + 3)) }
+        pointLinkMasks = (pl4(0), pl4(4), pl4(8), pl4(12), pl4(16), pl4(20), pl4(24), pl4(28))
+        func al(_ i: Int) -> UInt32 { i < areaLinkBits.count ? areaLinkBits[i] : 0 }
+        func al4(_ base: Int) -> SIMD4<UInt32> { SIMD4<UInt32>(al(base), al(base + 1), al(base + 2), al(base + 3)) }
+        areaLinkMasks = (al4(0), al4(4), al4(8), al4(12))
     }
 
     /// Build uniforms for the Metal path tracer (no raster shadow atlas slots).
@@ -465,7 +492,8 @@ struct AreaLightUniforms: Sendable, BitwiseCopyable {
         for (i, light) in scene.lights.prefix(32).enumerated() where light.castsShadow != false {
             mask |= 1 << UInt32(i)
         }
-        self.init(areaLights: packed, shadowSlots: [], pointShadowSlots: [], pointPathShadowMask: mask)
+        self.init(areaLights: packed, shadowSlots: [], pointShadowSlots: [], pointPathShadowMask: mask,
+                  pointLinkBits: scene.pointLightLinkBits, areaLinkBits: scene.areaLightLinkBits)
     }
 }
 

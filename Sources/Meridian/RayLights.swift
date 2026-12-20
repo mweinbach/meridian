@@ -5,13 +5,16 @@ struct RayVertex {
     let epsilon: Float
     let bsdf: RayBSDF
     let foliage: Bool
+    let lightMask: UInt32
 
-    init(position: V3, face: V3, view: V3, surface: SoftwareSurface, kind: SurfaceKind, frontFace: Bool = true) {
+    init(position: V3, face: V3, view: V3, surface: SoftwareSurface, kind: SurfaceKind,
+         frontFace: Bool = true, lightMask: UInt32 = .max) {
         self.position = position
         self.face = face
         epsilon = max(0.00001, max(abs(position.x), abs(position.y), abs(position.z)) * (12 * Float.ulpOfOne))
         bsdf = RayBSDF(surface, view: view, water: kind == .water || kind == .liquid, face: face, frontFace: frontFace)
         foliage = kind == .foliage
+        self.lightMask = lightMask
     }
 
     func offset(toward direction: V3) -> V3 {
@@ -35,7 +38,9 @@ struct RayAreaHit: Sendable {
 struct RayLights: Sendable {
     private let points: [LocalLight]
     private let pointShadows: [Bool]?
+    private let pointLinkBits: [UInt32]
     private let areas: [PackedAreaLight]
+    private let areaLinkBits: [UInt32]
     private let sun: RayFrame
     private let sunColor: V3
     private let sunSpread: Float
@@ -71,6 +76,8 @@ struct RayLights: Sendable {
                 PackedAreaLight($0, eye: eye, shadowSlot: -1, forRaster: false)
             }
         }
+        pointLinkBits = scene.pointLightLinkBits
+        areaLinkBits = scene.areaLightLinkBits
         let list = RayEmitters(scene.allDraws)
         emitters = list.total > 0 ? list : nil
         total = emitters?.total ?? 0
@@ -104,12 +111,17 @@ struct RayLights: Sendable {
     /// Intersect a ray against all analytic area lights, returning the closest visible hit
     /// before `maximum`, with MIS power-heuristic weighting when `previousPDF > 0`.
     func intersectArea(origin: V3, direction: V3, minimum: Float, maximum: Float,
-                       primary: Bool, previousPDF: Float) -> RayAreaHit? {
+                       primary: Bool, previousPDF: Float, receiverMask: UInt32 = .max) -> RayAreaHit? {
         guard !areas.isEmpty else { return nil }
         var bestT = maximum
         var bestRadiance = V3.zero
         var hitAny = false
-        for light in areas {
+        for i in areas.indices {
+            if !primary && i < areaLinkBits.count {
+                let bit = areaLinkBits[i]
+                if bit != 0 && (receiverMask & bit) == 0 { continue }
+            }
+            let light = areas[i]
             if primary && !light.isVisibleInCamera { continue }
             guard let (t, pdf, cosL) = Self.intersect(light, origin: origin, direction: direction,
                                                       minimum: minimum, maximum: bestT) else { continue }
@@ -261,6 +273,10 @@ struct RayLights: Sendable {
             }
         }
         for i in points.indices {
+            if i < pointLinkBits.count {
+                let bit = pointLinkBits[i]
+                if bit != 0 && (v.lightMask & bit) == 0 { continue }
+            }
             let point = points[i]
             let delta = point.center - v.position
             let squared = dot(delta, delta)
@@ -278,8 +294,12 @@ struct RayLights: Sendable {
         }
         guard sampling else { return result }
         if !areas.isEmpty {
-            for light in areas {
-                result += sampleAnalyticArea(light, world, v, &rng, last: last)
+            for i in areas.indices {
+                if i < areaLinkBits.count {
+                    let bit = areaLinkBits[i]
+                    if bit != 0 && (v.lightMask & bit) == 0 { continue }
+                }
+                result += sampleAnalyticArea(areas[i], world, v, &rng, last: last)
             }
         }
         if total > 0 { result += areaLight(world, v, &rng, last: last) }
@@ -287,8 +307,67 @@ struct RayLights: Sendable {
         return result
     }
 
+    func directRecording(_ world: RayWorld, _ v: RayVertex, _ rng: inout RaySampler, last: Bool) -> RayDirectRecord {
+        var record = RayDirectRecord()
+        if sunColor != .zero {
+            let direction = sun.world(RayFrame.spherical(1 - sunSpread * rng.next(), 2 * .pi * rng.next()))
+            let factor = v.response(direction).factor
+            if factor != .zero {
+                let pass = world.shadowTransmittance(origin: v.offset(toward: direction), direction: direction,
+                                                     minimum: 0, maximum: .infinity, skipWater: true)
+                record.add(factor: factor, diffuseFactor: v.diffuseResponse(direction, total: factor),
+                           incident: sunColor, pass: pass)
+            }
+        }
+        for i in points.indices {
+            if i < pointLinkBits.count {
+                let bit = pointLinkBits[i]
+                if bit != 0 && (v.lightMask & bit) == 0 { continue }
+            }
+            let point = points[i]
+            let delta = point.center - v.position
+            let squared = dot(delta, delta)
+            let falloff = 1 - squared * point.position.w
+            guard squared > 0, falloff > 0 else { continue }
+            let direction = delta / squared.squareRoot()
+            let cone = point.weight(towardLight: direction)
+            guard cone > 0 else { continue }
+            let factor = v.response(direction).factor
+            guard factor != .zero else { continue }
+            let casts = pointShadows?[i] ?? true
+            let pass = casts ? transmittance(world, v.offset(toward: direction), v.epsilon, point.center) : V3(repeating: 1)
+            let incident = point.radiance * (cone * falloff * falloff / max(0.01, squared))
+            record.add(factor: factor, diffuseFactor: v.diffuseResponse(direction, total: factor),
+                       incident: incident, pass: pass)
+        }
+        guard sampling else { return record }
+        if !areas.isEmpty {
+            withUnsafeMutablePointer(to: &record) { ptr in
+                for i in areas.indices {
+                    if i < areaLinkBits.count {
+                        let bit = areaLinkBits[i]
+                        if bit != 0 && (v.lightMask & bit) == 0 { continue }
+                    }
+                    _ = sampleAnalyticArea(areas[i], world, v, &rng, last: last, record: ptr)
+                }
+            }
+        }
+        if total > 0 {
+            withUnsafeMutablePointer(to: &record) { ptr in
+                _ = areaLight(world, v, &rng, last: last, record: ptr)
+            }
+        }
+        if let environment {
+            withUnsafeMutablePointer(to: &record) { ptr in
+                _ = imageLight(environment, world, v, &rng, last: last, record: ptr)
+            }
+        }
+        return record
+    }
+
     private func sampleAnalyticArea(_ light: PackedAreaLight, _ world: RayWorld, _ v: RayVertex,
-                                    _ rng: inout RaySampler, last: Bool) -> V3 {
+                                    _ rng: inout RaySampler, last: Bool,
+                                    record: UnsafeMutablePointer<RayDirectRecord>? = nil) -> V3 {
         let u1 = rng.next()
         let u2 = rng.next()
         let center = light.center
@@ -343,8 +422,14 @@ struct RayLights: Sendable {
             let response = v.response(direction)
             guard response.factor != .zero else { return .zero }
             let pass = areaShadow(light, world, v, direction: direction, distance: distance)
-            guard pass != .zero else { return .zero }
             let mis: Float = last || response.pdf <= 0 ? 1 : weight(pdf, against: response.pdf)
+            let incident = light.color * (spreadW * fade * mis / pdf)
+            if let record {
+                record.pointee.add(factor: response.factor, diffuseFactor: v.diffuseResponse(direction, total: response.factor),
+                                   incident: incident, pass: pass)
+                return .zero
+            }
+            guard pass != .zero else { return .zero }
             let contrib = response.factor * light.color * pass * (spreadW * fade * mis / pdf)
             return (contrib.x.isFinite && contrib.y.isFinite && contrib.z.isFinite) ? contrib : .zero
         } else if shape == 2 {
@@ -375,8 +460,14 @@ struct RayLights: Sendable {
             let response = v.response(direction)
             guard response.factor != .zero else { return .zero }
             let pass = areaShadow(light, world, v, direction: direction, distance: distance)
-            guard pass != .zero else { return .zero }
             let mis: Float = last || response.pdf <= 0 ? 1 : weight(pdf, against: response.pdf)
+            if let record {
+                let incident = light.color * (fade * cosL * mis / pdf)
+                record.pointee.add(factor: response.factor, diffuseFactor: v.diffuseResponse(direction, total: response.factor),
+                                   incident: incident, pass: pass)
+                return .zero
+            }
+            guard pass != .zero else { return .zero }
             let contrib = response.factor * light.color * pass * (fade * cosL * mis / pdf)
             return (contrib.x.isFinite && contrib.y.isFinite && contrib.z.isFinite) ? contrib : .zero
         } else {
@@ -427,8 +518,14 @@ struct RayLights: Sendable {
             let response = v.response(direction)
             guard response.factor != .zero else { return .zero }
             let pass = areaShadow(light, world, v, direction: direction, distance: distance)
-            guard pass != .zero else { return .zero }
             let mis: Float = last || response.pdf <= 0 ? 1 : weight(pdf, against: response.pdf)
+            if let record {
+                let incident = light.color * (fade * mis / pdf)
+                record.pointee.add(factor: response.factor, diffuseFactor: v.diffuseResponse(direction, total: response.factor),
+                                   incident: incident, pass: pass)
+                return .zero
+            }
+            guard pass != .zero else { return .zero }
             let contrib = response.factor * light.color * pass * (fade * mis / pdf)
             return (contrib.x.isFinite && contrib.y.isFinite && contrib.z.isFinite) ? contrib : .zero
         }
@@ -447,28 +544,38 @@ struct RayLights: Sendable {
 
     /// Direct lighting at a subsurface random-walk exit point using unit-albedo Lambertian exit
     /// (MIS-weighted against `nl / pi`, matching the cosine-hemisphere continuation ray).
-    func directLambert(_ world: RayWorld, position: V3, face: V3, normal: V3, _ rng: inout RaySampler, last: Bool) -> V3 {
+    func directLambert(_ world: RayWorld, position: V3, face: V3, normal: V3, _ rng: inout RaySampler,
+                       last: Bool, lightMask: UInt32 = .max) -> V3 {
         var matte = Material(color: V3(repeating: 1), metallic: 0, roughness: 1, specular: 0)
         matte.opacity = nil
         let surface = SoftwareSurface(matte, normal, SoftwareUV(uv: .zero, dx: .zero, dy: .zero))
-        let vertex = RayVertex(position: position, face: face, view: normal, surface: surface, kind: .standard)
+        let vertex = RayVertex(position: position, face: face, view: normal, surface: surface,
+                               kind: .standard, lightMask: lightMask)
         return direct(world, vertex, &rng, last: last)
     }
 
     private func imageLight(_ environment: RayEnvironment, _ world: RayWorld, _ v: RayVertex,
-                            _ rng: inout RaySampler, last: Bool) -> V3 {
+                            _ rng: inout RaySampler, last: Bool,
+                            record: UnsafeMutablePointer<RayDirectRecord>? = nil) -> V3 {
         let (direction, pdf) = environment.sample(&rng)
         guard pdf > 0 else { return .zero }
         let response = v.response(direction)
         guard response.factor != .zero else { return .zero }
         let pass = world.shadowTransmittance(origin: v.offset(toward: direction), direction: direction,
                                              minimum: 0, maximum: .infinity, skipWater: true)
-        guard pass != .zero else { return .zero }
         let mis: Float = last ? 1 : weight(pdf, against: response.pdf)
+        if let record {
+            let incident = environment.lighting.radiance(direction) * (mis / pdf)
+            record.pointee.add(factor: response.factor, diffuseFactor: v.diffuseResponse(direction, total: response.factor),
+                               incident: incident, pass: pass)
+            return .zero
+        }
+        guard pass != .zero else { return .zero }
         return response.factor * environment.lighting.radiance(direction) * pass * (mis / pdf)
     }
 
-    private func areaLight(_ world: RayWorld, _ v: RayVertex, _ rng: inout RaySampler, last: Bool) -> V3 {
+    private func areaLight(_ world: RayWorld, _ v: RayVertex, _ rng: inout RaySampler, last: Bool,
+                           record: UnsafeMutablePointer<RayDirectRecord>? = nil) -> V3 {
         guard let emitters else { return .zero }
         let patch = emitters.pick(rng.next()), draw = world.draws[Int(patch.draw)]
         let mesh = draw.mesh, i = Int(patch.triangle) * 3
@@ -500,10 +607,16 @@ struct RayLights: Sendable {
         let cosine = abs(dot(direction, cross(edge1, edge2))) / (2 * patch.area)
         guard cosine > 0 else { return .zero }
         let pass = transmittance(world, v.offset(toward: direction), v.epsilon, target)
-        guard pass != .zero else { return .zero }
         let density = emitters.densities[Int(table.first) + Int(patch.triangle) * table.stride + Int(patch.cell)]
         let pdf = (density / total) * squared / cosine
         let mis: Float = last ? 1 : weight(pdf, against: response.pdf)
+        if let record {
+            let incident = emitted * (mis / pdf)
+            record.pointee.add(factor: response.factor, diffuseFactor: v.diffuseResponse(direction, total: response.factor),
+                               incident: incident, pass: pass)
+            return .zero
+        }
+        guard pass != .zero else { return .zero }
         return response.factor * emitted * pass * (mis / pdf)
     }
 }
