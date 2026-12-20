@@ -777,6 +777,9 @@ public final class AgentSession {
         environment.emitterBudget = try a.patch("emitterBudget", environment.emitterBudget)
         environment.textureBudgetMiB = try a.patch("textureBudgetMiB", environment.textureBudgetMiB)
         environment.effects = try a.patch("effects", environment.effects, schema: Catalog.effects)
+        if let ao = environment.effects?.ambientOcclusion {
+            do { try ao.validate() } catch { throw Fault(error.localizedDescription) }
+        }
         environment.skin = try a.patch("skin", environment.skin, schema: Catalog.skin)
         if let sky = environment.skyLight, game.environmentProbe(sky.map) == nil {
             throw Fault("Register an environment asset named \(sky.map) first.", code: "notFound")

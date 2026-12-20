@@ -37,6 +37,7 @@ private final class Guides: NSView {
     private var drag: Drag?
     private var look = V2.zero
     private var lastError: String?
+    private var lastCompositeError: String?
     private var cursor: V2?
     private var feedback: (message: String, until: CFTimeInterval)?
     private var aim = false
@@ -212,14 +213,28 @@ private final class Guides: NSView {
                 settings: editor.viewportRender, playing: editor.playing, hasEditMix: mixed != nil,
                 interacting: isInteracting, wasTracing: wasPathTracing, hasRenderer: rayRenderer != nil
             )
+            let look = editor.viewportRender.resolvedPresentation(shot: editor.activeShot, environment: editor.game.environment)
+            let frameIndex = editor.game.tick
+            let assetRoot = editor.root
+            var compositeError: String? = nil
             switch decision.action {
             case .raster:
                 if decision.shouldReleaseRenderer { releasePathTracer() }
                 editor.pathTraceStatus.clear()
-                if mixed == nil { try renderer.present(scene, settings: settings, in: metal, edr: false) }
+                if mixed == nil {
+                    try renderer.present(scene, settings: settings, in: metal, edr: false,
+                                         transform: look.transform, grade: look.grade,
+                                         frameIndex: frameIndex, assetRoot: assetRoot)
+                    compositeError = renderer.lastCompositeError
+                }
             case .rasterFallback:
                 if decision.shouldResetHistory { resetPathTracer() }
-                if mixed == nil { try renderer.present(scene, settings: settings, in: metal, edr: false) }
+                if mixed == nil {
+                    try renderer.present(scene, settings: settings, in: metal, edr: false,
+                                         transform: look.transform, grade: look.grade,
+                                         frameIndex: frameIndex, assetRoot: assetRoot)
+                    compositeError = renderer.lastCompositeError
+                }
                 if editor.playing || mixed != nil {
                     editor.pathTraceStatus.clear()
                 } else {
@@ -231,7 +246,10 @@ private final class Guides: NSView {
                     let tracer = try pathTracer()
                     tracer.clamp = clamp
                     let presented = try tracer.present(scene, settings: settings, samples: samples,
-                                                       bounces: bounces, in: metal, edr: false, denoise: denoise)
+                                                       bounces: bounces, in: metal, edr: false, denoise: denoise,
+                                                       transform: look.transform, grade: look.grade,
+                                                       frameIndex: frameIndex, assetRoot: assetRoot)
+                    compositeError = tracer.lastCompositeError
                     if presented {
                         wasPathTracing = true
                         let done = tracer.accumulatedSamples
@@ -244,8 +262,19 @@ private final class Guides: NSView {
                     lastError = String(describing: error)
                     editor.report(error)
                     editor.viewportRender.mode = .raster
-                    try renderer.present(scene, settings: settings, in: metal, edr: false)
+                    try renderer.present(scene, settings: settings, in: metal, edr: false,
+                                         transform: look.transform, grade: look.grade,
+                                         frameIndex: frameIndex, assetRoot: assetRoot)
+                    compositeError = renderer.lastCompositeError
                 }
+            }
+            if compositeError != lastCompositeError {
+                if let compositeError {
+                    editor.message = compositeError
+                } else if editor.message == lastCompositeError {
+                    editor.message = nil
+                }
+                lastCompositeError = compositeError
             }
             editor.updatePictureInPicture(renderer: renderer)
             lastError = nil

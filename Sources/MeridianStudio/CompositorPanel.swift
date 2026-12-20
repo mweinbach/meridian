@@ -283,6 +283,7 @@ struct CompositorPanel: View {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    viewportLookSection
                     scopeAndTransformSection
                     previewSection
                     layerListSection
@@ -295,6 +296,23 @@ struct CompositorPanel: View {
         .onDisappear { previewTask?.cancel() }
         .onChange(of: layers.count) { _, count in
             if let idx = selectedIndex, idx >= count { selectedIndex = count > 0 ? count - 1 : nil }
+        }
+    }
+
+    private var viewportLookSection: some View {
+        GroupPanel("Viewport", "eye") {
+            HStack(spacing: 6) {
+                Text("View").foregroundStyle(Ink.muted).frame(width: 68, alignment: .leading)
+                Picker("", selection: $editor.viewportRender.viewTransform) {
+                    Text("Default").tag(DisplayTransform?.none)
+                    ForEach(ViewportRenderSettings.liveTransforms, id: \.self) { t in
+                        Text(t.title).tag(DisplayTransform?.some(t))
+                    }
+                }.labelsHidden().frame(maxWidth: .infinity)
+            }
+            Toggle("Live grade", isOn: $editor.viewportRender.liveGrade).toggleStyle(.checkbox)
+            Text("Session-only viewport preview; never saved to the scene.")
+                .font(.system(size: 10)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
         }
     }
 

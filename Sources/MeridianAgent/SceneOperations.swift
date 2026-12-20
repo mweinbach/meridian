@@ -50,10 +50,21 @@ extension Catalog {
         "interval": "ticks between strikes, minimum 360", "spread": "subsequent strike radius in meters, 0...450",
         "intensity": "flash and sound strength 0...4"
     ])
+    static let ambientOcclusion = Operation("Optional deterministic horizon-based GTAO. When enabled, replaces the legacy 20-tap contact shading probe.", [
+        "enabled": "enable GTAO, default false",
+        "radius": "world-space search radius in meters, 0.05...20.0, default 0.75",
+        "strength": "occlusion exponent, 0...4.0, default 1.0",
+        "bias": "horizon angle cosine bias to prevent self-occlusion, 0...0.5, default 0.05",
+        "directions": "slice directions per pixel, 1...8, default 4",
+        "steps": "march steps per half-slice, 2...12, default 6",
+        "falloff": "distance attenuation exponent, 0.1...100.0, default 2.0",
+        "bilateral": "apply depth-aware separable bilateral blur, default true"
+    ])
     static let effects = Operation("Directional penumbra, screen contact shading and display finishing.", [
         "farShadowRadius": "optional second sunlight cascade for distant scenery, in meters",
         "sunAngle": "angular radius of the light in radians, 0...0.62", "occlusion": "screen-space contact strength 0...2",
-        "saturation": "saturation 0...2", "vignette": "corner light falloff 0...1", "bloom": "enable Metal bloom and edge smoothing"
+        "saturation": "saturation 0...2", "vignette": "corner light falloff 0...1", "bloom": "enable Metal bloom and edge smoothing",
+        "ambientOcclusion": "optional horizon-based GTAO settings, or null for legacy contact shading"
     ])
     static let skyLight = Operation("Image lighting, reflections and distant background from an equirectangular HDR environment.", required: ["map"], [
         "map": "registered environment asset", "rotation": "world yaw in radians", "intensity": "radiance multiplier, default 1",
@@ -205,6 +216,8 @@ extension Arguments {
                 case "slide": try validate(item, operation: Catalog.slideInput, at: nested)
                 case "weather": try validate(item, operation: Catalog.weatherInput, at: nested)
                 case "lightning": try validate(item, operation: Catalog.lightning, at: nested)
+                case "ambientOcclusion" where path == "effects" && item != .null:
+                    try validate(item, operation: Catalog.ambientOcclusion, at: nested)
                 case "jet" where item != .null: try validate(item, operation: Catalog.liquidJet, at: nested)
                 case "patches" where path == "basin":
                     for (i, patch) in try args.array(name).enumerated() {
