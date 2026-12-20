@@ -6,11 +6,14 @@ public struct Model: Sendable {
         public let mesh: Mesh
         public let material: Material
         public let materialName: String?
+        /// glTF node name that produced this part, when imported from a glTF/GLB model.
+        public let nodeName: String?
 
-        public init(mesh: Mesh, material: Material, materialName: String? = nil) {
+        public init(mesh: Mesh, material: Material, materialName: String? = nil, nodeName: String? = nil) {
             self.mesh = mesh
             self.material = material
             self.materialName = materialName
+            self.nodeName = nodeName
         }
     }
 
@@ -297,18 +300,32 @@ struct GLTFScene: Sendable {
             for (offset, primitive) in instance.primitives.enumerated() {
                 if reuseStatic, let skin, !primitive.affected(by: moved, skin: skin) { continue }
                 let part = start + offset
+                let nodeName = nodeNames[i]
                 if rest.isEmpty {
-                    result.append(try primitive.bake(world[i], weights: local[i].weights, palette: palette))
+                    let baked = try primitive.bake(world[i], weights: local[i].weights, palette: palette)
+                    result.append(Model.Part(mesh: baked.mesh, material: baked.material,
+                                             materialName: baked.materialName, nodeName: nodeName))
                 } else if poseWorkerLimit > 1 {
                     jobs.append(GLTFPoseJob(part: part, primitive: primitive, transform: world[i],
                                             weights: local[i].weights, palette: palette, rest: rest[part].mesh))
                 } else {
-                    result[part] = try primitive.bake(world[i], weights: local[i].weights,
-                                                      palette: palette, rest: rest[part].mesh)
+                    let baked = try primitive.bake(world[i], weights: local[i].weights,
+                                                   palette: palette, rest: rest[part].mesh)
+                    result[part] = Model.Part(mesh: baked.mesh, material: baked.material,
+                                              materialName: baked.materialName, nodeName: nodeName)
                 }
             }
         }
-        if !jobs.isEmpty { try GLTFPoseJob.bake(jobs, limit: poseWorkerLimit, into: &result) }
+        if !jobs.isEmpty {
+            try GLTFPoseJob.bake(jobs, limit: poseWorkerLimit, into: &result)
+            for job in jobs {
+                let p = result[job.part]
+                if p.nodeName == nil, rest.indices.contains(job.part), let name = rest[job.part].nodeName {
+                    result[job.part] = Model.Part(mesh: p.mesh, material: p.material,
+                                                  materialName: p.materialName, nodeName: name)
+                }
+            }
+        }
         return result
     }
 }

@@ -13,6 +13,8 @@ public struct PolyModifierInputs: Sendable {
     public var retopology: RetopologyContext?
     /// Multiresolution sculpts that `multires` stack entries read.
     public var multires: [String: MultiresSculpt] = [:]
+    /// Named curve shapes that `extrudeAlongPath` stack entries read.
+    public var curves: [String: CurveShape] = [:]
     /// When true, `multires` stack entries evaluate at `renderLevel` instead of `level`.
     public var forRender = false
 
@@ -55,7 +57,7 @@ public struct PolyModifierInputs: Sendable {
 
 /// An asset a stack edit reads.
 public struct ShapeReference: Hashable, Sendable {
-    public enum Kind: String, Sendable { case operand, texture, multires }
+    public enum Kind: String, Sendable { case operand, texture, multires, curve }
     public let kind: Kind
     public let name: String
     public let part: ModelPartReference?
@@ -87,6 +89,9 @@ public extension ShapeRecipe {
             if edit.kind == "multires", let name = edit.modifier.sculpt, seen.insert("m" + name).inserted {
                 result.append(ShapeReference(kind: .multires, name: name, part: nil, edit: i))
             }
+            if edit.kind == "extrudeAlongPath", let name = edit.modifier.curve, seen.insert("c" + name).inserted {
+                result.append(ShapeReference(kind: .curve, name: name, part: nil, edit: i))
+            }
         }
         return result
     }
@@ -110,6 +115,7 @@ public extension ShapeRecipe {
             if edit.modifier.startCap == old { edit.modifier.startCap = name }
             if edit.modifier.endCap == old { edit.modifier.endCap = name }
             if edit.modifier.sculpt == old { edit.modifier.sculpt = name }
+            if edit.modifier.curve == old { edit.modifier.curve = name }
             return edit
         }
         return copy

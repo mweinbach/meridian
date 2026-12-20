@@ -207,7 +207,7 @@ extension Model {
             let mesh = prepared[key] ?? part.mesh.preparingDetail()
             prepared[key] = mesh
             if mesh !== part.mesh {
-                result[i] = Part(mesh: mesh, material: part.material, materialName: part.materialName)
+                result[i] = Part(mesh: mesh, material: part.material, materialName: part.materialName, nodeName: part.nodeName)
             }
         }
         return result

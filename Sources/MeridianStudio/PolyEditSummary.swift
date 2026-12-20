@@ -69,6 +69,7 @@ extension PolyEdit {
         "sharp": "Mark sharp", "crease": "Crease", "autoSmooth": "Auto smooth", "part": "Assign part",
         "boolean": "Boolean", "decimate": "Decimate", "repair": "Repair", "unwrap": "Unwrap",
         "limitedDissolve": "Limited dissolve", "spin": "Spin", "extrudeAlong": "Extrude along path",
+        "extrudeAlongPath": "Extrude along curve",
         "deform": "Deform", "displace": "Displace", "quadRemesh": "Quad remesh", "voxelRemesh": "Voxel remesh",
         "multires": "Multires",
     ].merging(deformerTitles) { first, _ in first }.merging(uvTitles) { old, _ in old }.merging(retopologyTitles) { first, _ in first }
@@ -85,7 +86,8 @@ extension PolyEdit {
         "sharp": "angle", "crease": "line.diagonal", "autoSmooth": "circle.lefthalf.filled", "part": "paintpalette",
         "boolean": "square.on.circle", "decimate": "triangle.inset.filled", "repair": "bandage", "unwrap": "map",
         "limitedDissolve": "square.dashed.inset.filled", "spin": "arrow.triangle.2.circlepath",
-        "extrudeAlong": "point.topleft.down.to.point.bottomright.curvepath", "deform": "wave.3.right", "displace": "water.waves",
+        "extrudeAlong": "point.topleft.down.to.point.bottomright.curvepath",
+        "extrudeAlongPath": "scribble.variable", "deform": "wave.3.right", "displace": "water.waves",
         "quadRemesh": "square.grid.3x3.square",
         "voxelRemesh": "cube.transparent",
         "multires": "square.3.layers.3d",
