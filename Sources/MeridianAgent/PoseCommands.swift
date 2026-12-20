@@ -40,8 +40,8 @@ extension Catalog {
         "scale": "[x,y,z] scale factors in the parent's frame"
     ])
     static let poseConstraint = Operation("Runs after FK in authored order.", required: ["kind"], [
-        "kind": "chain | aim | copyTransform | limitRotation | childOf | copyScale | limitLocation | limitScale | floor | followPath",
-        "joint": "tip or constrained joint; omit to move the whole entity (copyTransform, childOf, copyScale, limitLocation, limitScale, floor, followPath)",
+        "kind": "chain | aim | copyTransform | limitRotation | childOf | copyScale | limitLocation | limitScale | floor | followPath | splineIK | stretchTo | dampedTrack | limitDistance | copyLocation | copyRotation",
+        "joint": "tip or constrained joint; omit to move the whole entity (copyTransform, childOf, copyScale, limitLocation, limitScale, floor, followPath, copyLocation, copyRotation, limitDistance, dampedTrack, stretchTo)",
         "root": "chain root joint, an ancestor within 32 links", "target": "poseTarget", "pole": "poseTarget the chain bends towards",
         "axis": "aim/followPath axis vector or floor normal ([x,y,z], or +X/-X/+Y/-Y/+Z/-Z; default +Y for floor)",
         "up": "up axis kept towards world up", "position": "copy/childOf position, default true",
@@ -53,10 +53,30 @@ extension Catalog {
         "min": "[x,y,z] lower bounds for limitLocation or limitScale (> 0 for scale)",
         "max": "[x,y,z] upper bounds for limitLocation or limitScale (> 0 for scale)",
         "floorOffset": "signed distance offset along the floor normal, default 0",
-        "curve": "curve shape asset name for followPath",
+        "curve": "curve shape asset name for followPath or splineIK",
         "offset": "keyable normalized arc-length curve for followPath (0...1, or any finite when loop is true)",
         "followCurve": "orient along the spline tangent for followPath, default true",
-        "loop": "wrap followPath offset modulo 1 when true, default false"
+        "loop": "wrap followPath offset modulo 1 when true, default false",
+        "useX": "enable X axis for copyLocation/copyRotation, default true",
+        "useY": "enable Y axis for copyLocation/copyRotation, default true",
+        "useZ": "enable Z axis for copyLocation/copyRotation, default true",
+        "invertX": "negate copied X axis for copyLocation/copyRotation, default false",
+        "invertY": "negate copied Y axis for copyLocation/copyRotation, default false",
+        "invertZ": "negate copied Z axis for copyLocation/copyRotation, default false",
+        "useOffset": "add copied translation or rotation onto owner's current transform (copyLocation/copyRotation), default false",
+        "ownerSpace": "world | local evaluation space for copyLocation/copyRotation owner, default world",
+        "targetSpace": "world | local evaluation space for copyLocation/copyRotation target, default world",
+        "distance": "distance threshold in meters (>= 0) for limitDistance",
+        "limitMode": "inside | outside | onSurface clamping mode for limitDistance, default inside",
+        "trackAxis": "cardinal track axis (+X | -X | +Y | -Y | +Z | -Z) for dampedTrack, default +Y",
+        "restLength": "rest length in meters (> 0) for stretchTo; auto-computed from rest pose when omitted",
+        "volumeMode": "none | xz | x | z volume preservation mode for stretchTo, default xz",
+        "volumeVariation": "volume preservation exponent (>= 0, default 1) for stretchTo",
+        "bulgeMin": "optional minimum bulge scale factor (> 0) for stretchTo",
+        "bulgeMax": "optional maximum bulge scale factor (> 0, >= bulgeMin) for stretchTo",
+        "chainLength": "number of joints (1...64, default 1) ending at joint for splineIK",
+        "evenDivisions": "distribute splineIK joints evenly along arc length when true, default false",
+        "yScaleMode": "none | fitCurve | boneOriginal bone Y scaling mode for splineIK, default fitCurve"
     ])
     static let poseTarget = Operation("What a constraint follows.", [
         "entity": "entity ID", "joint": "joint of that entity, or of the actor itself without entity",
@@ -155,6 +175,11 @@ extension Catalog {
                 case ("poseConstraint", "inverse"): try checkPose(item, "constraintTransform", at: nested)
                 case ("poseConstraint", "limits"): try each("jointLimit")
                 case ("poseConstraint", "offset"):
+                    if case .bool = item,
+                       let kind = args.fields["kind"],
+                       kind == .string("copyLocation") || kind == .string("copyRotation") {
+                        break
+                    }
                     _ = try decodeChannels(.array([item]), at: nested)
                 case (_, "rotation") where schema != "poseConstraint" && schema != "poseTolerance",
                      (_, "translation") where schema != "poseTolerance",

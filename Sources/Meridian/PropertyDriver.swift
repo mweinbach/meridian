@@ -1,13 +1,42 @@
 import Foundation
 
-/// What a property driver writes: either a single channel of an animatable
-/// property, or a named shape-key weight on an entity.
+/// Local rotation (radians) or translation (meters) offset channel written by a joint driver.
+public enum DriverJointChannel: String, Codable, Hashable, Sendable, CaseIterable {
+    /// Pitch about local X (radians, matches `DriverJointAxis.x` / `.pitch`).
+    case rotX
+    /// Yaw about local Y (radians, matches `DriverJointAxis.y` / `.yaw`).
+    case rotY
+    /// Roll about local Z (radians, matches `DriverJointAxis.z` / `.roll`).
+    case rotZ
+    /// Local translation offset along X in parent space (meters).
+    case posX
+    /// Local translation offset along Y in parent space (meters).
+    case posY
+    /// Local translation offset along Z in parent space (meters).
+    case posZ
+
+    public var isRotation: Bool {
+        switch self {
+        case .rotX, .rotY, .rotZ: true
+        case .posX, .posY, .posZ: false
+        }
+    }
+
+    var valueRange: ClosedRange<Double> {
+        isRotation ? -PoseClip.rotationLimit...PoseClip.rotationLimit
+                   : -PoseClip.translationLimit...PoseClip.translationLimit
+    }
+}
+
+/// What a property driver writes: a single channel of an animatable property,
+/// a named shape-key weight on an entity, or a local joint transform channel.
 public enum DriverTarget: Hashable, Sendable, Equatable, Codable {
     case property(target: AnimationTarget, path: String, channel: Int? = nil)
     case shapeKey(entity: String, shapeKey: String)
+    case joint(entity: String, joint: String, channel: DriverJointChannel)
 
     private enum CodingKeys: String, CodingKey {
-        case kind, target, path, channel, entity, shapeKey
+        case kind, target, path, channel, entity, shapeKey, joint
     }
 
     public init(from decoder: Decoder) throws {
@@ -15,44 +44,59 @@ public enum DriverTarget: Hashable, Sendable, Equatable, Codable {
         let kind = try c.decodeIfPresent(String.self, forKey: .kind)
         let target = try c.decodeIfPresent(AnimationTarget.self, forKey: .target)
         let path = try c.decodeIfPresent(String.self, forKey: .path)
-        let channel = try c.decodeIfPresent(Int.self, forKey: .channel)
         let entity = try c.decodeIfPresent(String.self, forKey: .entity)
         let shapeKey = try c.decodeIfPresent(String.self, forKey: .shapeKey)
+        let joint = try c.decodeIfPresent(String.self, forKey: .joint)
+        let hasChannel = c.contains(.channel) && ((try? c.decodeNil(forKey: .channel)) != true)
         let resolvedKind: String
         if let kind {
             resolvedKind = kind
+        } else if joint != nil {
+            resolvedKind = "joint"
         } else if entity != nil || shapeKey != nil {
             resolvedKind = "shapeKey"
         } else if target != nil || path != nil {
             resolvedKind = "property"
         } else {
             throw DecodingError.dataCorruptedError(forKey: .kind, in: c,
-                debugDescription: "Driver target needs either (target, path) or (entity, shapeKey)")
+                debugDescription: "Driver target needs (target, path), (entity, shapeKey), or (entity, joint, channel)")
         }
         switch resolvedKind {
         case "property":
-            guard entity == nil && shapeKey == nil else {
+            guard entity == nil && shapeKey == nil && joint == nil else {
                 throw DecodingError.dataCorruptedError(forKey: .kind, in: c,
-                    debugDescription: "Property driver target cannot also specify entity or shapeKey")
+                    debugDescription: "Property driver target cannot also specify entity, shapeKey or joint")
             }
             guard let target, let path else {
                 throw DecodingError.dataCorruptedError(forKey: .target, in: c,
                     debugDescription: "Property driver target requires target and path")
             }
+            let channel = try c.decodeIfPresent(Int.self, forKey: .channel)
             self = .property(target: target, path: path, channel: channel)
         case "shapeKey":
-            guard target == nil && path == nil && channel == nil else {
+            guard target == nil && path == nil && !hasChannel && joint == nil else {
                 throw DecodingError.dataCorruptedError(forKey: .kind, in: c,
-                    debugDescription: "Shape-key driver target cannot also specify target, path or channel")
+                    debugDescription: "Shape-key driver target cannot also specify target, path, channel or joint")
             }
             guard let entity, let shapeKey else {
                 throw DecodingError.dataCorruptedError(forKey: .entity, in: c,
                     debugDescription: "Shape-key driver target requires entity and shapeKey")
             }
             self = .shapeKey(entity: entity, shapeKey: shapeKey)
+        case "joint":
+            guard target == nil && path == nil && shapeKey == nil else {
+                throw DecodingError.dataCorruptedError(forKey: .kind, in: c,
+                    debugDescription: "Joint driver target cannot also specify target, path or shapeKey")
+            }
+            guard let entity, let joint else {
+                throw DecodingError.dataCorruptedError(forKey: .entity, in: c,
+                    debugDescription: "Joint driver target requires entity, joint and channel")
+            }
+            let channel = try c.decode(DriverJointChannel.self, forKey: .channel)
+            self = .joint(entity: entity, joint: joint, channel: channel)
         default:
             throw DecodingError.dataCorruptedError(forKey: .kind, in: c,
-                debugDescription: "Unknown driver target kind '\(resolvedKind)'; use property or shapeKey")
+                debugDescription: "Unknown driver target kind '\(resolvedKind)'; use property, shapeKey or joint")
         }
     }
 
@@ -68,6 +112,11 @@ public enum DriverTarget: Hashable, Sendable, Equatable, Codable {
             try c.encode("shapeKey", forKey: .kind)
             try c.encode(entity, forKey: .entity)
             try c.encode(shapeKey, forKey: .shapeKey)
+        case .joint(let entity, let joint, let channel):
+            try c.encode("joint", forKey: .kind)
+            try c.encode(entity, forKey: .entity)
+            try c.encode(joint, forKey: .joint)
+            try c.encode(channel, forKey: .channel)
         }
     }
 
@@ -75,6 +124,7 @@ public enum DriverTarget: Hashable, Sendable, Equatable, Codable {
         switch self {
         case .property(let target, _, _): target.entityID
         case .shapeKey(let entity, _): entity
+        case .joint(let entity, _, _): entity
         }
     }
 
@@ -84,6 +134,8 @@ public enum DriverTarget: Hashable, Sendable, Equatable, Codable {
             channel.map { "\(target).\(path)[\($0)]" } ?? "\(target).\(path)"
         case .shapeKey(let entity, let shapeKey):
             "entity:\(entity).shapeKey.\(shapeKey)"
+        case .joint(let entity, let joint, let channel):
+            "entity:\(entity).joint.\(joint).\(channel.rawValue)"
         }
     }
 }

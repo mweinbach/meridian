@@ -86,9 +86,40 @@ extension Assets {
                 guard c.kind == .floor else { throw fail("\(what) floorOffset is only valid for floor constraints") }
                 guard floorOffset.isFinite, abs(floorOffset) <= 1e13 else { throw fail("\(what) floorOffset is out of range") }
             }
-            if c.curve != nil || c.offset != nil || c.followCurve != nil || c.loop != nil {
+            if c.curve != nil {
+                guard c.kind == .followPath || c.kind == .splineIK else {
+                    throw fail("\(what) curve is only valid for followPath and splineIK constraints")
+                }
+            }
+            if c.offset != nil || c.followCurve != nil || c.loop != nil {
                 guard c.kind == .followPath else {
-                    throw fail("\(what) curve, offset, followCurve and loop are only valid for followPath constraints")
+                    throw fail("\(what) offset, followCurve and loop are only valid for followPath constraints")
+                }
+            }
+            if c.useX != nil || c.useY != nil || c.useZ != nil || c.invertX != nil || c.invertY != nil || c.invertZ != nil
+                || c.useOffset != nil || c.ownerSpace != nil || c.targetSpace != nil {
+                guard c.kind == .copyLocation || c.kind == .copyRotation else {
+                    throw fail("\(what) useX/useY/useZ, invertX/invertY/invertZ, useOffset, ownerSpace and targetSpace are only valid for copyLocation and copyRotation constraints")
+                }
+            }
+            if c.distance != nil || c.limitMode != nil {
+                guard c.kind == .limitDistance else {
+                    throw fail("\(what) distance and limitMode are only valid for limitDistance constraints")
+                }
+            }
+            if c.trackAxis != nil {
+                guard c.kind == .dampedTrack else {
+                    throw fail("\(what) trackAxis is only valid for dampedTrack constraints")
+                }
+            }
+            if c.restLength != nil || c.volumeMode != nil || c.volumeVariation != nil || c.bulgeMin != nil || c.bulgeMax != nil {
+                guard c.kind == .stretchTo else {
+                    throw fail("\(what) restLength, volumeMode, volumeVariation, bulgeMin and bulgeMax are only valid for stretchTo constraints")
+                }
+            }
+            if c.chainLength != nil || c.evenDivisions != nil || c.yScaleMode != nil {
+                guard c.kind == .splineIK else {
+                    throw fail("\(what) chainLength, evenDivisions and yScaleMode are only valid for splineIK constraints")
                 }
             }
             if c.scale != nil {
@@ -169,6 +200,77 @@ extension Assets {
                     try PoseClip.check([offset], "\(what) offset", count: 1, span: range, range: offsetRange, fail)
                 }
                 try checkWholeEntity(what)
+            case .copyLocation, .copyRotation:
+                guard c.target != nil else { throw fail("\(what) needs a target") }
+                let ux = c.useX ?? true, uy = c.useY ?? true, uz = c.useZ ?? true
+                guard ux || uy || uz else {
+                    throw fail("\(what) requires at least one of useX, useY or useZ to be true")
+                }
+                try checkWholeEntity(what)
+            case .limitDistance:
+                guard c.target != nil else { throw fail("\(what) needs a target") }
+                guard let dist = c.distance else { throw fail("\(what) needs distance (>= 0)") }
+                guard dist.isFinite, dist >= 0, dist <= 1e13 else {
+                    throw fail("\(what) distance (\(dist)) must be finite and within 0...1e13")
+                }
+                try checkWholeEntity(what)
+            case .dampedTrack:
+                guard c.target != nil else { throw fail("\(what) needs a target") }
+                if let axisLabel = c.trackAxis {
+                    guard PoseConstraint.cardinalAxis(axisLabel) != nil else {
+                        throw fail("\(what) trackAxis '\(axisLabel)' is invalid; use one of +X, -X, +Y, -Y, +Z, -Z")
+                    }
+                }
+                try checkWholeEntity(what)
+            case .stretchTo:
+                guard c.target != nil else { throw fail("\(what) needs a target") }
+                if let rl = c.restLength {
+                    guard rl.isFinite, rl > 0, rl <= 1e13 else {
+                        throw fail("\(what) restLength (\(rl)) must be finite and within (0, 1e13]")
+                    }
+                }
+                if let vv = c.volumeVariation {
+                    guard vv.isFinite, vv >= 0, vv <= 100 else {
+                        throw fail("\(what) volumeVariation (\(vv)) must be finite and within 0...100")
+                    }
+                }
+                if let bMin = c.bulgeMin {
+                    guard bMin.isFinite, bMin > 0, bMin <= 1e4 else {
+                        throw fail("\(what) bulgeMin (\(bMin)) must be finite and within (0, 1e4]")
+                    }
+                }
+                if let bMax = c.bulgeMax {
+                    guard bMax.isFinite, bMax > 0, bMax <= 1e4 else {
+                        throw fail("\(what) bulgeMax (\(bMax)) must be finite and within (0, 1e4]")
+                    }
+                }
+                if let bMin = c.bulgeMin, let bMax = c.bulgeMax, bMin > bMax {
+                    throw fail("\(what) bulgeMin (\(bMin)) must be <= bulgeMax (\(bMax))")
+                }
+                try checkWholeEntity(what)
+            case .splineIK:
+                guard let tip = c.joint else { throw fail("\(what) needs a tip joint") }
+                let end = try joint(tip, what)
+                let count = c.chainLength ?? 1
+                guard (1...PoseConstraint.maximumSplineChain).contains(count) else {
+                    throw fail("\(what) chainLength (\(count)) must be within 1...\(PoseConstraint.maximumSplineChain)")
+                }
+                guard let chain = PoseConstraint.ancestorChain(rig: rig!, tip: end, length: count) else {
+                    var depth = 1, cur = rig!.links[end].parent
+                    while cur >= 0 { depth += 1; cur = rig!.links[cur].parent }
+                    throw fail("\(what) chainLength (\(count)) exceeds available ancestor chain depth (\(depth)) at joint '\(tip)'")
+                }
+                for link in chain {
+                    let node = rig!.links[link].node
+                    guard scene?.poses[node].matrix == nil else {
+                        let jName = rig!.links[link].name ?? "node \(node)"
+                        throw fail("\(what) joint '\(jName)' uses a fixed matrix")
+                    }
+                }
+                guard let curveName = c.curve, !curveName.isEmpty else { throw fail("\(what) needs a curve shape name") }
+                guard let recipe = shapes[curveName], let curveShape = recipe.curve, !curveShape.splines.isEmpty else {
+                    throw fail("\(what) curve '\(curveName)' is not a curve shape asset")
+                }
             }
         }
     }

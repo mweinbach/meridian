@@ -143,6 +143,51 @@ extension Editor {
                 }
                 return
             }
+        case .copyLocation, .copyRotation:
+            let other = mirrorBone(joint)
+            c.target = PoseTarget(joint: other == joint ? (bone.parent ?? joint) : other)
+        case .limitDistance:
+            c.target = PoseTarget(offset: bone.head)
+            c.distance = 1.0
+        case .dampedTrack:
+            c.target = PoseTarget(offset: bone.head + poseModelFrame.z)
+            c.trackAxis = "+Y"
+        case .stretchTo:
+            c.target = PoseTarget(offset: bone.tail)
+        case .splineIK:
+            let chain = rig.chain(to: joint, length: max(2, mode.ik.chain))
+            c.chainLength = Swift.min(PoseConstraint.maximumSplineChain, Swift.max(1, chain.count))
+            var createdCurve: (String, ShapeRecipe)?
+            if let existing = game.shapes.keys.sorted().first(where: { game.shapes[$0]?.curve?.splines.isEmpty == false }) {
+                c.curve = existing
+            } else {
+                var idx = 1
+                while game.shapes["spline_\(idx)"] != nil { idx += 1 }
+                let name = "spline_\(idx)"
+                var recipe = ShapeRecipe(kind: "curve")
+                let startHead = chain.first.flatMap { rig[$0]?.head } ?? bone.head
+                let mid = (startHead + bone.tail) * 0.5 + D3(0.25, 0, 0)
+                recipe.curve = CurveShape(
+                    splines: [Spline(.poly, points: [SplinePoint(V3(startHead)), SplinePoint(V3(mid)), SplinePoint(V3(bone.tail))])],
+                    bevel: CurveBevel(radius: 0.015)
+                )
+                c.curve = name
+                createdCurve = (name, recipe)
+            }
+            if let (name, recipe) = createdCurve {
+                let owner = poseStackTarget
+                var stack = editedStack
+                guard (stack.constraints ?? []).count < PoseStack.maximumConstraints else {
+                    report(KeyEditError("At most \(PoseStack.maximumConstraints) constraints")); return
+                }
+                stack.constraints = (stack.constraints ?? []) + [c]
+                edit("Add \(kind.title) on \(PoseLane.short(joint))") { g in
+                    try g.modelShape(recipe, as: name)
+                    if owner == .sequence { try g.setPoseStack(stack, on: mode.entity, in: sequenceName) }
+                    else { try g.setPoseStack(stack, on: mode.entity) }
+                }
+                return
+            }
         }
         editPoseStack("Add \(kind.title) on \(PoseLane.short(joint))") { stack in
             guard (stack.constraints ?? []).count < PoseStack.maximumConstraints else {

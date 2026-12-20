@@ -421,7 +421,7 @@ public final class Game {
         if recipe.curve?.splines.isEmpty != false,
            entities.values.contains(where: { $0.poseStack?.referencesCurve(key) == true })
             || cutscenes.values.contains(where: { $0.poses?.values.contains { $0.referencesCurve(key) } == true }) {
-            throw ModelingError("Shape \(key) is referenced by a followPath constraint and must remain a curve shape")
+            throw ModelingError("Shape \(key) is referenced by a followPath or splineIK constraint and must remain a curve shape")
         }
         var updated = assets
         try updated.build(recipe, as: key)
@@ -748,11 +748,16 @@ public final class Game {
                 try shot.validate(name: name, entities: entities, assets: replacement)
             }
             for (id, route) in routes { try route.validate(id, in: entities, assets: replacement) }
+            if let drivers, !drivers.isEmpty {
+                _ = try validateDrivers(drivers, entities: entities, assets: replacement,
+                                        lights: environment.lights.count, cutscenes: cutscenes)
+            }
         }
         var updated = replacement
         try updated.prepareVibrations(in: entities, materials: physicalMaterials)
         try publish()
         assets = updated
+        if drivers != nil { rebuildDriverPlan() }
         invalidateDeformations(using: key)
         refreshColliders(using: key)
         poses.removeAll(keepingCapacity: true)

@@ -386,7 +386,11 @@ extension Game {
 
     private static func driver(_ driver: PropertyDriver, referencesJoint joint: String,
                                boundEntities: Set<String>) -> Bool {
-        driver.variables.contains { v in
+        if case .joint(let entity, let targetJoint, _) = driver.target,
+           boundEntities.contains(entity), targetJoint == joint {
+            return true
+        }
+        return driver.variables.contains { v in
             if v.kind == .jointAngle, let entity = v.entity, boundEntities.contains(entity), v.joint == joint {
                 return true
             }
@@ -399,6 +403,11 @@ extension Game {
     private static func rewriteDriverJoint(_ driver: inout PropertyDriver, from joint: String,
                                            to new: String, boundEntities: Set<String>) -> Bool {
         var changed = false
+        if case .joint(let entity, let targetJoint, let channel) = driver.target,
+           boundEntities.contains(entity), targetJoint == joint {
+            driver.target = .joint(entity: entity, joint: new, channel: channel)
+            changed = true
+        }
         for i in driver.variables.indices {
             if driver.variables[i].kind == .jointAngle,
                let entity = driver.variables[i].entity, boundEntities.contains(entity),

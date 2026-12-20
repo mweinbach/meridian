@@ -1,9 +1,67 @@
 import Foundation
 
+/// Per-joint local offset channels written by `DriverTarget.joint` drivers for one frame.
+/// Kept in `PoseSample` sorted by `joint` name so the pose cache stays exact and deterministic.
+struct DriverJointSample: Hashable, Sendable {
+    var joint: String
+    var rotX: Double?
+    var rotY: Double?
+    var rotZ: Double?
+    var posX: Double?
+    var posY: Double?
+    var posZ: Double?
+
+    mutating func set(_ channel: DriverJointChannel, to value: Double) {
+        let clean = value == 0 ? 0 : value
+        switch channel {
+        case .rotX: rotX = clean
+        case .rotY: rotY = clean
+        case .rotZ: rotZ = clean
+        case .posX: posX = clean
+        case .posY: posY = clean
+        case .posZ: posZ = clean
+        }
+    }
+}
+
+extension GLTFScene {
+    /// Apply active joint-driver local offset channels after layers and joint keys,
+    /// before reaches and pose constraints. Channels left `nil` keep the pose below.
+    func apply(_ driverJoints: [DriverJointSample], to local: inout [GLTFPose]) {
+        guard !driverJoints.isEmpty, let rig else { return }
+        for item in driverJoints {
+            guard let idx = rig.byName[item.joint] else { continue }
+            let node = rig.links[idx].node
+            let rest = poses[node]
+            guard rest.matrix == nil else { continue }
+            if local[node].matrix != nil { local[node].setLocal(local[node].transform) }
+            if item.rotX != nil || item.rotY != nil || item.rotZ != nil {
+                let off = (TrackRotation(rest.rotation).conjugate * TrackRotation(local[node].rotation)).normalized
+                let q = Quaternion(x: off.x, y: off.y, z: off.z, w: off.w).normalized ?? .identity
+                let euler = q.euler
+                let pitch = item.rotX ?? euler.pitch
+                let yaw = item.rotY ?? euler.yaw
+                let roll = item.rotZ ?? euler.roll
+                let nextQ = Quaternion(pitch: pitch, yaw: yaw, roll: roll).normalized ?? .identity
+                let nextTR = TrackRotation(w: nextQ.w, x: nextQ.x, y: nextQ.y, z: nextQ.z)
+                local[node].rotation = (TrackRotation(rest.rotation) * nextTR).normalized.gltf
+            }
+            if item.posX != nil || item.posY != nil || item.posZ != nil {
+                var off = local[node].translation - rest.translation
+                if let x = item.posX { off.x = Float(x) }
+                if let y = item.posY { off.y = Float(y) }
+                if let z = item.posZ { off.z = Float(z) }
+                local[node].translation = rest.translation + off
+            }
+        }
+    }
+}
+
 /// Transient, per-frame driver output overlays applied during presentation.
 /// Held on single-writer `Game` while presenting a scene or evaluating drivers.
 final class DriverStage {
     var entities: [String: Entity] = [:]
+    var joints: [String: [String: DriverJointSample]] = [:]
     var materials: [String: VisualMaterial]?
     var environment: SceneEnvironment?
     var camera: Camera?
@@ -14,6 +72,7 @@ final class DriverStage {
 enum DriverChannelKey: Hashable, Sendable {
     case property(AnimationTarget, String, Int)
     case shapeKey(String, String)
+    case joint(String, String, DriverJointChannel)
 
     static func canonical(_ target: DriverTarget) -> Self {
         switch target {
@@ -24,6 +83,8 @@ enum DriverChannelKey: Hashable, Sendable {
             return .property(animTarget, path, channel ?? 0)
         case .shapeKey(let entity, let key):
             return .shapeKey(entity, key)
+        case .joint(let entity, let joint, let channel):
+            return .joint(entity, joint, channel)
         }
     }
 
@@ -56,6 +117,7 @@ enum DriverChannelKey: Hashable, Sendable {
 enum CompiledDriverTarget: Sendable {
     case entityProperty(id: String, access: PropertyAccess<Entity>, channel: Int, isTransform: Bool)
     case entityShapeKey(id: String, name: String)
+    case entityJoint(id: String, joint: String, channel: DriverJointChannel)
     case lightProperty(index: Int, access: PropertyAccess<PointLight>, channel: Int)
     case environmentProperty(access: PropertyAccess<SceneEnvironment>, channel: Int)
     case cameraProperty(access: PropertyAccess<Camera>, channel: Int, isTransform: Bool)
@@ -83,6 +145,7 @@ struct CompiledDriver: Sendable {
     /// Maps each index in `expression.variableNames` to its slot in `variables`.
     let slotRemap: [Int]?
     let writesTransform: Bool
+    let writesJoint: Bool
 }
 
 struct DriverPlan: Sendable {
@@ -111,6 +174,8 @@ struct DriverPlan: Sendable {
         var entityPosWriters: [String: [String]] = [:]
         var entityRotWriters: [String: [String]] = [:]
         var entityScaleWriters: [String: [String]] = [:]
+        var jointRotWriters: [String: [String: [String]]] = [:]
+        var jointPosWriters: [String: [String: [String]]] = [:]
         var cameraPosWriters: [String] = []
         var cameraRotWriters: [String] = []
 
@@ -153,6 +218,12 @@ struct DriverPlan: Sendable {
                     cameraPosWriters.append(driver.name)
                 } else {
                     cameraRotWriters.append(driver.name)
+                }
+            case .entityJoint(let id, let joint, let channel):
+                if channel.isRotation {
+                    jointRotWriters[id, default: [:]][joint, default: []].append(driver.name)
+                } else {
+                    jointPosWriters[id, default: [:]][joint, default: []].append(driver.name)
                 }
             default:
                 break
@@ -204,6 +275,51 @@ struct DriverPlan: Sendable {
             }
         }
 
+        func jointAncestorsAndSelf(_ entityID: String, joint: String) -> [String] {
+            guard let mesh = entities[entityID]?.mesh, let rig = assets.models[mesh]?.scene?.rig,
+                  var i = rig.byName[joint] else { return [joint] }
+            var result: [String] = []
+            while i >= 0 {
+                if let name = rig.links[i].name { result.append(name) }
+                i = rig.links[i].parent
+            }
+            return result
+        }
+
+        func addJointSubtreeWriters(_ entityID: String, joint: String, rotationOnly: Bool, to consumer: String) {
+            for anc in jointAncestorsAndSelf(entityID, joint: joint) {
+                for w in jointRotWriters[entityID]?[anc] ?? [] { addEdge(from: w, to: consumer) }
+                if !rotationOnly {
+                    for w in jointPosWriters[entityID]?[anc] ?? [] { addEdge(from: w, to: consumer) }
+                }
+            }
+        }
+
+        func constraintTargetDependencies(of id: String, to consumer: String) {
+            func scan(_ stack: PoseStack?) {
+                for c in stack?.constraints ?? [] {
+                    for t in c.targets {
+                        if let e = t.entity {
+                            for anc in ancestorsAndSelf(e) {
+                                for w in entityAllTransformWriters(anc) { addEdge(from: w, to: consumer) }
+                            }
+                            if let tj = t.joint {
+                                addJointSubtreeWriters(e, joint: tj, rotationOnly: false, to: consumer)
+                            }
+                        } else if t.camera != true, let tj = t.joint {
+                            addJointSubtreeWriters(id, joint: tj, rotationOnly: false, to: consumer)
+                        }
+                        if t.camera == true {
+                            for w in cameraPosWriters { addEdge(from: w, to: consumer) }
+                            for w in cameraRotWriters { addEdge(from: w, to: consumer) }
+                        }
+                    }
+                }
+            }
+            scan(entities[id]?.poseStack)
+            for shot in cutscenes.values { scan(shot.poses?[id]) }
+        }
+
         func addSpatialDependencies(_ target: PoseTarget, to consumer: String, rotationOnly: Bool) {
             if target.camera == true {
                 if !rotationOnly {
@@ -217,6 +333,9 @@ struct DriverPlan: Sendable {
                 return
             }
             guard let id = target.entity else { return }
+            if let joint = target.joint {
+                addJointSubtreeWriters(id, joint: joint, rotationOnly: rotationOnly, to: consumer)
+            }
             let chain = ancestorsAndSelf(id)
             for (depth, anc) in chain.enumerated() {
                 if rotationOnly {
@@ -233,6 +352,9 @@ struct DriverPlan: Sendable {
                     // Any ancestor's position, rotation or scale moves this descendant's world point.
                     for w in entityAllTransformWriters(anc) { addEdge(from: w, to: consumer) }
                 }
+                if let attachedJoint = entities[anc]?.joint, let parentID = entities[anc]?.parent {
+                    addJointSubtreeWriters(parentID, joint: attachedJoint, rotationOnly: rotationOnly, to: consumer)
+                }
                 let deps = constraintTargetEntities(of: anc)
                 for other in deps.entities {
                     for otherAnc in ancestorsAndSelf(other) {
@@ -243,6 +365,7 @@ struct DriverPlan: Sendable {
                     for w in cameraPosWriters { addEdge(from: w, to: consumer) }
                     for w in cameraRotWriters { addEdge(from: w, to: consumer) }
                 }
+                constraintTargetDependencies(of: anc, to: consumer)
             }
         }
 
@@ -262,17 +385,46 @@ struct DriverPlan: Sendable {
                     let key = DriverChannelKey.shapeKey(entity, shapeKey)
                     if let w = activeWriters[key] { addEdge(from: w, to: name) }
                 case .jointAngle:
-                    guard let entity = variable.entity else { continue }
-                    let deps = constraintTargetEntities(of: entity)
-                    for other in deps.entities {
-                        for anc in ancestorsAndSelf(other) {
-                            for w in entityAllTransformWriters(anc) { addEdge(from: w, to: name) }
+                    guard let entity = variable.entity, let joint = variable.joint else { continue }
+                    let axis = variable.axis ?? .angle
+                    let channels: [DriverJointChannel] = switch axis {
+                    case .x, .pitch: [.rotX]
+                    case .y, .yaw: [.rotY]
+                    case .z, .roll: [.rotZ]
+                    case .angle: [.rotX, .rotY, .rotZ]
+                    }
+                    for ch in channels {
+                        if let w = activeWriters[.joint(entity, joint, ch)] { addEdge(from: w, to: name) }
+                    }
+                    let isConstrained: Bool = {
+                        func affects(_ stack: PoseStack?) -> Bool {
+                            guard let rig = entities[entity].flatMap({ assets.models[$0.mesh]?.scene?.rig }) else { return false }
+                            for c in stack?.constraints ?? [] {
+                                if c.joint == joint { return true }
+                                if c.kind == .limitRotation, (c.limits ?? []).contains(where: { $0.joint == joint }) { return true }
+                                if c.kind == .chain, let tip = c.joint, let root = c.root,
+                                   let ti = rig.byName[tip], let ri = rig.byName[root] {
+                                    var cur = ti
+                                    while cur >= 0 {
+                                        if rig.links[cur].name == joint { return true }
+                                        if cur == ri { break }
+                                        cur = rig.links[cur].parent
+                                    }
+                                }
+                                if c.kind == .splineIK, let tip = c.joint, let ti = rig.byName[tip],
+                                   let chain = PoseConstraint.ancestorChain(rig: rig, tip: ti, length: c.chainLength ?? 1) {
+                                    if chain.contains(where: { rig.links[$0].name == joint }) { return true }
+                                }
+                            }
+                            return false
                         }
+                        if affects(entities[entity]?.poseStack) { return true }
+                        return cutscenes.values.contains { affects($0.poses?[entity]) }
+                    }()
+                    if isConstrained {
+                        addJointSubtreeWriters(entity, joint: joint, rotationOnly: false, to: name)
                     }
-                    if deps.usesCamera {
-                        for w in cameraPosWriters { addEdge(from: w, to: name) }
-                        for w in cameraRotWriters { addEdge(from: w, to: name) }
-                    }
+                    constraintTargetDependencies(of: entity, to: name)
                 case .distance:
                     if let a = variable.a { addSpatialDependencies(a, to: name, rotationOnly: false) }
                     if let b = variable.b { addSpatialDependencies(b, to: name, rotationOnly: false) }
@@ -326,7 +478,7 @@ struct DriverPlan: Sendable {
             case .entityProperty(let id, _, _, let isTransform):
                 touchesEntities = true
                 if isTransform { movedEntities.insert(id) }
-            case .entityShapeKey:
+            case .entityShapeKey, .entityJoint:
                 touchesEntities = true
             case .lightProperty, .environmentProperty:
                 touchesEnvironment = true
@@ -470,6 +622,7 @@ struct DriverPlan: Sendable {
         // Compile target.
         let compiledTarget: CompiledDriverTarget
         let writesTransform: Bool
+        var writesJoint = false
         switch driver.target {
         case .shapeKey(let entityID, let key):
             guard let entity = entities[entityID] else {
@@ -480,6 +633,22 @@ struct DriverPlan: Sendable {
             }
             compiledTarget = .entityShapeKey(id: entityID, name: key)
             writesTransform = false
+        case .joint(let entityID, let joint, let channel):
+            guard let entity = entities[entityID] else {
+                throw TrackError("\(what) target: no entity named '\(entityID)'")
+            }
+            guard let scene = assets.models[entity.mesh]?.scene, let rig = scene.rig else {
+                throw TrackError("\(what) target: entity '\(entityID)' has no bound skeleton")
+            }
+            guard let idx = rig.byName[joint] else {
+                throw TrackError("\(what) target: entity '\(entityID)' has no joint '\(joint)'")
+            }
+            guard scene.poses[rig.links[idx].node].matrix == nil else {
+                throw TrackError("\(what) target: joint '\(joint)' on '\(entityID)' uses a fixed matrix")
+            }
+            compiledTarget = .entityJoint(id: entityID, joint: joint, channel: channel)
+            writesTransform = false
+            writesJoint = true
         case .property(let animTarget, let path, let channel):
             let (_, ch) = try validateAnimTarget(animTarget, path: path, channel: channel,
                                                  entities: entities, assets: assets, lights: lights,
@@ -672,7 +841,7 @@ struct DriverPlan: Sendable {
 
         return CompiledDriver(driver: driver, target: compiledTarget, variables: compiledVars,
                               variableNames: varNames, expression: compiledExpr, slotRemap: slotRemap,
-                              writesTransform: writesTransform)
+                              writesTransform: writesTransform, writesJoint: writesJoint)
     }
 
     private static func defaultShapeKeyValue(_ name: String, on entity: Entity, assets: Assets) -> Double {
@@ -1048,6 +1217,16 @@ extension Game {
                 entity.shapeKeys = keys
                 stage.entities[id] = entity
                 appliedValue = clamped
+            case .entityJoint(let id, let joint, let channel):
+                guard entities[id] != nil else { continue }
+                let range = channel.valueRange
+                let clamped = Swift.min(range.upperBound, Swift.max(range.lowerBound, value))
+                var byJoint = stage.joints[id] ?? [:]
+                var sample = byJoint[joint] ?? DriverJointSample(joint: joint)
+                sample.set(channel, to: clamped)
+                byJoint[joint] = sample
+                stage.joints[id] = byJoint
+                appliedValue = clamped == 0 ? 0 : clamped
             case .lightProperty(let idx, let access, let ch):
                 var env = getEnvironment()
                 guard env.lights.indices.contains(idx) else { continue }
@@ -1085,7 +1264,7 @@ extension Game {
                 appliedValue = clamped
             }
 
-            if entry.writesTransform {
+            if entry.writesTransform || entry.writesJoint {
                 if !poseCache.isEmpty { poseCache.removeAll(keepingCapacity: true) }
                 if anyCachedFollow {
                     baseEntities = baseEntities.filter { $0.value.poseStack?.follows.isEmpty != false }
@@ -1127,6 +1306,9 @@ extension Game {
                 changed = true
             case .shapeKey(let e, let k) where e == old:
                 list[i].target = .shapeKey(entity: name, shapeKey: k)
+                changed = true
+            case .joint(let e, let j, let ch) where e == old:
+                list[i].target = .joint(entity: name, joint: j, channel: ch)
                 changed = true
             default: break
             }

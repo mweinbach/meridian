@@ -57,6 +57,11 @@ extension Game {
         guard let model = assets.models[source.mesh], let scene = model.scene, scene.rig != nil else {
             throw TrackError("\(id) has no skinned model")
         }
+        let ownedDriverStage = hasActiveDrivers && driverStage == nil && !evaluatingDrivers
+        if ownedDriverStage {
+            driverStage = computeDriverStage(clock: clock, recordEvaluations: false)
+        }
+        defer { if ownedDriverStage { driverStage = nil } }
         let entity = source.resolved(in: entities, models: assets.models, clock: clock) ?? source
         guard let sample = clock.sample(entity) else { return (entity, scene, scene.poses) }
         let binding = entity.retarget, from = binding.flatMap { assets.models[$0.source] }
