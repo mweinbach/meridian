@@ -28,8 +28,8 @@ A sculpt is a named asset stored in its own `.sculpt` file (written on `save`). 
 | Start a sculpt | `sculptCreate` | From `shape`, `mesh`, `model` (+ `part`), `sculpt`, or `form`. Optional `subdivide` 0...6. |
 | Add, carve or intersect a solid | `sculptForm` | Takes `form` (SDF node) or `source` asset. Rebuilds an even quad skin; `blend` rounds the seam. |
 | Rebuild even quads, quad-remesh, or subdivide | `sculptRemesh` | `size`/`resolution`/`faces` (voxel), `quads`/`edgeLength` (retopo), or `subdivide` 1...6 alone. |
-| Sculpt with brushes | `sculptStrokes` | 1...256 strokes across 23 brushes, with `path`, `move`/`pull`, `symmetry`, `alpha`, optional `detail`. |
-| Whole-surface smoothing, inflate or noise | `sculptFilter` | `smooth`, `volumeSmooth`, `relax`, `sharpen`, `inflate`, `noise`, `sphere`. Respects masks and `groups`. |
+| Sculpt with brushes | `sculptStrokes` | 1...256 strokes across 24 brushes (including XPBD `cloth` wrinkles), with `path`, `move`/`pull`, `symmetry`, `alpha`, optional `detail`. |
+| Whole-surface smoothing, inflate, facets or noise | `sculptFilter` | `smooth`, `volumeSmooth`, `relax`, `sharpen`, `inflate`, `noise`, `sphere`, `flattenFacets`. Respects masks and `groups`. |
 | Hold vertices still or extract a shell | `sculptMask`, `sculptExtract` | `fill`, `clear`, `invert`, `blur`, `sharpen`, `grow`, `shrink`, `select`, `gradient`, `normal`, `cavity`, `group`, `lasso`. |
 | Organize, isolate or hide regions | `sculptGroups` | `parts`, `shells`, `mask`, `flood`, `grow`, `shrink`, `set`; session-only `hide`, `show`, `isolate`, `showAll`. |
 | Move, rotate or scale unmasked regions | `sculptTransform` | `move`, `axis`, `angle`, `scale`, `pivot`, `groups`. |
@@ -147,7 +147,7 @@ A small stylized sprout-idol: skin graph base, sculpted snout and ear nubs, land
 
 ## Go deeper
 
-- [references/brushes-and-sculpting.md](references/brushes-and-sculpting.md): all 23 brushes, `BrushStroke` fields, masks, face groups, filters, alphas, multiresolution and dynamic topology recipes.
+- [references/brushes-and-sculpting.md](references/brushes-and-sculpting.md): all 24 brushes, `BrushStroke` fields, masks, face groups, filters, alphas, multiresolution and dynamic topology recipes.
 - [references/retopo-and-uvs.md](references/retopo-and-uvs.md): voxel remesh, attribute transfer, quad retopology, manual retopology drawing on a target, UV seams, stack edits and `uvLayout`.
 - [references/bake-paint-and-rig.md](references/bake-paint-and-rig.md): `bakeDetail` and `multiresBake` maps, `paintSurface` layers and mask generators, `show` sheet aiming, `flattenPaint`, and rigging from a skin graph or with multires.
 

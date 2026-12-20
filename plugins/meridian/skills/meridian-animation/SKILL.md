@@ -15,14 +15,15 @@ Animation in Meridian is keys. Every generator writes ordinary tracks and clips 
 | List what a target can animate | `animatable` |
 | A loop that runs on the world clock outside any sequence | `sceneLoop`, or `generateTrack` with `loop` and `duration` |
 | Waves, noise, flicker, springs, bounces, paths, orbits, look-at, camera framing | `generateTrack` with a `recipe` (field list in [track recipes](references/recipes.md)) |
-| Drive a property or shape key from an expression, bone angle or distance | `setDriver`, `removeDriver`, `listDrivers`, `evaluateDrivers` |
+| Drive a property, shape key or rig joint (`rotX/Y/Z`, `posX/Y/Z`) from an expression, bone angle or distance | `setDriver`, `removeDriver`, `listDrivers`, `evaluateDrivers` |
 | A skeleton for a modelled shape | `skeleton`, `editSkeleton` (`mirror` copies `.L` joints to `.R`; `rename` rewrites references by default) |
 | Skin a shape to it | `bind`, then `weights` to read and `editWeights` to fix |
 | Blend shapes (breathing, bulges, faces) | `shapeKey`, animated on path `shapeKey.<name>` |
 | A walk, jog, run, sneak, idle or gesture clip | `generateClip` |
 | A character walking a route, over steps, with turns and stops | `generateTravel` |
 | Hand-key joints | `poseClip`, `jointKey`, `capturePose` |
-| Layers, IK, aim, `childOf`, `copyScale`, limits, `floor`, `followPath` | `poseStack` with `layers` and `constraints`, `setConstraintInverse`, `switchSpace`, then `bakePose` |
+| Layers, IK, aim, `childOf`, `copyLocation`, `copyRotation`, `copyScale`, limits, `limitDistance`, `floor`, `followPath`, `splineIK`, `stretchTo`, `dampedTrack` | `poseStack` with `layers` and `constraints`, `setConstraintInverse`, `switchSpace`, then `bakePose` |
+| Sample a 3D motion path for an entity or rig joint | `sampleMotionPath` |
 | Mirror, trim, retime, loop-match a clip | `mirrorClip`, `editClip`, `convertClip` for imported clips |
 | Play one rig's clip on another | `put` with `retarget` |
 | Turn a physics take or a ragdoll fall into keys | `bakeMotion` |

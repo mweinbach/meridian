@@ -14,7 +14,7 @@ Meridian is a 3D engine you drive with JSON commands. One set of commands models
 | Shapes, polygon modeling, modifiers, curves, text, remeshing, UVs, recipes, trees, scatters, textures, principled materials, area lights, HDR skies | `meridian-modeling` |
 | Sculpting, skin graphs, multires, dynamic topology, retopology, detail baking, layered 3D painting, hair grooming | `meridian-sculpting` |
 | Skeletons, skinning, poses, constraints, space switching, property drivers, walk cycles, routes, property curves | `meridian-animation` |
-| Rigid bodies, colliders, joints, ragdolls, cloth, rope, soft bodies, Voronoi fracture, force fields, smoke and fire, water, contact sound | `meridian-physics` |
+| Rigid bodies, colliders, joints, ragdolls, cloth, rope, soft bodies, Voronoi fracture, force fields, particles, smoke and fire, water, contact sound | `meridian-physics` |
 | Cameras, shots, edits, color grading, AgX compositing, path-traced frames, movies, simulation caches, USD | `meridian-film` |
 | Player, missions, triggers, navigation, sound, packaging a playable game | `meridian-game` |
 
@@ -73,14 +73,14 @@ A live step changes the scene you save. Build and save first, then simulate on a
 - **Colors:** linear RGB. Emission above 1 is brighter than white.
 - **Box size:** `scale` is the full size of the unit cube, not half of it. A box resting on y = 0 sits at half its height.
 - **Entity IDs** are the names you give `put`. Reusing a name patches that entity.
-- **Collections:** group entities with `setCollection`, `removeCollection` and `listCollections` for viewport/render visibility and locking.
+- **Collections:** group entities into flat or nested hierarchies (`parent`) with `setCollection`, `removeCollection` and `listCollections` for viewport/render visibility, locking and light linking.
 - **Parents:** a child's position is local to its parent. `reparent` keeps the world pose. `put` with `parent` does not.
 - **Paths** are project-relative. `@scenes`, `@models`, `@textures`, `@audio`, `@environments`, `@scripts`, `@renders` and `@builds` follow the project's folder map. `importAsset.source` is workspace-relative.
 
 ## Render well
 
 - The default `software` backend runs anywhere. Use `"backend":"metal"` for speed and for the real-time look of the player.
-- Add `samples` for path tracing. 32 to 64 with `"backend":"metal","denoise":true` is enough for a look. `bounces` needs `samples`.
+- Add `samples` for path tracing (and optional `noiseThreshold` / `minSamples` for adaptive sampling). 32 to 64 with `"backend":"metal","denoise":true` is enough for a look. `bounces` needs `samples`.
 - Pass `viewpoint` with `position` and `lookAt` to try an angle without moving the saved camera. `frameShot` finds a camera for named entities. Give it a `direction`, or it keeps the current one.
 - After `renderMovie` or a `renderJob` that writes a movie, call `movieReport` with its `path`. It returns the length, frame count, codec and sound level of the finished file with a contact sheet, so no other video tool is needed. `"at":1.6` shows one frame.
 - Set `"includeMedia":false` on MCP renders you do not need to see.
