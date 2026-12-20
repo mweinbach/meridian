@@ -393,7 +393,7 @@ final class PaintThroughScratch {
             triState = [UInt32](repeating: 0, count: triCount)
             generation = 4
         } else if generation >= UInt32.max - 8 {
-            triState.withUnsafeMutableBytes { $0.initializeMemory(as: UInt32.self, repeating: 0) }
+            triState.withUnsafeMutableBytes { _ = $0.initializeMemory(as: UInt32.self, repeating: 0) }
             generation = 4
         } else {
             generation += 4

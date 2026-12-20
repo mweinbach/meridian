@@ -115,9 +115,9 @@ public final class SurfacePaintDisplay: @unchecked Sendable {
     /// Bytes shown for a linear value: stored as sRGB so the screen shows the value itself.
     private func writeFlat(_ tiles: [Int]) {
         guard let flat, let map = shown, !tiles.isEmpty else { return }
-        nonisolated(unsafe) let c = canvas.composite, atlas = canvas.atlas
+        let c = canvas.composite, atlas = canvas.atlas
         let state = map.layerName.flatMap { canvas.states[$0] }
-        nonisolated(unsafe) let layerState = state
+        let layerState = state
         flat.update(tiles: tiles) { tile, texels in
             let base = tile << 12
             for local in 0..<PaintAtlas.tileTexels {

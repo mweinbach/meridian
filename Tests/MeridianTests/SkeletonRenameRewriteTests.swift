@@ -176,7 +176,7 @@ final class SkeletonRenameRewriteTests: XCTestCase {
         XCTAssertEqual(try game.save(), before)
 
         // Remove attachment; pose stack on hero still blocks.
-        try game.remove("bracelet")
+        game.remove("bracelet")
         let beforeStack = try game.save()
         XCTAssertThrowsError(try game.renameJoint("lower", to: "forearm", in: "rig", rewriteReferences: false)) { error in
             XCTAssertTrue("\(error)".contains("follower") || "\(error)".contains("hero"), "\(error)")

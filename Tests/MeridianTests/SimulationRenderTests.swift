@@ -107,10 +107,10 @@ final class SimulationRenderTests: XCTestCase {
         func run(_ item: RenderJobItem) throws -> RenderItemReport {
             try RenderSequence.render(try item.plan(), base: base, live: scene, renderer: FrameRenderer.portable(item.plan()))
         }
-        try run(edit("stepped.####.exr"))
+        _ = try run(edit("stepped.####.exr"))
         let player = try RenderEdit.player(try edit("x.####.exr").plan(), game: scene)
         XCTAssertTrue(player.caches.isEmpty)
-        try run(edit("cached.####.exr") { $0.cache = "{sequence}.mcache"; $0.bake = true })
+        _ = try run(edit("cached.####.exr") { $0.cache = "{sequence}.mcache"; $0.bake = true })
         XCTAssertEqual(SimulationCache.status(of: base.appendingPathComponent("take.mcache"), scene: scene, source: .init(sequence: "take")),
                        .ready(frames: 100, finished: true))
         let stepped = try frames(base, "stepped")
