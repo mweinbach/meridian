@@ -151,7 +151,7 @@ final class ForceFieldTests: XCTestCase {
 
         // Hang a cloth plane anchored along its top edge at x = 2.
         try game.modelShape(ShapeRecipe(kind: "plane", radius: 0.5, height: 1.0, segments: 6), as: "bannerMesh")
-        var banner = Entity(id: "banner", mesh: "bannerMesh", position: D3(2, 0.5, 0), pitch: .pi / 2)
+        var banner = Entity(id: "banner", mesh: "bannerMesh", position: D3(2, 1.0, 0), pitch: .pi / 2)
         var cloth = Deformable(kind: .cloth)
         cloth.gravity = 0
         cloth.pins = [DeformablePin(vertices: [0, 3, 6])]

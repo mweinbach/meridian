@@ -27,7 +27,7 @@ A cloth is made from the entity's mesh: one particle at each distinct vertex pos
 {"id":"cover","op":"deformableReport","name":"cover"}
 ```
 
-The sheet is 2 m square with 441 particles. After four seconds it has draped over the ball: its highest particle is at 1.21 m, the ball's top plus the cloth's `thickness` of 0.01 m, and its corners hang 0.11 m above the floor. Its area is 4.012 m² against 4 m² at rest and no edge is stretched more than 5%.
+The sheet is 2 m square with 441 particles. After four seconds it has draped over the ball: its highest particle is at 1.21 m, the ball's top plus the cloth's `thickness` of 0.01 m, and its corners hang 0.12 m above the floor. Its area is 4.012 m² against 4 m² at rest and no edge is stretched more than 5%.
 
 Pins hold particles. A pin without `to` keeps its particles at their rest places in the entity's own frame, so a cloth whose entity rides on a parent is dragged along by its pins. A pin with `to` makes them follow another entity, or one of its model's joints with `joint`. `box` pins every particle inside a world box as the cloth lies now, which is easier than counting vertices:
 
@@ -91,7 +91,7 @@ A soft body is made from a closed mesh: every edge shared by exactly two triangl
 
 The jelly is a 2 m ball of 482 particles dropped from 1.5 m. At tick 40 it is in the middle of landing: squashed to 1.82 m tall and bulging to 2.02 m wide, with its volume 0.1% under its 4.122 m³. Five seconds later it is 1.93 m tall, at rest and asleep, and its volume is within 0.02%.
 
-The cushion is a 590 kg rounded box of 56 particles. A 40 kg slab dropped on it lands without being thrown back and lies still at 0.908 m: the cushion's top, the particles' thickness and half the slab. The cushion holds 1.4803 m³ of its 1.4807. By the end of the script the cover and the cable have come to rest and are asleep as well; the flag, let go by the wind four seconds earlier, is still swinging against the pole.
+The cushion is a 590 kg rounded box of 56 particles. A 40 kg slab dropped on it lands without being thrown back and lies still at 0.908 m: the cushion's top, the particles' thickness and half the slab. The cushion holds 1.4803 m³ of its 1.4807. By the end of the script the cable has come to rest and is asleep, the cover has slowed below 0.02 m/s (settling to rest), and the flag, let go by the wind four seconds earlier, is still swinging against the pole.
 
 `pressure` above 1 inflates a soft body to that multiple of its rest volume, and `volumeCompliance` above 0 lets the volume give.
 
@@ -125,6 +125,10 @@ Each particle's path through a substep is swept against each collider, and a par
 Contact with a dynamic body goes both ways. The particles are pushed out of the body, and the two share the speed at which they were closing by their masses, as two things that meet and do not bounce: a heavy body carries a cloth along and feels its weight, a light body that lands on a heavy soft block is stopped by it. Momentum is conserved. The body's velocity is changed through the same entry point a script uses; the rigid solver alone moves it.
 
 `collisions: false` turns all of it off for one deformable.
+
+### Face-vs-rigid-body collision
+
+For cloth and soft bodies, each substep also runs a deterministic triangle-vs-rigid-body pass (`DeformableFaceContact.swift`) in sorted `(deformableID, rigidID, triIndex)` order after the particle pass. It covers spheres, capsules, oriented boxes (all 8 corners plus interior triangle-edge piercing), cylinders, convex hulls, and compound hulls against both static/kinematic and dynamic rigid bodies. Triangles whose three corners were already resolved against that exact convex collider in the particle pass are skipped to avoid double-counting. Penetrations are distributed across the three vertices by clamped barycentric coordinates using XPBD inverse-mass weighting, with equal-and-opposite normal impulses and end-of-tick Coulomb friction applied to dynamic rigid bodies (waking sleeping bodies on contact). Small rigid objects, such as a `0.2 m` box dropped onto an 8-vertex `1.5 m` soft cube or a `0.2 m` box/sphere dropped onto a coarse 2x2 pinned cloth hammock, therefore rest stably on the open faces without falling through, and thin static pegs catch a falling coarse cloth. Scenes with no deformables pay zero cost, and ropes skip the face pass.
 
 ### Self collision
 
@@ -186,7 +190,7 @@ After the press lifts away, the clay stays permanently flattened at `0.511 m` (d
 {"id":"v2_curtain","op":"deformableReport","name":"curtain"}
 ```
 
-The overloaded cord snaps (`tornCount` `1`), dropping the 30 kg weight while its pinned top stays at `4.15 m`. The 15 kg sphere punches through the curtain, opening a 32-split jagged hole (`321` particles, up from `289`). Resetting the deformable or stopping a physics preview restores the intact, elastic mesh.
+The overloaded cord snaps (`tornCount` `1`), dropping the 30 kg weight while its pinned top stays at `4.15 m`. The 15 kg sphere punches through the curtain, opening a 33-split jagged hole (`322` particles, up from `289`). Resetting the deformable or stopping a physics preview restores the intact, elastic mesh.
 
 ## Settings
 
@@ -316,7 +320,7 @@ A tick is 16.7 ms. Cost grows in proportion to particles and to `substeps`. Debu
 
 ## Limits
 
-- **Only particles collide.** A deformable's triangles and links do not: something smaller than the gap between particles can pass between them. The built-in cube has 8 particles, so a small box dropped on a soft cube falls through its top. Give meshes that carry things enough vertices, as the cushion above does.
+- **Rope links and triangle-mesh colliders.** Cloth and soft-body triangles collide directly against primitive, capsule, cylinder, hull, and compound rigid bodies (including small objects resting on coarse meshes such as an 8-vertex soft cube), while rope-vs-rigid-body and deformable-vs-triangle-mesh collisions remain particle-based.
 - **A thin, light, fast body can pass through.** Against static and kinematic colliders and heavy bodies a particle is put outside at once. Against a body much lighter than the particles it meets, the particles give way slowly and the body is pushed off them over a few ticks, since a body only moves between ticks. A light body thinner than twice the distance it travels in a substep can end up on the far side.
 - **A light body sinks a few millimetres into what carries it.** It is held by being pushed off the particles a little each tick, so it rests slightly inside their `thickness`: 1 mm for the slab above, 6 mm for a 600 kg slab on a soft cube.
 - **Default `stiffness` is mass-dependent.** When `shapeCompliance` is left unset, `stiffness` keeps its legacy ratio-per-tick behaviour for backward compatibility with existing scenes; set `shapeCompliance` when stiffness must be independent of mass and substep count.
@@ -334,7 +338,7 @@ A tick is 16.7 ms. Cost grows in proportion to particles and to `substeps`. Debu
 | `Deformable.swift` | Settings, pins, saved state |
 | `DeformableRig.swift`, `DeformableMesh.swift`, `DeformableRope.swift` | Compiling a mesh or a path into particles and constraints; drawing |
 | `DeformableSolver.swift`, `DeformableDistance.swift`, `DeformableSolid.swift` | The step, edge and bend constraints, volume and shape |
-| `DeformableContact.swift`, `DeformableStrike.swift`, `DeformableSelf.swift`, `DeformablePairContact.swift` | Colliders and terrain, contact with dynamic bodies, self collision, inter-deformable collision |
+| `DeformableContact.swift`, `DeformableFaceContact.swift`, `DeformableStrike.swift`, `DeformableSelf.swift`, `DeformablePairContact.swift` | Colliders and terrain, triangle-vs-rigid-body face collision, contact with dynamic bodies, self collision, inter-deformable collision |
 | `DeformablePlasticity.swift`, `DeformableTear.swift` | Plastic yielding of rest lengths and shapes; deterministic cloth and rope tearing |
 | `DeformableTies.swift`, `DeformableBind.swift` | Attachments, tethers, pins |
 | `DeformableAdvance.swift`, `DeformableScene.swift`, `DeformableReport.swift` | Stepping inside the game, sleeping, validation, reports |

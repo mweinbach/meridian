@@ -84,6 +84,14 @@ struct DeformableSolver {
     var struck = [DeformableStrike]()
     var rubs = [(strike: DeformableStrike, press: Double)]()
     var began = [D3](), held = [Int32]()
+    /// Face-vs-rigid dynamic contacts for the current substep and tick friction.
+    var faceStruck = [DeformableFaceStrike]()
+    var faceRubs = [(strike: DeformableFaceStrike, press: Double)]()
+    var faceRubIndex = [UInt64: Int]()
+    /// Scratch storage for triangle broadphase on dense deformables.
+    var faceLows = [D3](), faceHighs = [D3]()
+    /// Per-collider particle hit stamps for the current substep (populated in `collide`).
+    var faceColliderStamp = [UInt32](), faceColliderGen: UInt32 = 0
     /// The velocity of what the particles touched this tick, summed over
     /// every touch, and the number of touches.
     var under = D3.zero, contacts = 0
@@ -192,6 +200,9 @@ struct DeformableSolver {
         under = .zero
         contacts = 0
         rubs.removeAll(keepingCapacity: true)
+        faceStruck.removeAll(keepingCapacity: true)
+        faceRubs.removeAll(keepingCapacity: true)
+        faceRubIndex.removeAll(keepingCapacity: true)
         began = frame.masses.isEmpty ? [] : x
         held = frame.masses.isEmpty ? [] : [Int32](repeating: -1, count: n)
         var starts = [D3]()
@@ -256,7 +267,10 @@ struct DeformableSolver {
 
     mutating func finishSubstep(_ frame: inout DeformableFrame, h: Double, steps: Int) {
         for i in 0..<x.count { v[i] = (x[i] - prior[i]) / h }
-        if !frame.masses.isEmpty { exchange(&frame, h: h) }
+        if !frame.masses.isEmpty {
+            exchange(&frame, h: h)
+            exchangeFaces(&frame, h: h)
+        }
         if settings.tearStrain != nil { applyTearing(&frame) }
         if settings.plasticYield != nil { applyPlasticity(steps: steps) }
     }
@@ -266,6 +280,7 @@ struct DeformableSolver {
         // wanted it: the last link takes up the difference, out of sight.
         for tie in frame.attachments { x[tie.particle] = frame.masses[tie.mass].body.position + tie.arm }
         rub(&frame)
+        rubFaces(&frame)
         if rig.kind == .soft { calmWobble(&frame) }
         settle(&frame, starts: starts)
     }
