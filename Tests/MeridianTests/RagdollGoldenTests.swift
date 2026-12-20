@@ -61,7 +61,7 @@ final class RagdollGoldenTests: XCTestCase {
     /// the one pinned before each.
     func testBoxLimbsFallAsPinnedBeforeEachLaterCorrection() throws {
         try skipUnlessRecordedHere()
-        let later: Set<PhysicsChange> = [.claimed, .corners, .wedged, .shared, .meshCorners, .carried, .slack, .rolled, .downslope, .stacked, .paired]
+        let later: Set<PhysicsChange> = [.claimed, .corners, .wedged, .shared, .meshCorners, .carried, .slack, .rolled, .downslope, .stacked, .paired, .islandTOI]
         XCTAssertEqual(try fall(asBefore: false, without: [.paired]), Self.beforePaired)
         XCTAssertEqual(try fall(asBefore: false, without: [.stacked, .paired]), Self.beforePaired)
         XCTAssertEqual(try fall(asBefore: false, without: [.downslope, .stacked, .paired]), Self.beforePaired)

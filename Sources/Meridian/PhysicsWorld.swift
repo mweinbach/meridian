@@ -1,6 +1,6 @@
 import Foundation
 
-private struct Bounds {
+struct SweptBounds {
     let index: Int
     let low, high: D3
 
@@ -38,6 +38,10 @@ struct SolverWork: Equatable {
     /// Islands solved, summed over the slices, the most bodies any one of
     /// them held, and rows times the iterations their own island took.
     var islands = 0, largestIsland = 0, rowIterations = 0
+    /// Per-island TOI splitting diagnostics for the latest tick.
+    var toiSplits = 0, toiFastSubsteps = 0, toiCalmSubsteps = 0
+    var toiFastBodyAdvances = 0, toiCalmBodyAdvances = 0
+    var toiFallbacks = 0, maxTOISubsteps = 0
 }
 
 /// The rigid-body world lives as long as its scene. Pose and velocity are
@@ -83,15 +87,19 @@ struct PhysicsWorld {
     var started = [RigidMotion]()
     /// Distance joints with nothing awake to act on, by link.
     var linkStill = [Bool]()
-    private var reports = [UInt64: Int]()
-    private var bounds = [Bounds]()
-    private var pairs = [(Int, Int)]()
+    var reports = [UInt64: Int]()
+    var bounds = [SweptBounds]()
+    var pairs = [(Int, Int)]()
     /// The broad phase of a crowded world: a tree over every box, the boxes
     /// by collider, each collider's place in the sorted order, and whether
     /// it can start a pair.
-    private var tree = BoundsTree(), planted = false
-    private var lows = [D3](), highs = [D3](), rank = [Int32](), live = [Bool]()
-    private var overlapping = [UInt64]()
+    var tree = BoundsTree(), planted = false
+    var lows = [D3](), highs = [D3](), rank = [Int32](), live = [Bool]()
+    var overlapping = [UInt64]()
+    /// Per-island TOI partitioning state, untouched when no split occurs.
+    var splitTOI = true
+    var toi = TOIScratch()
+    var lastTOISubsteps: Int { work.maxTOISubsteps }
     var patch = ContactPatch()
     var constraints = [PhysicsConstraint]()
     var shifts = [RigidMotion]()
@@ -122,7 +130,7 @@ struct PhysicsWorld {
     var probe: SweepProbe?
     /// Pairs for which a slice of this substep was cut to nothing because
     /// they closed where they already touched. See `TurningSweep.fraction`.
-    private var answered = Set<UInt64>()
+    var answered = Set<UInt64>()
     /// Measurement only. The corrections in force. See `PhysicsChange`.
     var changes = PhysicsChanges() {
         didSet {
@@ -180,7 +188,7 @@ struct PhysicsWorld {
         joints.removeAll(keepingCapacity: true)
     }
 
-    private mutating func poseFixtures() {
+    mutating func poseFixtures() {
         for fixture in fixtures {
             let p = bodies[fixture.owner]
             let arm = p.basis.rotate(fixture.offset)
@@ -197,7 +205,6 @@ struct PhysicsWorld {
         let dt = Game.timeStep / Double(settings.substeps)
         bounds.reserveCapacity(bodies.count - 1)
         for step in 0..<settings.substeps {
-            var remaining = dt
             for i in 1..<bodies.count where bodies[i].inverseMass > 0 && !bodies[i].sleeping {
                 let acceleration = settings.gravity * Double(bodies[i].material.gravity)
                 let before = bodies[i].motion
@@ -250,63 +257,12 @@ struct PhysicsWorld {
             // each solve so a rebound can hit another object in this same tick.
             // Bound work in jams; never advance blindly through an unsolved hit.
             answered.removeAll(keepingCapacity: true)
-            for _ in 0..<16 {
-                if remaining <= 0 { break }
-                poseFixtures()
-                let duration = timeToContact(remaining, dt: dt, ground: ground)
-                for i in 1..<bodies.count where bodies[i].owner == nil && !bodies[i].sleeping {
-                    bodies[i].advance(duration)
-                }
-                poseFixtures()
-                if !mechanism.isEmpty { mechanism.stiffen(&bodies, substep: dt, warm: warmStarts) }
-                constraints.removeAll(keepingCapacity: true)
-                if let ground {
-                    for i in 1..<bodies.count where bodies[i].respondsToTerrain && !bodies[i].sleeping {
-                        patch.terrain(bodies[i], ground)
-                        if !patch.hits.isEmpty { register(i, 0, duration: duration) }
-                    }
-                }
-                for (i, j) in pairs {
-                    let isBoxBox = bodies[i].shape == nil && bodies[j].shape == nil && bodies[i].radius == 0 && bodies[j].radius == 0
-                    let canPair = changes.paired && !bodies[i].sleeping && !bodies[j].sleeping
-                        && bodies[slot(i)].inverseMass > 0 && bodies[slot(j)].inverseMass > 0
-                        && (isBoxBox || ((bodies[i].shape != nil || bodies[j].shape != nil) && bodies[i].mesh == nil && bodies[j].mesh == nil))
-                    let canKeepFace = changes.stacked && isBoxBox
-                    let lookedUp = (canPair || canKeepFace) && !manifolds.isEmpty
-                    let prior: ArraySlice<ContactLoad> = lookedUp ? manifolds.loads(ManifoldCache.key(i, j)) : []
-                    let wasPaired = canPair && !prior.isEmpty
-                    let previousFace = canKeepFace ? prior.first.flatMap { ContactPatch.boxReferenceFace(of: $0.feature) } : nil
-                    patch.intersect(bodies[i], bodies[j], paired: wasPaired, previousFace: previousFace)
-                    guard !patch.hits.isEmpty else { continue }
-                    if (bodies[i].sleeping || bodies[j].sleeping) &&
-                        bodies[i].material.kind != .trigger && bodies[j].material.kind != .trigger {
-                        if holds, grazes(i, j, duration) { continue }
-                        wake = bodies[slot(bodies[i].sleeping ? i : j)].id
-                        return
-                    }
-                    register(i, j, duration: duration, kept: lookedUp ? prior : nil)
-                }
-                if !links.isEmpty {
-                    joints.removeAll(keepingCapacity: true)
-                    for link in links where !linkStill[link.row] && !broken.contains(link.name) {
-                        let warm = warmStarts ? linkLoads[link.row] : nil
-                        joints.append(JointConstraint(link, bodies[link.i], bodies[link.j], duration: max(dt / 64, duration),
-                                                      warm: warm ?? 0))
-                        if warm != nil { work.resumed += 1 }
-                    }
-                }
-                // A slice shorter than a quarter substep exists only because
-                // something is about to strike. Its impulses are not loads.
-                if !mechanism.isEmpty {
-                    work.resumed += mechanism.build(bodies, dt: max(dt / 64, duration), duration: duration, substep: dt,
-                                                    first: remaining == dt, warm: warmStarts)
-                }
-                if !constraints.isEmpty || !joints.isEmpty || mechanism.rowCount > 0 {
-                    solve(duration, sustained: duration >= dt * 0.25)
-                }
-                else { manifolds.removeAll() }
-                if !mechanism.isEmpty { mechanism.relax(&bodies) }
-                remaining -= duration
+            if !inStep && splitTOI && changes.islandTOI {
+                simulateSubstepPerIsland(dt: dt, ground: ground)
+                if wake != nil { return }
+            } else {
+                simulateSubstepGlobal(dt: dt, ground: ground)
+                if wake != nil { return }
             }
         }
         for link in links {
@@ -314,6 +270,76 @@ struct PhysicsWorld {
         }
         if !mechanism.isEmpty { storeMechanismLoads() }
         for i in contacts.indices { contacts[i].finishWork() }
+    }
+
+    mutating func simulateSubstepGlobal(dt: Double, ground: TerrainStream?) {
+        var remaining = dt
+        var taken = 0
+        for _ in 0..<16 {
+            if remaining <= 0 { break }
+            poseFixtures()
+            let duration = timeToContact(remaining, dt: dt, ground: ground)
+            executeGlobalSlice(duration: duration, dt: dt, first: remaining == dt, ground: ground)
+            if wake != nil { return }
+            taken += 1
+            remaining -= duration
+        }
+        work.maxTOISubsteps = max(work.maxTOISubsteps, taken)
+    }
+
+    mutating func executeGlobalSlice(duration: Double, dt: Double, first: Bool, ground: TerrainStream?) {
+        for i in 1..<bodies.count where bodies[i].owner == nil && !bodies[i].sleeping {
+            bodies[i].advance(duration)
+        }
+        poseFixtures()
+        if !mechanism.isEmpty { mechanism.stiffen(&bodies, substep: dt, warm: warmStarts) }
+        constraints.removeAll(keepingCapacity: true)
+        if let ground {
+            for i in 1..<bodies.count where bodies[i].respondsToTerrain && !bodies[i].sleeping {
+                patch.terrain(bodies[i], ground)
+                if !patch.hits.isEmpty { register(i, 0, duration: duration) }
+            }
+        }
+        for (i, j) in pairs {
+            let isBoxBox = bodies[i].shape == nil && bodies[j].shape == nil && bodies[i].radius == 0 && bodies[j].radius == 0
+            let canPair = changes.paired && !bodies[i].sleeping && !bodies[j].sleeping
+                && bodies[slot(i)].inverseMass > 0 && bodies[slot(j)].inverseMass > 0
+                && (isBoxBox || ((bodies[i].shape != nil || bodies[j].shape != nil) && bodies[i].mesh == nil && bodies[j].mesh == nil))
+            let canKeepFace = changes.stacked && isBoxBox
+            let lookedUp = (canPair || canKeepFace) && !manifolds.isEmpty
+            let prior: ArraySlice<ContactLoad> = lookedUp ? manifolds.loads(ManifoldCache.key(i, j)) : []
+            let wasPaired = canPair && !prior.isEmpty
+            let previousFace = canKeepFace ? prior.first.flatMap { ContactPatch.boxReferenceFace(of: $0.feature) } : nil
+            patch.intersect(bodies[i], bodies[j], paired: wasPaired, previousFace: previousFace)
+            guard !patch.hits.isEmpty else { continue }
+            if (bodies[i].sleeping || bodies[j].sleeping) &&
+                bodies[i].material.kind != .trigger && bodies[j].material.kind != .trigger {
+                if holds, grazes(i, j, duration) { continue }
+                wake = bodies[slot(bodies[i].sleeping ? i : j)].id
+                return
+            }
+            register(i, j, duration: duration, kept: lookedUp ? prior : nil)
+        }
+        if !links.isEmpty {
+            joints.removeAll(keepingCapacity: true)
+            for link in links where !linkStill[link.row] && !broken.contains(link.name) {
+                let warm = warmStarts ? linkLoads[link.row] : nil
+                joints.append(JointConstraint(link, bodies[link.i], bodies[link.j], duration: max(dt / 64, duration),
+                                              warm: warm ?? 0))
+                if warm != nil { work.resumed += 1 }
+            }
+        }
+        // A slice shorter than a quarter substep exists only because
+        // something is about to strike. Its impulses are not loads.
+        if !mechanism.isEmpty {
+            work.resumed += mechanism.build(bodies, dt: max(dt / 64, duration), duration: duration, substep: dt,
+                                            first: first, warm: warmStarts)
+        }
+        if !constraints.isEmpty || !joints.isEmpty || mechanism.rowCount > 0 {
+            solve(duration, sustained: duration >= dt * 0.25)
+        }
+        else { manifolds.removeAll() }
+        if !mechanism.isEmpty { mechanism.relax(&bodies) }
     }
 
     private mutating func timeToContact(_ remaining: Double, dt: Double, ground: TerrainStream?) -> Double {
@@ -335,7 +361,7 @@ struct PhysicsWorld {
         pairs.removeAll(keepingCapacity: true)
         var low = bodies[1].position, high = low
         for i in 1..<bodies.count {
-            bounds.append(Bounds(bodies[i], index: i, duration: duration))
+            bounds.append(SweptBounds(bodies[i], index: i, duration: duration))
             for axis in 0..<3 {
                 low[axis] = min(low[axis], bodies[i].position[axis])
                 high[axis] = max(high[axis], bodies[i].position[axis])
@@ -367,7 +393,7 @@ struct PhysicsWorld {
     /// Pairs of boxes that overlap, as two positions in the sorted `bounds`
     /// in ascending order, by walking the boxes along the axis they are
     /// sorted on. False when that took more comparisons than allowed.
-    private mutating func sweep(_ x: Int, _ y: Int, _ z: Int) -> Bool {
+    mutating func sweep(_ x: Int, _ y: Int, _ z: Int) -> Bool {
         let (product, overflow) = sweepLimit.multipliedReportingOverflow(by: bounds.count)
         let allowed = overflow ? Int.max : product
         var checks = 0
@@ -391,7 +417,7 @@ struct PhysicsWorld {
     /// two positions in the sorted `bounds`, in ascending order: exactly the
     /// order in which the sweep along one axis visits them, and so the order
     /// of the solver's rows whichever of the two found the pairs.
-    private mutating func overlaps() {
+    mutating func overlaps() {
         let count = bounds.count
         if lows.count != count {
             lows = Array(repeating: .zero, count: count)
@@ -437,7 +463,7 @@ struct PhysicsWorld {
 
     /// Keep a pair of overlapping boxes if contact between them could
     /// matter, and return how far the slice may run before they touch.
-    private mutating func admit(_ one: Int, _ two: Int, duration: Double, substep: Double) -> Double {
+    mutating func admit(_ one: Int, _ two: Int, duration: Double, substep: Double) -> Double {
         let i = min(one, two), j = max(one, two)
         let a = bodies[i], b = bodies[j]
         let left = a.owner ?? i, right = b.owner ?? j
@@ -472,7 +498,7 @@ struct PhysicsWorld {
         return !mechanism.isEmpty && (mechanism.binds(left) || mechanism.binds(right)) ? 1 : sweep
     }
 
-    private mutating func register(_ i: Int, _ j: Int, duration: Double, kept preloaded: ArraySlice<ContactLoad>? = nil) {
+    mutating func register(_ i: Int, _ j: Int, duration: Double, kept preloaded: ArraySlice<ContactLoad>? = nil) {
         let a = bodies[i], b = bodies[j]
         let key = pairKey(i, j)
         let trigger = a.material.kind == .trigger || b.material.kind == .trigger

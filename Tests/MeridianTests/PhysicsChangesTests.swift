@@ -10,7 +10,7 @@ final class PhysicsChangesTests: XCTestCase {
         (.stack, "e36f61f9d8f06b54", "9b7fe24d997c489b"),
         (.bridge, "1efbdd701c663bdf", "2e5bc6fae9ed5991"),
         (.pile, "118b2b9824c281f1", "c876d468ca79fbfa"),
-        (.shapes, "cba83c2e693aa8f", "c6642328b7c001e2"),
+        (.shapes, "cba83c2e693aa8f", "aba3161d4ffe3e2c"),
         (.cart, "112c02fed30a54e7", "2ee93e99dd290552"),
         (.ragdolls, "4161b94bcbd5dc69", "5fdbcf6cbb92eedc")
     ]
@@ -31,28 +31,28 @@ final class PhysicsChangesTests: XCTestCase {
     }
 
     /// The corrections made after `stacked` (`487199f` + `t3/hull-stack-settling`).
-    static let afterStacked: Set<PhysicsChange> = [.paired]
+    static let afterStacked: Set<PhysicsChange> = [.paired, .islandTOI]
 
     /// The corrections made after `downslope` (commit `487199f`).
-    static let afterDownslope: Set<PhysicsChange> = [.stacked, .paired]
+    static let afterDownslope: Set<PhysicsChange> = [.stacked, .paired, .islandTOI]
 
     /// The corrections made after `rolled`.
-    static let afterRolled: Set<PhysicsChange> = [.downslope, .stacked, .paired]
+    static let afterRolled: Set<PhysicsChange> = [.downslope, .stacked, .paired, .islandTOI]
 
     /// The corrections made after `slack`.
-    static let afterSlack: Set<PhysicsChange> = [.rolled, .downslope, .stacked, .paired]
+    static let afterSlack: Set<PhysicsChange> = [.rolled, .downslope, .stacked, .paired, .islandTOI]
 
     /// The corrections made after `carried`.
-    static let afterCarried: Set<PhysicsChange> = [.slack, .rolled, .downslope, .stacked, .paired]
+    static let afterCarried: Set<PhysicsChange> = [.slack, .rolled, .downslope, .stacked, .paired, .islandTOI]
 
     /// The corrections made after `shared` and `meshCorners`.
-    static let afterShared: Set<PhysicsChange> = [.carried, .slack, .rolled, .downslope, .stacked, .paired]
+    static let afterShared: Set<PhysicsChange> = [.carried, .slack, .rolled, .downslope, .stacked, .paired, .islandTOI]
 
     /// The corrections made after `wedged`.
-    static let afterWedged: Set<PhysicsChange> = [.shared, .meshCorners, .carried, .slack, .rolled, .downslope, .stacked, .paired]
+    static let afterWedged: Set<PhysicsChange> = [.shared, .meshCorners, .carried, .slack, .rolled, .downslope, .stacked, .paired, .islandTOI]
 
     /// The corrections made after `held`.
-    static let afterHeld: Set<PhysicsChange> = [.claimed, .corners, .wedged, .shared, .meshCorners, .carried, .slack, .rolled, .downslope, .stacked, .paired]
+    static let afterHeld: Set<PhysicsChange> = [.claimed, .corners, .wedged, .shared, .meshCorners, .carried, .slack, .rolled, .downslope, .stacked, .paired, .islandTOI]
 
     /// Without `held` and those after it, the bytes `rollingLoad` gave
     /// alone; with `rollingLoad` left out, leaving `held` out as well
@@ -223,7 +223,7 @@ final class PhysicsChangesTests: XCTestCase {
             XCTAssertNotEqual(PhysicsChanges(without: [change]), PhysicsChanges(), change.rawValue)
         }
         XCTAssertEqual(PhysicsChange.allCases.map(\.rawValue), ["drives", "depths", "spin", "squeezed", "stops", "stalls", "parted", "springs", "rollingLoad", "held",
-                                                                    "claimed", "corners", "wedged", "shared", "meshCorners", "carried", "slack", "rolled", "downslope", "stacked", "paired"])
+                                                                    "claimed", "corners", "wedged", "shared", "meshCorners", "carried", "slack", "rolled", "downslope", "stacked", "paired", "islandTOI"])
     }
 
     /// A measurement that leaves corrections out goes on leaving them out in

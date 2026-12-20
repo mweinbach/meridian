@@ -41,6 +41,25 @@ meridian call physicsThreads '{}'            # reads it, with the processor coun
 
 With more than one thread, a slice whose rows outside its largest island number at least 1,500 hands its islands to that many workers through `DispatchQueue.concurrentPerform`; each takes the next island from a shared counter. Any smaller slice is solved in order on the calling thread, because waking the workers costs more than they save. The bytes of every body are the same for any number of threads; tests step the same scenes on one, two, three and five and compare them. The number describes the machine and is not saved with a scene. The default is one: see Measured for why.
 
+## Per-island TOI sub-stepping
+
+When a single fast projectile or spinning body triggers a continuous-collision split (`duration < dt`), `PhysicsWorld` (`PhysicsIslandTOI.swift`, switch `PhysicsChange.islandTOI`) no longer slices every calm or distant island in the scene.
+
+- **Fast single-step path:** if no body or broadphase pair requires a split over `dt`, the solver executes the exact global single-step path, bit-identical to `inStep` / `without: islandTOI`, with zero union-find work.
+- **Deterministic partition:** when at least one split occurs, awake dynamic root bodies are grouped deterministically by lowest root slot using union-find over full-substep swept-AABB broadphase pairs, active distance joints, and active 6-axis mechanisms and couplings. Static, kinematic, and sleeping bodies do not bridge separate dynamic groups; sleeping bodies are pulled in only if overlapped by a moving body's swept AABB and wake via the normal tick replay.
+- **Isolated sub-stepping:** each fast group (containing at least one splitting body or pair) advances and sub-steps up to 16 times using its own small manifold cache, while every calm separated group takes 1 single step of `dt`. Moving kinematic colliders touched by a fast group are posed at each sub-slice time and restored before the calm pass.
+- **Rebound safety:** on rebound slices, if a fast collider leaves its initial `dt` swept AABB, a lazily built `BoundsTree` checks exact AABB overlaps against the rest of the world. New static non-trigger colliders are added to the group in sorted order; encountering a dynamic, sleeping, or moving-kinematic collider rolls back only the fast group's edits and runs the global TOI loop for that substep so no collision is ever dropped.
+- **Diagnostics:** `SolverWork` records `toiSplits`, `toiFastSubsteps`, `toiCalmSubsteps`, `toiFastBodyAdvances`, `toiCalmBodyAdvances`, `toiFallbacks`, and `maxTOISubsteps` (also exposed as `PhysicsWorld.lastTOISubsteps`).
+
+Measured scaling (`PerIslandTOITests.testScalingBenchmark1kAnd10k`, Apple Silicon, release build, 1 fast elastic sphere bouncing at 250 m/s inside a 0.6 m corridor alongside N awake calm crates on a floor, 4 substeps per tick, peak 4 TOI slices per substep, 0 fallbacks):
+
+| Calm bodies (N) | Global TOI | Per-island TOI | Speedup |
+| --- | ---: | ---: | ---: |
+| 1,000 | 44.37 ms/tick | 18.59 ms/tick | 2.39x |
+| 10,000 | 485.83 ms/tick | 198.62 ms/tick | 2.45x |
+
+On the 120-tick `PhysicsBenchmark` suites, `stack`, `bridge`, `pile`, `cart`, and `ragdolls` keep their exact checksums; `shapes` moves from `c6642328b7c001e2` to `aba3161d4ffe3e2c` (5.16 ms/tick) because calm islands stop being sliced by unrelated fast convex shapes. Pass `without: "islandTOI"` to `physicsBenchmark` to reproduce prior global-TOI checksums.
+
 ## Sleep
 
 A body counts quiet ticks. It is quiet when all of these hold:
@@ -275,12 +294,14 @@ Threads help where there are many islands with real work in each: 1.7 times on a
 - **Most edits wake everything.** Only an impulse, a velocity, a joint's values, a coupling, a ragdoll bone and a trigger's slide wake one island. Putting, moving or removing an entity wakes the scene.
 - **Finding contacts is not threaded**, so threads gain at most what the solve costs, and nothing below 1,500 rows outside the largest island.
 - **The benchmark's figures cannot be saved.** `PhysicsBenchmark.figures` sets the group that stops a figure's limbs colliding with each other directly, and a save does not carry it; a fork of such a scene lets them collide. Ragdolls made with `buildRagdoll` save their group and are not affected.
+- **Fast groups with active 6-axis mechanisms or couplings use the global TOI loop.** When a splitting group contains an active 6-axis mechanism (such as a spinning motorized blade or a fast-turning ragdoll limb), or when `calmRootCount == 0`, that substep falls back cleanly to the global TOI loop so inertia stiffening and pinned solver baselines remain exact. Calm mechanisms alongside a fast free or distance-jointed body still take a single step.
 - **Rotation is swept only when it is fast** against the thinnest thing in the pair, and the benchmark's figures have box limbs unless `limbs` asks for capsules. [Colliders.md](Colliders.md) and [Ragdolls.md](Ragdolls.md) say what is left.
 
 ## Files
 
 | File | Holds |
 | --- | --- |
+| `PhysicsIslandTOI.swift` | Per-island TOI partitioning, isolated fast-group sub-stepping, lazy rebound escape detection and rollback |
 | `PhysicsIslands.swift` | `IslandList`, `SolverIslands`: the partition of one slice |
 | `PhysicsIslandSolve.swift` | `IslandSolver`: resume, velocity and position iterations of one island; the worker threads |
 | `PhysicsIslandHold.swift` | The hold, and the contact reports of one island |

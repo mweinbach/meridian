@@ -213,9 +213,9 @@ extension PhysicsWorld {
     static let parallelRows = 1500
 
     /// Solve one slice island by island and keep the loads it found.
-    mutating func solve(_ duration: Double, sustained: Bool) {
+    mutating func solve(_ duration: Double, sustained: Bool, activeSlots: [Int]? = nil, includeMechanisms: Bool = true) {
         islands.partition(bodies: bodies, constraints: constraints, joints: joints, mechanism: mechanism,
-                          reports: contacts.count)
+                          reports: contacts.count, includeMechanisms: includeMechanisms)
         let count = islands.count
         if velocities.count != bodies.count { velocities = Array(repeating: RigidMotion(), count: bodies.count) }
         if shifts.isEmpty { shifts = Array(repeating: RigidMotion(), count: bodies.count) }
@@ -228,19 +228,22 @@ extension PhysicsWorld {
             velocities[row.link.i] = bodies[row.link.i].motion
             velocities[row.link.j] = bodies[row.link.j].motion
         }
-        for (index, link) in mechanism.links.enumerated() where !mechanism.still[index] {
-            velocities[link.i] = bodies[link.i].motion
-            velocities[link.j] = bodies[link.j].motion
+        if includeMechanisms {
+            for (index, link) in mechanism.links.enumerated() where !mechanism.still[index] {
+                velocities[link.i] = bodies[link.i].motion
+                velocities[link.j] = bodies[link.j].motion
+            }
         }
         spent.removeAll(keepingCapacity: true)
         spent.append(contentsOf: repeatElement(IslandWork(), count: count))
-        let rows = constraints.count + joints.count + mechanism.rowCount
+        let mechRows = includeMechanisms ? mechanism.rowCount : 0
+        let rows = constraints.count + joints.count + mechRows
         var largest = 0
         for n in 0..<count where threads > 1 {
             largest = max(largest, islands.contacts.range(n).count + islands.joints.range(n).count)
         }
         let workers = threads > 1 && count > 1 && rows - largest >= Self.parallelRows ? min(threads, count) : 1
-        let islands = islands, settings = settings, jointed = mechanism.rowCount > 0, inStep = inStep, holds = holds
+        let islands = islands, settings = settings, jointed = mechRows > 0, inStep = inStep, holds = holds
         let drives = changes.drives, springs = changes.springs, slack = changes.slack
         func run(_ rows: MechanismRows?) {
             bodies.withUnsafeBufferPointer { bodies in
@@ -293,19 +296,27 @@ extension PhysicsWorld {
             let size = islands.contacts.range(n).count + islands.joints.range(n).count
             work.rowIterations += size * spent[n].velocityIterations
         }
-        keepLoads(duration, sustained: sustained)
-        if changes.springs { sweepShifts() }
-        for i in 1..<bodies.count where bodies[i].inverseMass > 0 && !bodies[i].sleeping {
-            bodies[i].position += shifts[i].linear
-            bodies[i].rotate(shifts[i].angular)
-            shifts[i] = RigidMotion()
+        keepLoads(duration, sustained: sustained, includeMechanisms: includeMechanisms)
+        if changes.springs && includeMechanisms { sweepShifts() }
+        if let activeSlots {
+            for i in activeSlots where bodies[i].inverseMass > 0 && !bodies[i].sleeping {
+                bodies[i].position += shifts[i].linear
+                bodies[i].rotate(shifts[i].angular)
+                shifts[i] = RigidMotion()
+            }
+        } else {
+            for i in 1..<bodies.count where bodies[i].inverseMass > 0 && !bodies[i].sleeping {
+                bodies[i].position += shifts[i].linear
+                bodies[i].rotate(shifts[i].angular)
+                shifts[i] = RigidMotion()
+            }
         }
     }
 
     /// After the islands are solved: retire what broke and keep every
     /// load for the next slice, in the order of the whole scene's rows.
-    private mutating func keepLoads(_ duration: Double, sustained: Bool) {
-        if mechanism.rowCount > 0 {
+    private mutating func keepLoads(_ duration: Double, sustained: Bool, includeMechanisms: Bool) {
+        if includeMechanisms && mechanism.rowCount > 0 {
             mechanism.gatherBroken()
             if !mechanism.fresh.isEmpty { retireBrokenMechanisms() }
         }
@@ -341,6 +352,6 @@ extension PhysicsWorld {
         if sustained {
             for row in joints where !row.broken { linkLoads[row.link.row] = row.force }
         }
-        if mechanism.rowCount > 0 { mechanism.keep(sustained: sustained) }
+        if includeMechanisms && mechanism.rowCount > 0 { mechanism.keep(sustained: sustained) }
     }
 }
