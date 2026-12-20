@@ -11,6 +11,8 @@ public struct FrameRenderer {
     /// Path tracers: render with a given sample count, so a motion-blurred
     /// frame spreads its samples across the shutter's time strata.
     public var traced: ((RenderScene, RenderSettings, UInt32, Int) throws -> HDRFrame)? = nil
+    /// Path tracers: render beauty together with requested expanded AOV passes in one trace.
+    public var renderWithPasses: ((RenderScene, RenderSettings, UInt32, Set<RenderPass>) throws -> (HDRFrame, PassFrame))? = nil
 
     public init(name: String, indirect: Bool, samples: Int? = nil, bounces: Int? = nil,
                 render: @escaping (RenderScene, RenderSettings, UInt32) throws -> HDRFrame) {
@@ -23,11 +25,13 @@ public struct FrameRenderer {
 
     /// The portable renderers. Metal variants are supplied by Apple hosts.
     public static func portable(_ plan: RenderJobPlan) throws -> FrameRenderer {
-        try portable(plan.renderer, samples: plan.samples, bounces: plan.bounces, clamp: plan.clamp)
+        try portable(plan.renderer, samples: plan.samples, bounces: plan.bounces, clamp: plan.clamp,
+                     noiseThreshold: plan.noiseThreshold, minSamples: plan.minSamples)
     }
 
     public static func portable(_ renderer: RenderJobRenderer, samples: Int, bounces: Int,
-                                clamp: Float? = nil) throws -> FrameRenderer {
+                                clamp: Float? = nil, noiseThreshold: Float? = nil,
+                                minSamples: Int? = nil) throws -> FrameRenderer {
         switch renderer {
         case .software:
             let raster = SoftwareRenderer()
@@ -35,10 +39,21 @@ public struct FrameRenderer {
         case .cpuPath:
             let tracer = RayRenderer()
             tracer.clamp = clamp
+            tracer.noiseThreshold = noiseThreshold
+            tracer.minSamples = minSamples
             var frames = FrameRenderer(name: "CPU path tracing", indirect: false, samples: samples, bounces: bounces) {
-                try tracer.render($0, settings: $1, samples: samples, bounces: bounces, seed: $2)
+                try tracer.render($0, settings: $1, samples: samples, bounces: bounces, seed: $2,
+                                  noiseThreshold: noiseThreshold, minSamples: minSamples)
             }
-            frames.traced = { try tracer.render($0, settings: $1, samples: $3, bounces: bounces, seed: $2) }
+            frames.traced = {
+                try tracer.render($0, settings: $1, samples: $3, bounces: bounces, seed: $2,
+                                  noiseThreshold: noiseThreshold,
+                                  minSamples: AdaptiveSampling.clampedMinSamples(minSamples, for: $3))
+            }
+            frames.renderWithPasses = {
+                try tracer.renderWithPasses($0, settings: $1, samples: samples, bounces: bounces, seed: $2,
+                                            noiseThreshold: noiseThreshold, minSamples: minSamples, passes: $3)
+            }
             return frames
         case .metal, .metalPath: throw RenderJobError("The \(renderer.rawValue) renderer needs Metal on macOS")
         }
@@ -180,11 +195,17 @@ public enum RenderSequence {
         let motionTicks = passes.contains(.motion)
             ? Set((0..<schedule.frames).filter { !skip[$0] }.map { schedule[$0].first - 1 }.filter { $0 >= 0 }) : []
         var priorScenes = [Int: RenderScene]()
-        let tracer = passes.isEmpty ? nil : PassTracer()
+        let tracedAOVs = (renderer.renderWithPasses != nil && settings.scale == 1)
+            ? passes.intersection(RenderPass.tracedAOVs) : []
+        let requestTracedEmission = !tracedAOVs.isDisjoint(with: RenderPass.lightingAOVs) && passes.contains(.emission)
+        let requestedTraced = requestTracedEmission ? tracedAOVs.union([.emission]) : tracedAOVs
+        let legacyPasses = passes.subtracting(requestedTraced)
+        let tracer = legacyPasses.isEmpty ? nil : PassTracer()
         let names = game.entities.keys.sorted()
         var frame = 0, written = 0, renders = 0, integrated = 0, renderSeconds = 0.0
         var exposure = MovieExposure(), previous: MoviePose?, data: PassFrame?
         var sampled: PassSamples?, prior: RenderScene?
+        var aovExposure = PassAOVExposure(width: settings.width, height: settings.height)
         var started = clock.now
         for tick in 0..<ticks {
             var scene: RenderScene?
@@ -195,6 +216,7 @@ public enum RenderSequence {
                 return next
             }
             var rendered: HDRFrame?
+            var renderedAOV: PassFrame?
             while frame < schedule.frames, schedule[frame].first <= tick {
                 let window = schedule[frame], skipping = skip[frame]
                 if previous?.continues(into: game) != false {
@@ -203,10 +225,10 @@ public enum RenderSequence {
                             started = clock.now
                             prior = priorScenes.removeValue(forKey: tick)
                             if plan.passSamples != nil && tracer != nil {
-                                sampled = PassSamples(width: settings.width, height: settings.height, passes: passes)
+                                sampled = PassSamples(width: settings.width, height: settings.height, passes: legacyPasses)
                             } else {
                                 data = tracer?.render(current(), previous: prior, width: settings.width, height: settings.height,
-                                                      passes: passes, matteSamples: plan.matteSamples, names: names)
+                                                      passes: legacyPasses, matteSamples: plan.matteSamples, names: names)
                             }
                         }
                         if let tracer, let n = plan.passSamples {
@@ -215,10 +237,19 @@ public enum RenderSequence {
                                          samples: n, seed: FrameRenderer.seed(tick: tick), weight: window.weight(at: tick))
                         }
                         if rendered == nil {
-                            rendered = try renderer.render(current(), settings, FrameRenderer.seed(tick: tick))
+                            if let traceWithPasses = renderer.renderWithPasses, !requestedTraced.isEmpty {
+                                let pair = try traceWithPasses(current(), settings, FrameRenderer.seed(tick: tick), requestedTraced)
+                                rendered = pair.0
+                                renderedAOV = pair.1
+                            } else {
+                                rendered = try renderer.render(current(), settings, FrameRenderer.seed(tick: tick))
+                                renderedAOV = nil
+                            }
                             renders += 1
                         }
-                        exposure.add(rendered!, weight: window.weight(at: tick))
+                        let weight = window.weight(at: tick)
+                        exposure.add(rendered!, weight: weight)
+                        if let renderedAOV { aovExposure.add(renderedAOV, weight: weight) }
                     }
                     if tick < window.last {
                         previous = MoviePose(game)
@@ -227,7 +258,7 @@ public enum RenderSequence {
                 }
                 if !skipping {
                     if exposure.samples > 1 { integrated += 1 }
-                    let passData = sampled?.frame(names: names) ?? data
+                    let passData = aovExposure.merge(into: sampled?.frame(names: names) ?? data, names: names)
                     let graded = try Compositor.applyForJob(activeGrade, to: exposure.image, settings: settings,
                                                             passes: passData, frameIndex: plan.firstFrame + frame, assetRoot: lutRoot)
                     let savedPasses = activeGrade == nil ? passData : passData?.keeping(plan.passes)
@@ -241,6 +272,7 @@ public enum RenderSequence {
                 previous = nil
                 data = nil
                 sampled = nil
+                aovExposure = PassAOVExposure(width: settings.width, height: settings.height)
                 frame += 1
             }
             if motionTicks.contains(tick) { priorScenes[tick + 1] = current() }
@@ -297,6 +329,14 @@ extension PassFrame {
         case .emission: emission = []
         case .motion: motion = []
         case .object: matte = []
+        case .position: position = []
+        case .uv: uv = []
+        case .ao: ao = []
+        case .mist: mist = []
+        case .shadow: shadow = []
+        case .diffuse: diffuse = []
+        case .specular: specular = []
+        case .indirect: indirect = []
         }
     }
 }

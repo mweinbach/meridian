@@ -44,7 +44,7 @@ extension ImageLayers {
             switch type {
             case .float: return false
             case .half: return true
-            case nil: return name != "Z" && !name.hasPrefix("motion.")
+            case nil: return name != "Z" && !name.hasPrefix("motion.") && !name.hasPrefix("P.") && !name.hasPrefix("UV.")
             }
         })
     }

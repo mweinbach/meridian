@@ -6,6 +6,7 @@ import Foundation
 struct SoftwareAreaLights: Sendable {
     private static let inset: Float = 1.29
     private let lights: [PackedAreaLight]
+    private let linkBits: [UInt32]
 
     init?(_ scene: RenderScene, plan: LocalShadowAtlas.Plan?) {
         guard !scene.areaLights.isEmpty else { return nil }
@@ -15,6 +16,7 @@ struct SoftwareAreaLights: Sendable {
             let slot = i < areaSlots.count ? areaSlots[i] : -1
             return PackedAreaLight(item, eye: eye, shadowSlot: slot, forRaster: true)
         }
+        linkBits = scene.areaLightLinkBits
     }
 
     private struct Gather {
@@ -249,14 +251,18 @@ struct SoftwareAreaLights: Sendable {
 
     func shadeStandard(at p: V3, normal n: V3, geometric: V3, view v: V3, diffuse: V3, f0: V3,
                        roughness: Float, shadows: SoftwareLocalShadowAtlas?,
-                       point: ((V3) -> V3)? = nil) -> V3 {
+                       point: ((V3) -> V3)? = nil, lightMask: UInt32 = .max) -> V3 {
         let nv = max(0.001, dot(n, v))
         let refl = n * (2 * dot(n, v)) - v
         let alpha = roughness * roughness
         let a2 = max(1e-5, alpha * alpha)
         let one = V3(repeating: 1)
         var sum = V3.zero
-        for light in lights {
+        for (i, light) in lights.enumerated() {
+            if i < linkBits.count {
+                let bit = linkBits[i]
+                if bit != 0 && (lightMask & bit) == 0 { continue }
+            }
             let c = light.center - p
             guard let g = Self.gather(light, c: c, n: n) else { continue }
             var reach = g.weight
@@ -294,11 +300,15 @@ struct SoftwareAreaLights: Sendable {
                          diffuseKD: V3, f0Base: V3, f90Base: V3, alphaB: Float, aB2: Float, visB: Float,
                          tr: Float, eta: Float, coat: Float, alphaC: Float, aC2: Float, visC: Float,
                          sheenColor: V3, alphaS: Float, belowCoat: Float, sheenAtten: Float,
-                         shadows: SoftwareLocalShadowAtlas?) -> V3 {
+                         shadows: SoftwareLocalShadowAtlas?, lightMask: UInt32 = .max) -> V3 {
         let refl = n * (2 * dot(n, v)) - v
         let hasSheen = sheenColor.max() > 0
         var sum = V3.zero
-        for light in lights {
+        for (i, light) in lights.enumerated() {
+            if i < linkBits.count {
+                let bit = linkBits[i]
+                if bit != 0 && (lightMask & bit) == 0 { continue }
+            }
             let c = light.center - p
             guard let g = Self.gather(light, c: c, n: n) else { continue }
             var reach = g.weight

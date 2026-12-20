@@ -18,11 +18,27 @@ struct LocalShadowSlot {
     float4 params;  // x, y = tile UV origin (0 or 0.5), z = bias, w = 1 / (far - near)
 };
 struct AreaLights {
-    uint4 counts;               // x = area count, y = shadow count, z = PT point shadow bitmask, w = 0
+    uint4 counts;               // x = area count, y = shadow count, z = PT point shadow bitmask, w = hasLinks
     int4 pointSlots[8];         // 32 raster local shadow slot indices for Frame.lights (-1 = none)
     LocalShadowSlot shadows[4]; // up to 4 2x2 perspective shadow atlas tiles
     PackedAreaLight lights[16]; // up to 16 analytic area lights
+    uint4 pointLinkMasks[8];    // 32 point-light link bits (0 = unlinked, 1 << bit = linked)
+    uint4 areaLinkMasks[4];     // 16 area-light link bits (0 = unlinked, 1 << bit = linked)
 };
+
+inline uint pointLinkBit(uint i, constant AreaLights &a) {
+    uint4 row = a.pointLinkMasks[i >> 2];
+    uint lane = i & 3u;
+    return lane == 0u ? row.x : (lane == 1u ? row.y : (lane == 2u ? row.z : row.w));
+}
+inline uint areaLinkBit(uint i, constant AreaLights &a) {
+    uint4 row = a.areaLinkMasks[i >> 2];
+    uint lane = i & 3u;
+    return lane == 0u ? row.x : (lane == 1u ? row.y : (lane == 2u ? row.z : row.w));
+}
+inline bool lightLinked(uint bit, uint receiverMask) {
+    return bit == 0u || (receiverMask & bit) != 0u;
+}
 
 float areaSpreadWeight(float cosTheta, float cosHalfSpread) {
     if (cosHalfSpread < -1.0f) return cosTheta > 0.0f ? 1.0f : 0.0f;
@@ -302,7 +318,7 @@ float3 areaMirrorDir(PackedAreaLight light, float3 c, float3 front, float3 r, fl
     return unit(anchor + off * min(1.0f, held / max(1e-6f, length(off))));
 }
 
-float3 areaLightStandard(Finish s, float3 v, float3 p, constant AreaLights &a, float4 localVis) {
+float3 areaLightStandard(Finish s, float3 v, float3 p, constant AreaLights &a, float4 localVis, uint linkMask = 0xffffffffu) {
     uint count = min(a.counts.x, 16u);
     if (count == 0u) return float3(0.0f);
     float3 n = s.normal;
@@ -313,6 +329,7 @@ float3 areaLightStandard(Finish s, float3 v, float3 p, constant AreaLights &a, f
     bool own = s.mask > 0.0f && (s.kind == skinKind || s.kind == hairKind || s.kind == fabricKind || s.kind == eyeKind);
     float3 lit = float3(0.0f);
     for (uint i = 0u; i < count; ++i) {
+        if (a.counts.w != 0u && !lightLinked(areaLinkBit(i, a), linkMask)) continue;
         PackedAreaLight light = a.lights[i];
         float3 c = light.position.xyz - p;
         AreaGather g = areaGather(light, c, n);
@@ -346,13 +363,14 @@ float3 areaLightPrincipled(float3 n, float3 v, float3 p, float nv,
                            float alphaB, float aB2, float visB, float tr, float eta,
                            float coat, float alphaC, float aC2, float visC,
                            float3 sheenColor, float alphaS, float belowCoat, float sheenAtten,
-                           constant AreaLights &a, float4 localVis) {
+                           constant AreaLights &a, float4 localVis, uint linkMask = 0xffffffffu) {
     uint count = min(a.counts.x, 16u);
     if (count == 0u) return float3(0.0f);
     float3 refl = n * (2.0f * dot(n, v)) - v;
     bool hasSheen = any(sheenColor > 0.0f);
     float3 lit = float3(0.0f);
     for (uint i = 0u; i < count; ++i) {
+        if (a.counts.w != 0u && !lightLinked(areaLinkBit(i, a), linkMask)) continue;
         PackedAreaLight light = a.lights[i];
         float3 c = light.position.xyz - p;
         AreaGather g = areaGather(light, c, n);

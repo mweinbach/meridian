@@ -7,6 +7,16 @@ import Dispatch
 /// one portable primary-visibility trace serves raster and path-traced frames.
 public enum RenderPass: String, Codable, CaseIterable, Sendable, Comparable {
     case depth, normal, albedo, emission, motion, object
+    case position, uv, ao, mist, shadow, diffuse, specular, indirect
+
+    /// Expanded AOV passes that path tracers can evaluate directly alongside beauty.
+    public static let tracedAOVs: Set<RenderPass> = [
+        .position, .uv, .ao, .mist, .shadow, .diffuse, .specular, .indirect
+    ]
+    /// Lighting component passes paired with beauty (`diffuse + specular + indirect + emission == beauty`).
+    public static let lightingAOVs: Set<RenderPass> = [
+        .diffuse, .specular, .indirect
+    ]
 
     public static func < (a: Self, b: Self) -> Bool { allCases.firstIndex(of: a)! < allCases.firstIndex(of: b)! }
 
@@ -19,6 +29,14 @@ public enum RenderPass: String, Codable, CaseIterable, Sendable, Comparable {
         case .emission: ["emission.R", "emission.G", "emission.B"]
         case .motion: ["motion.u", "motion.v"]
         case .object: (0..<2).flatMap { i in ["R", "G", "B", "A"].map { "\(ObjectMatte.layer)0\(i).\($0)" } }
+        case .position: ["P.X", "P.Y", "P.Z"]
+        case .uv: ["UV.u", "UV.v"]
+        case .ao: ["ao"]
+        case .mist: ["mist"]
+        case .shadow: ["shadow"]
+        case .diffuse: ["diffuse.R", "diffuse.G", "diffuse.B"]
+        case .specular: ["specular.R", "specular.G", "specular.B"]
+        case .indirect: ["indirect.R", "indirect.G", "indirect.B"]
         }
     }
 }
@@ -33,6 +51,22 @@ public struct PassFrame: Sendable {
     public var motion = [V2]()
     /// Ranked (Cryptomatte ID bits, coverage) pairs, `matteRanks` per pixel.
     public var matte = [(id: UInt32, coverage: Float)]()
+    /// World-space primary hit position (`P.X/P.Y/P.Z`), zero on sky.
+    public var position = [V3]()
+    /// Primary hit texture coordinates (`UV.u/UV.v`), zero on sky.
+    public var uv = [V2]()
+    /// Ambient occlusion visibility in `0...1` (`1` open/sky, `0` occluded).
+    public var ao = [Float]()
+    /// Distance/fog mist factor in `0...1` (`0` at camera near, `1` at far or sky).
+    public var mist = [Float]()
+    /// Direct-light shadow visibility in `0...1` (`1` lit/sky/unlit, `0` fully shadowed).
+    public var shadow = [Float]()
+    /// Direct diffuse scene-linear radiance (`diffuse.R/G/B`).
+    public var diffuse = [V3]()
+    /// Direct specular scene-linear radiance (`specular.R/G/B`).
+    public var specular = [V3]()
+    /// Indirect / bounced / background scene-linear radiance (`indirect.R/G/B`).
+    public var indirect = [V3]()
     public var names = [String]()
 
     /// Add channels and Cryptomatte metadata to a multi-layer image.
@@ -50,6 +84,21 @@ public struct PassFrame: Sendable {
             image.set("motion.u", motion.map(\.x))
             image.set("motion.v", motion.map(\.y))
         }
+        if !position.isEmpty {
+            image.set("P.X", position.map(\.x))
+            image.set("P.Y", position.map(\.y))
+            image.set("P.Z", position.map(\.z))
+        }
+        if !uv.isEmpty {
+            image.set("UV.u", uv.map(\.x))
+            image.set("UV.v", uv.map(\.y))
+        }
+        if !ao.isEmpty { image.set("ao", ao) }
+        if !mist.isEmpty { image.set("mist", mist) }
+        if !shadow.isEmpty { image.set("shadow", shadow) }
+        if !diffuse.isEmpty { image.set(rgb: "diffuse", diffuse) }
+        if !specular.isEmpty { image.set(rgb: "specular", specular) }
+        if !indirect.isEmpty { image.set(rgb: "indirect", indirect) }
         if !matte.isEmpty {
             for layer in 0..<(Self.matteRanks / 2) {
                 for (c, name) in ["R", "G", "B", "A"].enumerated() {
@@ -97,7 +146,9 @@ public final class PassTracer {
         let world = cache.world(scene.allDraws)
         let trace = PassTrace(scene, previous: previous, world: world, width: width, height: height)
         let count = width * height
+        let aovMask = RayAOVMask(passes)
         let shading = passes.contains(.normal) || passes.contains(.albedo) || passes.contains(.emission)
+            || aovMask.contains(.ao) || aovMask.needsLighting
         var depth = [Float](repeating: PassFrame.background, count: passes.contains(.depth) ? count : 0)
         var normal = [V3](repeating: .zero, count: passes.contains(.normal) ? count : 0)
         var albedo = [V3](repeating: .zero, count: passes.contains(.albedo) ? count : 0)
@@ -105,8 +156,13 @@ public final class PassTracer {
         var motion = [V2](repeating: .zero, count: passes.contains(.motion) ? count : 0)
         let ranks = PassFrame.matteRanks
         var matte = [(id: UInt32, coverage: Float)](repeating: (0, 0), count: passes.contains(.object) ? count * ranks : 0)
+        let aovBuffers = aovMask.isEmpty ? nil : RayAOVBuffers(width: width, height: height, mask: aovMask)
         let lighting = shading ? SoftwareLighting(scene, extent: V2(Float(width), Float(height)) * 0.5 * trace.pixelSize,
                                                   shadows: nil, reflection: nil) : nil
+        let needsDirect = !aovMask.isDisjoint(with: [.shadow, .diffuse, .specular])
+        let rayLights = needsDirect ? RayLights(scene, sampling: true) : nil
+        let eye = scene.camera.position
+        let fog = max(0, scene.fogDensity)
         depth.withUnsafeMutableBufferPointer { depth in
         normal.withUnsafeMutableBufferPointer { normal in
         albedo.withUnsafeMutableBufferPointer { albedo in
@@ -123,7 +179,16 @@ public final class PassTracer {
                     let hit = world.hit(origin: .zero, direction: ray.direction, minimum: ray.minimum, maximum: ray.maximum)
                     if let hit {
                         let position = ray.direction * hit.distance
-                        if !output.0.isEmpty { output.0[i] = dot(position, trace.forward) }
+                        let z = dot(position, trace.forward)
+                        if !output.0.isEmpty { output.0[i] = z }
+                        if let aov = aovBuffers {
+                            if !aov.position.isEmpty { aov.position[i] = V3(eye + D3(position)) }
+                            if !aov.uv.isEmpty { aov.uv[i] = hit.uv }
+                            if !aov.mist.isEmpty {
+                                aov.mist[i] = computeMist(distance: hit.distance, axialDepth: z,
+                                                          near: trace.near, far: trace.far, fogDensity: fog)
+                            }
+                        }
                         if let lighting {
                             let draw = world.draws[hit.draw]
                             let surface = SoftwareSurface.traced(hit, draw: draw, view: -ray.direction, position: position,
@@ -134,6 +199,39 @@ public final class PassTracer {
                                 output.3[i] = draw.material.tracedEmission(hit, draw: draw, direction: ray.direction,
                                     footprint: hit.distance * trace.pixelSize, primary: true)
                             }
+                            if let aov = aovBuffers {
+                                if !aov.ao.isEmpty {
+                                    var sum: Float = 0
+                                    for k in 0..<8 {
+                                        var aoRng = RaySampler(pixel: i, sample: k, seed: RayAOVMask.aoSeedSalt)
+                                        sum += traceAmbientOcclusionSample(world: world, position: position, face: hit.geometric,
+                                                                           normal: surface.normal, radius: RayAOVMask.defaultAORadius,
+                                                                           rng: &aoRng)
+                                    }
+                                    aov.ao[i] = sum * 0.125
+                                }
+                                if let rayLights {
+                                    let vertex = RayVertex(position: position, face: hit.geometric, view: -ray.direction,
+                                                           surface: surface, kind: draw.material.kind,
+                                                           frontFace: hit.frontFace, lightMask: draw.lightMask)
+                                    var lRng = RaySampler(pixel: i, sample: 0, seed: 0)
+                                    let rec = rayLights.directRecording(world, vertex, &lRng, last: true)
+                                    if !aov.shadow.isEmpty { aov.shadow[i] = rec.shadowVisibility }
+                                    if !aov.diffuse.isEmpty { aov.diffuse[i] = rec.diffuse }
+                                    if !aov.specular.isEmpty { aov.specular[i] = pointwiseMax(.zero, rec.specular) }
+                                }
+                                if !aov.indirect.isEmpty {
+                                    let env = lighting.imageLighting?.irradiance(surface.normal) ?? lighting.sky(surface.normal)
+                                    aov.indirect[i] = pointwiseMax(.zero, surface.base * env * (surface.occlusion / Float.pi))
+                                }
+                            }
+                        }
+                    } else if let aov = aovBuffers {
+                        if !aov.ao.isEmpty { aov.ao[i] = 1 }
+                        if !aov.mist.isEmpty { aov.mist[i] = 1 }
+                        if !aov.shadow.isEmpty { aov.shadow[i] = 1 }
+                        if !aov.indirect.isEmpty, let lighting {
+                            aov.indirect[i] = pointwiseMax(.zero, lighting.sky(ray.direction))
                         }
                     }
                     if !output.4.isEmpty { output.4[i] = trace.motion(center, ray: ray.direction, hit: hit, world: world) }
@@ -168,6 +266,17 @@ public final class PassTracer {
         frame.emission = emission
         frame.motion = motion
         frame.matte = matte
+        if let aov = aovBuffers {
+            let extra = aov.finish()
+            frame.position = extra.position
+            frame.uv = extra.uv
+            frame.ao = extra.ao
+            frame.mist = extra.mist
+            frame.shadow = extra.shadow
+            frame.diffuse = extra.diffuse
+            frame.specular = extra.specular
+            frame.indirect = extra.indirect
+        }
         return frame
     }
 }

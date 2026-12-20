@@ -786,6 +786,13 @@ public final class Game {
         try entity.smokeVolume?.validate(for: entity.id)
         try entity.smokeEmitter?.validate(for: entity.id)
         try entity.areaLight?.validate(for: entity.id)
+        if let reason = entity.light?.linkFault {
+            throw SceneError.invalidEntity(entity.id, reason: "light \(reason)")
+        }
+        if entity.areaLight.map({ LightLinking.isLinked(include: $0.includeCollections, exclude: $0.excludeCollections) }) == true
+            || entity.light?.isLightLinked == true {
+            try validateLightLinks(replacing: entity.id, entity: entity)
+        }
         try entity.cellFracture?.validate(for: entity.id)
         if let interiorMat = entity.cellFracture?.options.interiorMaterial?.trimmingCharacters(in: .whitespacesAndNewlines),
            !interiorMat.isEmpty, VisualMaterial.named(interiorMat, library: assets.materials) == nil {
@@ -1624,12 +1631,17 @@ public final class Game {
             draws.append(contentsOf: player.draws(camera: camera, cinematic: playback != nil, ground: self))
         }
         if let rain = rainDraw(camera: camera, weather: environment.weather) { draws.append(rain) }
+        let activeAreas = areaLights.isEmpty ? [SceneAreaLight]() : SceneAreaLight.active(areaLights, to: camera.position)
+        let activeLights = PointLight.active(environment.lights, to: camera.position)
+        let resolvedLinks = LightLinking.resolve(draws: &draws, lights: activeLights, areaLights: activeAreas, collections: collections)
         var frame = RenderScene(camera: camera, draws: draws, sunDirection: normalized(environment.sunDirection),
                                 sunColor: environment.sunColor, fogDensity: environment.fogDensity,
-                                time: seconds, lights: environment.lights, waterLevel: waterLevel,
+                                time: seconds, lights: activeLights, waterLevel: waterLevel,
                                 weather: environment.weather, cloudOffset: V2(cloudPhase))
         frame.shadowRadius = camera.lens?.shadowRadius ?? environment.shadowRadius
-        if !areaLights.isEmpty { frame.areaLights = SceneAreaLight.active(areaLights, to: camera.position) }
+        if !activeAreas.isEmpty { frame.areaLights = activeAreas }
+        if !resolvedLinks.pointBits.isEmpty { frame.pointLightLinkBits = resolvedLinks.pointBits }
+        if !resolvedLinks.areaBits.isEmpty { frame.areaLightLinkBits = resolvedLinks.areaBits }
         frame.geometryError = environment.geometryError ?? 1
         frame.emitterBudget = environment.emitterBudget ?? EmitterLights.most
         frame.textureBudgetMiB = environment.textureBudgetMiB
@@ -1950,11 +1962,19 @@ public final class Game {
             try entity.smokeVolume?.validate(for: id)
             try entity.smokeEmitter?.validate(for: id)
             try entity.areaLight?.validate(for: id)
+            if let reason = entity.light?.linkFault {
+                throw SceneError.invalidEntity(id, reason: "light \(reason)")
+            }
             try entity.cellFracture?.validate(for: id)
             if let interiorMat = entity.cellFracture?.options.interiorMaterial?.trimmingCharacters(in: .whitespacesAndNewlines),
                !interiorMat.isEmpty, VisualMaterial.named(interiorMat, library: library.materials) == nil {
                 throw SceneError.missingAsset(interiorMat)
             }
+        }
+        if let env = snapshot.environment {
+            try validateLightLinks(replacingEnvironment: env, in: restored)
+        } else {
+            try validateLightLinks(replacingEnvironment: SceneEnvironment(), in: restored)
         }
         for (id, work) in snapshot.waterDragWork ?? [:] {
             guard restored[id]?.body?.displacesWater == true, work.isValid else {
