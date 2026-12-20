@@ -85,6 +85,7 @@ extension AgentSession {
             "clothBody", "rope", "softBody", "deformablePins",
             "fractureMesh", "fractureEntity", "setCellFracture", "clearCellFracture", "setForceField", "clearForceField",
             "setSmokeVolume", "clearSmokeVolume", "setSmokeEmitter", "clearSmokeEmitter",
+            "setParticleSystem", "clearParticleSystem", "burstParticles",
             "setAreaLight", "clearAreaLight",
             "generateTrack", "generateClip", "generateTravel", "generateEnvironment", "captureEnvironment",
             "setGrade", "clearGrade", "gradeReport", "inspectLUT"]

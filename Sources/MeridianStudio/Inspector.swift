@@ -328,6 +328,7 @@ struct Inspector: View {
         if CellFracturePanel.shows(item) { CellFracturePanel(editor: editor, item: item) }
         ForceFieldPanel(editor: editor, item: item)
         SmokeVolumePanel(editor: editor, item: item)
+        ParticlePanel(editor: editor, item: item)
         AreaLightPanel(editor: editor, item: item)
         if let basin = item.basin {
             BasinPanel(editor: editor, id: item.id, settings: basin)
