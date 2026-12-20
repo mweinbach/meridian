@@ -2,7 +2,7 @@
 import SwiftUI
 import Meridian
 
-private enum EditInspectorTab: String, CaseIterable, Identifiable {
+enum EditInspectorTab: String, CaseIterable, Identifiable {
     case clip = "Clip", grade = "Grade", overlays = "Overlays", audio = "Audio"
     var id: String { rawValue }
 }
@@ -13,7 +13,12 @@ private enum EditInspectorTab: String, CaseIterable, Identifiable {
 struct EditPanel: View {
     @ObservedObject var editor: Editor
     @State private var mode = EditDragMode.ripple
-    @State private var inspector: EditInspectorTab? = nil
+    @State private var inspector: EditInspectorTab?
+
+    init(editor: Editor, inspector: EditInspectorTab? = nil) {
+        self.editor = editor
+        _inspector = State(initialValue: inspector)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -39,7 +44,16 @@ struct EditPanel: View {
                         return !refs.isEmpty
                     }
             }
-        }.frame(height: inspector == nil ? 168 : 244).background(Ink.raised)
+        }.frame(height: panelHeight).background(Ink.raised)
+    }
+
+    private var panelHeight: CGFloat {
+        let base: CGFloat = inspector == nil ? 176 : 268
+        guard let cut = editor.openEdit else { return base }
+        let overlayLanes = Set((cut.overlays ?? []).map(\.effectiveTrack)).count
+        let audioExtra = cut.audioTracks?.isEmpty == false ? 28 : 0
+        let needed = CGFloat(34 + 22 + 4 + 58 + 10 + 30 + 8 + overlayLanes * 17 + (overlayLanes > 0 ? 2 : 0) + audioExtra)
+        return max(base, min(360, needed))
     }
 
     private var header: some View {
@@ -62,7 +76,7 @@ struct EditPanel: View {
             GlyphButton(editor.shots.muteEdit ? "speaker.slash.fill" : "speaker.wave.2.fill", "Mute the edit's sound",
                         active: editor.shots.muteEdit) { editor.shots.muteEdit.toggle() }
             Text("\(EditExport.record(editor.shots.editTick, fps: fps)) / \(EditExport.timecode(duration * fps / 60, fps: fps))")
-                .font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.text)
+                .font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.text).lineLimit(1).fixedSize()
             GlyphButton("eye", "Show the edit in the viewport", active: editor.shots.previewEdit) { editor.shots.previewEdit.toggle() }
             Divider().frame(height: 16).padding(.horizontal, 4)
             Picker("", selection: $mode) {
@@ -77,6 +91,7 @@ struct EditPanel: View {
                             .buttonStyle(.plain)
                             .font(.system(size: 10, weight: active ? .semibold : .medium))
                             .foregroundStyle(active ? Ink.mint : Ink.muted)
+                            .lineLimit(1).fixedSize()
                             .padding(.horizontal, 6).padding(.vertical, 3)
                             .background(RoundedRectangle(cornerRadius: 4).fill(active ? Ink.inset : .clear))
                     }
@@ -85,7 +100,7 @@ struct EditPanel: View {
                 Menu {
                     ForEach(FrameRate.choices, id: \.self) { rate in Button("\(rate) fps") { editor.setEditFPS(rate) } }
                 } label: { Text("\(fps) fps") }.menuStyle(.borderlessButton).fixedSize()
-                Text("Handles").foregroundStyle(Ink.muted)
+                Text("Handles").foregroundStyle(Ink.muted).lineLimit(1).fixedSize()
                 NumberField(value: Double((cut?.handles ?? 0) * fps / 60), fieldLabel: "Handles in frames") { v in
                     editor.setEditHandles(Int(v.rounded()) * 60 / fps)
                 }.frame(width: 50)
@@ -217,13 +232,32 @@ private struct EditTrack: View {
                 inner.draw(Text(span.clip.label).font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.text),
                            at: CGPoint(x: textX, y: rect.minY + 12), anchor: .leading)
                 var badges = [String]()
-                if let speed = span.clip.speed, speed != 1.0 { badges.append(String(format: "%.2g×", speed)) }
+                if span.clip.speedCurve != nil {
+                    badges.append(String(format: "Ramp %.2g×", span.speedRamp?.averageSpeed ?? 1.0))
+                } else if let speed = span.clip.speed, speed != 1.0 {
+                    badges.append(String(format: "%.2g×", speed))
+                }
                 if let grade = span.clip.grade { badges.append(grade.isEnabled ? "Grade" : "Grade off") }
                 let subtitle = badges.isEmpty ? span.clip.sequence : "\(span.clip.sequence) · \(badges.joined(separator: " · "))"
                 inner.draw(Text(subtitle).font(.system(size: 10)).foregroundStyle(badges.isEmpty ? Ink.muted : Ink.gold),
                            at: CGPoint(x: textX, y: rect.minY + 27), anchor: .leading)
                 inner.draw(Text(EditExport.timecode(span.source.lowerBound * fps / 60, fps: fps)).font(.system(size: 9, design: .monospaced))
                     .foregroundStyle(Ink.muted), at: CGPoint(x: textX, y: rect.minY + 42), anchor: .leading)
+            }
+            if let curve = span.clip.speedCurve, rect.width > 12 {
+                var rampPath = Path()
+                let lo = log2(EditClip.speedRange.lowerBound), hi = log2(EditClip.speedRange.upperBound)
+                let steps = max(8, min(64, Int(rect.width / 3)))
+                let len = Double(max(1, span.length))
+                let stripTop = rect.maxY - 14, stripBottom = rect.maxY - 3
+                for s in 0...steps {
+                    let u = Double(s) / Double(steps)
+                    let v = min(EditClip.speedRange.upperBound, max(EditClip.speedRange.lowerBound, curve.value(at: u * len)))
+                    let ny = (log2(v) - lo) / (hi - lo)
+                    let p = CGPoint(x: rect.minX + 2 + u * (rect.width - 4), y: stripBottom - ny * (stripBottom - stripTop))
+                    if s == 0 { rampPath.move(to: p) } else { rampPath.addLine(to: p) }
+                }
+                context.stroke(rampPath, with: .color(Ink.gold.opacity(0.85)), lineWidth: 1.2)
             }
             drawTransitions(context, span: span, rect: rect, axis: axis)
         }
@@ -273,20 +307,30 @@ private struct EditTrack: View {
         }
         var extraY = band.maxY + 4
         if let overlays = edit.overlays, !overlays.isEmpty {
-            let row = CGRect(x: 0, y: extraY, width: layout.axis.x(Double(timeline.duration)) + 1, height: 14)
-            context.fill(Path(row), with: .color(Ink.inset))
-            context.draw(Text("T1").font(.system(size: 8, weight: .bold)).foregroundStyle(Ink.muted),
-                         at: CGPoint(x: 4, y: row.midY), anchor: .leading)
-            for item in overlays {
-                let x0 = layout.axis.x(Double(item.start))
-                let x1 = layout.axis.x(Double(item.start + item.duration))
-                let bar = CGRect(x: x0, y: row.minY + 2, width: max(4, x1 - x0), height: row.height - 4)
-                context.fill(Path(roundedRect: bar, cornerRadius: 2), with: .color(Ink.gold.opacity(0.65)))
+            let laneTracks = Array(Set(overlays.map(\.effectiveTrack))).sorted(by: >)
+            for lane in laneTracks {
+                let row = CGRect(x: 0, y: extraY, width: layout.axis.x(Double(timeline.duration)) + 1, height: 15)
+                context.fill(Path(row), with: .color(Ink.inset))
+                context.draw(Text("T\(lane + 1)").font(.system(size: 8, weight: .bold)).foregroundStyle(Ink.muted),
+                             at: CGPoint(x: 4, y: row.midY), anchor: .leading)
+                for item in overlays where item.effectiveTrack == lane {
+                    let x0 = layout.axis.x(Double(item.start))
+                    let x1 = layout.axis.x(Double(item.start + item.duration))
+                    let bar = CGRect(x: x0, y: row.minY + 2, width: max(4, x1 - x0), height: row.height - 4)
+                    context.fill(Path(roundedRect: bar, cornerRadius: 2), with: .color(Ink.gold.opacity(0.65)))
+                    if bar.width > 28 {
+                        var inner = context
+                        inner.clip(to: Path(bar))
+                        inner.draw(Text(item.label).font(.system(size: 8, weight: .medium)).foregroundStyle(Ink.inset),
+                                   at: CGPoint(x: bar.minX + 3, y: bar.midY), anchor: .leading)
+                    }
+                }
+                extraY += 17
             }
-            extraY += 18
+            extraY += 2
         }
         if let tracks = edit.audioTracks, !tracks.isEmpty {
-            let row = CGRect(x: 0, y: extraY, width: layout.axis.x(Double(timeline.duration)) + 1, height: 14)
+            let row = CGRect(x: 0, y: extraY, width: layout.axis.x(Double(timeline.duration)) + 1, height: 24)
             context.fill(Path(row), with: .color(Ink.inset))
             context.draw(Text("A2").font(.system(size: 8, weight: .bold)).foregroundStyle(Ink.muted),
                          at: CGPoint(x: 4, y: row.midY), anchor: .leading)
@@ -295,7 +339,43 @@ private struct EditTrack: View {
                 let x0 = layout.axis.x(Double(item.start))
                 let x1 = layout.axis.x(Double(item.start + dur))
                 let bar = CGRect(x: x0, y: row.minY + 2, width: max(4, x1 - x0), height: row.height - 4)
-                context.fill(Path(roundedRect: bar, cornerRadius: 2), with: .color(Ink.mint.opacity(0.55)))
+                context.fill(Path(roundedRect: bar, cornerRadius: 2), with: .color(Ink.mint.opacity(0.22)))
+                context.stroke(Path(roundedRect: bar, cornerRadius: 2), with: .color(Ink.mint.opacity(0.55)), lineWidth: 0.75)
+                var inner = context
+                inner.clip(to: Path(bar))
+                if let clip = editor.game.sound(item.audio), bar.width >= 6 {
+                    let buckets = max(6, min(512, Int(bar.width.rounded())))
+                    let peaks = editor.shotCache.waveformPeaks(
+                        for: clip, audio: item.audio, buckets: buckets,
+                        trimStart: item.trimStart ?? 0, durationSeconds: Double(dur) / 60.0,
+                        loop: item.loop == true, token: editor.token
+                    )
+                    var wave = Path()
+                    let midY = bar.midY
+                    let halfH = max(1, (bar.height - 2) * 0.5)
+                    for b in 0..<peaks.count {
+                        let px = bar.minX + (Double(b) + 0.5) * bar.width / Double(peaks.count)
+                        let top = midY - Double(peaks[b].max) * halfH
+                        let bot = midY - Double(peaks[b].min) * halfH
+                        wave.move(to: CGPoint(x: px, y: top))
+                        wave.addLine(to: CGPoint(x: px, y: max(top + 0.6, bot)))
+                    }
+                    inner.stroke(wave, with: .color(Ink.mint.opacity(0.85)), lineWidth: 1)
+                }
+                if let curve = item.gainCurve, bar.width >= 8 {
+                    var env = Path()
+                    let steps = max(8, min(128, Int(bar.width / 2)))
+                    let maxGain = Double(EditAudioClip.gainRange.upperBound)
+                    let baseGain = Double(item.gain ?? 1.0)
+                    for s in 0...steps {
+                        let u = Double(s) / Double(steps)
+                        let g = min(maxGain, max(0, baseGain * curve.value(at: u * Double(dur))))
+                        let py = bar.maxY - 1 - (g / maxGain) * max(1, bar.height - 2)
+                        let p = CGPoint(x: bar.minX + u * bar.width, y: py)
+                        if s == 0 { env.move(to: p) } else { env.addLine(to: p) }
+                    }
+                    inner.stroke(env, with: .color(Ink.gold), lineWidth: 1.2)
+                }
             }
         }
     }
@@ -307,6 +387,7 @@ private struct EditInspector: View {
     let edit: Edit
     let timeline: EditTimeline
     let tab: EditInspectorTab
+    @State private var curveDragEdit: Edit? = nil
 
     var body: some View {
         ScrollView {
@@ -330,12 +411,72 @@ private struct EditInspector: View {
             HStack(spacing: 6) {
                 Text("Speed").foregroundStyle(Ink.muted)
                 Slider(value: Binding(
-                    get: { log2(clip.effectiveSpeed) },
+                    get: { log2(span.speedRamp?.averageSpeed ?? clip.effectiveSpeed) },
                     set: { editor.setClipSpeed(pow(2, $0), on: idx) }
                 ), in: log2(0.1)...log2(16.0))
-                NumberField(value: clip.effectiveSpeed, fieldLabel: "Speed multiplier") { editor.setClipSpeed($0, on: idx) }
-                    .frame(width: 52)
+                .disabled(clip.speedCurve != nil)
+                NumberField(value: span.speedRamp?.averageSpeed ?? clip.effectiveSpeed, fieldLabel: "Speed multiplier") {
+                    editor.setClipSpeed($0, on: idx)
+                }
+                .frame(width: 52)
+                .disabled(clip.speedCurve != nil)
                 Text("×").foregroundStyle(Ink.muted)
+            }
+            HStack(spacing: 6) {
+                Toggle("Speed Ramp", isOn: Binding(
+                    get: { clip.speedCurve != nil },
+                    set: { on in if (clip.speedCurve != nil) != on { editor.toggleClipSpeedCurve(on: idx) } }
+                )).toggleStyle(.checkbox).controlSize(.small)
+                Spacer()
+                if clip.speedCurve != nil {
+                    let len = Double(max(1, span.length))
+                    Menu("Preset") {
+                        Button("Ramp 0.5× → 2×") {
+                            editor.setClipSpeedCurve(Curve(keys: [
+                                CurveKey(tick: 0, value: 0.5, interpolation: .linear),
+                                CurveKey(tick: len, value: 2.0, interpolation: .linear)
+                            ]), on: idx)
+                        }
+                        Button("Ramp 2× → 0.5×") {
+                            editor.setClipSpeedCurve(Curve(keys: [
+                                CurveKey(tick: 0, value: 2.0, interpolation: .linear),
+                                CurveKey(tick: len, value: 0.5, interpolation: .linear)
+                            ]), on: idx)
+                        }
+                        Button("Dip 1× → 0.25× → 1×") {
+                            editor.setClipSpeedCurve(Curve(keys: [
+                                CurveKey(tick: 0, value: 1.0, interpolation: .linear),
+                                CurveKey(tick: len * 0.5, value: 0.25, interpolation: .linear),
+                                CurveKey(tick: len, value: 1.0, interpolation: .linear)
+                            ]), on: idx)
+                        }
+                    }.controlSize(.mini).fixedSize()
+                }
+            }
+            if let curve = clip.speedCurve {
+                let domain = max(Double(span.length), (curve.keys.last?.tick ?? 1))
+                EditCurveEditor(
+                    curve: curve,
+                    duration: domain,
+                    valueRange: EditClip.speedRange,
+                    logScale: true,
+                    referenceValues: [0.25, 1.0, 4.0],
+                    strokeColor: Ink.gold,
+                    unit: "×",
+                    waveform: nil,
+                    onAddKey: { t, v in editor.addClipSpeedKey(on: idx, tick: t, value: v) },
+                    onMoveKey: { k, t, v, startCurve in
+                        let base = curveDragEdit ?? edit
+                        if curveDragEdit == nil { curveDragEdit = base }
+                        editor.moveClipSpeedKey(on: idx, key: k, tick: t, value: v, from: startCurve, startEdit: base)
+                    },
+                    onEndDrag: {
+                        curveDragEdit = nil
+                        editor.endEditDrag("Move speed key")
+                    },
+                    onRemoveKey: { k in editor.removeClipSpeedKey(on: idx, key: k) },
+                    onSetInterpolation: { k, interp in editor.setClipSpeedKeyInterpolation(on: idx, key: k, interp) }
+                )
             }
             Text("Duration: \(span.length) ticks (\(EditExport.timecode(span.length * fps / 60, fps: fps)))")
                 .font(.system(size: 10, design: .monospaced)).foregroundStyle(Ink.muted)
@@ -426,9 +567,13 @@ private struct EditInspector: View {
             if list.isEmpty {
                 Text("No overlays yet.").font(.system(size: 10)).foregroundStyle(Ink.muted)
             } else {
-                ForEach(list.indices, id: \.self) { i in
+                let ordered = list.indices.sorted {
+                    (list[$0].effectiveTrack, $0) > (list[$1].effectiveTrack, $1)
+                }
+                ForEach(ordered.indices, id: \.self) { pos in
+                    let i = ordered[pos]
                     overlayRow(index: i, item: list[i])
-                    if i + 1 < list.count { Divider() }
+                    if pos + 1 < ordered.count { Divider() }
                 }
             }
         }
@@ -437,10 +582,25 @@ private struct EditInspector: View {
     private func overlayRow(index i: Int, item: EditOverlay) -> some View {
         let pos = item.effectivePosition
         return VStack(alignment: .leading, spacing: 4) {
-            HStack {
+            HStack(spacing: 4) {
+                Text("T\(item.effectiveTrack + 1)")
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .foregroundStyle(Ink.inset)
+                    .padding(.horizontal, 4).padding(.vertical, 1)
+                    .background(RoundedRectangle(cornerRadius: 3).fill(Ink.gold))
                 Text("\(item.kind == .text ? "Text" : "Image") #\(i + 1)")
                     .font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.gold)
                 Spacer()
+                Text("Track").font(.system(size: 9)).foregroundStyle(Ink.muted)
+                NumberField(value: Double(item.effectiveTrack), fieldLabel: "Overlay track 0...63") { v in
+                    editor.setOverlayTrack(Int(v.rounded()), on: i)
+                }.frame(width: 34)
+                GlyphButton("arrow.down", "Lower overlay track") {
+                    editor.setOverlayTrack(item.effectiveTrack - 1, on: i)
+                }.disabled(item.effectiveTrack <= EditOverlay.trackRange.lowerBound)
+                GlyphButton("arrow.up", "Raise overlay track") {
+                    editor.setOverlayTrack(item.effectiveTrack + 1, on: i)
+                }.disabled(item.effectiveTrack >= EditOverlay.trackRange.upperBound)
                 GlyphButton("trash", "Remove overlay") { editor.removeOverlay(i) }
             }
             if item.kind == .text {
@@ -597,6 +757,52 @@ private struct EditInspector: View {
                     get: { item.loop == true },
                     set: { on in editor.updateAudioTrack(i) { $0.loop = on ? true : nil } }
                 )).toggleStyle(.checkbox).controlSize(.small)
+            }
+            let clipDuration: Double = {
+                if let d = item.duration { return Double(d) }
+                if let clip = editor.game.sound(item.audio) {
+                    if item.loop == true { return Double(max(1, timeline.duration - item.start)) }
+                    return max(1, (clip.duration - (item.trimStart ?? 0)) * 60.0)
+                }
+                return Double(max(1, timeline.duration - item.start))
+            }()
+            HStack {
+                Toggle("Gain Curve", isOn: Binding(
+                    get: { item.gainCurve != nil },
+                    set: { on in if (item.gainCurve != nil) != on { editor.toggleAudioGainCurve(on: i, duration: clipDuration) } }
+                )).toggleStyle(.checkbox).controlSize(.small)
+                Spacer()
+            }
+            if let curve = item.gainCurve {
+                let peaks: [WaveformPeak]? = editor.game.sound(item.audio).map { clip in
+                    editor.shotCache.waveformPeaks(
+                        for: clip, audio: item.audio, buckets: 120,
+                        trimStart: item.trimStart ?? 0, durationSeconds: clipDuration / 60.0,
+                        loop: item.loop == true, token: editor.token
+                    )
+                }
+                EditCurveEditor(
+                    curve: curve,
+                    duration: max(clipDuration, curve.keys.last?.tick ?? 1),
+                    valueRange: 0...Double(EditAudioClip.gainRange.upperBound),
+                    logScale: false,
+                    referenceValues: [0, 1.0, 2.0, 4.0],
+                    strokeColor: Ink.gold,
+                    unit: "",
+                    waveform: peaks,
+                    onAddKey: { t, v in editor.addAudioGainKey(on: i, tick: t, value: v) },
+                    onMoveKey: { k, t, v, startCurve in
+                        let base = curveDragEdit ?? edit
+                        if curveDragEdit == nil { curveDragEdit = base }
+                        editor.moveAudioGainKey(on: i, key: k, tick: t, value: v, from: startCurve, startEdit: base)
+                    },
+                    onEndDrag: {
+                        curveDragEdit = nil
+                        editor.endEditDrag("Move gain key")
+                    },
+                    onRemoveKey: { k in editor.removeAudioGainKey(on: i, key: k) },
+                    onSetInterpolation: { k, interp in editor.setAudioGainKeyInterpolation(on: i, key: k, interp) }
+                )
             }
         }
     }

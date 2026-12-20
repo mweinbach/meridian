@@ -76,7 +76,8 @@ struct EditOperations {
             next.clips[i].trimEnd = value == 0 ? nil : value
         }
         let span = spans[index]
-        let sourceDelta = span.clip.speed.map { Int((Double(delta) * $0).rounded()) } ?? delta
+        func speedScale(_ s: EditTimeline.Span) -> Double? { s.speedRamp?.averageSpeed ?? s.clip.speed }
+        let sourceDelta = speedScale(span).map { Int((Double(delta) * $0).rounded()) } ?? delta
         switch mode {
         case .ripple, .slip:
             if tail { setTail(index, out: span.source.upperBound + sourceDelta) } else { setHead(index, in: span.source.lowerBound - sourceDelta) }
@@ -88,8 +89,8 @@ struct EditOperations {
                 return try checked(next)
             }
             let snapped = Self.snap(spans[cut].record.upperBound + delta, grid: grid) - spans[cut].record.upperBound
-            let leftDelta = spans[cut].clip.speed.map { Int((Double(snapped) * $0).rounded()) } ?? snapped
-            let rightDelta = spans[cut + 1].clip.speed.map { Int((Double(snapped) * $0).rounded()) } ?? snapped
+            let leftDelta = speedScale(spans[cut]).map { Int((Double(snapped) * $0).rounded()) } ?? snapped
+            let rightDelta = speedScale(spans[cut + 1]).map { Int((Double(snapped) * $0).rounded()) } ?? snapped
             setTail(cut, out: spans[cut].source.upperBound + leftDelta)
             setHead(cut + 1, in: spans[cut + 1].source.lowerBound + rightDelta)
         }
