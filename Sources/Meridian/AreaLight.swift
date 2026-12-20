@@ -116,9 +116,7 @@ public struct AreaLight: Codable, Equatable, Sendable {
     public var isVisibleInCamera: Bool { visibleInCamera ?? false }
     public var resolvedSpread: Float { spread ?? Float.pi }
     public var resolvedShadowBias: Float { shadowBias ?? Self.defaultShadowBias }
-    public var castsRasterShadow: Bool {
-        castsShadow == true && (shape == .rectangle || shape == .disk)
-    }
+    public var castsRasterShadow: Bool { castsShadow == true }
     public var castsPathShadow: Bool { castsShadow != false }
 
     /// Single-sided surface area in square meters (total surface area for `sphere` and `tube`).
@@ -297,7 +295,7 @@ struct PackedAreaLight: Sendable, BitwiseCopyable {
     let forward: V4
     /// `xyz` = effective linear RGB radiance `L`, `w` = `1 / range^2` (`0` = unclipped in path tracers).
     let radiance: V4
-    /// `x` = surface area (`m^2`), `y` = flags bitmask, `z` = local shadow slot (`0...3` or `-1`), `w` = shadow bias (m).
+    /// `x` = surface area (`m^2`), `y` = flags bitmask, `z` = local shadow slot (`0...3` spot, `4...7` omni, or `-1`), `w` = shadow bias (m).
     let params: V4
 
     init(position: V4, right: V4, up: V4, forward: V4, radiance: V4, params: V4) {
@@ -415,25 +413,37 @@ struct LocalShadowSlot: Sendable, BitwiseCopyable {
     let params: V4
 }
 
-/// Packed uniform block (2192 bytes, under Metal's 4 KB inline `setBytes` limit)
+/// Six-face omnidirectional cube shadow descriptor packed in 16-byte vectors (32 bytes).
+/// Faces are packed as a 3x2 block of 512x512 tiles in the 4096x2048 local shadow atlas
+/// using canonical axis-aligned `+X/-X/+Y/-Y/+Z/-Z` bases.
+struct OmniShadowSlot: Sendable, BitwiseCopyable {
+    static let zero = OmniShadowSlot(origin: .zero, params: .zero)
+    /// `xyz` = camera-relative light origin (m), `w` = near plane (m).
+    let origin: V4
+    /// `x` = far plane (m), `y` = bias (m), `z` = `1 / (far - near)`, `w` = `tan(halfFov)` (> 1 for PCF border).
+    let params: V4
+}
+
+/// Packed uniform block (2320 bytes, under Metal's 4 KB inline `setBytes` limit)
 /// shared by Metal rasterizers and the Metal path tracer.
 struct AreaLightUniforms: Sendable, BitwiseCopyable {
     private typealias SlotPack = (SIMD4<Int32>, SIMD4<Int32>, SIMD4<Int32>, SIMD4<Int32>,
                                   SIMD4<Int32>, SIMD4<Int32>, SIMD4<Int32>, SIMD4<Int32>)
     private typealias ShadowPack = (LocalShadowSlot, LocalShadowSlot, LocalShadowSlot, LocalShadowSlot)
+    private typealias OmniPack = (OmniShadowSlot, OmniShadowSlot, OmniShadowSlot, OmniShadowSlot)
     private typealias LightBank = (PackedAreaLight, PackedAreaLight, PackedAreaLight, PackedAreaLight)
     private typealias LightPack = (LightBank, LightBank, LightBank, LightBank)
     private typealias PointLinkPack = (SIMD4<UInt32>, SIMD4<UInt32>, SIMD4<UInt32>, SIMD4<UInt32>,
                                        SIMD4<UInt32>, SIMD4<UInt32>, SIMD4<UInt32>, SIMD4<UInt32>)
     private typealias AreaLinkPack = (SIMD4<UInt32>, SIMD4<UInt32>, SIMD4<UInt32>, SIMD4<UInt32>)
 
-    /// `x` = active area light count, `y` = active local shadow slot count,
+    /// `x` = active area light count, `y` = `spotShadowCount | (omniShadowCount << 4)`,
     /// `z` = path-tracer point-light shadow bitmask (bit `i` set when `lights[i].castsShadow != false`),
     /// `w` = `1` when any active light uses collection-based light linking, else `0`.
     let counts: SIMD4<UInt32>
-    /// 32 `Int32` raster shadow slot indices for `Frame.lights[0..<32]` (`-1` when unshadowed).
+    /// 32 `Int32` raster shadow slot indices for `Frame.lights[0..<32]` (`-1` none, `0...3` spot, `4...7` omni).
     private let pointSlots: SlotPack
-    /// Up to 4 perspective shadow tiles in the 2x2 local shadow atlas.
+    /// Up to 4 perspective shadow tiles in the local shadow atlas.
     private let shadows: ShadowPack
     /// Up to 16 packed area lights.
     private let lights: LightPack
@@ -441,6 +451,8 @@ struct AreaLightUniforms: Sendable, BitwiseCopyable {
     private let pointLinkMasks: PointLinkPack
     /// Per-area-light link bitmask (`0` = unlinked, `1 << bit` = linked) matching `Draw.lightMask`.
     private let areaLinkMasks: AreaLinkPack
+    /// Up to 4 omnidirectional 6-face cube shadow descriptors (appended to keep prior offsets unchanged).
+    private let omnis: OmniPack
 
     static let empty = AreaLightUniforms(
         areaLights: [], shadowSlots: [], pointShadowSlots: [], pointPathShadowMask: UInt32.max
@@ -448,11 +460,14 @@ struct AreaLightUniforms: Sendable, BitwiseCopyable {
 
     init(areaLights: [PackedAreaLight], shadowSlots: [LocalShadowSlot],
          pointShadowSlots: [Int], pointPathShadowMask: UInt32,
-         pointLinkBits: [UInt32] = [], areaLinkBits: [UInt32] = []) {
+         pointLinkBits: [UInt32] = [], areaLinkBits: [UInt32] = [],
+         omniShadowSlots: [OmniShadowSlot] = []) {
         let hasLinks: UInt32 = (!pointLinkBits.isEmpty || !areaLinkBits.isEmpty) ? 1 : 0
+        let spotCount = UInt32(min(shadowSlots.count, LocalShadowAtlas.maximumSlots))
+        let omniCount = UInt32(min(omniShadowSlots.count, LocalShadowAtlas.maximumOmniSlots))
         counts = SIMD4<UInt32>(
             UInt32(min(areaLights.count, AreaLight.maximumActive)),
-            UInt32(min(shadowSlots.count, LocalShadowAtlas.maximumSlots)),
+            spotCount | (omniCount << 4),
             pointPathShadowMask,
             hasLinks
         )
@@ -480,6 +495,10 @@ struct AreaLightUniforms: Sendable, BitwiseCopyable {
         func al(_ i: Int) -> UInt32 { i < areaLinkBits.count ? areaLinkBits[i] : 0 }
         func al4(_ base: Int) -> SIMD4<UInt32> { SIMD4<UInt32>(al(base), al(base + 1), al(base + 2), al(base + 3)) }
         areaLinkMasks = (al4(0), al4(4), al4(8), al4(12))
+        func oSlot(_ i: Int) -> OmniShadowSlot {
+            i < omniShadowSlots.count ? omniShadowSlots[i] : .zero
+        }
+        omnis = (oSlot(0), oSlot(1), oSlot(2), oSlot(3))
     }
 
     /// Build uniforms for the Metal path tracer (no raster shadow atlas slots).
@@ -530,9 +549,9 @@ extension Game {
 }
 
 extension RenderScene {
-    /// Whether any active local light (spot `PointLight` or directional `AreaLight`) enables raster shadows.
+    /// Whether any active local light (`PointLight` or `AreaLight`) enables raster shadows.
     var hasLocalShadowCasters: Bool {
-        if lights.contains(where: { $0.castsShadow == true && $0.cone != nil && $0.intensity > 0 && $0.color.max() > 0 }) {
+        if lights.contains(where: { $0.castsShadow == true && $0.intensity > 0 && $0.color.max() > 0 }) {
             return true
         }
         return areaLights.contains {

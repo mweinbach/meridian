@@ -536,7 +536,9 @@ public final class MetalRenderer {
 
     private func encodeLocalShadows(_ areaLights: MetalAreaLights, into command: any MTLCommandBuffer) throws {
         guard areaLights.castsShadows else { return }
-        if localShadowAtlas == nil { localShadowAtlas = try MetalAreaLights.atlas(device: device) }
+        if localShadowAtlas == nil || localShadowAtlas?.width != areaLights.atlasWidth || localShadowAtlas?.height != areaLights.atlasHeight {
+            localShadowAtlas = try MetalAreaLights.atlas(device: device, width: areaLights.atlasWidth, height: areaLights.atlasHeight)
+        }
         let shadowPipe = try areaShadowPipeline()
         let pass = MTLRenderPassDescriptor()
         pass.depthAttachment.texture = localShadowAtlas

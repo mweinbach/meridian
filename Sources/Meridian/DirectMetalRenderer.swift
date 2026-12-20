@@ -545,7 +545,9 @@ public final class DirectMetalRenderer {
 
     private func encodeLocalShadows(_ areaLights: MetalAreaLights, frame: DirectFrame) throws {
         guard areaLights.castsShadows else { return }
-        if localShadowAtlas == nil { localShadowAtlas = try MetalAreaLights.atlas(device: device) }
+        if localShadowAtlas == nil || localShadowAtlas?.width != areaLights.atlasWidth || localShadowAtlas?.height != areaLights.atlasHeight {
+            localShadowAtlas = try MetalAreaLights.atlas(device: device, width: areaLights.atlasWidth, height: areaLights.atlasHeight)
+        }
         let shadowPipe = try areaShadowPipeline()
         let encoder = try renderPass(frame, color: nil, depth: localShadowAtlas, label: "Local shadows", after: .all)
         defer { encoder.endEncoding() }

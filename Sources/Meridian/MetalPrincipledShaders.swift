@@ -364,7 +364,7 @@ float4 pbrRasterSurface(Surface in, float3 rawBase, float metalness, float rawRo
                          hasSSS, sss, wrap, wrapDenom, sssThrough, thinWalled) * f.radiance.xyz;
     uint2 tile = min(uint2(15, 8), uint2(in.clip.xy * f.viewport.xy * float2(16.0f, 9.0f)));
     uint mask = f.tiles[tile.y * 16 + tile.x];
-\(area ? "    float4 localVis = evalLocalShadows(in.relative, geom, areaLights, localShadows);\n" : "")    while (mask != 0) {
+\(area ? "    LocalShadowVis localVis = evalLocalShadows(in.relative, geom, areaLights, localShadows);\n" : "")    while (mask != 0) {
         uint i = ctz(mask);
         mask &= mask - 1;
 \(area ? "        if (areaLights.counts.w != 0u && !lightLinked(pointLinkBit(i, areaLights), o.lightMask)) continue;\n" : "")        float4 light = f.lights[i].position;
