@@ -71,12 +71,13 @@ struct USDStageWriter {
             if track.skeleton != nil { try track.skeleton?.capture(world, in: game, time: time) }
             if options.exportVolumes, let smoke = source.smokeVolume, smoke.isEnabled {
                 let active = game.smokeStates[id]?.hasActiveContent == true || smoke.resolvedAmbientDensity > 0
-                if active || track.volume != nil {
+                if active || track.volume == nil || track.volume?.lastWasEmpty == false {
                     let (encoded, _) = try game.encodeSmokeVDB(entity: id, localSpace: true)
-                    if track.volume == nil {
-                        track.volume = USDVolume(baseName: volumeNames.unique(id))
+                    if track.volume == nil { track.volume = USDVolume() }
+                    if active && track.volume!.baseName.isEmpty {
+                        track.volume!.baseName = volumeNames.unique(id)
                     }
-                    track.volume?.append(time: time, encoded: encoded)
+                    track.volume?.append(time: time, encoded: encoded, active: active)
                 }
             }
             let restyled = full && (track.animatedLooks != nil || USDTrack.lookKey(world) != track.lookKey)
@@ -243,11 +244,12 @@ struct USDStageWriter {
             }
             return
         }
-        let type = track.camera != nil ? "Camera" : track.skeleton != nil ? "SkelRoot" : track.volume != nil ? "Volume" : "Xform"
+        let activeVolume = track.volume?.hasActive == true ? track.volume : nil
+        let type = track.camera != nil ? "Camera" : track.skeleton != nil ? "SkelRoot" : activeVolume != nil ? "Volume" : "Xform"
         var schemas = ""
         if let skeleton = track.skeleton { schemas = skeleton.rootSchemas }
         out.open("def \(type) \(USDNumber.quoted(name)) (\n    customData = {\n        string meridianId = \(USDNumber.quoted(id))\n    }\(schemas)\n)")
-        if let volume = track.volume, type == "Volume" {
+        if let volume = activeVolume, type == "Volume" {
             volume.writeRelationships(primPath: primPath, out: &out)
         }
         out.curve("matrix4d xformOp:transform", track.matrices, format: USDFormat.matrix)
@@ -280,7 +282,7 @@ struct USDStageWriter {
                 else { USDMeshText.write(part, name: parts[i], out: &out) }
             }
         }
-        if let volume = track.volume, type == "Volume" {
+        if let volume = activeVolume, type == "Volume" {
             for grid in volume.grids { local.reserve(grid) }
             volume.writeAssets(out: &out)
             volumeFiles.append(contentsOf: volume.files)

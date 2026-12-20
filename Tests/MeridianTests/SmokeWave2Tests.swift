@@ -908,6 +908,29 @@ final class SmokeWave2Tests: XCTestCase {
         XCTAssertEqual(staticPkg.files.filter { $0.path.hasSuffix(".vdb") }.map(\.path), ["fog.vdb"])
         XCTAssertTrue(staticPkg.layer.contains("asset filePath = @./fog.vdb@"))
 
+        // 3. Domain starting empty at tick 0 preserves the initial empty VDB so USD does not hold later smoke backward.
+        let delayed = Game(seed: 10, terrain: false)
+        delayed.usesRecordedAudio = false
+        var dDom = Entity(id: "delayed", mesh: "cube", position: D3(0, 1, 0), scale: V3(2, 2, 2))
+        dDom.smokeVolume = SmokeVolume(resolution: [8, 8, 8], kind: .smoke)
+        try delayed.upsert(dDom)
+        var dEm = Entity(id: "em", mesh: "sphere", position: D3(0, 0.6, 0), scale: V3(0.5, 0.5, 0.5), hidden: true)
+        dEm.smokeEmitter = SmokeEmitter(shape: .sphere, density: 2.0, temperature: 2.0, fuel: 0,
+                                        velocity: V3(0, 2.0, 0), noise: 0.1, rate: 25.0)
+        try delayed.upsert(dEm)
+        // Always-empty sibling must still emit no Volume prim or VDB file.
+        var emptyDom = Entity(id: "alwaysEmpty", mesh: "cube", position: D3(10, 1, 0), scale: V3(2, 2, 2))
+        emptyDom.smokeVolume = SmokeVolume(resolution: [8, 8, 8], kind: .smoke)
+        try delayed.upsert(emptyDom)
+        let delayedPkg = try delayed.exportUSD(USDExportOptions(ticks: 4, stride: 2))
+        let delayedFiles = delayedPkg.files.filter { $0.path.hasSuffix(".vdb") }
+        XCTAssertEqual(delayedFiles.map(\.path), ["delayed.0000.vdb", "delayed.0002.vdb", "delayed.0004.vdb"])
+        XCTAssertFalse(delayedPkg.layer.contains("def Volume \"alwaysEmpty\""))
+        let parsed0 = try parseOpenVDB(delayedFiles[0].data)
+        let parsed2 = try parseOpenVDB(delayedFiles[1].data)
+        XCTAssertEqual(parsed0.grids.first?.voxels.count, 0, "Initial tick-0 VDB must be empty before emission starts")
+        XCTAssertGreaterThan(parsed2.grids.first?.voxels.count ?? 0, 0, "Tick-2 VDB must contain emitted smoke")
+
         #if os(macOS)
         let animURL = dir.appendingPathComponent("anim.usda")
         try pkg.write(to: animURL)

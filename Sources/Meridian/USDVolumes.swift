@@ -5,15 +5,17 @@ import Foundation
 /// animated sequences or non-zero start times preserve per-sample `.vdb` files with
 /// `filePath.timeSamples` (deduplicating consecutive identical payloads).
 struct USDVolume {
-    let baseName: String
+    var baseName: String = ""
+    private(set) var hasActive = false
+    private(set) var lastWasEmpty = false
     private(set) var grids: [String] = []
     private(set) var samples: [(time: Int, data: Data)] = []
 
-    init(baseName: String) {
-        self.baseName = baseName
-    }
+    init() {}
 
-    mutating func append(time: Int, encoded: OpenVDBExport.Encoded) {
+    mutating func append(time: Int, encoded: OpenVDBExport.Encoded, active: Bool) {
+        if active { hasActive = true }
+        lastWasEmpty = !active
         for grid in encoded.grids where !grids.contains(grid) {
             grids.append(grid)
         }
