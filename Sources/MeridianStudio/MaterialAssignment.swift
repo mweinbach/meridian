@@ -178,11 +178,11 @@ extension Editor {
         showingMaterials = true
     }
 
-    /// Accept material drags in the viewport. AppKit needs the view registered once.
+    /// Accept material and Asset Browser drags in the viewport. AppKit needs the view registered once.
     func enableMaterialDrops() {
         guard let viewport, MaterialDrop.editors.object(forKey: viewport) == nil else { return }
         MaterialDrop.editors.setObject(self, forKey: viewport)
-        viewport.registerForDraggedTypes([.string])
+        viewport.registerForDraggedTypes([.string, AssetDragPayload.pasteboardType])
     }
 
     /// Assign a dropped material to the object under a viewport point, in view coordinates.
@@ -202,20 +202,32 @@ extension StageView {
         info.draggingPasteboard.string(forType: .string).flatMap { $0.hasPrefix(Editor.materialDragPrefix) ? $0 : nil }
     }
 
+    private func assetPayload(_ info: NSDraggingInfo) -> AssetDragPayload? {
+        AssetDragPayload.decode(from: info.draggingPasteboard)
+    }
+
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        materialPayload(sender) == nil || MaterialDrop.editors.object(forKey: self)?.playing != false ? [] : .copy
+        guard let editor = MaterialDrop.editors.object(forKey: self), !editor.playing else { return [] }
+        return (materialPayload(sender) != nil || assetPayload(sender) != nil) ? .copy : []
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { draggingEntered(sender) }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        guard let payload = materialPayload(sender), let editor = MaterialDrop.editors.object(forKey: self) else { return false }
-        return editor.dropMaterial(payload, at: convert(sender.draggingLocation, from: nil), in: bounds.size)
+        guard let editor = MaterialDrop.editors.object(forKey: self) else { return false }
+        let point = convert(sender.draggingLocation, from: nil)
+        if let payload = materialPayload(sender) {
+            return editor.dropMaterial(payload, at: point, in: bounds.size)
+        }
+        if let payload = assetPayload(sender) {
+            return editor.dropAsset(payload, at: point, in: bounds.size)
+        }
+        return false
     }
 }
 
 extension View {
-    /// Accept a material dragged from the library onto this object's row.
+    /// Accept a material or Asset Browser payload dragged onto this object's row.
     func materialDrop(_ editor: Editor, id: String?) -> some View { modifier(MaterialRowDrop(editor: editor, id: id)) }
 }
 
@@ -227,7 +239,15 @@ private struct MaterialRowDrop: ViewModifier {
     func body(content: Content) -> some View {
         if let id {
             content
-                .dropDestination(for: String.self) { items, _ in items.contains { editor.dropMaterial($0, on: id) } } isTargeted: { targeted = $0 }
+                .dropDestination(for: String.self) { items, _ in
+                    items.contains { raw in
+                        if editor.dropMaterial(raw, on: id) { return true }
+                        if let payload = AssetDragPayload.decode(from: raw) {
+                            return editor.dropAssetOnEntity(payload, entityID: id)
+                        }
+                        return false
+                    }
+                } isTargeted: { targeted = $0 }
                 .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Ink.mint, lineWidth: targeted ? 1.5 : 0))
         } else { content }
     }

@@ -155,6 +155,15 @@ enum StudioError: LocalizedError {
     @Published var showingTimeline = false { didSet { invalidate() } }
     @Published var showingAssetBrowser = false
     @Published var assetBrowserHeight: Double = 240
+    /// Session-only Studio UX state (never saved with the scene).
+    @Published var showingCommandPalette = false
+    var recentCommandIDs: [String] = []
+    @Published var activeWorkspacePreset: WorkspacePreset = .layout
+    @Published var showingOutliner = true
+    @Published var showingInspector = true
+    @Published var quadView: Bool = false { didSet { invalidate() } }
+    @Published var activeQuadPane: QuadViewPane = .perspective { didSet { invalidate() } }
+    var quadViewState = QuadViewState()
     /// Session-only soloed collection name. Never saved in the scene.
     @Published var soloCollection: String? { didSet { invalidate() } }
     @Published var collapsedCollections = Set<String>()
@@ -350,6 +359,10 @@ enum StudioError: LocalizedError {
         soloCollection = nil
         collapsedCollections = []
         showingMoveToCollection = false
+        showingCommandPalette = false
+        quadView = false
+        activeQuadPane = .perspective
+        quadViewState = QuadViewState()
         statusNoticeTask?.cancel()
         statusNotice = nil
         transform = nil
@@ -794,6 +807,7 @@ enum StudioError: LocalizedError {
         focusViewport()
         finishGesture()
         soloCollection = nil
+        showingCommandPalette = false
         viewport?.releaseKeys()
         let old = try checkpoint()
         do {
@@ -832,6 +846,7 @@ enum StudioError: LocalizedError {
         focusViewport()
         finishGesture()
         soloCollection = nil
+        showingCommandPalette = false
         viewport?.releaseKeys()
         do {
             let preview = try physicsCopy(of: game)

@@ -100,6 +100,31 @@ final class OutlinerAndAssetBrowserTests: XCTestCase {
         // Entity rename preserves collection membership.
         editor.rename("Crate", to: "Barrel")
         XCTAssertEqual(editor.game.collections?.first(where: { $0.name == "Props" })?.entities, ["Barrel"])
+
+        // Nested collections: hierarchy depth, collapse, reparent + undo/redo, solo subtree.
+        editor.createCollection(named: "Weapons", entities: ["Sword"], parent: "Cast")
+        editor.createCollection(named: "Blades", entities: [], parent: "Weapons")
+        let tree = OutlineTree.collectionGroups(in: editor.game, collapsedCollections: [], collapsedEntities: [])
+        XCTAssertEqual(tree.map { "\($0.collection.name):\($0.depth)" }, ["Cast:0", "Weapons:1", "Blades:2", "Props:0"])
+
+        let collapsedTree = OutlineTree.collectionGroups(in: editor.game, collapsedCollections: ["Cast"], collapsedEntities: [])
+        XCTAssertEqual(collapsedTree.map(\.collection.name), ["Cast", "Props"])
+        XCTAssertTrue(collapsedTree[0].hasChildren)
+
+        XCTAssertTrue(editor.reparentCollection("Weapons", to: nil))
+        XCTAssertNil(editor.game.collections?.first(where: { $0.name == "Weapons" })?.parent)
+        editor.undo()
+        XCTAssertEqual(editor.game.collections?.first(where: { $0.name == "Weapons" })?.parent, "Cast")
+
+        editor.setCollectionHidden("Cast", true)
+        editor.toggleSoloCollection("Cast")
+        XCTAssertFalse(editor.isHiddenBySolo("Sword"))
+        XCTAssertFalse(editor.isHiddenBySolo("Hero"))
+        XCTAssertTrue(editor.isHiddenBySolo("Lamp"))
+        editor.toggleSoloCollection("Weapons")
+        XCTAssertFalse(editor.isHiddenBySolo("Sword"))
+        XCTAssertTrue(editor.isHiddenBySolo("Hero"))
+        editor.toggleSoloCollection("Weapons")
     }
 
     @MainActor

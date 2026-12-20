@@ -236,6 +236,9 @@ struct Inspector: View {
                     }.padding(.bottom, 14)
                 }.id(editor.tool == .sculpt ? "brush" : editor.selectedIDs.count > 1 ? "multi"
                      : (editor.entity.map { "entity:\($0.id)" } ?? "scene"))
+                .dropDestination(for: AssetDragPayload.self) { items, _ in
+                    items.contains { editor.dropAssetOnInspector($0) }
+                }
             }
         }
     }

@@ -26,6 +26,7 @@ private final class Guides: NSView {
     private var looking = false
     private let guides = Guides()
     private let mix = EditMixView(frame: .zero)
+    private let quadOverlay = QuadViewOverlay(frame: .zero)
     private let objectives = MissionOverlay(frame: .zero)
     private var sound: AppleSound?
     private var completed: Int?
@@ -35,6 +36,7 @@ private final class Guides: NSView {
     private var reportTime: CFTimeInterval = 0
     private var frames = 0
     private var drag: Drag?
+    private var quadDrag: (pane: QuadViewPane, start: V2, startPivot: D3, startCamera: Camera, kind: Drag.Kind, paneSize: CGSize)?
     private var look = V2.zero
     private var lastError: String?
     private var lastCompositeError: String?
@@ -66,7 +68,7 @@ private final class Guides: NSView {
         guides.wantsLayer = true
         guides.clipsToBounds = true
         objectives.isHidden = true
-        for view in [metal as NSView, mix, guides, objectives] {
+        for view in [metal as NSView, mix, quadOverlay, guides, objectives] {
             view.autoresizingMask = [.width, .height]
             addSubview(view)
         }
@@ -75,6 +77,7 @@ private final class Guides: NSView {
         metal.preferredFramesPerSecond = 60
         metal.autoResizeDrawable = true
         editor.viewport = self
+        editor.enableMaterialDrops()
         metal.delegate = self
     }
     required init?(coder: NSCoder) { nil }
@@ -85,6 +88,7 @@ private final class Guides: NSView {
             metal.frame = bounds
             guides.frame = bounds
             mix.frame = bounds
+            quadOverlay.frame = bounds
             objectives.frame = bounds
             needsFrame = true
         }
@@ -96,6 +100,7 @@ private final class Guides: NSView {
         refreshGuides()
         objectives.isHidden = !active
         if active {
+            quadOverlay.clear()
             completed = editor.game.mission?.completedCount
             guard editor.audioEnabled else { return }
             do { sound = try AppleSound() }
@@ -106,7 +111,7 @@ private final class Guides: NSView {
         }
     }
 
-    func stop() { metal.delegate = nil; setPlaying(false); releasePathTracer() }
+    func stop() { metal.delegate = nil; quadOverlay.clear(); setPlaying(false); releasePathTracer() }
 
     var hasPathTracer: Bool { rayRenderer != nil }
     var isPathTracingActive: Bool { wasPathTracing }
@@ -169,6 +174,7 @@ private final class Guides: NSView {
             drag = nil
             if editor.transform != nil { editor.confirmTransform() } else { editor.finishGesture() }
         }
+        quadDrag = nil
         resumePathTraceIfNeeded()
     }
 
@@ -206,6 +212,17 @@ private final class Guides: NSView {
         } else { guides.needsDisplay = true }
         do {
             let settings = try settings()
+            if editor.quadView && !editor.playing {
+                mix.show(nil)
+                let rendered = try renderQuadImages(settings: settings)
+                quadOverlay.update(rendered)
+                let scene = editor.presentedScene(aspect: settings.renderAspect)
+                lastError = nil
+                describe(scene, settings: settings, fps: nil)
+                publishTextureUsage()
+                return
+            }
+            quadOverlay.clear()
             let scene = editor.presentedScene(aspect: settings.renderAspect)
             let mixed = try editor.editMix(renderer, settings: settings)
             mix.show(mixed)
@@ -357,10 +374,48 @@ private final class Guides: NSView {
         return (frame, settings)
     }
 
+    /// Render each of the four Quad-View panes via the shared `AppleRenderer`.
+    func renderQuadImages(settings: RenderSettings) throws -> [QuadViewPane: CGImage] {
+        let scale = max(1, Double(settings.width) / max(1, bounds.width))
+        let rects = QuadViewLayout.rects(in: bounds.size)
+        let (shown, _) = editor.presented
+        let source = shown === editor.game ? editor.retopologyStage() ?? shown : shown
+        editor.showModelingView(in: source)
+        editor.showPaint(in: source)
+        editor.showGroom(in: source)
+        editor.showSculptMode(in: source)
+        editor.showWeightPaint(in: source)
+        var rendered = [QuadViewPane: CGImage]()
+        for pane in QuadViewPane.allCases {
+            guard let rect = rects[pane], rect.width >= 2, rect.height >= 2 else { continue }
+            let pw = max(2, Int((rect.width * scale).rounded()))
+            let ph = max(2, Int((rect.height * scale).rounded()))
+            let paneSettings = try RenderSettings(width: pw, height: ph,
+                                                  scale: settings.scale, exposure: settings.exposure)
+            let cam = editor.quadViewCamera(for: pane, aspect: paneSettings.renderAspect)
+            let scene = source.scene(from: cam, aspect: paneSettings.renderAspect, soloCollection: editor.soloCollection)
+            let frame = try renderer.render(scene, settings: paneSettings)
+            if let image = Editor.image(frame.rgba8(settings: paneSettings), width: pw, height: ph) {
+                rendered[pane] = image
+            }
+        }
+        return rendered
+    }
+
+    var hasQuadImages: Bool { !quadOverlay.currentImages.isEmpty }
+
+    func clearQuadImages() { quadOverlay.clear() }
+
     /// A CAMetalLayer has no NSView backing-store pixels. Composite an offscreen draw
     /// of exactly the same frame into the window capture; no screen-reading permission.
     func composite(in content: NSView, bitmap: NSBitmapImageRep, prepared: (HDRFrame, RenderSettings)? = nil) throws {
         let (frame, settings) = try prepared ?? renderCapture()
+        let quadImages: [QuadViewPane: CGImage]?
+        if editor.quadView && !editor.playing {
+            quadImages = try quadOverlay.currentImages.isEmpty ? renderQuadImages(settings: settings) : quadOverlay.currentImages
+        } else {
+            quadImages = nil
+        }
         let rgba = frame.rgba8(settings: settings)
         guard let provider = CGDataProvider(data: Data(rgba) as CFData),
               let space = CGColorSpace(name: CGColorSpace.sRGB),
@@ -380,7 +435,11 @@ private final class Guides: NSView {
         cg.scaleBy(x: CGFloat(bitmap.pixelsWide) / (content.bounds.width * cg.ctm.a),
                    y: CGFloat(bitmap.pixelsHigh) / (content.bounds.height * cg.ctm.d))
         cg.clip(to: rect)
-        cg.draw(image, in: rect)
+        if let quadImages {
+            quadOverlay.drawInto(cg, in: rect, images: quadImages)
+        } else {
+            cg.draw(image, in: rect)
+        }
         cg.translateBy(x: rect.minX, y: rect.maxY)
         cg.scaleBy(x: 1, y: -1)
         // AppKit text needs the same flipped-coordinate hint as the on-screen guides.
@@ -454,7 +513,8 @@ private final class Guides: NSView {
         }
         switch key {
         case 53:
-            if editor.playing { editor.togglePlay() }
+            if editor.showingCommandPalette { editor.closeCommandPalette() }
+            else if editor.playing { editor.togglePlay() }
             else if editor.pickingDestination { editor.pickingDestination = false }
             else if editor.shots.pickingFocus != nil { editor.shots.pickingFocus = nil }
             else if drag != nil { drag = nil; editor.finishGesture(cancel: true) }
@@ -512,7 +572,17 @@ private final class Guides: NSView {
             } else {
                 super.keyDown(with: event)
             }
-        case 0, 2, 12, 13, 14, 49, 123...126: held.insert(key)
+        case 99:
+            if !event.isARepeat && !flags.contains(.option) && !flags.contains(.control) {
+                editor.toggleCommandPalette()
+            }
+        case 12:
+            if !event.isARepeat && flags.contains(.control) && flags.contains(.option) {
+                editor.toggleQuadView()
+            } else {
+                held.insert(key)
+            }
+        case 0, 2, 13, 14, 49, 123...126: held.insert(key)
         default: super.keyDown(with: event)
         }
     }
@@ -745,6 +815,10 @@ private final class Guides: NSView {
             return
         }
         if waterAim { ring(size * 0.5, 5, .systemTeal, 1.5) }
+        if editor.quadView && !editor.playing {
+            QuadViewOverlay.drawChrome(in: bounds.size, active: editor.activeQuadPane)
+            return
+        }
         DetailBakeOverlay.draw(editor, view: ViewRays(camera: editor.game.camera, size: size))
         if editor.pickingDestination { badge("Click a walkable surface  ·  Esc to cancel", tint: .white) }
         if let id = editor.entity?.id, let route = editor.game.routes[id] {
@@ -972,6 +1046,37 @@ private final class Guides: NSView {
         let p = pixel(event)
         if editor.playing { inspectWater(at:p); return }
         track(p)
+        if editor.quadView {
+            let pt = CGPoint(x: CGFloat(p.x), y: CGFloat(p.y))
+            if let pane = QuadViewLayout.pane(at: pt, in: bounds.size),
+               let rect = QuadViewLayout.rects(in: bounds.size)[pane],
+               rect.width > 0, rect.height > 0 {
+                editor.activeQuadPane = pane
+                if event.modifierFlags.contains(.option) {
+                    let kind: Drag.Kind = pane.isOrthographic ? .pan : .orbit
+                    let pivot = editor.transformPivot ?? editor.worldPosition ?? editor.quadViewState.pivot
+                    quadDrag = (pane, p, pane.isOrthographic ? editor.quadViewState.pivot : pivot,
+                                editor.game.camera, kind, rect.size)
+                    refreshGuides()
+                    return
+                }
+                let paneAspect = Float(rect.width / rect.height)
+                let uv = QuadViewLayout.localUV(for: pt, in: rect)
+                let cam = editor.quadViewCamera(for: pane, aspect: paneAspect)
+                let saved = editor.game.camera
+                editor.game.camera = cam
+                let hit = editor.game.pick(uv: uv, aspect: paneAspect, soloCollection: editor.soloCollection, where: editor.pickable)
+                editor.game.camera = saved
+                let mode = SelectMode(shift: event.modifierFlags.contains(.shift), command: event.modifierFlags.contains(.command))
+                if let hit {
+                    editor.select(.entity(hit), mode: mode)
+                } else if mode == .replace {
+                    editor.choose(.world)
+                }
+                refreshGuides()
+                return
+            }
+        }
         let flags = event.modifierFlags
         if editor.boneEditPointerDown(p, view: rays, shift: flags.contains(.shift), command: flags.contains(.command),
                                       option: flags.contains(.option)) { refreshGuides(); return }
@@ -1032,13 +1137,38 @@ private final class Guides: NSView {
 
     override func otherMouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        if !editor.playing && drag == nil && modal == nil { start(.pan, at: pixel(event)) }
+        guard !editor.playing && drag == nil && modal == nil else { return }
+        let p = pixel(event)
+        if editor.quadView {
+            let pt = CGPoint(x: CGFloat(p.x), y: CGFloat(p.y))
+            if let pane = QuadViewLayout.pane(at: pt, in: bounds.size),
+               let rect = QuadViewLayout.rects(in: bounds.size)[pane] {
+                editor.activeQuadPane = pane
+                quadDrag = (pane, p, editor.quadViewState.pivot, editor.game.camera, .pan, rect.size)
+                refreshGuides()
+                return
+            }
+        }
+        start(.pan, at: p)
     }
     override func otherMouseDragged(with event: NSEvent) { mouseDragged(with: event) }
     override func otherMouseUp(with event: NSEvent) { mouseUp(with: event) }
     override func rightMouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         guard !editor.playing else { return }
+        if editor.quadView {
+            let p = pixel(event)
+            let pt = CGPoint(x: CGFloat(p.x), y: CGFloat(p.y))
+            if let pane = QuadViewLayout.pane(at: pt, in: bounds.size),
+               let rect = QuadViewLayout.rects(in: bounds.size)[pane] {
+                editor.activeQuadPane = pane
+                if pane.isOrthographic {
+                    quadDrag = (pane, p, editor.quadViewState.pivot, editor.game.camera, .pan, rect.size)
+                }
+                refreshGuides()
+                return
+            }
+        }
         if editor.boneEditing?.session != nil { editor.cancelBoneEditSession(); refreshGuides(); return }
         if editor.posed?.session != nil { editor.cancelBoneSession(); refreshGuides(); return }
         if meshInput.rightMouseDown(event, view: rays) { refreshGuides(); return }
@@ -1053,6 +1183,10 @@ private final class Guides: NSView {
     override func rightMouseDragged(with event: NSEvent) {
         let delta = V2(Float(event.deltaX), -Float(event.deltaY)) * 0.004
         if editor.playing { look += delta; return }
+        if editor.quadView, let qd = quadDrag, qd.pane.isOrthographic {
+            mouseDragged(with: event)
+            return
+        }
         guard drag?.kind != .sculpt, modal == nil else { return }
         looking = true
         track(pixel(event))
@@ -1061,6 +1195,7 @@ private final class Guides: NSView {
         editor.navigate(camera)
     }
     override func rightMouseUp(with event: NSEvent) {
+        quadDrag = nil
         if looking {
             looking = false
             resumePathTraceIfNeeded()
@@ -1068,6 +1203,16 @@ private final class Guides: NSView {
     }
     override func scrollWheel(with event: NSEvent) {
         guard !editor.playing, drag?.kind != .sculpt, modal == nil else { return }
+        if editor.quadView {
+            let p = pixel(event)
+            let pane = QuadViewLayout.pane(at: CGPoint(x: CGFloat(p.x), y: CGFloat(p.y)), in: bounds.size) ?? editor.activeQuadPane
+            if pane.isOrthographic {
+                let factor = exp(-Double(event.scrollingDeltaY) * (event.hasPreciseScrollingDeltas ? 0.012 : 0.12))
+                editor.quadViewState.zoom(by: factor)
+                editor.invalidate()
+                return
+            }
+        }
         if meshInput.scroll(event) { refreshGuides(); return }
         var camera = editor.game.camera
         let amount = event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 0.045 : 1.3)
@@ -1076,6 +1221,10 @@ private final class Guides: NSView {
     }
     override func mouseUp(with event: NSEvent) {
         defer { resumePathTraceIfNeeded() }
+        if quadDrag != nil {
+            quadDrag = nil
+            return
+        }
         if event.type == .otherMouseUp && drag?.kind != .pan { return }
         let p = pixel(event)
         track(p)
@@ -1131,6 +1280,30 @@ private final class Guides: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         if editor.playing { rightMouseDragged(with: event); return }
+        if editor.quadView, let qd = quadDrag {
+            let p = pixel(event)
+            let delta = p - qd.start
+            if qd.pane.isOrthographic {
+                editor.quadViewState.pivot = qd.startPivot + QuadViewCamera.panOffset(
+                    for: qd.pane, delta: delta, paneHeight: qd.paneSize.height, distance: editor.quadViewState.distance
+                )
+                editor.invalidate()
+            } else {
+                var camera = qd.startCamera
+                let paneFocal = 0.5 * Float(max(1, qd.paneSize.height)) / tanf(camera.fovY * 0.5)
+                let relative = V3(qd.startPivot - camera.position)
+                if qd.kind == .orbit {
+                    turn(&camera, by: V2(-delta.x, delta.y) * 0.005)
+                    camera.position = qd.startPivot - D3(camera.forward * Meridian.length(relative))
+                } else {
+                    let step = max(0.1, Meridian.dot(relative, camera.forward)) / max(1, paneFocal)
+                    let offset = (camera.right * delta.x - camera.up * delta.y) * step
+                    camera.position -= D3(offset)
+                }
+                editor.navigate(camera)
+            }
+            return
+        }
         if editor.boneEditPointerDragged(pixel(event), view: rays) { track(pixel(event)); refreshGuides(); return }
         if editor.posePointerDragged(pixel(event), view: rays) { track(pixel(event)); refreshGuides(); return }
         if event.type == .leftMouseDragged, editor.sculptPointerDragged(pixel(event), view: rays, pressure: editor.sculptPressure(event),

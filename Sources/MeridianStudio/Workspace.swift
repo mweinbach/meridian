@@ -89,10 +89,12 @@ struct Workspace: View {
             header
             Divider()
             HStack(spacing: 0) {
-                Group {
-                    if editor.posed != nil || editor.boneEditing != nil { BoneOutliner(editor: editor) } else { Outliner(editor: editor) }
-                }.frame(width: 235).disabled(editor.playing)
-                Divider()
+                if editor.showingOutliner {
+                    Group {
+                        if editor.posed != nil || editor.boneEditing != nil { BoneOutliner(editor: editor) } else { Outliner(editor: editor) }
+                    }.frame(width: 235).disabled(editor.playing)
+                    Divider()
+                }
                 VStack(spacing: 0) {
                     stageBar
                     Divider()
@@ -109,40 +111,42 @@ struct Workspace: View {
                     if editor.shots.showingEdit && !editor.playing { EditPanel(editor: editor) }
                     shortcuts
                 }
-                Divider()
-                Group {
-                    if editor.testingPhysics {
-                        PhysicsPreviewPanel(editor: editor)
-                    } else if editor.showingDirector {
-                        DirectorPanel(editor: editor, renderer: renderer)
-                    } else if editor.showingDrivers {
-                        DriverPanel(editor: editor)
-                    } else if editor.shots.showingShots && !editor.playing {
-                        ShotPanel(editor: editor)
-                    } else if editor.showingCompositor && !editor.playing {
-                        CompositorPanel(editor: editor)
-                    } else if editor.playing, let mission = editor.game.mission {
-                        MissionRun(editor: editor, mission: mission)
-                    } else if editor.posed != nil {
-                        PoseInspector(editor: editor)
-                    } else if editor.boneEditing != nil {
-                        BoneEditPanel(editor: editor)
-                    } else if editor.sculptMode != nil {
-                        SculptModePanel(editor: editor)
-                    } else if editor.meshShown != nil {
-                        MeshEditPanel(editor: editor)
-                    } else if editor.painting != nil {
-                        PaintModePanel(editor: editor)
-                    } else if editor.grooming != nil {
-                        GroomModePanel(editor: editor)
-                    } else if editor.weightPainting != nil {
-                        WeightPaintPanel(editor: editor)
-                    } else if editor.curveEditing != nil {
-                        CurveEditPanel(editor: editor)
-                    } else if let session = editor.detailBake {
-                        DetailBakePanel(editor: editor, session: session)
-                    } else { Inspector(editor: editor).disabled(editor.playing) }
-                }.frame(width: 295)
+                if editor.showingInspector {
+                    Divider()
+                    Group {
+                        if editor.testingPhysics {
+                            PhysicsPreviewPanel(editor: editor)
+                        } else if editor.showingDirector {
+                            DirectorPanel(editor: editor, renderer: renderer)
+                        } else if editor.showingDrivers {
+                            DriverPanel(editor: editor)
+                        } else if editor.shots.showingShots && !editor.playing {
+                            ShotPanel(editor: editor)
+                        } else if editor.showingCompositor && !editor.playing {
+                            CompositorPanel(editor: editor)
+                        } else if editor.playing, let mission = editor.game.mission {
+                            MissionRun(editor: editor, mission: mission)
+                        } else if editor.posed != nil {
+                            PoseInspector(editor: editor)
+                        } else if editor.boneEditing != nil {
+                            BoneEditPanel(editor: editor)
+                        } else if editor.sculptMode != nil {
+                            SculptModePanel(editor: editor)
+                        } else if editor.meshShown != nil {
+                            MeshEditPanel(editor: editor)
+                        } else if editor.painting != nil {
+                            PaintModePanel(editor: editor)
+                        } else if editor.grooming != nil {
+                            GroomModePanel(editor: editor)
+                        } else if editor.weightPainting != nil {
+                            WeightPaintPanel(editor: editor)
+                        } else if editor.curveEditing != nil {
+                            CurveEditPanel(editor: editor)
+                        } else if let session = editor.detailBake {
+                            DetailBakePanel(editor: editor, session: session)
+                        } else { Inspector(editor: editor).disabled(editor.playing) }
+                    }.frame(width: 295)
+                }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
             HStack(spacing: 9) {
@@ -159,6 +163,7 @@ struct Workspace: View {
                                     in: RoundedRectangle(cornerRadius: 4))
                 }.buttonStyle(.plain).fixedSize().disabled(editor.playing)
                     .help("Toggle Asset Browser  ⌥⌘B")
+                WorkspacePresetMenu(editor: editor)
                 Spacer()
                 if let name = editor.loadingScene {
                     ProgressView().controlSize(.small)
@@ -206,6 +211,11 @@ struct Workspace: View {
             } message: { Text(editor.message ?? "") }
             .sheet(isPresented: $editor.showingMoveToCollection) {
                 MoveToCollectionSheet(editor: editor)
+            }
+            .overlay {
+                if editor.showingCommandPalette {
+                    CommandPaletteOverlay(editor: editor)
+                }
             }
     }
 
