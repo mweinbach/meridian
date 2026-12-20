@@ -82,29 +82,34 @@ final class MetalParticleCache {
         (bytes + batchAlign - 1) & ~(batchAlign - 1)
     }
 
-    private static func orderedBatches(_ batches: [ParticleBatch]) -> [ParticleBatch] {
-        var opaque: [ParticleBatch] = []
-        var blended: [ParticleBatch] = []
-        for batch in batches where !batch.instances.isEmpty {
-            if batch.mode.kind == .mesh && batch.mesh == nil { continue }
-            if batch.isOpaque { opaque.append(batch) } else { blended.append(batch) }
+    private struct PackedInstances {
+        let sourceOffsets: [Int]
+        let interleavedOffset: Int
+    }
+
+    private static func totalBytes(for plan: ParticleDrawPlan) -> Int {
+        var total = 0
+        for i in plan.sources.indices where plan.usesSourceDirectly[i] {
+            total = aligned(total + plan.sources[i].instances.count * instanceStride)
         }
-        return opaque + blended
+        if !plan.interleaved.isEmpty {
+            total = aligned(total + plan.interleaved.count * instanceStride)
+        }
+        return total
     }
 
     private static func packInstances(
-        _ ordered: [ParticleBatch],
+        _ plan: ParticleDrawPlan,
         into buffer: any MTLBuffer
-    ) -> [Int] {
+    ) -> PackedInstances {
         let dst = buffer.contents()
-        var offsets: [Int] = []
-        offsets.reserveCapacity(ordered.count)
+        var sourceOffsets = [Int](repeating: 0, count: plan.sources.count)
         var cursor = 0
-        for batch in ordered {
-            offsets.append(cursor)
-            let bytes = batch.instances.count * instanceStride
+        for i in plan.sources.indices where plan.usesSourceDirectly[i] {
+            sourceOffsets[i] = cursor
+            let bytes = plan.sources[i].instances.count * instanceStride
             if bytes > 0 {
-                batch.instances.withUnsafeBytes { raw in
+                plan.sources[i].instances.withUnsafeBytes { raw in
                     if let base = raw.baseAddress {
                         dst.advanced(by: cursor).copyMemory(from: base, byteCount: bytes)
                     }
@@ -112,15 +117,16 @@ final class MetalParticleCache {
             }
             cursor = aligned(cursor + bytes)
         }
-        return offsets
-    }
-
-    private static func totalBytes(for ordered: [ParticleBatch]) -> Int {
-        var total = 0
-        for batch in ordered {
-            total = aligned(total + batch.instances.count * instanceStride)
+        let interleavedOffset = cursor
+        if !plan.interleaved.isEmpty {
+            let bytes = plan.interleaved.count * instanceStride
+            plan.interleaved.withUnsafeBytes { raw in
+                if let base = raw.baseAddress {
+                    dst.advanced(by: cursor).copyMemory(from: base, byteCount: bytes)
+                }
+            }
         }
-        return total
+        return PackedInstances(sourceOffsets: sourceOffsets, interleavedOffset: interleavedOffset)
     }
 
     private static func allocateBuffer(bytes: Int, device: any MTLDevice) throws -> any MTLBuffer {
@@ -207,14 +213,21 @@ final class MetalParticleCache {
         texture: (Texture2D?) throws -> any MTLTexture,
         into command: any MTLCommandBuffer
     ) throws {
-        let ordered = Self.orderedBatches(scene.particles)
-        guard !ordered.isEmpty else { return }
+        let plan = ParticleDrawPlan(batches: scene.particles, forward: scene.camera.forward)
+        guard !plan.isEmpty else { return }
         let device = target.color.device
         let pso = try pipelines(device: device)
-        let bytes = Self.totalBytes(for: ordered)
+        let bytes = Self.totalBytes(for: plan)
         guard bytes > 0 else { return }
         let instanceBuffer = try acquireMetal3Buffer(bytes: bytes, device: device, command: command)
-        let offsets = Self.packInstances(ordered, into: instanceBuffer)
+        let packed = Self.packInstances(plan, into: instanceBuffer)
+        let sprites = try plan.sources.map { try texture($0.texture) }
+        var gpuMeshes = [MetalMesh?](repeating: nil, count: plan.sources.count)
+        for (i, batch) in plan.sources.enumerated() {
+            if case .mesh = batch.mode, let mesh = batch.mesh, mesh.indexCount > 0 {
+                gpuMeshes[i] = try meshes.resource(for: mesh, device: device)
+            }
+        }
 
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = target.color
@@ -233,43 +246,53 @@ final class MetalParticleCache {
         encoder.setVertexBytes(&frameUniforms, length: MemoryLayout<ParticleFrameGPU>.stride, index: 1)
         encoder.setFragmentBytes(&frameUniforms, length: MemoryLayout<ParticleFrameGPU>.stride, index: 1)
 
-        for (i, batch) in ordered.enumerated() {
-            var batchUniforms = ParticleBatchGPU(batch)
-            let sprite = try texture(batch.texture)
-            encoder.setVertexBytes(&batchUniforms, length: MemoryLayout<ParticleBatchGPU>.stride, index: 2)
-            encoder.setFragmentBytes(&batchUniforms, length: MemoryLayout<ParticleBatchGPU>.stride, index: 2)
-            encoder.setVertexBuffer(instanceBuffer, offset: offsets[i], index: 3)
-            encoder.setFragmentTexture(sprite, index: 0)
-
-            if case .mesh = batch.mode, let mesh = batch.mesh, mesh.indexCount > 0 {
-                let gpuMesh = try meshes.resource(for: mesh, device: device)
-                if batch.isOpaque {
-                    encoder.setRenderPipelineState(pso.meshOpaque)
-                    encoder.setDepthStencilState(reversedDepth)
-                } else if batch.blend == .additive {
-                    encoder.setRenderPipelineState(pso.meshAdditive)
-                    encoder.setDepthStencilState(readDepth)
+        var boundSource = -1
+        for run in plan.runs {
+            let i = run.sourceIndex
+            let batch = plan.sources[i]
+            let baseOffset = run.fromInterleaved ? packed.interleavedOffset : packed.sourceOffsets[i]
+            encoder.setVertexBuffer(instanceBuffer, offset: baseOffset, index: 3)
+            if boundSource != i {
+                boundSource = i
+                var batchUniforms = ParticleBatchGPU(batch)
+                encoder.setVertexBytes(&batchUniforms, length: MemoryLayout<ParticleBatchGPU>.stride, index: 2)
+                encoder.setFragmentBytes(&batchUniforms, length: MemoryLayout<ParticleBatchGPU>.stride, index: 2)
+                encoder.setFragmentTexture(sprites[i], index: 0)
+                if let gpuMesh = gpuMeshes[i] {
+                    if batch.isOpaque {
+                        encoder.setRenderPipelineState(pso.meshOpaque)
+                        encoder.setDepthStencilState(reversedDepth)
+                    } else if batch.blend == .additive {
+                        encoder.setRenderPipelineState(pso.meshAdditive)
+                        encoder.setDepthStencilState(readDepth)
+                    } else {
+                        encoder.setRenderPipelineState(pso.meshAlpha)
+                        encoder.setDepthStencilState(readDepth)
+                    }
+                    encoder.setVertexBuffer(gpuMesh.vertices, offset: 0, index: 0)
                 } else {
-                    encoder.setRenderPipelineState(pso.meshAlpha)
+                    encoder.setRenderPipelineState(batch.blend == .additive ? pso.billboardAdditive : pso.billboardAlpha)
                     encoder.setDepthStencilState(readDepth)
                 }
-                encoder.setVertexBuffer(gpuMesh.vertices, offset: 0, index: 0)
+            }
+            if let gpuMesh = gpuMeshes[i], let mesh = batch.mesh {
                 encoder.drawIndexedPrimitives(
                     type: .triangle,
                     indexCount: mesh.indexCount,
                     indexType: .uint32,
                     indexBuffer: gpuMesh.indices,
                     indexBufferOffset: 0,
-                    instanceCount: batch.instances.count
+                    instanceCount: run.count,
+                    baseVertex: 0,
+                    baseInstance: run.start
                 )
             } else {
-                encoder.setRenderPipelineState(batch.blend == .additive ? pso.billboardAdditive : pso.billboardAlpha)
-                encoder.setDepthStencilState(readDepth)
                 encoder.drawPrimitives(
                     type: .triangle,
                     vertexStart: 0,
                     vertexCount: 6,
-                    instanceCount: batch.instances.count
+                    instanceCount: run.count,
+                    baseInstance: run.start
                 )
             }
         }
@@ -340,16 +363,30 @@ final class MetalParticleCache {
         meshes: inout MetalGeometryCache,
         texture: (Texture2D?) throws -> MTLResourceID
     ) throws {
-        let ordered = Self.orderedBatches(particles)
-        guard !ordered.isEmpty else { return }
+        let forward = V3(frameUniforms.forward.x, frameUniforms.forward.y, frameUniforms.forward.z)
+        let plan = ParticleDrawPlan(batches: particles, forward: forward)
+        guard !plan.isEmpty else { return }
         let pso = try directPipelines(compiler: compiler)
-        let bytes = Self.totalBytes(for: ordered)
+        let bytes = Self.totalBytes(for: plan)
         guard bytes > 0 else { return }
         let instanceBuffer = try acquireDirectBuffer(bytes: bytes, slot: slot, device: device)
-        let offsets = Self.packInstances(ordered, into: instanceBuffer)
+        let packed = Self.packInstances(plan, into: instanceBuffer)
         frame.use(instanceBuffer)
         frame.use(target.color)
         frame.use(target.depth)
+
+        // Store one uniform struct per source batch so interleaved draw runs stay inside DirectFrame's budget.
+        let batchAddrs = plan.sources.map { frame.store(ParticleBatchGPU($0)) }
+        let spriteIDs = try plan.sources.map { try texture($0.texture) }
+        var gpuMeshes = [MetalMesh?](repeating: nil, count: plan.sources.count)
+        for (i, batch) in plan.sources.enumerated() {
+            if case .mesh = batch.mode, let mesh = batch.mesh, mesh.indexCount > 0 {
+                let gpuMesh = try meshes.resource(for: mesh, device: device, poses: frame.poses, live: frame.live)
+                frame.use(gpuMesh.vertices)
+                frame.use(gpuMesh.indices)
+                gpuMeshes[i] = gpuMesh
+            }
+        }
 
         let pass = MTL4RenderPassDescriptor()
         pass.colorAttachments[0].texture = target.color
@@ -369,44 +406,51 @@ final class MetalParticleCache {
         let frameAddr = frame.store(frameUniforms)
         frame.table.setAddress(frameAddr, index: 1)
 
-        for (i, batch) in ordered.enumerated() {
-            let batchAddr = frame.store(ParticleBatchGPU(batch))
-            let spriteID = try texture(batch.texture)
-            frame.table.setAddress(batchAddr, index: 2)
-            frame.table.setAddress(instanceBuffer.gpuAddress + MTLGPUAddress(offsets[i]), index: 3)
-            frame.table.setTexture(spriteID, index: 0)
-
-            if case .mesh = batch.mode, let mesh = batch.mesh, mesh.indexCount > 0 {
-                let gpuMesh = try meshes.resource(for: mesh, device: device, poses: frame.poses, live: frame.live)
-                frame.use(gpuMesh.vertices)
-                frame.use(gpuMesh.indices)
-                frame.table.setAddress(gpuMesh.vertices.gpuAddress, index: 0)
-                if batch.isOpaque {
-                    encoder.setRenderPipelineState(pso.meshOpaque)
-                    encoder.setDepthStencilState(reversedDepth)
-                } else if batch.blend == .additive {
-                    encoder.setRenderPipelineState(pso.meshAdditive)
-                    encoder.setDepthStencilState(readDepth)
+        var boundSource = -1
+        for run in plan.runs {
+            let i = run.sourceIndex
+            let batch = plan.sources[i]
+            let baseOffset = run.fromInterleaved ? packed.interleavedOffset : packed.sourceOffsets[i]
+            frame.table.setAddress(instanceBuffer.gpuAddress + MTLGPUAddress(baseOffset), index: 3)
+            if boundSource != i {
+                boundSource = i
+                frame.table.setAddress(batchAddrs[i], index: 2)
+                frame.table.setTexture(spriteIDs[i], index: 0)
+                if let gpuMesh = gpuMeshes[i] {
+                    frame.table.setAddress(gpuMesh.vertices.gpuAddress, index: 0)
+                    if batch.isOpaque {
+                        encoder.setRenderPipelineState(pso.meshOpaque)
+                        encoder.setDepthStencilState(reversedDepth)
+                    } else if batch.blend == .additive {
+                        encoder.setRenderPipelineState(pso.meshAdditive)
+                        encoder.setDepthStencilState(readDepth)
+                    } else {
+                        encoder.setRenderPipelineState(pso.meshAlpha)
+                        encoder.setDepthStencilState(readDepth)
+                    }
                 } else {
-                    encoder.setRenderPipelineState(pso.meshAlpha)
+                    encoder.setRenderPipelineState(batch.blend == .additive ? pso.billboardAdditive : pso.billboardAlpha)
                     encoder.setDepthStencilState(readDepth)
                 }
+            }
+            if let gpuMesh = gpuMeshes[i], let mesh = batch.mesh {
                 encoder.drawIndexedPrimitives(
                     primitiveType: .triangle,
                     indexCount: mesh.indexCount,
                     indexType: .uint32,
                     indexBuffer: gpuMesh.indices.gpuAddress,
                     indexBufferLength: gpuMesh.indices.length,
-                    instanceCount: batch.instances.count
+                    instanceCount: run.count,
+                    baseVertex: 0,
+                    baseInstance: run.start
                 )
             } else {
-                encoder.setRenderPipelineState(batch.blend == .additive ? pso.billboardAdditive : pso.billboardAlpha)
-                encoder.setDepthStencilState(readDepth)
                 encoder.drawPrimitives(
                     primitiveType: .triangle,
                     vertexStart: 0,
                     vertexCount: 6,
-                    instanceCount: batch.instances.count
+                    instanceCount: run.count,
+                    baseInstance: run.start
                 )
             }
         }

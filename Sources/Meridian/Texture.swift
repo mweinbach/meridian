@@ -16,10 +16,29 @@ public enum TextureError: Error, Equatable, Sendable, LocalizedError {
     }
 }
 
+/// Thread-safe, write-once cache for a single `Bool` on an immutable asset.
+private final class OpacityBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Bool?
+
+    func get(_ compute: () -> Bool) -> Bool {
+        lock.lock()
+        if let value { lock.unlock(); return value }
+        lock.unlock()
+        let computed = compute()
+        lock.lock()
+        if let existing = value { lock.unlock(); return existing }
+        value = computed
+        lock.unlock()
+        return computed
+    }
+}
+
 /// Immutable, linear RGBA mip pyramid. Row zero is at the top; texel centers
 /// are at (x + 0.5, y + 0.5) divided by the level dimensions.
 public final class Texture2D: Sendable {
     let digestBox = DigestBox()
+    private let opaqueBox = OpacityBox()
     public struct Level: Sendable {
         public let width: Int
         public let height: Int
@@ -203,6 +222,24 @@ public final class Texture2D: Sendable {
     public let levels: [Level]
     /// Total logical pixel storage across all resident mip levels.
     public var storageByteCount: Int { levels.reduce(0) { $0 + $1.storageByteCount } }
+
+    /// Whether every base-level texel is fully opaque (computed at most once per texture).
+    var isOpaque: Bool {
+        opaqueBox.get {
+            guard let base = levels.first else { return true }
+            switch base.storage {
+            case .gray16:
+                return true
+            case .rgba8(let values, _):
+                return values.allSatisfy { $0.w == 255 }
+            case .tiled(let pages):
+                for i in 0..<base.count where pages[i].w != 255 { return false }
+                return true
+            case .linear(let values):
+                return values.allSatisfy { $0.w >= 0.999 }
+            }
+        }
+    }
 
     private init(levels: [Level]) { self.levels = levels }
 

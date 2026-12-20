@@ -621,4 +621,151 @@ final class ParticleSystemTests: XCTestCase {
         }
         #endif
     }
+
+    func testMeshParticleWithAlphaTextureIsBlended() throws {
+        let g = makeGame()
+        g.camera = Camera(position: D3(0, 1.5, 5.0), yaw: 0, pitch: 0, fovY: 0.9, near: 0.1, far: 100)
+        g.environment.sunDirection = normalized(V3(0, 0, 1))
+        g.environment.sunColor = V3(2, 2, 2)
+        g.environment.fogDensity = 0
+        // Bright green backdrop so a 50%-alpha red mesh particle lets green show through
+        // (even after both front and back faces blend with cull mode none: 8 * 0.5 * 0.5 = 2.0).
+        try g.upsert(Entity(id: "bg", mesh: "cube", position: D3(0, 1.5, -2.0), scale: V3(12, 12, 0.2),
+                            color: V3(0, 0, 0), emission: V3(0, 8, 0), roughness: 1))
+
+        let halfAlpha = try Texture2D(width: 2, height: 2, pixels: Array(repeating: V4(1, 0, 0, 0.5), count: 4))
+        let fullAlpha = try Texture2D(width: 2, height: 2, pixels: Array(repeating: V4(1, 0, 0, 1.0), count: 4))
+        let cube = Mesh.cube()
+        let unitInst = [ParticleInstance(positionAndSize: V4(0, 0, -3, 1), velocityAndRotation: .zero, color: V4(1, 1, 1, 1))]
+
+        // ParticleBatch.init default classification must respect texture alpha.
+        let batchHalf = ParticleBatch(id: "h", instances: unitInst, mode: .mesh(shape: "cube"), blend: .alpha, texture: halfAlpha, mesh: cube)
+        let batchFull = ParticleBatch(id: "f", instances: unitInst, mode: .mesh(shape: "cube"), blend: .alpha, texture: fullAlpha, mesh: cube)
+        XCTAssertFalse(batchHalf.isOpaque, "Mesh particle batch with 0.5-alpha texture must not be classified opaque")
+        XCTAssertTrue(batchFull.isOpaque, "Mesh particle batch with 1.0-alpha texture and color must be classified opaque")
+
+        g.register(texture: halfAlpha, as: "half_red")
+        g.register(texture: fullAlpha, as: "full_red")
+        try g.upsert(Entity(id: "em", mesh: "cube", position: D3(0, 1.5, 0), hidden: true))
+        try g.setParticleSystem(ParticleSystem(
+            shape: .point, rate: 0, lifetimeMin: 5, lifetimeMax: 5,
+            speedMin: 0, speedMax: 0,
+            sizeRamp: [ParticleScalarStop(t: 0, value: 2.0)],
+            colorRamp: [ParticleColorStop(t: 0, color: V4(1, 1, 1, 1))],
+            gravityScale: 0, renderMode: .mesh(shape: "cube"), blend: .alpha, texture: "half_red"
+        ), for: "em")
+        try g.burstParticles(for: "em", count: 1)
+
+        let halfScene = g.scene(indirect: true)
+        XCTAssertEqual(halfScene.particles.first?.isOpaque, false)
+
+        let settings = try RenderSettings(width: 64, height: 64)
+        // Sample off the cube face's x == y shared diagonal so SoftwareParticles' edge rule does not hit both triangles.
+        let sampleIdx = 34 * 64 + 30
+        let swHalf = SoftwareRenderer().render(halfScene, settings: settings).pixels[sampleIdx]
+        XCTAssertGreaterThan(swHalf.y, 1.5, "Software raster must blend green backdrop through 0.5-alpha textured mesh particle; got \(swHalf)")
+        XCTAssertGreaterThan(swHalf.x, 0.05, "Software raster must contribute textured mesh red; got \(swHalf)")
+
+        #if canImport(MetalKit)
+        if let mtl = try? MetalRenderer() {
+            let mHalf = try mtl.render(halfScene, settings: settings).pixels[sampleIdx]
+            XCTAssertGreaterThan(mHalf.y, 1.5, "Metal 3 must blend green backdrop through 0.5-alpha textured mesh particle; got \(mHalf)")
+        }
+        #if compiler(>=6.4) && canImport(MetalFX)
+        if #available(macOS 27.0, iOS 27.0, *), let direct = try? DirectMetalRenderer() {
+            let dHalf = try direct.render(halfScene, settings: settings).pixels[sampleIdx]
+            XCTAssertGreaterThan(dHalf.y, 1.5, "Metal 4 must blend green backdrop through 0.5-alpha textured mesh particle; got \(dHalf)")
+        }
+        #endif
+        #endif
+    }
+
+    func testOverlappingAlphaEmittersSortAcrossBatchesAndRespectNestedCollections() throws {
+        let forward = V3(0, 0, -1)
+        let solid = try Texture2D(width: 2, height: 2, pixels: Array(repeating: V4(1, 1, 1, 1), count: 4))
+        // Emitter A is alphabetically earlier but holds particles at z = -2 (near, depth 2) and z = -8 (far, depth 8).
+        // Emitter B holds particles at z = -5 (depth 5) and z = -11 (depth 11).
+        let batchA = ParticleBatch(
+            id: "A_near_first",
+            instances: [
+                ParticleInstance(positionAndSize: V4(0, 0, -8, 1), velocityAndRotation: .zero, color: V4(1, 0, 0, 0.5)),
+                ParticleInstance(positionAndSize: V4(0, 0, -2, 1), velocityAndRotation: .zero, color: V4(1, 0, 0, 0.5)),
+            ],
+            mode: .billboard, blend: .alpha, texture: solid
+        )
+        let batchB = ParticleBatch(
+            id: "B_far_first",
+            instances: [
+                ParticleInstance(positionAndSize: V4(0, 0, -11, 1), velocityAndRotation: .zero, color: V4(0, 0, 1, 0.5)),
+                ParticleInstance(positionAndSize: V4(0, 0, -5, 1), velocityAndRotation: .zero, color: V4(0, 0, 1, 0.5)),
+            ],
+            mode: .billboard, blend: .alpha, texture: solid
+        )
+        let plan = ParticleDrawPlan(batches: [batchA, batchB], forward: forward)
+        XCTAssertEqual(plan.runs.map(\.sourceIndex), [1, 0, 1, 0], "Overlapping emitters must interleave back-to-front: B(11), A(8), B(5), A(2)")
+        XCTAssertEqual(plan.interleaved.map { -$0.positionAndSize.z }, [11, 8, 5, 2])
+
+        // Single-particle disjoint emitters: A_near (depth 4, red) in front of B_far (depth 8, blue).
+        // Over black with alpha 0.5 each: blue first -> (0,0,0.5), then red over blue -> (0.5, 0, 0.25).
+        // Wrong emitter order would give (0.25, 0, 0.5).
+        let g = makeGame()
+        g.camera = Camera(position: D3(0, 0, 0), yaw: 0, pitch: 0, fovY: 0.9, near: 0.1, far: 100)
+        g.register(texture: solid, as: "white")
+        try g.upsert(Entity(id: "bg", mesh: "cube", position: D3(0, 0, -15), scale: V3(30, 30, 0.2),
+                            color: .zero, roughness: 1))
+        try g.upsert(Entity(id: "A_near", mesh: "cube", position: D3(0, 0, -4), hidden: true))
+        try g.upsert(Entity(id: "B_far", mesh: "cube", position: D3(0, 0, -8), hidden: true))
+        try g.setParticleSystem(ParticleSystem(
+            shape: .point, rate: 0, lifetimeMin: 5, lifetimeMax: 5, speedMin: 0, speedMax: 0,
+            sizeRamp: [ParticleScalarStop(t: 0, value: 4.0)],
+            colorRamp: [ParticleColorStop(t: 0, color: V4(1, 0, 0, 0.5))],
+            gravityScale: 0, renderMode: .billboard, blend: .alpha, texture: "white"
+        ), for: "A_near")
+        try g.setParticleSystem(ParticleSystem(
+            shape: .point, rate: 0, lifetimeMin: 5, lifetimeMax: 5, speedMin: 0, speedMax: 0,
+            sizeRamp: [ParticleScalarStop(t: 0, value: 8.0)],
+            colorRamp: [ParticleColorStop(t: 0, color: V4(0, 0, 1, 0.5))],
+            gravityScale: 0, renderMode: .billboard, blend: .alpha, texture: "white"
+        ), for: "B_far")
+        try g.burstParticles(for: "A_near", count: 1)
+        try g.burstParticles(for: "B_far", count: 1)
+
+        // Nested collection light linking must flow through LightLinking.resolve onto particle batches.
+        try g.setCollection(SceneCollection(name: "RootCol", entities: []))
+        try g.setCollection(SceneCollection(name: "ChildCol", entities: ["A_near"], parent: "RootCol"))
+        g.environment.lights = [
+            PointLight(position: D3(0, 2, -2), intensity: 10, radius: 20, includeCollections: ["RootCol"])
+        ]
+        let scene = g.scene(indirect: true)
+        let maskA = try XCTUnwrap(scene.particles.first { $0.id == "A_near" }?.lightMask)
+        let maskB = try XCTUnwrap(scene.particles.first { $0.id == "B_far" }?.lightMask)
+        XCTAssertNotEqual(maskA & 1, 0, "Particle emitter in nested child collection must inherit parent collection light link")
+        XCTAssertEqual(maskB & 1, 0, "Particle emitter outside parent collection must be excluded")
+        g.environment.lights = []
+
+        let settings = try RenderSettings(width: 64, height: 64)
+        let centerIdx = 32 * 64 + 32
+        let renderScene = g.scene(indirect: true)
+        let sw = SoftwareRenderer().render(renderScene, settings: settings).pixels[centerIdx]
+        XCTAssertGreaterThan(sw.x, sw.z + 0.15, "Software: nearer red A_near must composite over farther blue B_far; got \(sw)")
+
+        // Also render the 4-particle interleaved scene on Metal 3, Metal 4, and Software.
+        var interleavedScene = renderScene
+        interleavedScene.particles = [batchA, batchB]
+        let swInter = SoftwareRenderer().render(interleavedScene, settings: settings).pixels[centerIdx]
+        XCTAssertGreaterThan(swInter.x, swInter.z + 0.1, "Software interleaved: nearest red must dominate; got \(swInter)")
+
+        #if canImport(MetalKit)
+        if let mtl = try? MetalRenderer() {
+            let m = try mtl.render(interleavedScene, settings: settings).pixels[centerIdx]
+            XCTAssertGreaterThan(m.x, m.z + 0.1, "Metal 3 interleaved: nearest red must dominate; got \(m)")
+        }
+        #if compiler(>=6.4) && canImport(MetalFX)
+        if #available(macOS 27.0, iOS 27.0, *), let direct = try? DirectMetalRenderer() {
+            let d = try direct.render(interleavedScene, settings: settings).pixels[centerIdx]
+            XCTAssertGreaterThan(d.x, d.z + 0.1, "Metal 4 interleaved: nearest red must dominate; got \(d)")
+        }
+        #endif
+        #endif
+    }
 }

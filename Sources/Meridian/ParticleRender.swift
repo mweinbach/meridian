@@ -102,7 +102,8 @@ public struct ParticleBatch: Sendable, Equatable {
     public let blend: ParticleBlend
     public let texture: Texture2D?
     public let mesh: Mesh?
-    /// True when this is a `.mesh` batch with `.alpha` blend and every instance has `alpha >= 0.999`.
+    /// True when this is a `.mesh` batch with `.alpha` blend, an opaque (or absent) texture,
+    /// and every instance has `alpha >= 0.999`.
     public let isOpaque: Bool
     public let revision: UInt64
     /// Resolved light-linking receiver mask matching the emitter entity (`0xffffffff` = all lights).
@@ -128,7 +129,7 @@ public struct ParticleBatch: Sendable, Equatable {
         if let isOpaque {
             self.isOpaque = isOpaque
         } else if mode.kind == .mesh && blend == .alpha {
-            self.isOpaque = instances.allSatisfy { $0.color.w >= 0.999 }
+            self.isOpaque = instances.allSatisfy { $0.color.w >= 0.999 } && (texture?.isOpaque ?? true)
         } else {
             self.isOpaque = false
         }
@@ -458,7 +459,10 @@ extension Game {
                 ))
             }
 
-            let isOpaque = settings.renderMode.kind == .mesh && settings.blend == .alpha && allOpaque
+            let isOpaque = settings.renderMode.kind == .mesh
+                && settings.blend == .alpha
+                && allOpaque
+                && (resolvedTexture?.isOpaque ?? true)
             let instances: [ParticleInstance]
             if settings.blend == .alpha && !isOpaque && n > 1 {
                 struct SortKey {
@@ -497,5 +501,163 @@ extension Game {
             ))
         }
         return batches
+    }
+}
+
+/// Shared deterministic draw plan for Software and Metal particle rasterizers.
+/// Opaque batches run first in input order. Non-opaque batches run after them:
+/// single-batch and all-additive scenes keep zero-copy order; disjoint multi-batch
+/// scenes sort whole batches back-to-front without copying; overlapping alpha-blended
+/// scenes merge-sort instances across emitters back-to-front and coalesce adjacent runs.
+struct ParticleDrawPlan {
+    struct Run: Equatable {
+        let sourceIndex: Int
+        let start: Int
+        let count: Int
+        /// When true, `start..<(start + count)` slices `interleaved`; otherwise `sources[sourceIndex].instances`.
+        let fromInterleaved: Bool
+    }
+
+    let sources: [ParticleBatch]
+    let interleaved: [ParticleInstance]
+    let runs: [Run]
+    let usesSourceDirectly: [Bool]
+
+    var isEmpty: Bool { runs.isEmpty }
+
+    init(batches: [ParticleBatch], forward: V3) {
+        var sources: [ParticleBatch] = []
+        sources.reserveCapacity(batches.count)
+        for batch in batches where !batch.instances.isEmpty {
+            if batch.mode.kind == .mesh, batch.mesh.map({ $0.indexCount == 0 }) ?? true { continue }
+            sources.append(batch)
+        }
+        guard !sources.isEmpty else {
+            self.sources = []
+            self.interleaved = []
+            self.runs = []
+            self.usesSourceDirectly = []
+            return
+        }
+
+        var opaque: [Int] = []
+        var blended: [Int] = []
+        opaque.reserveCapacity(sources.count)
+        blended.reserveCapacity(sources.count)
+        for i in sources.indices {
+            if sources[i].isOpaque { opaque.append(i) } else { blended.append(i) }
+        }
+
+        var usesDirect = [Bool](repeating: false, count: sources.count)
+        var runs: [Run] = []
+        runs.reserveCapacity(sources.count)
+        for i in opaque {
+            usesDirect[i] = true
+            runs.append(Run(sourceIndex: i, start: 0, count: sources[i].instances.count, fromInterleaved: false))
+        }
+
+        var interleaved: [ParticleInstance] = []
+        if blended.count == 1 || blended.allSatisfy({ sources[$0].blend == .additive }) {
+            for i in blended {
+                usesDirect[i] = true
+                runs.append(Run(sourceIndex: i, start: 0, count: sources[i].instances.count, fromInterleaved: false))
+            }
+        } else if blended.count > 1 {
+            @inline(__always)
+            func depth(of instance: ParticleInstance) -> Float {
+                let p = instance.positionAndSize
+                let d = p.x * forward.x + p.y * forward.y + p.z * forward.z
+                return d.isFinite ? d : 0
+            }
+
+            struct Span {
+                let sourceIndex: Int
+                let minDepth: Float
+                let maxDepth: Float
+                let sortedDescending: Bool
+            }
+
+            var spans: [Span] = []
+            spans.reserveCapacity(blended.count)
+            var totalBlended = 0
+            for i in blended {
+                let list = sources[i].instances
+                totalBlended += list.count
+                var lo = Float.infinity
+                var hi = -Float.infinity
+                var prev = Float.infinity
+                var descending = true
+                for inst in list {
+                    let d = depth(of: inst)
+                    if d < lo { lo = d }
+                    if d > hi { hi = d }
+                    if d > prev { descending = false }
+                    prev = d
+                }
+                spans.append(Span(sourceIndex: i, minDepth: lo, maxDepth: hi, sortedDescending: descending))
+            }
+            spans.sort { a, b in
+                if a.minDepth != b.minDepth { return a.minDepth > b.minDepth }
+                if a.maxDepth != b.maxDepth { return a.maxDepth > b.maxDepth }
+                return a.sourceIndex < b.sourceIndex
+            }
+
+            var canUseWholeBatches = true
+            for k in spans.indices {
+                if sources[spans[k].sourceIndex].blend == .alpha && !spans[k].sortedDescending {
+                    canUseWholeBatches = false
+                    break
+                }
+                if k + 1 < spans.count && spans[k].minDepth <= spans[k + 1].maxDepth {
+                    canUseWholeBatches = false
+                    break
+                }
+            }
+
+            if canUseWholeBatches {
+                for span in spans {
+                    let i = span.sourceIndex
+                    usesDirect[i] = true
+                    runs.append(Run(sourceIndex: i, start: 0, count: sources[i].instances.count, fromInterleaved: false))
+                }
+            } else {
+                struct Entry {
+                    let depth: Float
+                    let sourceIndex: Int
+                    let instanceIndex: Int
+                }
+                var entries: [Entry] = []
+                entries.reserveCapacity(totalBlended)
+                for i in blended {
+                    let list = sources[i].instances
+                    for j in list.indices {
+                        entries.append(Entry(depth: depth(of: list[j]), sourceIndex: i, instanceIndex: j))
+                    }
+                }
+                entries.sort { a, b in
+                    if a.depth != b.depth { return a.depth > b.depth }
+                    if a.sourceIndex != b.sourceIndex { return a.sourceIndex < b.sourceIndex }
+                    return a.instanceIndex < b.instanceIndex
+                }
+
+                interleaved.reserveCapacity(entries.count)
+                var runSource = entries[0].sourceIndex
+                var runStart = 0
+                for (outIndex, entry) in entries.enumerated() {
+                    interleaved.append(sources[entry.sourceIndex].instances[entry.instanceIndex])
+                    if entry.sourceIndex != runSource {
+                        runs.append(Run(sourceIndex: runSource, start: runStart, count: outIndex - runStart, fromInterleaved: true))
+                        runSource = entry.sourceIndex
+                        runStart = outIndex
+                    }
+                }
+                runs.append(Run(sourceIndex: runSource, start: runStart, count: entries.count - runStart, fromInterleaved: true))
+            }
+        }
+
+        self.sources = sources
+        self.interleaved = interleaved
+        self.runs = runs
+        self.usesSourceDirectly = usesDirect
     }
 }
