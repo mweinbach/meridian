@@ -55,6 +55,8 @@ public struct Entity: Codable, Sendable, Equatable {
     public var smokeEmitter: SmokeEmitter?
     /// Analytic area light (rectangle, disk, sphere, tube). Omitted when nil.
     public var areaLight: AreaLight?
+    /// Deterministic instanced particle emitter. Omitted when nil.
+    public var particles: ParticleSystem?
     public var retarget: Retarget?
     public var uv: UVMapping?
     public var surface: FootstepSurface?
@@ -260,6 +262,9 @@ public final class Game {
     var smokeEmitterIDs: [String]?
     var smokeStates: [String: SmokeGridState] = [:]
     var smokeForceSingleThreaded = false
+    var particleSystemCount = 0
+    var particleIDs: [String]?
+    var particleStates: [String: ParticleState] = [:]
     var deformables = DeformableRuntime()
     private var maskCache = MaskedTextures()
     /// The animated material library for the frame being built; see `presentedVisualMaterials`.
@@ -785,6 +790,8 @@ public final class Game {
         try entity.forceField?.validate(for: entity.id)
         try entity.smokeVolume?.validate(for: entity.id)
         try entity.smokeEmitter?.validate(for: entity.id)
+        try entity.particles?.validate(for: entity.id)
+        try entity.particles?.validateAssets(for: entity.id, in: assets)
         try entity.areaLight?.validate(for: entity.id)
         try entity.cellFracture?.validate(for: entity.id)
         if let interiorMat = entity.cellFracture?.options.interiorMaterial?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -833,6 +840,7 @@ public final class Game {
         refreshPhysics(entity, replacing: old)
         refreshFluid(entity, replacing: old)
         refreshSmoke(entity, replacing: old)
+        refreshParticles(entity, replacing: old)
     }
 
     // A worker can update an entire project on a small dispatch stack.
@@ -989,6 +997,8 @@ public final class Game {
             if entities[key]?.forceField != nil { forceFieldCount -= 1 }
             if entities[key]?.smokeVolume != nil { smokeVolumeCount -= 1 }
             smokeStates[key] = nil
+            if entities[key]?.particles != nil { particleSystemCount -= 1 }
+            particleStates[key] = nil
             if entities[key]?.areaLight != nil { areaLightCount -= 1 }
             fractureCache.remove(key)
             resetHair(key)
@@ -1017,6 +1027,7 @@ public final class Game {
         renderOrder = nil
         smokeIDs = nil
         smokeEmitterIDs = nil
+        particleIDs = nil
         invalidateOcean()
         return true
     }
@@ -1150,6 +1161,7 @@ public final class Game {
         if let pending { liquidStates[pending.id] = pending.task.finish() }
         advanceDeformables(coupleBodies: coupleBodies)
         if smokeVolumeCount > 0 { advanceSmokeVolumes() }
+        if particleSystemCount > 0 { advanceParticleSystems() }
     }
 
     /// Interactive hosts cap catch-up after a suspend. Replays use `step` directly.
@@ -1624,6 +1636,15 @@ public final class Game {
             draws.append(contentsOf: player.draws(camera: camera, cinematic: playback != nil, ground: self))
         }
         if let rain = rainDraw(camera: camera, weather: environment.weather) { draws.append(rain) }
+        var particleBatches: [ParticleBatch] = []
+        if particleSystemCount > 0 {
+            particleBatches = buildParticleBatches(eye: camera.position, forward: camera.forward,
+                                                   collectionFilter: collectionFilter)
+            if !indirect {
+                for batch in particleBatches { draws.append(contentsOf: batch.mergedDraws(camera: camera)) }
+                particleBatches = []
+            }
+        }
         var frame = RenderScene(camera: camera, draws: draws, sunDirection: normalized(environment.sunDirection),
                                 sunColor: environment.sunColor, fogDensity: environment.fogDensity,
                                 time: seconds, lights: environment.lights, waterLevel: waterLevel,
@@ -1659,6 +1680,7 @@ public final class Game {
         if player != nil && avatar == nil && !cutscenes.isEmpty { frame.residentTextures = Traveler.cinematicTextures }
         else { frame.residentTextures = actorMaps }
         if smokeVolumeCount > 0 { frame.volumes = buildRenderVolumes(eye: camera.position, collectionFilter: collectionFilter) }
+        if !particleBatches.isEmpty { frame.particles = particleBatches }
         return frame
     }
 
@@ -1824,7 +1846,7 @@ public final class Game {
     public func fork(suspendingGameplay: Bool = false) throws -> sending Game {
         let copy = Game(seed: seed, terrain: false)
         copy.terrain = terrain?.fork()
-        copy.install(try snapshot(startingWith: playback), library: assets, restored: entities)
+        copy.install(try snapshot(startingWith: playback), library: assets, restored: entities, prewarmParticles: false)
         copy.physicsWorld.changes = physicsWorld.changes
         if suspendingGameplay {
             // Stop driving the pose, but keep the exact visibility and
@@ -1840,6 +1862,7 @@ public final class Game {
         copy.oceanFrame = oceanFrame
         if let grid=oceanGrid, let sea=environment.ocean { copy.oceanGrid=OceanGrid(grid.bed,sea:sea) }
         if !smokeStates.isEmpty { copy.smokeStates = smokeStates }
+        if !particleStates.isEmpty { copy.particleStates = particleStates }
         copy.contacts = contacts
         return copy
     }
@@ -1949,6 +1972,8 @@ public final class Game {
             try entity.forceField?.validate(for: id)
             try entity.smokeVolume?.validate(for: id)
             try entity.smokeEmitter?.validate(for: id)
+            try entity.particles?.validate(for: id)
+            try entity.particles?.validateAssets(for: id, in: library)
             try entity.areaLight?.validate(for: id)
             try entity.cellFracture?.validate(for: id)
             if let interiorMat = entity.cellFracture?.options.interiorMaterial?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -2053,13 +2078,14 @@ public final class Game {
         install(canonical, library: library, restored: restored)
     }
 
-    func install(_ snapshot: Snapshot, library: Assets, restored: [String: Entity]) {
+    func install(_ snapshot: Snapshot, library: Assets, restored: [String: Entity], prewarmParticles: Bool = true) {
         assets = library
         entities = restored
         moving = Set(snapshot.entities.lazy.filter(\.moves).map(\.id))
         renderOrder = nil
         smokeIDs = nil
         smokeEmitterIDs = nil
+        particleIDs = nil
         colliderIDs = nil
         spatialIndex = nil
         emitterIDs = nil
@@ -2105,6 +2131,8 @@ public final class Game {
         basinMeshes.removeAll()
         smokeVolumeCount = snapshot.entities.lazy.filter { $0.smokeVolume != nil }.count
         smokeStates.removeAll()
+        particleSystemCount = snapshot.entities.lazy.filter { $0.particles != nil }.count
+        particleStates.removeAll()
         deformables = DeformableRuntime(states: snapshot.deformableStates ?? [:])
         clothIDs = nil
         clothMeshes.removeAll()
@@ -2156,5 +2184,6 @@ public final class Game {
         }
         let edits = snapshot.terrainEdits ?? []
         if let terrain, terrain.edits != edits { terrain.replaceEdits(edits) }
+        if prewarmParticles && particleSystemCount > 0 { prewarmParticleSystems() }
     }
 }

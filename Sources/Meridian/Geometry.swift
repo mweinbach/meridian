@@ -543,6 +543,8 @@ public struct RenderScene: Sendable {
     public var skin: SkinSettings?
     /// Active heterogeneous smoke, fire, and static fog volumes (camera-relative, up to 8).
     public var volumes: [RenderVolume] = []
+    /// Active deterministic instanced particle batches (camera-relative; empty for path tracers when expanded to `draws`).
+    public var particles: [ParticleBatch] = []
     var shelters: [WeatherShelter] = []
     var bloomEnabled: Bool { effects?.bloom ?? (waterLevel != nil) }
     public let time: Float
@@ -620,6 +622,7 @@ public struct RenderScene: Sendable {
         scene.skin = skin
         scene.shelters = shelters.map { $0.shifted(by: displacement) }
         if !volumes.isEmpty { scene.volumes = volumes.map { $0.shifted(by: displacement) } }
+        if !particles.isEmpty { scene.particles = particles.map { $0.shifted(by: displacement) } }
         scene.areaLights = areaLights
         return scene
     }
