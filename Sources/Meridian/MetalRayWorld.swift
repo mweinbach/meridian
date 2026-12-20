@@ -8,6 +8,7 @@ private struct MetalRayObject {
     let object: ObjectUniforms
     let vertices, indices: UInt64
     let albedo, normals, orm, emissive: MTLResourceID
+    let clearcoatMap, sheenMap, transmissionMap, opacityMap: MTLResourceID
     let triangleCount: UInt32
     let lightFirst: Int32
     let lightDivisions: UInt32
@@ -231,6 +232,10 @@ final class MetalRayWorld {
                                             indices: primitive.mesh.indices.gpuAddress, albedo: texture(draw.material.albedo),
                                             normals: texture(draw.material.normalMap), orm: texture(draw.material.orm),
                                             emissive: texture(draw.material.emissionMap),
+                                            clearcoatMap: texture(draw.material.clearcoatMap),
+                                            sheenMap: texture(draw.material.sheenMap),
+                                            transmissionMap: texture(draw.material.transmissionMap),
+                                            opacityMap: texture(draw.material.opacityMap),
                                             triangleCount: UInt32(draw.mesh.indexCount / 3),
                                             lightFirst: lights.tables[i].first, lightDivisions: UInt32(lights.tables[i].divisions),
                                             box: BoxUniforms(draw), forked: draw.material.forked ? 1 : 0)

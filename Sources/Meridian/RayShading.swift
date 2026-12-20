@@ -43,6 +43,10 @@ struct RayFrame: Sendable {
         y = cross(normal, x)
     }
 
+    init(x: V3, y: V3, z: V3) {
+        self.x = x; self.y = y; self.z = z
+    }
+
     func world(_ p: V3) -> V3 { x * p.x + y * p.y + z * p.z }
 
     static func spherical(_ cosine: Float, _ angle: Float) -> V3 {
@@ -133,7 +137,8 @@ extension SoftwareSurface {
         }
         let weather = lighting.surfaceWeather(at: position, kind: material.kind)
         if material.kind == .standard || material.kind == .foliage {
-            if material.albedo == nil && material.normalMap == nil && material.orm == nil {
+            if material.albedo == nil && material.normalMap == nil && material.orm == nil
+                && !material.hasPrincipledMaps && (material.anisotropy ?? 0) == 0 {
                 var plain = SoftwareSurface(material, hit.normal, SoftwareUV(uv: hit.uv, dx: .zero, dy: .zero))
                 plain.applyWeather(weather.wetness)
                 plain.applyBasinFilm(lighting,material:material,at:position)
@@ -183,6 +188,7 @@ extension SoftwareSurface {
             s.normal = hit.normal
         }
         if material.kind == .hair { s.character.orient(texture.bitangent, normal: s.normal) }
+        if (material.anisotropy ?? 0) > 0 { s.tangent = texture.tangent }
         if material.kind != .water && material.kind != .glass {
             s.applyWeather(weather.wetness)
             s.applyBasinFilm(lighting,material:material,at:position)

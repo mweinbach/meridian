@@ -34,6 +34,77 @@ float pbrGGXPDF(float nh, float a2, float vis) {
 float pbrGGXG1(float nl, float a2) {
     return 2.0f * nl / (nl + sqrt(a2 + (1.0f - a2) * nl * nl));
 }
+float2 pbrAnisoRoughness(float alpha, float anisotropy) {
+    float aspect = sqrt(max(0.01f, 1.0f - 0.9f * saturate(anisotropy)));
+    return float2(max(0.002f, alpha / aspect), max(0.002f, alpha * aspect));
+}
+float3x3 pbrTangentFrame(float3 n, float3 tangent, float rotation) {
+    float3 proj = tangent - n * dot(tangent, n);
+    float len2 = dot(proj, proj);
+    float3 t0;
+    if (len2 > 1e-10f && isfinite(len2)) {
+        t0 = proj * rsqrt(len2);
+    } else {
+        float3 ref = abs(n.y) > 0.95f ? float3(1.0f, 0.0f, 0.0f) : float3(0.0f, 1.0f, 0.0f);
+        t0 = unit(cross(ref, n));
+    }
+    float3 b0 = cross(n, t0);
+    if (rotation == 0.0f) return float3x3(t0, b0, n);
+    float phi = rotation * (2.0f * M_PI_F);
+    float c = cos(phi), s = sin(phi);
+    return float3x3(t0 * c + b0 * s, b0 * c - t0 * s, n);
+}
+float pbrGGXAnisoLambdaScale(float3 w, float3x3 frame, float2 a) {
+    float wx = a.x * dot(w, frame[0]);
+    float wy = a.y * dot(w, frame[1]);
+    float wz = dot(w, frame[2]);
+    return sqrt(wx * wx + wy * wy + wz * wz);
+}
+float2 pbrGGXAnisoEval(float3x3 frame, float nv, float nl, float3 l, float3 h, float2 a, float av) {
+    float hx = dot(h, frame[0]) / a.x;
+    float hy = dot(h, frame[1]) / a.y;
+    float hz = max(0.0f, dot(h, frame[2]));
+    float denom = hx * hx + hy * hy + hz * hz;
+    float d = 1.0f / max(1e-20f, M_PI_F * a.x * a.y * denom * denom);
+    float al = pbrGGXAnisoLambdaScale(l, frame, a);
+    float factor = d * 0.5f * nl / max(1e-12f, nl * av + nv * al);
+    float pdf = d * 0.5f / max(1e-12f, nv + av);
+    return float2(factor, pdf);
+}
+constant float pbrGGXEssTable[289] = {
+    \(PrincipledMath.ggxEssTable.map { String(format: "%.6ff", $0) }.joined(separator: ", "))
+};
+float pbrCatmullRom(float p0, float p1, float p2, float p3, float t) {
+    float t2 = t * t, t3 = t2 * t;
+    return 0.5f * ((2.0f * p1) + (p2 - p0) * t
+        + (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * t2
+        + (3.0f * p1 - p0 - 3.0f * p2 + p3) * t3);
+}
+float pbrGGXEssRow(int rj, int ix, float fx) {
+    int base = rj * 17;
+    float p1 = pbrGGXEssTable[base + ix], p2 = pbrGGXEssTable[base + ix + 1];
+    float p0 = ix > 0 ? pbrGGXEssTable[base + ix - 1] : 2.0f * p1 - p2;
+    float p3 = ix + 2 < 17 ? pbrGGXEssTable[base + ix + 2] : 2.0f * p2 - p1;
+    return pbrCatmullRom(p0, p1, p2, p3, fx);
+}
+float pbrGGXDirectionalAlbedo(float mu, float alpha) {
+    float r = sqrt(saturate(alpha));
+    float u = sqrt(saturate(mu));
+    float denom = u + r;
+    float q = denom > 1e-6f ? saturate((u / denom) * (1.0f + r)) : 1.0f;
+    float x = q * 16.0f, y = r * 16.0f;
+    int ix = clamp(int(x), 0, 15);
+    int iy = clamp(int(y), 0, 15);
+    float fx = x - float(ix), fy = y - float(iy);
+    float r1 = pbrGGXEssRow(iy, ix, fx), r2 = pbrGGXEssRow(iy + 1, ix, fx);
+    float r0 = iy > 0 ? pbrGGXEssRow(iy - 1, ix, fx) : 2.0f * r1 - r2;
+    float r3 = iy + 2 < 17 ? pbrGGXEssRow(iy + 2, ix, fx) : 2.0f * r2 - r1;
+    return clamp(pbrCatmullRom(r0, r1, r2, r3, fy) * 1.0007f, 0.05f, 1.0f);
+}
+float3 pbrMSCompensation(float3 f0, float mu, float alpha) {
+    float ess = pbrGGXDirectionalAlbedo(mu, alpha);
+    return float3(1.0f) + f0 * ((1.0f / ess) - 1.0f);
+}
 float pbrSheenAlpha(float roughness) {
     return max(0.07f, roughness * roughness);
 }
@@ -94,16 +165,16 @@ float3 pbrExtinction(float3 attColor, float attDist, bool thinWalled) {
     if (thinWalled || attDist <= 0.0f) return float3(0.0f);
     return -log(max(float3(1e-4f), attColor)) / attDist;
 }
-float3 pbrShadowPass(Object o, float cosTheta) {
-    float op = o.lights.w;
+float3 pbrShadowPass(Object o, float cosTheta, float opScale = 1.0f, float trScale = 1.0f) {
+    float op = o.lights.w * opScale;
     float pass = max(0.0f, 1.0f - op);
     float kind = o.material.x;
     bool allow = kind != glassKind && kind != waterKind && kind != liquidKind;
-    float tr = allow ? o.pbr3.x * (1.0f - o.color.w) : 0.0f;
+    float tr = allow ? o.pbr3.x * trScale * (1.0f - o.color.w) : 0.0f;
     if (tr <= 0.0f) return float3(pass);
     float ior = o.pbr0.y;
     float f = pbrFresnelDielectric(abs(cosTheta), 1.0f / ior);
-    bool thin = o.pbr5.z > 0.5f;
+    bool thin = (uint(o.lights.z) & 64u) != 0u;
     float3 c = saturate(o.color.rgb);
     float3 tint = thin ? c : sqrt(c);
     if (!thin && o.pbr3.y > 0.0f) {
@@ -136,7 +207,8 @@ float3 pbrAmbient(float3 dir, constant Frame &f) {
 
 float3 pbrRasterBRDF(float3 n, float3 v, float3 l, float nv, float visible,
                      float3 diffuseKD, float3 f0Base, float3 f90Base,
-                     float aB2, float visB, float tr, float eta,
+                     float aB2, float visB, float3x3 anisoFrame, float2 anisoA, float avB,
+                     bool useAnisoOrMS, float3 msScale, float tr, float eta,
                      float coat, float aC2, float visC,
                      float3 sheenColor, float alphaS, float belowCoat, float sheenAtten,
                      bool hasSSS, float sss, float3 wrap, float3 wrapDenom, float3 sssThrough, bool thinWalled) {
@@ -163,13 +235,17 @@ float3 pbrRasterBRDF(float3 n, float3 v, float3 l, float nv, float visible,
         float3 h = unit(v + l);
         float nh = saturate(dot(n, h));
         float vh = saturate(dot(v, h));
-        float sPDF = pbrGGXPDF(nh, aB2, visB);
-        float g1B = pbrGGXG1(nl, aB2);
+        float sFactor;
+        if (useAnisoOrMS) {
+            sFactor = pbrGGXAnisoEval(anisoFrame, nv, nl, l, h, anisoA, avB).x;
+        } else {
+            sFactor = pbrGGXPDF(nh, aB2, visB) * pbrGGXG1(nl, aB2);
+        }
         float3 fB = pbrSchlick3(vh, f0Base, f90Base);
-        baseOut += fB * (sPDF * g1B * visible);
+        baseOut += fB * msScale * (sFactor * visible);
         if (tr > 0.0f) {
             float fg = pbrFresnelDielectric(vh, eta);
-            baseOut += float3(tr * fg * sPDF * g1B * visible);
+            baseOut += float3(tr * fg * sFactor * visible);
         }
         if (coat > 0.0f) {
             float cPDF = pbrGGXPDF(nh, aC2, visC);
@@ -187,20 +263,24 @@ float3 pbrRasterBRDF(float3 n, float3 v, float3 l, float nv, float visible,
 float4 pbrRasterSurface(Surface in, float3 rawBase, float metalness, float rawRough, float3 n, float3 geom,
                         float occlusion, float3 v, float visibility, constant Frame &f, constant Object &o,
                         texture2d<float> atlas, texture2d<float> panorama, texture2d<float> backdrop,
-                        float3 glow, float3 extraEmit\(area ? ", constant AreaLights &areaLights, depth2d<float> localShadows" : "")) {
+                        float3 glow, float3 extraEmit, float4 pbrMap\(area ? ", constant AreaLights &areaLights, depth2d<float> localShadows" : "")) {
     if (dot(n, v) < 0.0f) n = -n;
     if (dot(geom, v) < 0.0f) geom = -geom;
     float nv = max(0.001f, dot(n, v));
-    float specular = o.pbr0.x, ior = o.pbr0.y, coat = o.pbr0.z, coatRough = o.pbr0.w;
+    uint pbrFlags = uint(o.lights.z);
+    float specular = o.pbr0.x, ior = o.pbr0.y, coat = o.pbr0.z * pbrMap.x, coatRough = o.pbr0.w;
     float3 specTint = o.pbr1.xyz;
-    float sheen = o.pbr1.w;
+    float sheen = o.pbr1.w * pbrMap.y;
     float3 sheenTint = o.pbr2.xyz;
     float sheenRough = o.pbr2.w;
-    float transmission = o.pbr3.x, attDist = o.pbr3.y, sss = o.pbr3.z, sssScale = o.pbr3.w;
+    float transmission = o.pbr3.x * pbrMap.z, attDist = o.pbr3.y, sss = o.pbr3.z, sssScale = o.pbr3.w;
     float3 attColor = o.pbr4.xyz;
     float3 sssRadius = float3(o.pbr4.w, o.pbr5.x, o.pbr5.y);
-    bool thinWalled = o.pbr5.z > 0.5f;
-    float opacity = o.lights.w;
+    float anisotropy = o.pbr5.z, anisoRot = o.pbr5.w;
+    bool thinWalled = (pbrFlags & 64u) != 0u;
+    bool useAniso = (pbrFlags & 128u) != 0u && anisotropy > 0.0f;
+    bool useMS = (pbrFlags & 256u) != 0u;
+    float opacity = o.lights.w * pbrMap.w;
 
     float3 f90D;
     float3 f0D = pbrDielectricF0(ior, specular, specTint, f90D);
@@ -214,6 +294,20 @@ float4 pbrRasterSurface(Surface in, float3 rawBase, float metalness, float rawRo
     float baseR = max(0.02f, rawRough);
     float alphaB = max(0.002f, baseR * baseR), aB2 = alphaB * alphaB;
     float visB = pbrGGXVis(nv, aB2);
+    float3 meshTangent = float3(0.0f);
+    if (useAniso) {
+        float3 dpx = dfdx(in.relative), dpy = dfdy(in.relative);
+        float2 du = dfdx(in.uv), dv = dfdy(in.uv);
+        float det = du.x * dv.y - du.y * dv.x;
+        if (abs(det) > 1e-12f) meshTangent = (dpx * dv.y - dpy * du.y) / det;
+    }
+    float3x3 anisoFrame = useAniso ? pbrTangentFrame(n, meshTangent, anisoRot) : pbrTangentFrame(n, float3(0.0f), 0.0f);
+    float2 anisoA = useAniso ? pbrAnisoRoughness(alphaB, anisotropy) : float2(alphaB);
+    float avB = useAniso ? pbrGGXAnisoLambdaScale(v, anisoFrame, anisoA) : sqrt(aB2 + (1.0f - aB2) * nv * nv);
+    float specSumW = metalness + opDiel;
+    float3 f0Eff = specSumW > 1e-6f ? f0Base / specSumW : float3(0.0f);
+    float3 msScale = useMS ? pbrMSCompensation(f0Eff, nv, alphaB) : float3(1.0f);
+    bool useAnisoOrMS = useAniso || useMS;
     float eta = 1.0f / ior;
 
     float coatR = max(0.02f, coatRough);
@@ -244,7 +338,7 @@ float4 pbrRasterSurface(Surface in, float3 rawBase, float metalness, float rawRo
     float3 filteredBase = mix(envBase, ambient, baseR * baseR);
     float g = fifth(1.0f - saturate(nv));
     float3 envFBase = mix(f0Base, max(f90Base * (1.0f - baseR), f0Base), g);
-    float3 envSpec = filteredBase * envFBase * (1.0f - 0.56f * baseR);
+    float3 envSpec = filteredBase * envFBase * (1.0f - 0.56f * baseR) * msScale;
     float3 indirectBase = ambient * diffuseKD + envSpec;
     if (tr > 0.0f) {
         float fgNV = pbrFresnelDielectric(nv, eta);
@@ -263,7 +357,8 @@ float4 pbrRasterSurface(Surface in, float3 rawBase, float metalness, float rawRo
     }
     lit *= occlusion;
 
-    lit += pbrRasterBRDF(n, v, f.sun.xyz, nv, visibility, diffuseKD, f0Base, f90Base, aB2, visB, tr, eta,
+    lit += pbrRasterBRDF(n, v, f.sun.xyz, nv, visibility, diffuseKD, f0Base, f90Base, aB2, visB,
+                         anisoFrame, anisoA, avB, useAnisoOrMS, msScale, tr, eta,
                          coat, aC2, visC, sheenColor, alphaS, belowCoat, sheenAtten,
                          hasSSS, sss, wrap, wrapDenom, sssThrough, thinWalled) * f.radiance.xyz;
     uint2 tile = min(uint2(15, 8), uint2(in.clip.xy * f.viewport.xy * float2(16.0f, 9.0f)));
@@ -278,7 +373,8 @@ float4 pbrRasterSurface(Surface in, float3 rawBase, float metalness, float rawRo
         float3 l = unit(delta);
         float cone = spotWeight(f.lights[i], l);
         if (cone > 0.0f) {
-            lit += pbrRasterBRDF(n, v, l, nv, \(area ? "pointLocalShadow(i, areaLights, localVis)" : "1.0f"), diffuseKD, f0Base, f90Base, aB2, visB, tr, eta,
+            lit += pbrRasterBRDF(n, v, l, nv, \(area ? "pointLocalShadow(i, areaLights, localVis)" : "1.0f"), diffuseKD, f0Base, f90Base, aB2, visB,
+                                 anisoFrame, anisoA, avB, useAnisoOrMS, msScale, tr, eta,
                                  coat, aC2, visC, sheenColor, alphaS, belowCoat, sheenAtten,
                                  hasSSS, sss, wrap, wrapDenom, sssThrough, thinWalled)
                 * f.lights[i].power.xyz * (cone * fade * fade / max(0.01f, d2));
@@ -385,7 +481,9 @@ constant AreaLights &areaLights [[buffer(5)]], depth2d<float> localShadows [[tex
                         texture2d<float> mirror [[texture(4)]], texture2d<float> atlas [[texture(5)]],
                         texture2d<float> panorama [[texture(6)]], texture2d<float> backdrop [[texture(7)]],
                         texture2d<float> exits [[texture(8)]], depth2d<float> wideShadow [[texture(9)]],
-                        texture2d<float> shoreline [[texture(10)]], texture2d<float> emissive [[texture(11)]]) {
+                        texture2d<float> shoreline [[texture(10)]], texture2d<float> emissive [[texture(11)]],
+                        texture2d<float> clearcoatMap [[texture(15)]], texture2d<float> sheenMap [[texture(16)]],
+                        texture2d<float> transmissionMap [[texture(17)]], texture2d<float> opacityMap [[texture(18)]]) {
     if (f.effects.y > 0 && in.relative.y + f.effects.x < 0) discard_fragment();
     float4 texel = albedo.sample(tiled, in.uv);
     if (texel.a < o.material.y) discard_fragment();
@@ -404,9 +502,15 @@ constant AreaLights &areaLights [[buffer(5)]], depth2d<float> localShadows [[tex
     float metalness = saturate(o.color.w * factors.b);
     float occlusion = saturate(factors.r);
     float visibility = sunlight(in.relative, n, f, shadowMap, wideShadow, 0.0f, false);
+    uint pbrFlags = uint(o.lights.z);
+    float4 pbrMap = float4(1.0f);
+    if ((pbrFlags & 512u) != 0u) pbrMap.x = saturate(clearcoatMap.sample(tiled, in.uv).r);
+    if ((pbrFlags & 1024u) != 0u) pbrMap.y = saturate(sheenMap.sample(tiled, in.uv).r);
+    if ((pbrFlags & 2048u) != 0u) pbrMap.z = saturate(transmissionMap.sample(tiled, in.uv).r);
+    if ((pbrFlags & 4096u) != 0u) pbrMap.w = saturate(opacityMap.sample(tiled, in.uv).r);
     float3 extraEmit = float3(0.0f);
 \(emitterEval)    return pbrRasterSurface(in, rawBase, metalness, rawRough, n, geom, occlusion, v,
-                            visibility, f, o, atlas, panorama, backdrop, glow, extraEmit\(area ? ", areaLights, localShadows" : ""));
+                            visibility, f, o, atlas, panorama, backdrop, glow, extraEmit, pbrMap\(area ? ", areaLights, localShadows" : ""));
 }
 """
 }

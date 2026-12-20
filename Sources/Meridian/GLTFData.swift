@@ -67,9 +67,24 @@ struct GLTFDocument: Decodable {
         struct Strength: Decodable { let emissiveStrength: Float? }
         struct IOR: Decodable { let ior: Float? }
         struct Specular: Decodable { let specularFactor: Float?; let specularColorFactor: V3? }
-        struct Clearcoat: Decodable { let clearcoatFactor: Float?; let clearcoatRoughnessFactor: Float? }
-        struct Sheen: Decodable { let sheenColorFactor: V3?; let sheenRoughnessFactor: Float? }
-        struct Transmission: Decodable { let transmissionFactor: Float? }
+        struct Clearcoat: Decodable {
+            let clearcoatFactor: Float?
+            let clearcoatTexture: TextureInfo?
+            let clearcoatRoughnessFactor: Float?
+        }
+        struct Sheen: Decodable {
+            let sheenColorFactor: V3?
+            let sheenColorTexture: TextureInfo?
+            let sheenRoughnessFactor: Float?
+        }
+        struct Transmission: Decodable {
+            let transmissionFactor: Float?
+            let transmissionTexture: TextureInfo?
+        }
+        struct Anisotropy: Decodable {
+            let anisotropyStrength: Float?
+            let anisotropyRotation: Float?
+        }
         struct Volume: Decodable { let thicknessFactor: Float?; let attenuationColor: V3?; let attenuationDistance: Float? }
         struct Extensions: Decodable {
             let KHR_materials_emissive_strength: Strength?
@@ -78,6 +93,7 @@ struct GLTFDocument: Decodable {
             let KHR_materials_clearcoat: Clearcoat?
             let KHR_materials_sheen: Sheen?
             let KHR_materials_transmission: Transmission?
+            let KHR_materials_anisotropy: Anisotropy?
             let KHR_materials_volume: Volume?
         }
         let name: String?
@@ -201,7 +217,8 @@ final class GLTFSource {
             switch name {
             case "KHR_mesh_quantization", "KHR_texture_transform", "KHR_materials_emissive_strength",
                  "KHR_materials_ior", "KHR_materials_specular", "KHR_materials_clearcoat",
-                 "KHR_materials_sheen", "KHR_materials_transmission", "KHR_materials_volume": break
+                 "KHR_materials_sheen", "KHR_materials_transmission", "KHR_materials_volume",
+                 "KHR_materials_anisotropy": break
             default: throw GLTFError("Unsupported required extension \(name)")
             }
         }

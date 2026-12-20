@@ -69,21 +69,50 @@ import SwiftUI
                 let sss = (m.subsurface ?? 0) * (1 - m.metallic)
                 let diffuse = base * (1 - m.metallic) * (glass ? 0.35 : (1 - tr))
                 let f0 = dielF0 * (1 - m.metallic) + base * m.metallic
-                func ggx(_ l: V3, _ rough: Float, _ f0L: V3) -> V3 {
+                let aniso = m.anisotropy ?? 0
+                let anisoRot = m.anisotropyRotation ?? 0
+                let msOn = m.energyCompensation == true
+                let tRef = abs(n.y) < 0.95 ? V3(0, 1, 0) : V3(1, 0, 0)
+                let t0 = normalized(cross(tRef, n))
+                let b0 = cross(n, t0)
+                let phi = anisoRot * 2 * .pi
+                let tDir = t0 * cosf(phi) + b0 * sinf(phi)
+                let bDir = b0 * cosf(phi) - t0 * sinf(phi)
+                let msBoost: V3 = msOn ? (V3(repeating: 1) + f0 * (0.85 * r * r)) : V3(repeating: 1)
+                func ggx(_ l: V3, _ rough: Float, _ f0L: V3, _ anisotropic: Bool) -> V3 {
                     let nl = max(0, dot(n, l))
                     guard nl > 0 else { return .zero }
                     let h = normalized(l + V3(0, 0, 1)), nh = max(0, dot(n, h)), nv = max(0.02, n.z)
-                    let a2L = rough * rough * rough * rough
-                    let dd = nh * nh * (a2L - 1) + 1, distribution = a2L / (.pi * dd * dd)
-                    let k = (rough + 1) * (rough + 1) / 8, g = nv / (nv * (1 - k) + k) * nl / (nl * (1 - k) + k)
+                    let alpha = max(0.002, rough * rough)
+                    let distribution: Float
+                    let g: Float
+                    if anisotropic && aniso > 0 {
+                        let aspect = sqrtf(max(0.01, 1 - 0.9 * aniso))
+                        let ax = max(0.002, alpha / aspect), ay = max(0.002, alpha * aspect)
+                        let hx = dot(h, tDir) / ax, hy = dot(h, bDir) / ay
+                        let dd = hx * hx + hy * hy + nh * nh
+                        distribution = 1 / max(1e-20, .pi * ax * ay * dd * dd)
+                        let vx = ax * tDir.z, vy = ay * bDir.z
+                        let av = sqrtf(vx * vx + vy * vy + nv * nv)
+                        let lx = ax * dot(l, tDir), ly = ay * dot(l, bDir)
+                        let al = sqrtf(lx * lx + ly * ly + nl * nl)
+                        g = 2 * nv * nl / max(1e-12, nl * av + nv * al)
+                    } else {
+                        let a2L = alpha * alpha
+                        let dd = nh * nh * (a2L - 1) + 1
+                        distribution = a2L / (.pi * dd * dd)
+                        let k = (rough + 1) * (rough + 1) / 8
+                        g = nv / (nv * (1 - k) + k) * nl / (nl * (1 - k) + k)
+                    }
                     let fresnel = f0L + (V3(repeating: 1) - f0L) * powf(1 - max(0, dot(h, V3(0, 0, 1))), 5)
-                    return fresnel * (distribution * g / (4 * nv * nl + 1e-4)) * nl
+                    let comp = anisotropic ? msBoost : V3(repeating: 1)
+                    return fresnel * comp * (distribution * g / (4 * nv * nl + 1e-4)) * nl
                 }
                 func lobe(_ l: V3, _ intensity: Float) -> V3 {
                     let nl = dot(n, l)
                     let diffTerm = sss > 0 ? max(0, (nl + 0.35 * sss) / (1 + 0.35 * sss)) : max(0, nl)
-                    var out = (diffuse / .pi) * diffTerm + ggx(l, r, f0)
-                    if coat > 0 { out += ggx(l, coatR, V3(repeating: 0.04)) * coat }
+                    var out = (diffuse / .pi) * diffTerm + ggx(l, r, f0, true)
+                    if coat > 0 { out += ggx(l, coatR, V3(repeating: 0.04), false) * coat }
                     return out * intensity
                 }
                 let sky = V3(0.55, 0.62, 0.72) * (0.5 + 0.5 * n.y) + V3(0.22, 0.2, 0.18) * (0.5 - 0.5 * n.y)

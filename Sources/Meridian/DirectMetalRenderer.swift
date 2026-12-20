@@ -480,6 +480,12 @@ public final class DirectMetalRenderer {
                 table.setTexture(try texture(material.orm, frame: frame), index: 2)
                 table.setTexture(try texture(material.emissionMap, frame: frame), index: 11)
                 table.setTexture(try texture(draw.irradiance?.texture, frame: frame), index: 5)
+                if variant == 4 {
+                    table.setTexture(try texture(material.clearcoatMap, frame: frame), index: 15)
+                    table.setTexture(try texture(material.sheenMap, frame: frame), index: 16)
+                    table.setTexture(try texture(material.transmissionMap, frame: frame), index: 17)
+                    table.setTexture(try texture(material.opacityMap, frame: frame), index: 18)
+                }
             }
             Self.submit(draw, mesh, to: encoder)
         }

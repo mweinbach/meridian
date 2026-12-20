@@ -66,6 +66,15 @@ public struct VisualMaterial: Codable, Sendable, Equatable {
     public var subsurfaceScale: Float?
     /// Smooth geometric opacity in `0...1` (default `1`), distinct from `alphaCutoff`.
     public var opacity: Float?
+    /// Anisotropic GGX microfacet strength in `0...1` (default `0`, isotropic).
+    public var anisotropy: Float?
+    /// Anisotropic tangent frame rotation in `0...1` turns (`0...2*pi` radians, matching Blender; default `0`).
+    public var anisotropyRotation: Float?
+    /// Enables Turquin analytic multiple-scattering GGX energy compensation when `true`.
+    /// `nil` or `false` keeps legacy single-scattering renders bit-identical.
+    public var energyCompensation: Bool?
+    /// Optional single-channel (`r`) texture keys multiplying clearcoat, sheen, transmission, and opacity.
+    public var clearcoatMap, sheenMap, transmissionMap, opacityMap: String?
 
     public static let specularRange: ClosedRange<Float> = 0...2
     public static let iorRange: ClosedRange<Float> = 1...3
@@ -83,7 +92,10 @@ public struct VisualMaterial: Codable, Sendable, Equatable {
                 sheen: Float? = nil, sheenRoughness: Float? = nil, sheenTint: V3? = nil,
                 transmission: Float? = nil, attenuationColor: V3? = nil, attenuationDistance: Float? = nil,
                 thinWalled: Bool? = nil, subsurface: Float? = nil, subsurfaceRadius: V3? = nil,
-                subsurfaceScale: Float? = nil, opacity: Float? = nil) {
+                subsurfaceScale: Float? = nil, opacity: Float? = nil,
+                anisotropy: Float? = nil, anisotropyRotation: Float? = nil, energyCompensation: Bool? = nil,
+                clearcoatMap: String? = nil, sheenMap: String? = nil,
+                transmissionMap: String? = nil, opacityMap: String? = nil) {
         self.emissionMap = emissionMap
         self.emissionStrength = emissionStrength
         self.color = color
@@ -114,6 +126,13 @@ public struct VisualMaterial: Codable, Sendable, Equatable {
         self.subsurfaceRadius = subsurfaceRadius
         self.subsurfaceScale = subsurfaceScale
         self.opacity = opacity
+        self.anisotropy = anisotropy
+        self.anisotropyRotation = anisotropyRotation
+        self.energyCompensation = energyCompensation
+        self.clearcoatMap = clearcoatMap
+        self.sheenMap = sheenMap
+        self.transmissionMap = transmissionMap
+        self.opacityMap = opacityMap
     }
 
     public init(from decoder: Decoder) throws {
@@ -149,6 +168,13 @@ public struct VisualMaterial: Codable, Sendable, Equatable {
         subsurfaceRadius = try c.decodeIfPresent(V3.self, forKey: .subsurfaceRadius)
         subsurfaceScale = try c.decodeIfPresent(Float.self, forKey: .subsurfaceScale)
         opacity = try c.decodeIfPresent(Float.self, forKey: .opacity)
+        anisotropy = try c.decodeIfPresent(Float.self, forKey: .anisotropy)
+        anisotropyRotation = try c.decodeIfPresent(Float.self, forKey: .anisotropyRotation)
+        energyCompensation = try c.decodeIfPresent(Bool.self, forKey: .energyCompensation)
+        clearcoatMap = try c.decodeIfPresent(String.self, forKey: .clearcoatMap)
+        sheenMap = try c.decodeIfPresent(String.self, forKey: .sheenMap)
+        transmissionMap = try c.decodeIfPresent(String.self, forKey: .transmissionMap)
+        opacityMap = try c.decodeIfPresent(String.self, forKey: .opacityMap)
     }
 
     /// Plain-language reason the material is invalid, or `nil` when valid.
@@ -160,7 +186,8 @@ public struct VisualMaterial: Codable, Sendable, Equatable {
         if let alphaCutoff, !(0...1).contains(alphaCutoff) { return "alphaCutoff must be in 0...1" }
         guard uv?.isValid != false else { return "uv must be a valid UV transform" }
         guard Self.validStrength(emissionStrength) else { return "emissionStrength must be in 0...65504" }
-        for key in [texture, normalMap, orm, height, emissionMap, physicalMaterial] where key.map(Self.validKey) == false {
+        for key in [texture, normalMap, orm, height, emissionMap, physicalMaterial,
+                    clearcoatMap, sheenMap, transmissionMap, opacityMap] where key.map(Self.validKey) == false {
             return "asset keys must be non-empty and at most 160 characters"
         }
         if let specular, !Self.specularRange.contains(specular) { return "specular must be in 0...2" }
@@ -186,6 +213,8 @@ public struct VisualMaterial: Codable, Sendable, Equatable {
             return "subsurfaceScale must be in 0...10"
         }
         if let opacity, !(0...1).contains(opacity) { return "opacity must be in 0...1" }
+        if let anisotropy, !(0...1).contains(anisotropy) { return "anisotropy must be in 0...1" }
+        if let anisotropyRotation, !(0...1).contains(anisotropyRotation) { return "anisotropyRotation must be in 0...1" }
         return nil
     }
 
@@ -198,7 +227,8 @@ public struct VisualMaterial: Codable, Sendable, Equatable {
     /// Texture keys with the asset kind each slot requires.
     public var maps: [(key: String, kind: String)] {
         [(texture, "texture"), (normalMap, "normal"), (orm, "orm"), (height, "height"),
-         (emissionMap, "texture")].compactMap { key, kind in
+         (emissionMap, "texture"), (clearcoatMap, "texture"), (sheenMap, "texture"),
+         (transmissionMap, "texture"), (opacityMap, "texture")].compactMap { key, kind in
             key.map { ($0, kind) }
         }
     }
@@ -271,9 +301,10 @@ public struct VisualMaterial: Codable, Sendable, Equatable {
     /// Resolve an entity's bound material's principled BSDF layers onto a `Material`.
     /// Non-nil fields on the bound `VisualMaterial` override the material; `nil` fields
     /// leave the existing value intact (so a model part's imported glTF layers survive).
-    public static func applyLayers(of entity: Entity, library: [String: VisualMaterial], to material: inout Material) {
+    public static func applyLayers(of entity: Entity, library: [String: VisualMaterial],
+                                   textures: [String: Texture2D] = [:], to material: inout Material) {
         guard let key = entity.visualMaterial, let m = named(key, library: library) else { return }
-        material.applyLayers(from: m)
+        material.applyLayers(from: m, textures: textures)
     }
 
     /// Copy the optional principled BSDF layer fields from `other`.
@@ -294,6 +325,13 @@ public struct VisualMaterial: Codable, Sendable, Equatable {
         subsurfaceRadius = other.subsurfaceRadius
         subsurfaceScale = other.subsurfaceScale
         opacity = other.opacity
+        anisotropy = other.anisotropy
+        anisotropyRotation = other.anisotropyRotation
+        energyCompensation = other.energyCompensation
+        clearcoatMap = other.clearcoatMap
+        sheenMap = other.sheenMap
+        transmissionMap = other.transmissionMap
+        opacityMap = other.opacityMap
     }
 
     /// Copy the optional principled BSDF layer fields from a render `Material`.
@@ -314,6 +352,9 @@ public struct VisualMaterial: Codable, Sendable, Equatable {
         subsurfaceRadius = other.subsurfaceRadius
         subsurfaceScale = other.subsurfaceScale
         opacity = other.opacity
+        anisotropy = other.anisotropy
+        anisotropyRotation = other.anisotropyRotation
+        energyCompensation = other.energyCompensation
     }
 
     /// Capture an entity's inline look. `neutral` clears those fields so the

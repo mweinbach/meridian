@@ -80,12 +80,21 @@ final class GLTFMaterials {
         }
         var cutoff: Float
         var opacity: Float?
+        var opacityMap: Texture2D?
         switch data.alphaMode ?? "OPAQUE" {
         case "OPAQUE": cutoff = 0
         case "MASK": cutoff = data.alphaCutoff ?? 0.5
         case "BLEND":
             cutoff = 0
             if color.w < 1 { opacity = color.w }
+            if let level = albedo?.levels.first {
+                let count = level.width * level.height
+                if (0..<count).contains(where: { level[$0].w < 0.9999 }) {
+                    opacityMap = Self.linearMap(width: level.width, height: level.height) { i in
+                        V4(repeating: saturate(level[i].w))
+                    }
+                }
+            }
         default: throw GLTFError("Invalid alpha mode")
         }
         guard cutoff >= 0 else { throw GLTFError("Invalid alpha cutoff") }
@@ -110,16 +119,17 @@ final class GLTFMaterials {
         var material = Material(color: V3(color.x, color.y, color.z), metallic: metal, roughness: roughness,
                                 emission: emission, albedo: albedo, normalMap: normal,
                                 kind: data.extras?.shading?.kind ?? .standard, orm: packed, alphaCutoff: cutoff,
-                                irisRadius: data.extras?.irisRadius, emissionMap: glow, opacity: opacity)
+                                irisRadius: data.extras?.irisRadius, emissionMap: glow, opacity: opacity,
+                                opacityMap: opacityMap)
         if let ext = data.extensions {
-            try Self.applyExtensions(ext, to: &material)
+            try applyExtensions(ext, mapping: &mapping, to: &material)
         }
         let result = GLTFSurface(material: material, mapping: mapping)
         surfaces[index] = result
         return result
     }
 
-    private static func applyExtensions(_ ext: GLTFDocument.Surface.Extensions, to m: inout Material) throws {
+    private func applyExtensions(_ ext: GLTFDocument.Surface.Extensions, mapping: inout GLTFMapping?, to m: inout Material) throws {
         func checkUnit(_ v: Float) throws -> Float {
             guard (0...1).contains(v) else { throw GLTFError("Invalid material extension factor") }
             return v
@@ -148,9 +158,19 @@ final class GLTFMaterials {
                 if spec.specularColorFactor != nil { m.specularTint = tint }
             }
         }
+        func sharedTexture(_ info: GLTFDocument.TextureInfo?, sRGB: Bool) throws -> Texture2D? {
+            guard let info else { return nil }
+            let uv = try GLTFMapping(info)
+            if mapping == nil { mapping = uv }
+            guard uv == mapping else { return nil }
+            return try texture(info, sRGB: sRGB)
+        }
         if let coat = ext.KHR_materials_clearcoat {
             if let v = coat.clearcoatFactor { m.clearcoat = try checkUnit(v) }
             if let v = coat.clearcoatRoughnessFactor { m.clearcoatRoughness = try checkUnit(v) }
+            if (coat.clearcoatFactor ?? 0) > 0, let map = try sharedTexture(coat.clearcoatTexture, sRGB: false) {
+                m.clearcoatMap = map
+            }
         }
         if let sheen = ext.KHR_materials_sheen {
             if let c = sheen.sheenColorFactor {
@@ -160,9 +180,29 @@ final class GLTFMaterials {
                 if peak > 0 { m.sheenTint = valid / peak }
             }
             if let v = sheen.sheenRoughnessFactor { m.sheenRoughness = try checkUnit(v) }
+            if (m.sheen ?? 0) > 0, let map = try sharedTexture(sheen.sheenColorTexture, sRGB: true),
+               let level = map.levels.first {
+                m.sheenMap = Self.linearMap(width: level.width, height: level.height) { i in
+                    let p = level[i]
+                    return V4(repeating: saturate(max(p.x, max(p.y, p.z))))
+                }
+            }
         }
-        if let tr = ext.KHR_materials_transmission, let v = tr.transmissionFactor {
-            m.transmission = try checkUnit(v)
+        if let tr = ext.KHR_materials_transmission {
+            if let v = tr.transmissionFactor { m.transmission = try checkUnit(v) }
+            if (tr.transmissionFactor ?? 0) > 0, let map = try sharedTexture(tr.transmissionTexture, sRGB: false) {
+                m.transmissionMap = map
+            }
+        }
+        if let aniso = ext.KHR_materials_anisotropy {
+            if let v = aniso.anisotropyStrength { m.anisotropy = try checkUnit(v) }
+            if let r = aniso.anisotropyRotation {
+                guard r.isFinite else { throw GLTFError("Invalid material anisotropyRotation") }
+                var turns = (r / (2 * Float.pi)).truncatingRemainder(dividingBy: 1)
+                if turns < 0 { turns += 1 }
+                if turns >= 1 { turns = 0 }
+                m.anisotropyRotation = turns
+            }
         }
         if let vol = ext.KHR_materials_volume {
             if let t = vol.thicknessFactor {

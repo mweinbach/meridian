@@ -52,7 +52,7 @@ public struct SculptPartMaterial: Codable, Sendable, Equatable {
             emissionMap: fallback.emissionMap.flatMap { assets.textures[$0] }
         )
         if m.emissionMap != nil, fallback.emission == .zero { m.emission = V3(repeating: fallback.emissionStrength ?? 1) }
-        m.applyLayers(from: fallback)
+        m.applyLayers(from: fallback, textures: assets.textures)
         return (m, name)
     }
 }

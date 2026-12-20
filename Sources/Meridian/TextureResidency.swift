@@ -62,7 +62,7 @@ struct TextureDemand {
         for draw in draws where draw.mesh.indexCount > 0 {
             pin(draw.irradiance?.texture)
             let m = draw.material
-            guard m.albedo != nil || m.normalMap != nil || m.orm != nil || m.emissionMap != nil else { continue }
+            guard m.albedo != nil || m.normalMap != nil || m.orm != nil || m.emissionMap != nil || m.hasPrincipledMaps else { continue }
             // The sea addresses explicit mip levels and the landscape uses
             // several unrelated scales on one chart. Do not change either.
             let pixels: Float
@@ -83,6 +83,10 @@ struct TextureDemand {
             request(m.normalMap, pixels: pixels)
             request(m.orm, pixels: pixels)
             request(m.emissionMap, pixels: pixels)
+            request(m.clearcoatMap, pixels: pixels)
+            request(m.sheenMap, pixels: pixels)
+            request(m.transmissionMap, pixels: pixels)
+            request(m.opacityMap, pixels: pixels)
         }
     }
 
@@ -163,11 +167,12 @@ extension RenderScene {
             let forward = view.forward, right = view.right, up = view.up
             for draw in allDraws {
                 let m = draw.material
-                guard m.albedo != nil || m.normalMap != nil || m.orm != nil || m.emissionMap != nil else { continue }
+                guard m.albedo != nil || m.normalMap != nil || m.orm != nil || m.emissionMap != nil || m.hasPrincipledMaps else { continue }
                 let p = draw.offset + delta, r = draw.radius, z = dot(p,forward)
                 guard z + r >= view.near, z - r <= view.far,
                       abs(dot(p,right)) <= x*z + r*nx, abs(dot(p,up)) <= y*z + r*ny else { continue }
-                for map in [m.albedo, m.normalMap, m.orm, m.emissionMap] {
+                for map in [m.albedo, m.normalMap, m.orm, m.emissionMap,
+                            m.clearcoatMap, m.sheenMap, m.transmissionMap, m.opacityMap] {
                     if let map, seen.insert(ObjectIdentifier(map)).inserted { result.append(map) }
                 }
             }
