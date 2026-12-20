@@ -109,6 +109,7 @@ final class CollectionAgentTests: XCTestCase {
         XCTAssertEqual(try setProps.at("/hidden/type"), .string("boolean"))
         XCTAssertEqual(try setProps.at("/renderHidden/type"), .string("boolean"))
         XCTAssertEqual(try setProps.at("/locked/type"), .string("boolean"))
+        XCTAssertEqual(try setProps.at("/parent/type"), .array([.string("string"), .string("null")]))
         XCTAssertEqual(try setProps.at("/entities/items/type"), .string("string"))
         XCTAssertEqual(try props("removeCollection").at("/ifExists/type"), .string("boolean"))
         XCTAssertEqual(try props("listCollections").at("/entity/type"), .string("string"))
@@ -127,7 +128,9 @@ final class CollectionAgentTests: XCTestCase {
         let end = tail.range(of: "\n## Mesh edit mode")?.lowerBound ?? tail.endIndex
         let section = String(tail[..<end])
         XCTAssertTrue(section.contains("## Asset Browser"), "Expected ## Asset Browser section")
+        XCTAssertTrue(section.contains("## Command Palette, Workspace Presets, and Quad-View"), "Expected Command Palette section")
         XCTAssertFalse(section.contains("\u{2014}"), "Added Authoring.md sections must not contain em dashes")
+        XCTAssertFalse(section.contains("\u{2013}"), "Added Authoring.md sections must not contain en dashes")
 
         var inBlock = false
         var executed = 0
@@ -140,5 +143,37 @@ final class CollectionAgentTests: XCTestCase {
             executed += 1
         }
         XCTAssertGreaterThanOrEqual(executed, 5, "Expected runnable jsonl block in ## Collections")
+    }
+
+    func testNestedCollectionsAgentParentCycleUnparentAndRenameAtomicity() throws {
+        try send(#"{"op":"reset","terrain":false}"#)
+        try send(#"{"op":"put","name":"hero","mesh":"cube","position":[0,0,0]}"#)
+        try send(#"{"op":"put","name":"crate","mesh":"cube","position":[2,0,0]}"#)
+
+        try send(#"{"op":"setCollection","name":"Root","entities":["hero"]}"#)
+        let child = try send(#"{"op":"setCollection","name":"Child","entities":["crate"],"parent":"Root"}"#)
+        XCTAssertEqual(try child.at("/result/parent"), .string("Root"))
+
+        let listed = try send(#"{"op":"listCollections"}"#)
+        XCTAssertEqual(try listed.at("/result/0/name"), .string("Child"))
+        XCTAssertEqual(try listed.at("/result/0/parent"), .string("Root"))
+        XCTAssertNil(try listed.at("/result/1/parent"))
+
+        // Cycle, missing parent, and atomic rename + bad parent all leave scene unchanged.
+        let snapshot = try session.game.save()
+        try send(#"{"op":"setCollection","name":"Root","parent":"Child"}"#, ok: false)
+        try send(#"{"op":"setCollection","name":"Root","parent":"Missing"}"#, ok: false)
+        try send(#"{"op":"setCollection","name":"Root","rename":"RenamedRoot","parent":"Child"}"#, ok: false)
+        try send(#"{"op":"setCollection","name":"Root","rename":"RenamedRoot","parent":"Missing"}"#, ok: false)
+        XCTAssertEqual(try session.game.save(), snapshot, "Failed nested rename+parent must stay atomic")
+
+        // Rename parent updates child reference.
+        try send(#"{"op":"setCollection","name":"Root","rename":"Top"}"#)
+        XCTAssertEqual(session.game.collections?.first(where: { $0.name == "Child" })?.parent, "Top")
+
+        // Unparent via parent: null.
+        let unparented = try send(#"{"op":"setCollection","name":"Child","parent":null}"#)
+        XCTAssertNil(try unparented.at("/result/parent"))
+        XCTAssertNil(session.game.collections?.first(where: { $0.name == "Child" })?.parent)
     }
 }

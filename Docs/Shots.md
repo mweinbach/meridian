@@ -35,6 +35,20 @@ The component is animatable. Property tracks use `camera.fovY`, `camera.focalLen
 
 The sequence's own camera keys (`cameras`) and `camera` property tracks work exactly as before. A camera entity is an alternative, not a replacement.
 
+### Camera safe frames and composition guides
+
+When looking through a camera in Studio (or previewing an edit), the viewport draws optional session-only composition overlays configured in the **Frame guides** section of `CameraPanel` or toggled from the Command Palette (`Command-K`). None of these guide toggles are saved in the scene, and all defaults preserve prior Studio behavior (mask enabled at 62% opacity, all inner guides off, lens readout on).
+
+| Guide | Behavior |
+| --- | --- |
+| `mask` & `passepartoutOpacity` | Darkens outside the output aspect frame (`0...1`, default `0.62`). |
+| `actionSafe` | Dashed SMPTE RP 2046-1 inset at `0.93` (93%) of the output frame. |
+| `titleSafe` | Dashed SMPTE RP 2046-1 inset at `0.90` (90%) of the output frame. |
+| `thirds` | Rule of thirds grid (lines at `1/3` and `2/3` on both axes). |
+| `goldenRatio` | Golden ratio phi-grid using `phi = 1.6180339887` (lines at `1 - 1/phi` and `1/phi`). |
+| `centerCross` | Center crosshair reticle anchored at the frame midpoint. |
+| `diagonal` | Two corner-to-corner diagonals plus four perpendicular reciprocal diagonals inside the frame. |
+
 ## Shots
 
 A sequence's `shots` divide its ticks into named shots. Shots are in order and never overlap; ticks outside every shot play as before. A sequence without shots plays exactly as it did before shots existed.

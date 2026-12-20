@@ -66,16 +66,17 @@ An edit that only changes objects stores the objects as they were before and aft
 
 ## Collections
 
-Collections group objects for viewport visibility, render visibility, and locking without changing the transform hierarchy. One object can belong to several collections at once. Collections are stored optionally on `Game` (up to 256, names 1 to 120 trimmed characters) and omitted from saved scene JSON when empty. Deleting an entity prunes its ID from every collection automatically; removing a collection leaves its entities in the scene.
+Collections group objects for viewport visibility, render visibility, and locking without changing the transform hierarchy. One object can belong to several collections at once. Collections can also be nested using the optional `parent` field (omitted when `nil` so existing saved scenes remain bit-identical). Root collections have depth 0; each nested level increments depth by 1 up to `SceneCollection.maximumDepth` (16). Self-parenting, missing parents, and cycles (reported deterministically, for example `a -> b -> a`) are rejected atomically. Collections are stored optionally on `Game` (up to 256, names 1 to 120 trimmed characters) and omitted from saved scene JSON when empty. Deleting an entity prunes its ID from every collection automatically; renaming a collection updates every child collection's `parent` reference; removing a parent collection atomically reparents its direct children to the removed collection's `parent` (grandparent or `nil`) and leaves every entity in the scene.
 
-Visibility and locking rules:
+Visibility, locking, and light-linking rules:
 
-- **Viewport visibility (`hidden`):** an object is hidden in `Game.scene(forRender: false)` only when it belongs to at least one collection and every collection containing it has `hidden` set to `true`.
-- **Render visibility (`renderHidden`):** evaluated in `Game.scene(forRender: true)`. Omitting `renderHidden` defaults to `false`, so a collection hidden in the viewport still renders.
-- **Locking (`locked`):** an object is locked when any collection containing it has `locked` set to `true`. Viewport picking skips locked objects and passes through to what sits behind them; transforms skip locked objects and show a brief status bar notice when the whole selection is locked.
-- **Solo:** session-only in Studio (never saved). Activating solo on a collection shows only its members and clears automatically when clicked again, when loading a scene, or when entering Play mode.
+- **Viewport visibility (`hidden`):** hiding a parent collection recursively hides all descendant collections and their entities. An object is hidden in `Game.scene(forRender: false)` only when it belongs to at least one collection and every collection containing it is effectively hidden (hidden itself or under a hidden ancestor).
+- **Render visibility (`renderHidden`):** evaluated recursively in `Game.scene(forRender: true)` with the same ancestor inheritance. Omitting `renderHidden` defaults to `false`, so a collection hidden in the viewport still renders.
+- **Locking (`locked`):** locking a parent collection recursively locks all descendant entities. An object is locked when any collection containing it (or an ancestor) has `locked` set to `true`. Viewport picking skips locked objects and passes through to what sits behind them; transforms skip locked objects and show a brief status bar notice when the whole selection is locked.
+- **Solo:** session-only in Studio (never saved). Activating solo on a collection shows its effective members (`SceneCollection.effectiveEntities(of:in:)`: direct members plus descendants), even when hidden. Soloing a parent includes all descendants; soloing a child reveals it even when its parent is hidden. Solo clears when clicked again, when loading a scene, or when entering Play mode.
+- **Light linking:** `LightLinking.resolve` uses `SceneCollection.effectiveEntities(of:in:)`, so linking a light to a parent collection automatically includes all nested descendant collections and their entities.
 
-In Studio, open the **+** menu in the outliner and choose **Collection**, use **View → New Collection**, or press **M** with objects selected to open **Move to Collection…**. Right-click an entity row for the **Collections** submenu with membership checkmarks. Right-click a collection header to select members, add or remove the selection, rename, assign a color tag, solo, or delete the collection. Every edit goes through undo and redo.
+In Studio, the Collections outliner renders a collapsible indented tree with disclosure chevrons. Open the **+** menu in the outliner and choose **Collection**, use **View -> New Collection**, or press **M** with objects selected to open **Move to Collection...**. Right-click an entity row for the **Collections** submenu with membership checkmarks. Right-click a collection header to select effective members, add or remove the selection, create a **New Child Collection...**, **Move to Root**, rename, assign a color tag, solo, or delete the collection. Drag a collection row onto another collection to reparent it, or onto the **Collections** header to move it back to root. Every edit goes through undo and redo.
 
 From the agent protocol:
 
@@ -84,13 +85,15 @@ From the agent protocol:
 {"op":"put","name":"hero","mesh":"cube","position":[0,0,0]}
 {"op":"put","name":"crate","mesh":"cube","position":[2,0,0]}
 {"op":"setCollection","name":"Cast","entities":["hero"],"color":"blue"}
-{"op":"setCollection","name":"Props","entities":["crate"],"color":"orange","hidden":true}
+{"op":"setCollection","name":"Set","entities":[],"color":"green"}
+{"op":"setCollection","name":"Props","parent":"Set","entities":["crate"],"color":"orange","hidden":true}
 {"op":"setCollection","name":"Props","add":["hero"],"locked":true}
 {"op":"listCollections","entity":"hero"}
+{"op":"setCollection","name":"Props","parent":null}
 {"op":"removeCollection","name":"Props"}
 ```
 
-`setCollection` accepts `entities` to replace the member list, or `add` and `remove` for incremental updates (not both in the same call), plus optional `rename`, `color` (or `null` to clear), `hidden`, `renderHidden`, and `locked`. `removeCollection` accepts `ifExists: true`. `listCollections` is read-only and accepts an optional `entity` filter. `setCollection` and `removeCollection` are available inside `stageWork` drafts under the `/collections` scope.
+`setCollection` accepts `entities` to replace the member list, or `add` and `remove` for incremental updates (not both in the same call), plus optional `parent` (parent collection name or `null` to unparent to root), `rename`, `color` (or `null` to clear), `hidden`, `renderHidden`, and `locked`. `removeCollection` accepts `ifExists: true` and reparents direct children to the removed collection's parent. `listCollections` is read-only, includes `parent` when set, and accepts an optional `entity` filter. `setCollection` and `removeCollection` are available inside `stageWork` drafts under the `/collections` scope.
 
 ## Asset Browser
 
@@ -108,6 +111,14 @@ Double-click a card, use the bottom footer, or right-click to act on an asset:
 - **Pose Clips:** **Apply to Selected Actor** when the selected entity uses the clip's target model.
 - **Environments:** **Apply Preset** or **Apply HDR** to the active sky light.
 - **File-backed and unused assets:** **Reveal in Finder** opens the file on disk; unregistered files in `@models`, `@textures`, `@audio`, and `@environments` can be imported directly; unused materials, shapes without dependants, sculpts, and inactive environment presets can be deleted.
+- **Edit usage indexing:** image overlays (`Edit.overlays`) and audio tracks (`Edit.audioTracks`) count toward texture and audio usage badges so assets used only inside NLE edits are not marked unused.
+- **Drag-and-drop:** drag registered asset tiles or rows directly onto the **Viewport** (models, shapes, sculpts, and grooms spawn at the raycast hit, ground plane `y = 0`, or 6 m forward along the view ray; materials and textures assign to the entity under the cursor; HDR/EXR probes and environment presets set the sky), onto the **Inspector** (materials, meshes, shapes, and textures assign to the selected entity), or onto the **Collections** outliner (geometry spawns into the target collection; materials and textures assign to the dropped entity row). Every drop runs as a single undoable edit.
+
+## Command Palette, Workspace Presets, and Quad-View
+
+- **Command Palette (`Command-K` or `F3`, also `View -> Command Palette...`):** opens a dark modal search overlay in the upper third of the workspace with deterministic token and subsequence fuzzy ranking (`CommandPaletteMatcher.rank`). Navigate with Up/Down arrows, run with Return, and dismiss with Esc. Recently run commands stay pinned to the top for the current session (up to 12). Covers file actions, undo/redo, object creation, edit modes (Object, Mesh, Sculpt, Paint, Pose, Bone, Weight, Groom, Curve, UV Editor), Raster/Rendered viewport toggle, panel toggles (Inspector, Outliner, Asset Browser, Timeline, Graph Editor, Edit, Texture Graph, Compositor, Drivers, Render Queue, Cache), Workspace Presets, Quad-View, camera guides, visibility, and playback.
+- **Workspace Presets (`Workspace` menu, Command Palette, or bottom-left status bar menu next to `Assets`):** switches between six session-only layouts: **Layout**, **Modeling**, **Sculpting**, **Lookdev**, **Animation**, and **Compositing**. Default launch state stays in **Layout** with the standard viewport size (`1876 x 1528` @2x on a `1470 x 925` pt window).
+- **Quad-View (`Control-Option-Q`, Command Palette, or `View -> Quad-View`):** splits the center viewport into four panes: **Top Ortho** (top-left, looking `-Y`), **Perspective** (top-right, main camera), **Front Ortho** (bottom-left, looking `-Z`), and **Right Ortho** (bottom-right, looking `-X`), rendered via the shared `AppleRenderer` without extra `MTKView` swapchains (cached pane images clear immediately when returning to single view or entering Play mode). Click any pane to activate it and pick; middle-drag or right-drag (or Option-drag) pans orthographic panes and scrolls to zoom; Perspective keeps normal orbit/pan/zoom. Because `Meridian.Camera` does not currently store a native orthographic projection matrix, the three ortho panes use a narrow-FOV telecentric fallback (`fovY = 0.02` rad) with tightened clip planes around the shared pivot. Quad-View renders in raster mode and displays pane dividers and labels without full-screen 3D gizmos.
 
 ## Mesh edit mode
 
