@@ -22,8 +22,9 @@ extension RenderJobPlan {
         try check(item.shutterCurve == nil || item.shutterSamples != nil, "shutterCurve needs shutterSamples")
         if let range = item.frameRange {
             try check(range.count == 2 && range[0] <= range[1], "frameRange is [first, last] with first ≤ last")
-            try check(format != .movie, "frameRange applies to EXR and PNG sequences")
-            try check(!edit && item.animatic != true && item.contactSheet != true, "frameRange applies to sequence and shot renders")
+            try check(format != .movie || edit, "frameRange applies to EXR and PNG sequences")
+            try check(item.animatic != true && item.contactSheet != true,
+                      "frameRange applies to sequence, shot and edit renders")
             try check(range[0] >= (item.firstFrame ?? 1), "frameRange starts before firstFrame")
         }
         if let cache = item.cache {
@@ -42,7 +43,27 @@ extension RenderJobPlan {
 
     /// Rendered at exact frame times: from a cache, between ticks or as a frame range.
     /// An edit is timed only when it samples between ticks; its caches alone just start each clip.
-    public var timed: Bool { (item.cache != nil && item.edit == nil) || Self.samplesTime(item) || item.frameRange != nil }
+    public var timed: Bool { (item.cache != nil && item.edit == nil) || Self.samplesTime(item) || (item.frameRange != nil && item.edit == nil) }
+
+    /// Resolve `frameRange` to 0-based frame indices within `0..<count` for an edit render,
+    /// validating that the range is non-empty and lies completely inside the edit's total frames.
+    public func editFrameRange(totalFrames count: Int) throws -> Range<Int> {
+        guard let range = item.frameRange else { return 0..<count }
+        let first = range[0] - firstFrame
+        let last = range[1] - firstFrame
+        guard count > 0, first >= 0, first <= last, last < count else {
+            let maxNumber = firstFrame + max(0, count - 1)
+            throw RenderJobError("\(name): frameRange [\(range[0]), \(range[1])] is outside the edit's frames \(firstFrame)...\(maxNumber)")
+        }
+        return first..<(last + 1)
+    }
+
+    /// Resolve `frameRange` to a 0-based closed frame range for movie exporters, or `nil` when unset.
+    public func editClosedFrameRange(totalFrames count: Int) throws -> ClosedRange<Int>? {
+        guard item.frameRange != nil else { return nil }
+        let range = try editFrameRange(totalFrames: count)
+        return range.lowerBound...(range.upperBound - 1)
+    }
 
     public var subTick: SubTickMode { item.subTick ?? ((item.shutterSamples ?? 1) > 1 ? .blend : .nearest) }
 

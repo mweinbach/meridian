@@ -7,7 +7,8 @@ import Foundation
 /// double-darken at stroke joints. Image overlays sample `Texture2D` with
 /// clamped-to-edge premultiplied bilinear filtering.
 public enum EditOverlayRenderer {
-    /// Overlays active (nonzero opacity) at `tick`, in author order.
+    /// Overlays active (nonzero opacity) at `tick`, sorted deterministically by
+    /// `(track ?? 0, originalIndex)` so higher tracks draw over lower tracks.
     public static func active(_ overlays: [EditOverlay]?, at tick: Int) -> [(index: Int, overlay: EditOverlay, opacity: Float)] {
         guard let overlays, !overlays.isEmpty else { return [] }
         var result = [(index: Int, overlay: EditOverlay, opacity: Float)]()
@@ -15,6 +16,7 @@ public enum EditOverlayRenderer {
             let alpha = overlay.opacity(at: tick)
             if alpha > 0 { result.append((i, overlay, alpha)) }
         }
+        result.sort { ($0.overlay.effectiveTrack, $0.index) < ($1.overlay.effectiveTrack, $1.index) }
         return result
     }
 
@@ -511,6 +513,63 @@ public enum EditAudioMixer {
                 buffer[i] = v < 0 ? -limited : limited
             }
         }
+    }
+
+    /// Resample an interleaved stereo 48 kHz source chunk cache (keyed by whole 60 Hz source tick,
+    /// each 1600 floats) onto one 800-frame output tick using `sourceTick(frame)` with linear
+    /// interpolation and a linear gain ramp `(a, b)`, adding into `buffer`.
+    public static func resample(
+        chunks: [Int: [Float]],
+        sourceTick: (Int) -> Double,
+        gain: (Double, Double),
+        into buffer: inout [Float]
+    ) {
+        let (a, b) = gain
+        guard (a > 0 || b > 0), buffer.count == framesPerTick * 2, !chunks.isEmpty else { return }
+        let dFrames = Double(framesPerTick)
+        @inline(__always) func sample(atFrame globalFrame: Int) -> (Float, Float) {
+            let tick = globalFrame >= 0 ? globalFrame / framesPerTick : (globalFrame - framesPerTick + 1) / framesPerTick
+            let offset = globalFrame - tick * framesPerTick
+            guard let chunk = chunks[tick], offset >= 0, offset * 2 + 1 < chunk.count else { return (0, 0) }
+            return (chunk[offset * 2], chunk[offset * 2 + 1])
+        }
+        for frame in 0..<framesPerTick {
+            let pos = sourceTick(frame) * dFrames - 0.5
+            let base = Int(pos.rounded(.down))
+            let frac = Float(pos - Double(base))
+            let s0 = sample(atFrame: base)
+            let s1 = sample(atFrame: base + 1)
+            let g = Float(a + (b - a) * (Double(frame) + 0.5) / dFrames)
+            buffer[frame * 2] += (s0.0 + (s1.0 - s0.0) * frac) * g
+            buffer[frame * 2 + 1] += (s0.1 + (s1.1 - s0.1) * frac) * g
+        }
+    }
+
+    /// Resample an `AudioClip` over one 800-frame output tick following an arbitrary fractional
+    /// source-tick mapping `sourceTick(frame)` (in 60 Hz ticks, offset from `sourceStartTick`),
+    /// returning interleaved stereo 48 kHz samples scaled by `gain`.
+    public static func resample(
+        clip: AudioClip,
+        sourceTick: (Int) -> Double,
+        gain: Float = 1.0
+    ) -> [Float] {
+        var out = [Float](repeating: 0, count: framesPerTick * 2)
+        let count = clip.frames.count
+        guard count > 0, gain > 0 else { return out }
+        let srcRate = Double(clip.sampleRate)
+        let dCount = Double(count)
+        for frame in 0..<framesPerTick {
+            let pos = sourceTick(frame) * Game.timeStep * srcRate
+            guard pos >= 0, pos < dCount else { continue }
+            let floorPos = pos.rounded(.down)
+            let i0 = Int(floorPos)
+            let i1 = min(count - 1, i0 + 1)
+            let frac = Float(pos - floorPos)
+            let s = clip.frames[i0] * (1 - frac) + clip.frames[i1] * frac
+            out[frame * 2] = s.x * gain
+            out[frame * 2 + 1] = s.y * gain
+        }
+        return out
     }
 
     static func effectiveDuration(_ track: EditAudioClip, clip: AudioClip, trim: Double, editDuration: Int) -> Double {

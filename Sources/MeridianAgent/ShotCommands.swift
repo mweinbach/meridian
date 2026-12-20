@@ -24,13 +24,15 @@ extension Catalog {
         "start": "first source tick", "end": "tick after the last", "trimStart": "ticks removed from the head",
         "trimEnd": "ticks removed from the tail", "dissolve": "cross-dissolve ticks from the previous clip, which runs on past its out",
         "fadeIn": "ticks fading up from black", "fadeOut": "ticks fading down to black",
-        "speed": "playback speed multiplier 0.1...16.0; default 1.0",
+        "speed": "playback speed multiplier 0.1...16.0; default 1.0 (mutually exclusive with speedCurve)",
+        "speedCurve": "optional curve object over clip-local record ticks defining instantaneous speed in 0.1...16.0 (mutually exclusive with speed)",
         "grade": "optional per-clip compositeStack object applied before blending; see setGrade"
     ])
     static let editOverlay = Operation("A timed text title or image overlay composited over an edit in display space.",
                                        required: ["kind", "start", "duration"], [
         "name": "label", "kind": "text or image",
         "start": "first 60 Hz record tick, >= 0", "duration": "length in 60 Hz record ticks, >= 1",
+        "track": "optional z-order lane 0...63; higher tracks draw over lower tracks (default 0)",
         "fadeIn": "fade-in length in record ticks, >= 0", "fadeOut": "fade-out length in record ticks, >= 0",
         "opacity": "peak opacity 0...1, default 1.0",
         "position": "normalized [x, y] in 0...1 (top-left origin); default [0.5, 0.85] for text, [0.5, 0.5] for image",
@@ -106,10 +108,10 @@ extension Catalog {
 }
 
 struct EditSample: Encodable {
-    struct Clip: Encodable { let clip: Int; let name, sequence: String; let shot: String?; let source, record: [Int]; let speed: Double? }
+    struct Clip: Encodable { let clip: Int; let name, sequence: String; let shot: String?; let source, record: [Int]; let speed: Double?; let speedCurve: Curve? }
     struct Layer: Encodable { let clip: Int; let tick: Int; let sourceTick: Double; let weight: Double }
     struct Voice: Encodable { let clip: Int; let tick: Int; let gain: [Double] }
-    struct Overlay: Encodable { let index: Int; let name: String; let kind: EditOverlayKind; let opacity: Float }
+    struct Overlay: Encodable { let index: Int; let name: String; let kind: EditOverlayKind; let track: Int?; let opacity: Float }
     struct AudioTrack: Encodable { let index: Int; let name: String; let audio: String; let gain: Float }
     let duration: Int
     let clips: [Clip]
@@ -206,7 +208,7 @@ extension AgentSession {
             if let tick, !(0..<timeline.duration).contains(tick) { throw Fault("tick must be 0..<\(timeline.duration)") }
             let activeOverlays = tick.map { t in
                 EditOverlayRenderer.active(chosen.overlays, at: t).map {
-                    EditSample.Overlay(index: $0.index, name: $0.overlay.label, kind: $0.overlay.kind, opacity: $0.opacity)
+                    EditSample.Overlay(index: $0.index, name: $0.overlay.label, kind: $0.overlay.kind, track: $0.overlay.track, opacity: $0.opacity)
                 }
             }
             let activeAudio = tick.map { t in
@@ -217,7 +219,7 @@ extension AgentSession {
             return EditSample(duration: timeline.duration, clips: timeline.spans.map {
                 EditSample.Clip(clip: $0.index, name: $0.clip.label, sequence: $0.clip.sequence, shot: $0.clip.shot,
                                 source: [$0.source.lowerBound, $0.source.upperBound], record: [$0.record.lowerBound, $0.record.upperBound],
-                                speed: $0.clip.speed)
+                                speed: $0.clip.speed, speedCurve: $0.clip.speedCurve)
             }, tick: tick, pictures: tick.map { timeline.layers(at: $0).map { EditSample.Layer(clip: $0.clip, tick: $0.tick, sourceTick: $0.sourceTick, weight: $0.weight) } },
                sound: tick.map { timeline.audio(at: $0).map { EditSample.Voice(clip: $0.clip, tick: $0.tick, gain: [$0.gain.0, $0.gain.1]) } },
                overlays: activeOverlays, audioTracks: activeAudio)

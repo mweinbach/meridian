@@ -45,7 +45,7 @@ extension Catalog {
         "subTick": "between 60 Hz ticks: nearest (legacy), blend, or velocity (rigid bodies follow their velocities); sequences, shots and edits",
         "shutterSamples": "stratified times per frame across the shutter, 1...64; any shutter 0...360 then works, in edits too",
         "shutterCurve": "box (default), triangle or cosine shutter weighting",
-        "frameRange": "[first, last] frame numbers to render, for splitting a sequence or shot across processes"
+        "frameRange": "[first, last] frame numbers to render (default firstFrame 1); supports sequences, shots and edits (including edit movies with matching trimmed audio)"
     ])
 }
 

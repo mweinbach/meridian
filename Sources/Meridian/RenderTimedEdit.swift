@@ -16,7 +16,7 @@ extension EditTimeline {
             layers.append((previous.index, prevTick, 1 - mix))
             weight *= mix
         }
-        let curTick = sourcePosition(in: span, local: local, clampToSource: span.clip.speed != nil)
+        let curTick = sourcePosition(in: span, local: local, clampToSource: span.isRetimed)
         layers.append((span.index, curTick, weight))
         return layers
     }
@@ -28,7 +28,8 @@ extension EditTimeline {
     func tailSourceTicks(_ clip: Int) -> Int {
         let recordTail = tail(clip)
         guard recordTail > 0 else { return 0 }
-        return Self.sourceTail(recordTicks: recordTail, speed: spans[clip].clip.speed)
+        let span = spans[clip]
+        return Self.sourceTail(recordTicks: recordTail, speed: span.clip.speed, ramp: span.speedRamp)
     }
 }
 
@@ -226,19 +227,20 @@ extension RenderEdit {
         let clock = ContinuousClock(), began = clock.now
         let settings = plan.settings, display = plan.format != .exr
         let edit = try TimedEdit(plan, game: game, base: base), count = edit.frames
+        let indices = try plan.editFrameRange(totalFrames: count)
         let files = FileManager.default
         func url(_ path: String) -> URL { URL(fileURLWithPath: path, relativeTo: base).standardizedFileURL }
-        var skip = [Bool](repeating: false, count: count)
-        for frame in 0..<count where files.fileExists(atPath: url(plan.path(frame: frame)).path) && !plan.overwrite {
+        var skip = Set<Int>()
+        for frame in indices where files.fileExists(atPath: url(plan.path(frame: frame)).path) && !plan.overwrite {
             guard plan.resume else { throw RenderJobError("\(url(plan.path(frame: frame)).path) exists; set resume or overwrite") }
-            skip[frame] = FrameFile.isComplete(url(plan.path(frame: frame)))
+            if FrameFile.isComplete(url(plan.path(frame: frame))) { skip.insert(frame) }
         }
-        try files.createDirectory(at: url(plan.path(frame: 0)).deletingLastPathComponent(), withIntermediateDirectories: true)
+        try files.createDirectory(at: url(plan.path(frame: indices.lowerBound)).deletingLastPathComponent(), withIntermediateDirectories: true)
         var written = 0, renders = 0, integrated = 0, renderSeconds = 0.0
         let transform = plan.transform(forEdit: edit.edit, environment: game.currentEnvironment)
         let hasOverlays = edit.edit.overlays?.isEmpty == false
-        for frame in 0..<count {
-            if skip[frame] {
+        for frame in indices {
+            if skip.contains(frame) {
                 progress(RenderProgress(item: item, name: plan.name, frame: frame, frames: count, written: false, seconds: 0))
                 continue
             }
@@ -261,8 +263,8 @@ extension RenderEdit {
         let sampler = plan.sampler
         let spp = renderer.traced != nil && sampler.samples > 1 ? renderer.samples.map { max(1, $0 / sampler.samples) * sampler.samples } : renderer.samples
         var report = RenderItemReport(name: plan.name, output: plan.output, renderer: renderer.name, width: settings.width,
-                                      height: settings.height, fps: plan.fps, ticks: edit.timeline.duration, frames: count,
-                                      written: written, skipped: count - written, renderedPoses: renders, integratedFrames: integrated,
+                                      height: settings.height, fps: plan.fps, ticks: edit.timeline.duration, frames: indices.count,
+                                      written: written, skipped: indices.count - written, renderedPoses: renders, integratedFrames: integrated,
                                       samples: spp, bounces: renderer.bounces, passes: [],
                                       secondsPerFrame: written > 0 ? renderSeconds / Double(written) : nil, seconds: (clock.now - began).seconds)
         report.timeSamples = sampler.samples
