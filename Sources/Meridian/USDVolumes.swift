@@ -1,20 +1,38 @@
 import Foundation
 
-/// Captured `UsdVol` `OpenVDBAsset` payload referenced by a `def Volume` prim.
+/// Captured `UsdVol` `OpenVDBAsset` payload(s) referenced by a `def Volume` prim.
+/// A single constant sample at time 0 emits `<baseName>.vdb` as a default `filePath`;
+/// animated sequences or non-zero start times preserve per-sample `.vdb` files with
+/// `filePath.timeSamples` (deduplicating consecutive identical payloads).
 struct USDVolume {
-    let file: String
-    let grids: [String]
-    let data: Data
+    let baseName: String
+    private(set) var grids: [String] = []
+    private(set) var samples: [(time: Int, data: Data)] = []
 
-    /// Capture an active `SmokeVolume` grid in entity-local `[-0.5, 0.5]^3` space so the
-    /// enclosing `def Volume` prim's `xformOp:transform` places it without double-transforming.
-    static func capture(_ entity: Entity, in game: Game, fileName: String) throws -> USDVolume? {
-        guard let settings = entity.smokeVolume, settings.isEnabled else { return nil }
-        guard game.smokeStates[entity.id]?.hasActiveContent == true || settings.resolvedAmbientDensity > 0 else {
-            return nil
+    init(baseName: String) {
+        self.baseName = baseName
+    }
+
+    mutating func append(time: Int, encoded: OpenVDBExport.Encoded) {
+        for grid in encoded.grids where !grids.contains(grid) {
+            grids.append(grid)
         }
-        let (encoded, _) = try game.encodeSmokeVDB(entity: entity.id, localSpace: true)
-        return USDVolume(file: fileName, grids: encoded.grids, data: encoded.data)
+        if samples.last?.data == encoded.data { return }
+        samples.append((time: time, data: encoded.data))
+    }
+
+    private func fileName(for time: Int) -> String {
+        if samples.count == 1 && time == 0 {
+            return "\(baseName).vdb"
+        }
+        let digits = String(abs(time))
+        let padded = digits.count < 4 ? String(repeating: "0", count: 4 - digits.count) + digits : digits
+        let label = time < 0 ? "n\(padded)" : padded
+        return "\(baseName).\(label).vdb"
+    }
+
+    var files: [(String, Data)] {
+        samples.map { (fileName(for: $0.time), $0.data) }
     }
 
     func writeRelationships(primPath: String, out: inout USDText) {
@@ -24,11 +42,12 @@ struct USDVolume {
     }
 
     func writeAssets(out: inout USDText) {
+        let entries = samples.map { ($0.time, "@./\(fileName(for: $0.time))@") }
         for grid in grids {
             out.open("def OpenVDBAsset \(USDNumber.quoted(grid))")
             out.line("token fieldDataType = \"float\"")
             out.line("token fieldName = \(USDNumber.quoted(grid))")
-            out.line("asset filePath = @./\(file)@")
+            out.samples("asset filePath", entries)
             out.close()
         }
     }

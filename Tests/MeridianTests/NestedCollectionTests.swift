@@ -155,7 +155,7 @@ final class NestedCollectionTests: XCTestCase {
 
         var light = PointLight(position: D3(0, 5, 0), color: V3(1, 1, 1), intensity: 20, radius: 30)
         light.includeCollections = ["Set"]
-        var scene = game.scene(forRender: true)
+        let scene = game.scene(forRender: true)
         var draws = scene.allDraws
         let resolved = LightLinking.resolve(draws: &draws, lights: [light], areaLights: [], collections: cols)
         let bit = resolved.pointBits[0]

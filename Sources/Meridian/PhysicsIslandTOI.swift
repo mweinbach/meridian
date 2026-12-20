@@ -299,6 +299,13 @@ extension PhysicsWorld {
         }
 
         var movingKinematicSet = [Set<Int>](repeating: [], count: groups.count)
+        @inline(__always)
+        func recordMovingKinematic(_ endpoint: Int, group g: Int) {
+            let k = slot(endpoint)
+            if k > 0 && k < bodyCount && bodies[k].inverseMass == 0 && !bodies[k].sleeping && bodies[k].moving {
+                if movingKinematicSet[g].insert(k).inserted { groups[g].movingKinematics.append(k) }
+            }
+        }
         for (i, j) in pairs {
             let a = slot(i)
             let b = slot(j)
@@ -308,31 +315,33 @@ extension PhysicsWorld {
                 let g = Int(toi.groupID[a])
                 if groups[g].neighborSet.insert(j).inserted {
                     groups[g].neighbors.append(j)
-                    if bodies[b].inverseMass == 0 && !bodies[b].sleeping && bodies[b].moving {
-                        if movingKinematicSet[g].insert(b).inserted { groups[g].movingKinematics.append(b) }
-                    }
+                    recordMovingKinematic(b, group: g)
                 }
             } else if fb && !fa {
                 let g = Int(toi.groupID[b])
                 if groups[g].neighborSet.insert(i).inserted {
                     groups[g].neighbors.append(i)
-                    if bodies[a].inverseMass == 0 && !bodies[a].sleeping && bodies[a].moving {
-                        if movingKinematicSet[g].insert(a).inserted { groups[g].movingKinematics.append(a) }
-                    }
+                    recordMovingKinematic(a, group: g)
                 }
+            }
+        }
+
+        for (idx, link) in links.enumerated() where !linkStill[link.row] && !broken.contains(link.name) {
+            let fa = toi.isFast(link.i)
+            let fb = toi.isFast(link.j)
+            if fa {
+                let g = Int(toi.groupID[link.i])
+                groups[g].linkIndices.append(idx)
+                if !fb { recordMovingKinematic(link.j, group: g) }
+            } else if fb {
+                let g = Int(toi.groupID[link.j])
+                groups[g].linkIndices.append(idx)
+                recordMovingKinematic(link.i, group: g)
             }
         }
         for g in groups.indices {
             groups[g].neighbors.sort()
             groups[g].movingKinematics.sort()
-        }
-
-        for (idx, link) in links.enumerated() where !linkStill[link.row] && !broken.contains(link.name) {
-            if toi.isFast(link.i) {
-                groups[Int(toi.groupID[link.i])].linkIndices.append(idx)
-            } else if toi.isFast(link.j) {
-                groups[Int(toi.groupID[link.j])].linkIndices.append(idx)
-            }
         }
 
         var anyFastMechanism = false

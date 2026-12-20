@@ -842,12 +842,87 @@ final class SmokeWave2Tests: XCTestCase {
             proc.executableURL = URL(fileURLWithPath: usdcatPath)
             proc.arguments = [usdaURL.path]
             let errPipe = Pipe()
-            proc.standardOutput = Pipe()
+            proc.standardOutput = FileHandle.nullDevice
             proc.standardError = errPipe
             try proc.run()
-            proc.waitUntilExit()
             let err = String(decoding: errPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            proc.waitUntilExit()
             XCTAssertEqual(proc.terminationStatus, 0, "usdcat failed: \(err)")
+        }
+        #endif
+    }
+
+    func testAnimatedUsdVolAndAmbientFogWithLiveGrid() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // 1. Live grid + ambientDensity > 0 must add ambient fog without mutating smokeStates.
+        let fogGame = Game(seed: 7, terrain: false)
+        fogGame.usesRecordedAudio = false
+        var fogDom = Entity(id: "fog", mesh: "cube", position: D3(0, 1, 0), scale: V3(2, 2, 2))
+        fogDom.smokeVolume = SmokeVolume(resolution: [8, 8, 8], kind: .smoke, ambientDensity: 0.25, noiseAmount: 0)
+        try fogGame.upsert(fogDom)
+        var live = SmokeGridState(nx: 8, ny: 8, nz: 8)
+        let idx = 3 * 64 + 2 * 8 + 1
+        live.density[idx] = 1.25
+        live.hasActiveContent = true
+        live.revision = 1
+        fogGame.smokeStates["fog"] = live
+
+        let fogURL = dir.appendingPathComponent("fog.vdb")
+        let fogRep = try fogGame.exportSmokeVDB(entity: "fog", to: fogURL)
+        XCTAssertEqual(fogRep.activeVoxels, 8 * 8 * 8)
+        let parsedFog = try parseOpenVDB(Data(contentsOf: fogURL))
+        let densityGrid = try XCTUnwrap(parsedFog.grids.first { $0.name == "density" })
+        XCTAssertEqual(densityGrid.voxels[SIMD3<Int32>(1, 2, 3)] ?? -1, 1.5, accuracy: 1e-6)
+        XCTAssertEqual(densityGrid.voxels[SIMD3<Int32>(0, 0, 0)] ?? -1, 0.25, accuracy: 1e-6)
+        XCTAssertEqual(fogGame.smokeStates["fog"]?.density[idx] ?? -1, 1.25, accuracy: 1e-6, "Export must not mutate live smoke state")
+        XCTAssertEqual(fogGame.smokeStates["fog"]?.density[0] ?? -1, 0, accuracy: 1e-6)
+
+        // 2. Multi-tick USD export preserves per-sample VDBs with filePath.timeSamples (and deduplicates static ticks).
+        let animGame = Game(seed: 8, terrain: false)
+        animGame.usesRecordedAudio = false
+        var dom = Entity(id: "plume", mesh: "cube", position: D3(0, 1, 0), scale: V3(2, 2, 2))
+        dom.smokeVolume = SmokeVolume(resolution: [8, 8, 8], kind: .smoke)
+        try animGame.upsert(dom)
+        var em = Entity(id: "em", mesh: "sphere", position: D3(0, 0.6, 0), scale: V3(0.5, 0.5, 0.5), hidden: true)
+        em.smokeEmitter = SmokeEmitter(shape: .sphere, density: 2.0, temperature: 2.0, fuel: 0,
+                                       velocity: V3(0, 2.0, 0), noise: 0.1, rate: 25.0)
+        try animGame.upsert(em)
+        animGame.step(ticks: 2)
+
+        let pkg = try animGame.exportUSD(USDExportOptions(ticks: 4, stride: 2))
+        XCTAssertTrue(pkg.layer.contains("asset filePath.timeSamples = {"), "Animated smoke must emit filePath.timeSamples")
+        let vdbFiles = pkg.files.filter { $0.path.hasSuffix(".vdb") }
+        XCTAssertEqual(vdbFiles.map(\.path), ["plume.0000.vdb", "plume.0002.vdb", "plume.0004.vdb"])
+        XCTAssertNotEqual(vdbFiles[0].data, vdbFiles[1].data)
+        XCTAssertNotEqual(vdbFiles[1].data, vdbFiles[2].data)
+
+        // Static ambient-only fog over multiple ticks deduplicates to a single .vdb file.
+        let pureFog = Game(seed: 9, terrain: false)
+        pureFog.usesRecordedAudio = false
+        var pureDom = Entity(id: "fog", mesh: "cube", position: D3(0, 1, 0), scale: V3(2, 2, 2))
+        pureDom.smokeVolume = SmokeVolume(resolution: [8, 8, 8], kind: .smoke, ambientDensity: 0.25, noiseAmount: 0)
+        try pureFog.upsert(pureDom)
+        let staticPkg = try pureFog.exportUSD(USDExportOptions(ticks: 4, stride: 2))
+        XCTAssertEqual(staticPkg.files.filter { $0.path.hasSuffix(".vdb") }.map(\.path), ["fog.vdb"])
+        XCTAssertTrue(staticPkg.layer.contains("asset filePath = @./fog.vdb@"))
+
+        #if os(macOS)
+        let animURL = dir.appendingPathComponent("anim.usda")
+        try pkg.write(to: animURL)
+        let usdcatPath = "/usr/bin/usdcat"
+        if FileManager.default.isExecutableFile(atPath: usdcatPath) {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: usdcatPath)
+            proc.arguments = [animURL.path]
+            let errPipe = Pipe()
+            proc.standardOutput = FileHandle.nullDevice
+            proc.standardError = errPipe
+            try proc.run()
+            let err = String(decoding: errPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            proc.waitUntilExit()
+            XCTAssertEqual(proc.terminationStatus, 0, "usdcat failed on animated volume: \(err)")
         }
         #endif
     }

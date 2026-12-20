@@ -69,10 +69,15 @@ struct USDStageWriter {
             track.areaLightCurves?.add(world.areaLight, time: time)
             if track.camera != nil, let eye = game.cameraView(id) { track.camera?.add(eye, time: time, placement: false) }
             if track.skeleton != nil { try track.skeleton?.capture(world, in: game, time: time) }
-            if options.exportVolumes, let smoke = source.smokeVolume, smoke.isEnabled,
-               game.smokeStates[id]?.hasActiveContent == true || smoke.resolvedAmbientDensity > 0 {
-                let fileName = track.volume?.file ?? (volumeNames.unique(id) + ".vdb")
-                track.volume = try USDVolume.capture(source, in: game, fileName: fileName)
+            if options.exportVolumes, let smoke = source.smokeVolume, smoke.isEnabled {
+                let active = game.smokeStates[id]?.hasActiveContent == true || smoke.resolvedAmbientDensity > 0
+                if active || track.volume != nil {
+                    let (encoded, _) = try game.encodeSmokeVDB(entity: id, localSpace: true)
+                    if track.volume == nil {
+                        track.volume = USDVolume(baseName: volumeNames.unique(id))
+                    }
+                    track.volume?.append(time: time, encoded: encoded)
+                }
             }
             let restyled = full && (track.animatedLooks != nil || USDTrack.lookKey(world) != track.lookKey)
             if track.parts.isEmpty || track.deforms || restyled {
@@ -278,7 +283,7 @@ struct USDStageWriter {
         if let volume = track.volume, type == "Volume" {
             for grid in volume.grids { local.reserve(grid) }
             volume.writeAssets(out: &out)
-            volumeFiles.append((volume.file, volume.data))
+            volumeFiles.append(contentsOf: volume.files)
         }
         for child in kids { writeEntity(child, parentPath: primPath, start: start, names: &local, children: children, volumeFiles: &volumeFiles, out: &out) }
         out.close()

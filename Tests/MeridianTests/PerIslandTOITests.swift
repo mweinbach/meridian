@@ -183,4 +183,48 @@ final class PerIslandTOITests: XCTestCase {
         XCTAssertGreaterThan(r10kSplit.splits, 0)
         XCTAssertEqual(r10kSplit.fallbacks, 0)
     }
+
+    func testDistanceJointToMovingKinematicMatchesGlobalTOI() throws {
+        func run(split: Bool) throws -> (pos: D3, vel: D3, splits: Int) {
+            let game = Game(terrain: false)
+            game.physicsWorld.splitTOI = split
+            try game.upsert(Entity(id: "floor", mesh: "cube", position: D3(0, -0.5, 0),
+                                   scale: V3(400, 1, 400), solid: true))
+            // Low static wall in front of `fast` (y = 3.5...5.5) to trigger TOI pair splits
+            // while staying completely clear of the moving kinematic `anchor` at y = 7.0.
+            try game.upsert(Entity(id: "wall", mesh: "cube", position: D3(0.8, 4.5, 0),
+                                   scale: V3(0.4, 2.0, 4.0), solid: true))
+            // Moving kinematic anchor kept well separated from the fast body (no collision pair).
+            try game.upsert(Entity(id: "anchor", mesh: "cube", position: D3(0, 7.0, 0),
+                                   scale: V3(repeating: 0.4),
+                                   velocity: D3(40, 0, 0),
+                                   body: Body(kind: .kinematic, mass: 1.0, restitution: 0, gravity: 0)))
+            // Fast dynamic sphere triggering TOI splits while tethered to the moving kinematic anchor.
+            try game.upsert(Entity(id: "fast", mesh: "sphere", position: D3(0, 5.0, 0),
+                                   scale: V3(repeating: 0.2),
+                                   velocity: D3(90, 0, 0),
+                                   body: Body(kind: .dynamic, mass: 1.0, restitution: 0.2, gravity: 0, shape: .sphere)))
+            try game.setJoint(DistanceJoint(a: "fast", b: "anchor", length: 2.0), named: "tether")
+            // Distant calm dynamic body so island splitting executes rather than early-returning.
+            try game.upsert(Entity(id: "calm", mesh: "cube", position: D3(-50, 0.5, 0),
+                                   scale: V3(repeating: 0.5),
+                                   body: Body(kind: .dynamic, mass: 1.0)))
+            var splits = 0
+            for _ in 0..<4 {
+                game.step()
+                splits += game.physicsWorld.work.toiSplits
+            }
+            let e = try XCTUnwrap(game.entities["fast"])
+            return (e.position, e.velocity, splits)
+        }
+
+        let splitRes = try run(split: true)
+        let globalRes = try run(split: false)
+        XCTAssertGreaterThan(splitRes.splits, 0, "Expected per-island TOI splitting with fast body + calm body")
+        XCTAssertEqual(splitRes.pos.x, globalRes.pos.x, accuracy: 1e-3, "pos.x mismatch: \(splitRes.pos) vs \(globalRes.pos)")
+        XCTAssertEqual(splitRes.pos.y, globalRes.pos.y, accuracy: 1e-3, "pos.y mismatch: \(splitRes.pos) vs \(globalRes.pos)")
+        XCTAssertEqual(splitRes.pos.z, globalRes.pos.z, accuracy: 1e-3, "pos.z mismatch: \(splitRes.pos) vs \(globalRes.pos)")
+        XCTAssertEqual(splitRes.vel.x, globalRes.vel.x, accuracy: 5e-2, "vel.x mismatch: \(splitRes.vel) vs \(globalRes.vel)")
+        XCTAssertEqual(splitRes.vel.y, globalRes.vel.y, accuracy: 5e-2, "vel.y mismatch: \(splitRes.vel) vs \(globalRes.vel)")
+    }
 }

@@ -391,37 +391,36 @@ extension Game {
               let settings = world.smokeVolume ?? raw.smokeVolume else {
             throw SceneError.invalidEntity(id, reason: "does not have a smokeVolume")
         }
-        let state: SmokeGridState
+        var state: SmokeGridState
         if let live = smokeStates[id], live.nx == settings.nx, live.ny == settings.ny, live.nz == settings.nz {
             state = live
         } else {
-            var empty = SmokeGridState(nx: settings.nx, ny: settings.ny, nz: settings.nz)
-            let ambient = settings.resolvedAmbientDensity
-            if ambient > 0 {
-                let nx = settings.nx, ny = settings.ny, nz = settings.nz
-                let amt = settings.resolvedNoiseAmount
-                let ns = settings.resolvedNoiseScale
-                let strideZ = nx * ny
-                for k in 0..<nz {
-                    let w = (Float(k) + 0.5) / Float(nz)
-                    for j in 0..<ny {
-                        let v = (Float(j) + 0.5) / Float(ny)
-                        let row = k * strideZ + j * nx
-                        for i in 0..<nx {
-                            let u = (Float(i) + 0.5) / Float(nx)
-                            if amt > 0 {
-                                let rawN = SmokeNoise.fbm3D(u * ns, v * ns, w * ns)
-                                let nt = saturate((rawN - 0.28) / 0.44)
-                                let n = nt * nt * (3.0 - 2.0 * nt)
-                                empty.density[row + i] = ambient * ((1.0 - amt) + amt * n)
-                            } else {
-                                empty.density[row + i] = ambient
-                            }
+            state = SmokeGridState(nx: settings.nx, ny: settings.ny, nz: settings.nz)
+        }
+        let ambient = settings.resolvedAmbientDensity
+        if ambient > 0 {
+            let nx = settings.nx, ny = settings.ny, nz = settings.nz
+            let amt = settings.resolvedNoiseAmount
+            let ns = settings.resolvedNoiseScale
+            let strideZ = nx * ny
+            for k in 0..<nz {
+                let w = (Float(k) + 0.5) / Float(nz)
+                for j in 0..<ny {
+                    let v = (Float(j) + 0.5) / Float(ny)
+                    let row = k * strideZ + j * nx
+                    for i in 0..<nx {
+                        let u = (Float(i) + 0.5) / Float(nx)
+                        if amt > 0 {
+                            let rawN = SmokeNoise.fbm3D(u * ns, v * ns, w * ns)
+                            let nt = saturate((rawN - 0.28) / 0.44)
+                            let n = nt * nt * (3.0 - 2.0 * nt)
+                            state.density[row + i] += ambient * ((1.0 - amt) + amt * n)
+                        } else {
+                            state.density[row + i] += ambient
                         }
                     }
                 }
             }
-            state = empty
         }
         let matrix = localSpace
             ? OpenVDBExport.localAffineMatrix(nx: state.nx, ny: state.ny, nz: state.nz)
