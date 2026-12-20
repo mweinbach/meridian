@@ -20,6 +20,19 @@ public final class MetalRayRenderer {
     private let volumeCache = MetalVolumeCache()
     private var preparedVolumes: (batch: VolumeBatchGPU, textures: [any MTLTexture])?
     private var displays = [MTLPixelFormat: any MTLRenderPipelineState]()
+    private var displaysTransformed = [MTLPixelFormat: any MTLRenderPipelineState]()
+    private var compositeEngine: MetalComposite?
+    private var rayGuidesPipeline: (any MTLComputePipelineState)?
+    private var rayClearGuidesPipeline: (any MTLComputePipelineState)?
+    private var rayObjectIDTex: (any MTLTexture)?
+    private var rayDepthTex: (any MTLTexture)?
+    private var rayGuidesValid = false
+    private var previousDrawObjects = [UInt32]()
+    /// Most recent live composite LUT load/validation error, or `nil`.
+    public private(set) var lastCompositeError: String?
+    var debugCompositeTextureCount: Int {
+        (compositeEngine?.allocatedTextureCount ?? 0) + (rayObjectIDTex == nil ? 0 : 1) + (rayDepthTex == nil ? 0 : 1)
+    }
     private var pending = [any MTLCommandBuffer]()
     private var world: MetalRayWorld?
     private var worldEmissionLights = [Bool]()
@@ -65,6 +78,12 @@ public final class MetalRayRenderer {
         }
         history = nil
         liveFilter = nil
+        compositeEngine = nil
+        rayObjectIDTex = nil
+        rayDepthTex = nil
+        rayGuidesValid = false
+        previousDrawObjects = []
+        lastCompositeError = nil
         previous = nil
         previousBounces = 0
         previousClamp = 0
@@ -298,7 +317,17 @@ public final class MetalRayRenderer {
         return HDRFrame(width: width, height: height, pixels: pixels)
     }
 
-    private func display(_ format: MTLPixelFormat) throws -> any MTLRenderPipelineState {
+    private func display(_ format: MTLPixelFormat, transformed: Bool = false) throws -> any MTLRenderPipelineState {
+        if transformed {
+            if let result = displaysTransformed[format] { return result }
+            let descriptor = MTLRenderPipelineDescriptor()
+            descriptor.vertexFunction = library.makeFunction(name: "fullscreen")
+            descriptor.fragmentFunction = library.makeFunction(name: "displayTransformed")
+            descriptor.colorAttachments[0].pixelFormat = format
+            let result = try device.makeRenderPipelineState(descriptor: descriptor)
+            displaysTransformed[format] = result
+            return result
+        }
         if let result = displays[format] { return result }
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.vertexFunction = library.makeFunction(name: "fullscreen")
@@ -307,6 +336,69 @@ public final class MetalRayRenderer {
         let result = try device.makeRenderPipelineState(descriptor: descriptor)
         displays[format] = result
         return result
+    }
+
+    private func encodeRayPrimaryGuides(_ scene: RenderScene, world: MetalRayWorld, width: Int, height: Int,
+                                        in command: any MTLCommandBuffer) throws {
+        if rayGuidesPipeline == nil || rayClearGuidesPipeline == nil {
+            let options = MTLCompileOptions()
+            options.languageVersion = .version3_1
+            let lib = try device.makeLibrary(source: meridianRayPrimaryGuidesSource, options: options)
+            guard let traceFn = lib.makeFunction(name: "compRayPrimaryGuides"),
+                  let clearFn = lib.makeFunction(name: "compRayClearGuides") else {
+                throw MetalFailure("Missing Metal ray primary-guide kernels")
+            }
+            rayGuidesPipeline = try device.makeComputePipelineState(function: traceFn)
+            rayClearGuidesPipeline = try device.makeComputePipelineState(function: clearFn)
+        }
+        func makeTex(_ format: MTLPixelFormat) throws -> any MTLTexture {
+            let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
+            desc.storageMode = .private
+            desc.usage = [.shaderRead, .shaderWrite]
+            guard let tex = device.makeTexture(descriptor: desc) else {
+                throw MetalFailure("Cannot allocate Metal ray guide texture")
+            }
+            return tex
+        }
+        if rayObjectIDTex?.width != width || rayObjectIDTex?.height != height {
+            rayObjectIDTex = try makeTex(.r32Uint)
+            rayDepthTex = try makeTex(.r32Float)
+        }
+        guard let encoder = command.makeComputeCommandEncoder() else {
+            throw MetalFailure("Cannot encode Metal ray primary guides")
+        }
+        encoder.label = "Ray primary guides"
+        if world.isEmpty {
+            let pso = rayClearGuidesPipeline!
+            encoder.setComputePipelineState(pso)
+            encoder.setTexture(rayObjectIDTex!, index: 0)
+            encoder.setTexture(rayDepthTex!, index: 1)
+            let w = pso.threadExecutionWidth
+            let h = min(4, pso.maxTotalThreadsPerThreadgroup / w)
+            encoder.dispatchThreads(MTLSize(width: width, height: height, depth: 1),
+                                    threadsPerThreadgroup: MTLSize(width: w, height: h, depth: 1))
+            encoder.endEncoding()
+            return
+        }
+        let ids = scene.allDraws.compactMap { $0.mesh.indexCount > 0 ? $0.object : nil }
+        let idBytes = max(4, ids.count * MemoryLayout<UInt32>.stride)
+        let idBuffer = ids.isEmpty
+            ? device.makeBuffer(length: idBytes, options: .storageModeShared)
+            : ids.withUnsafeBytes { device.makeBuffer(bytes: $0.baseAddress!, length: idBytes, options: .storageModeShared) }
+        guard let idBuffer else { throw MetalFailure("Cannot allocate Metal ray object-ID buffer") }
+        let pso = rayGuidesPipeline!
+        encoder.setComputePipelineState(pso)
+        world.bind(encoder)
+        var frame = FrameUniforms(rayScene: scene, width: width, height: height)
+        encoder.setBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 0)
+        encoder.setBuffer(idBuffer, offset: 0, index: 1)
+        encoder.setTexture(rayObjectIDTex!, index: 0)
+        encoder.setTexture(rayDepthTex!, index: 1)
+        let w = pso.threadExecutionWidth
+        let h = min(4, pso.maxTotalThreadsPerThreadgroup / w)
+        encoder.dispatchThreads(MTLSize(width: width, height: height, depth: 1),
+                                threadsPerThreadgroup: MTLSize(width: w, height: h, depth: 1))
+        encoder.endEncoding()
     }
 
     private func matches(_ scene: RenderScene, bounces: Int, clamp: Float, exposure: Float,
@@ -336,11 +428,38 @@ public final class MetalRayRenderer {
     /// discard stale paths. Returns `true` when a drawable was presented.
     @discardableResult
     @MainActor public func present(_ scene: RenderScene, settings: RenderSettings, samples: Int, bounces: Int,
-                                   in view: MTKView, edr: Bool, denoise: Bool = true) throws -> Bool {
+                                   in view: MTKView, edr: Bool, denoise: Bool = true,
+                                   transform: DisplayTransform = .filmic, grade: CompositeStack? = nil,
+                                   frameIndex: Int = 0, assetRoot: URL? = nil) throws -> Bool {
         try validate(scene, samples: samples, bounces: bounces)
         let headroom = try configureMetalView(view, device: device, edr: edr)
         guard let drawable = view.currentDrawable,
               drawable.texture.width > 0, drawable.texture.height > 0 else { return false }
+        try encodePresentation(scene, settings: settings, samples: samples, bounces: bounces,
+                               target: drawable.texture, drawable: drawable, edr: edr, headroom: headroom,
+                               denoise: denoise, transform: transform, grade: grade,
+                               frameIndex: frameIndex, assetRoot: assetRoot)
+        return true
+    }
+
+    @MainActor func presentOffscreen(_ scene: RenderScene, settings: RenderSettings, samples: Int, bounces: Int,
+                                     to target: any MTLTexture, edr: Bool = false, headroom: Float = 0,
+                                     denoise: Bool = true, transform: DisplayTransform = .filmic,
+                                     grade: CompositeStack? = nil, frameIndex: Int = 0,
+                                     assetRoot: URL? = nil) throws {
+        try validate(scene, samples: samples, bounces: bounces)
+        try encodePresentation(scene, settings: settings, samples: samples, bounces: bounces,
+                               target: target, drawable: nil, edr: edr, headroom: headroom,
+                               denoise: denoise, transform: transform, grade: grade,
+                               frameIndex: frameIndex, assetRoot: assetRoot)
+        while !pending.isEmpty { try finishOldest() }
+    }
+
+    @MainActor private func encodePresentation(_ scene: RenderScene, settings: RenderSettings, samples: Int, bounces: Int,
+                                               target: any MTLTexture, drawable: (any CAMetalDrawable)?,
+                                               edr: Bool, headroom: Float, denoise: Bool,
+                                               transform: DisplayTransform, grade: CompositeStack?,
+                                               frameIndex: Int, assetRoot: URL?) throws {
         let world = try prepare(scene)
         let width = settings.renderWidth, height = settings.renderHeight
         let history: any MTLTexture
@@ -350,6 +469,7 @@ public final class MetalRayRenderer {
             history = try image(settings, capture: false)
             self.history = history
             previous = nil
+            rayGuidesValid = false
         }
         let clamp = effectiveClamp
         let useDenoise = denoise && !world.isEmpty
@@ -364,6 +484,7 @@ public final class MetalRayRenderer {
         let command = try begin()
         let restart = !matches(scene, bounces: bounces, clamp: clamp, exposure: settings.exposure,
                                denoise: useDenoise, edr: edr) || accumulatedSamples > samples
+        if restart { rayGuidesValid = false }
         let start = restart ? 0 : accumulatedSamples
         if start < samples {
             var frame = FrameUniforms(rayScene: scene, width: width, height: height)
@@ -372,8 +493,66 @@ public final class MetalRayRenderer {
                        bounces: bounces, y: 0, rows: height, in: command)
             try liveFilter?.filter(history, samples: start + 1, camera: scene.camera, in: command)
         }
-        let target = drawable.texture
-        let pipeline = try display(target.pixelFormat)
+        var displaySource: any MTLTexture = liveFilter?.output ?? history
+        if let activeGrade = grade, activeGrade.hasActiveLiveGrade {
+            let req = activeGrade.requiredPasses
+            let needsObject = req.contains(.object)
+            let needsDepth = req.contains(.depth)
+            let drawObjects = needsObject ? scene.allDraws.compactMap { $0.mesh.indexCount > 0 ? $0.object : nil } : []
+            if needsObject || (needsDepth && !useDenoise) {
+                let sizeChanged = rayObjectIDTex?.width != width || rayObjectIDTex?.height != height
+                let idsChanged = needsObject && drawObjects != previousDrawObjects
+                if !rayGuidesValid || sizeChanged || idsChanged {
+                    try encodeRayPrimaryGuides(scene, world: world, width: width, height: height, in: command)
+                    rayGuidesValid = true
+                    previousDrawObjects = drawObjects
+                }
+            } else {
+                rayObjectIDTex = nil
+                rayDepthTex = nil
+                rayGuidesValid = false
+                previousDrawObjects = []
+            }
+            let depthInput: MetalCompositeDepth?
+            if needsDepth {
+                if let rayDepthTex { depthInput = .linear(rayDepthTex) }
+                else if let filter = liveFilter { depthInput = .rayGuide(filter.geometry) }
+                else { depthInput = nil }
+            } else {
+                depthInput = nil
+            }
+            if compositeEngine == nil { compositeEngine = try MetalComposite.make(device: device) }
+            displaySource = try compositeEngine!.apply(
+                activeGrade, to: displaySource, depth: depthInput, objectID: rayObjectIDTex,
+                frameIndex: frameIndex, assetRoot: assetRoot
+            ) { pass in
+                let desc = MTLRenderPassDescriptor()
+                desc.colorAttachments[0].texture = pass.target
+                desc.colorAttachments[0].loadAction = .dontCare
+                desc.colorAttachments[0].storeAction = .store
+                guard let enc = command.makeRenderCommandEncoder(descriptor: desc) else {
+                    throw MetalFailure("Cannot encode Metal ray composite pass")
+                }
+                enc.label = pass.pipeline.label
+                enc.setRenderPipelineState(pass.pipeline)
+                for (tex, idx) in pass.textures { enc.setFragmentTexture(tex, index: idx) }
+                var uniforms = pass.uniforms
+                enc.setFragmentBytes(&uniforms, length: MemoryLayout<MetalComposite.Uniforms>.stride, index: 0)
+                if let idBuf = pass.idBuffer { enc.setFragmentBuffer(idBuf, offset: pass.idOffset, index: 1) }
+                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+                enc.endEncoding()
+            }
+            lastCompositeError = compositeEngine?.lastError
+        } else {
+            compositeEngine = nil
+            rayObjectIDTex = nil
+            rayDepthTex = nil
+            rayGuidesValid = false
+            previousDrawObjects = []
+            lastCompositeError = nil
+        }
+        let transformed = transform != .filmic
+        let pipeline = try display(target.pixelFormat, transformed: transformed)
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = target
         pass.colorAttachments[0].loadAction = .dontCare
@@ -381,14 +560,23 @@ public final class MetalRayRenderer {
         guard let encoder = command.makeRenderCommandEncoder(descriptor: pass)
         else { throw MetalFailure("Cannot present Metal path tracing result") }
         encoder.setRenderPipelineState(pipeline)
-        encoder.setFragmentTexture(liveFilter?.output ?? history, index: 0)
-        var params = V4(Float(width) / Float(target.width), Float(height) / Float(target.height),
+        encoder.setFragmentTexture(displaySource, index: 0)
+        let params = V4(Float(displaySource.width) / Float(target.width),
+                        Float(displaySource.height) / Float(target.height),
                         exp2f(settings.exposure), headroom)
-        encoder.setFragmentBytes(&params, length: MemoryLayout<V4>.stride, index: 0)
+        if transformed {
+            var uniforms = MetalPost.Uniforms(params: params, inverseDepth: .zero, mode: transform.gpuMode, pad: 0)
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<MetalPost.Uniforms>.stride, index: 0)
+        } else {
+            var raw = params
+            encoder.setFragmentBytes(&raw, length: MemoryLayout<V4>.stride, index: 0)
+        }
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.endEncoding()
-        if let onPresented { drawable.addPresentedHandler { onPresented($0.presentedTime) } }
-        command.present(drawable)
+        if let drawable {
+            if let onPresented { drawable.addPresentedHandler { onPresented($0.presentedTime) } }
+            command.present(drawable)
+        }
         submit(command)
         accumulatedSamples = min(start + 1, samples)
         previous = scene
@@ -397,7 +585,6 @@ public final class MetalRayRenderer {
         previousExposure = settings.exposure
         previousDenoise = useDenoise
         previousEDR = edr
-        return true
     }
 }
 #endif

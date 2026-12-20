@@ -35,8 +35,11 @@ typealias MetalCompletion = () throws -> Void
     public let device: any MTLDevice
     public let name: String
     public let metalFX: Bool
-    private let presentFrame: (RenderScene, RenderSettings, MetalPresentation) throws -> MetalCompletion?
+    private let presentFrame: (RenderScene, RenderSettings, MetalPresentation, DisplayTransform, CompositeStack?, Int, URL?) throws -> MetalCompletion?
     private let captureFrame: (RenderScene, RenderSettings) throws -> HDRFrame
+    private let readCompositeError: () -> String?
+    /// Most recent live composite LUT load/validation error, or `nil`.
+    public var lastCompositeError: String? { readCompositeError() }
     private let readResidency: () -> TextureResidency
     public var textureResidency: TextureResidency { readResidency() }
     private let readLiveUpload: () -> Int
@@ -60,8 +63,10 @@ typealias MetalCompletion = () throws -> Void
             name = metalFX ? "Metal 4.1 + MetalFX" : "Metal 4.1"
             device = direct.device
             installHandler = { direct.onPresented = $0 }
-            presentFrame = { try direct.submit($0, settings: $1, to: $2, metalFX: metalFX) }
+            presentFrame = { try direct.submit($0, settings: $1, to: $2, metalFX: metalFX,
+                                               transform: $3, grade: $4, frameIndex: $5, assetRoot: $6) }
             captureFrame = { try direct.render($0, settings: $1, metalFX: metalFX) }
+            readCompositeError = { direct.lastCompositeError }
             readResidency = { direct.textureResidency }
             readLiveUpload = { direct.liveUploadBytes }
             readGPUDuration = { direct.lastGPUDuration }
@@ -74,20 +79,27 @@ typealias MetalCompletion = () throws -> Void
         name = "Metal"
         device = classic.device
         installHandler = { classic.onPresented = $0 }
-        presentFrame = { try classic.submit($0, settings: $1, to: $2) }
+        presentFrame = { try classic.submit($0, settings: $1, to: $2,
+                                            transform: $3, grade: $4, frameIndex: $5, assetRoot: $6) }
         captureFrame = { try classic.render($0, settings: $1) }
+        readCompositeError = { classic.lastCompositeError }
         readResidency = { classic.textureResidency }
         readLiveUpload = { classic.liveUploadBytes }
         readGPUDuration = { classic.lastGPUDuration }
     }
 
-    public func present(_ scene: RenderScene, settings: RenderSettings, in view: MTKView, edr: Bool) throws {
-        _ = try submit(scene, settings: settings, to: .view(view, edr: edr))
+    public func present(_ scene: RenderScene, settings: RenderSettings, in view: MTKView, edr: Bool,
+                        transform: DisplayTransform = .filmic, grade: CompositeStack? = nil,
+                        frameIndex: Int = 0, assetRoot: URL? = nil) throws {
+        _ = try submit(scene, settings: settings, to: .view(view, edr: edr),
+                       transform: transform, grade: grade, frameIndex: frameIndex, assetRoot: assetRoot)
     }
 
-    func submit(_ scene: RenderScene, settings: RenderSettings, to output: MetalPresentation) throws -> MetalCompletion? {
+    func submit(_ scene: RenderScene, settings: RenderSettings, to output: MetalPresentation,
+                transform: DisplayTransform = .filmic, grade: CompositeStack? = nil,
+                frameIndex: Int = 0, assetRoot: URL? = nil) throws -> MetalCompletion? {
         guard !metalFX || settings.scale < 1 else { throw Failure.upscalingRequiresReducedScale }
-        return try presentFrame(scene, settings, output)
+        return try presentFrame(scene, settings, output, transform, grade, frameIndex, assetRoot)
     }
 
     public func render(_ scene: RenderScene, settings: RenderSettings) throws -> HDRFrame {

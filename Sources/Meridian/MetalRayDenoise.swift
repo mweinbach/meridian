@@ -29,7 +29,8 @@ final class MetalRayDenoise {
     struct Targets {
         let program: MetalRayDenoise
         let output: any MTLTexture
-        private let geometry, material, working: any MTLTexture
+        let geometry: any MTLTexture
+        private let material, working: any MTLTexture
 
         init(program: MetalRayDenoise, output: any MTLTexture) throws {
             self.program = program

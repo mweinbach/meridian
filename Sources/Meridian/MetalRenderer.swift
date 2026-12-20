@@ -74,6 +74,15 @@ public final class MetalRenderer {
     private var liveNext = 0, liveUsed = false
     private var textures = MetalTextureCache()
     private let volumeCache = MetalVolumeCache()
+    private var objectIDPipeline: (any MTLRenderPipelineState)?
+    private var objectIDTexture: (any MTLTexture)?
+    /// Most recent live composite LUT load/validation error, or `nil`.
+    public private(set) var lastCompositeError: String?
+    var debugCompositeTextureCount: Int { post.debugCompositeTextureCount + (objectIDTexture == nil ? 0 : 1) }
+    var debugAOTextureCount: Int { post.debugAOTextureCount }
+    var debugHasObjectIDTexture: Bool { objectIDTexture != nil }
+    var debugCurveUploads: Int { post.debugCurveUploads }
+    var debugLUTUploads: Int { post.debugLUTUploads }
     public var textureResidency: TextureResidency { textures.metrics }
     /// Bytes of live meshes copied to the GPU for the last frame encoded:
     /// the pages that changed since its submission slot last drew them.
@@ -91,7 +100,11 @@ public final class MetalRenderer {
         self.device = device
         self.queue = queue
         let library = try device.makeLibrary(source: meridianMetalSource + meridianPostSource, options: nil)
-        post = try MetalPost { try Self.pipeline(library, vertex: "fullscreen", fragment: $0, format: $1) }
+        post = try MetalPost(
+            compile: { try Self.pipeline(library, vertex: "fullscreen", fragment: $0, format: $1) },
+            makeComposite: { try MetalComposite.make(device: device) },
+            makeAO: { try MetalAO.make(device: device) }
+        )
         sky = try Self.pipeline(library, vertex: "fullscreen", fragment: "sky", depth: true)
         surface = try Self.pipeline(library, vertex: "geometry", fragment: "surface", depth: true,
                                     layout: MetalMesh.descriptor())
@@ -590,8 +603,60 @@ public final class MetalRenderer {
         blit.endEncoding()
     }
 
+    private func encodeObjectID(_ frame: MetalFrame, target: MetalTargets, keepDepth: Bool,
+                                into command: any MTLCommandBuffer) throws -> any MTLTexture {
+        if objectIDPipeline == nil {
+            let lib = try device.makeLibrary(source: meridianCompositeObjectIDSource, options: nil)
+            objectIDPipeline = try Self.pipeline(lib, vertex: "compObjectIDVertex", fragment: "compObjectID",
+                                                 format: .r32Uint, depth: true, layout: MetalMesh.descriptor())
+        }
+        let w = target.depth.width, h = target.depth.height
+        if objectIDTexture?.width != w || objectIDTexture?.height != h {
+            objectIDTexture = try metalTarget(.r32Uint, width: w, height: h, device: device, usage: .shaderRead)
+        }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = objectIDTexture
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
+        pass.colorAttachments[0].storeAction = .store
+        pass.depthAttachment.texture = target.depth
+        pass.depthAttachment.loadAction = .load
+        pass.depthAttachment.storeAction = keepDepth ? .store : .dontCare
+        guard let encoder = command.makeRenderCommandEncoder(descriptor: pass)
+        else { throw MetalFailure("Cannot encode object-ID pass") }
+        encoder.label = "Object ID"
+        defer { encoder.endEncoding() }
+        encoder.setRenderPipelineState(objectIDPipeline!)
+        encoder.setDepthStencilState(readDepth)
+        var constants = frame.main
+        encoder.setVertexBytes(&constants, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+        encoder.setFragmentTexture(white, index: 0)
+        var customAlbedo = false
+        for list in [frame.draws, frame.oceans, frame.liquids, frame.panes, frame.translucent] {
+            for draw in list where draw.mesh.indexCount > 0 && draw.metalLayer == .opaque {
+                let mesh = try meshes.resource(for: draw.mesh, device: device, live: liveBuffers(for: draw.mesh))
+                var object = ObjectUniforms(draw)
+                var oid = draw.object
+                encoder.setVertexBuffer(mesh.vertices, offset: 0, index: 0)
+                encoder.setVertexBytes(&object, length: MemoryLayout<ObjectUniforms>.stride, index: 2)
+                encoder.setFragmentBytes(&object, length: MemoryLayout<ObjectUniforms>.stride, index: 2)
+                encoder.setFragmentBytes(&oid, length: MemoryLayout<UInt32>.stride, index: 3)
+                if draw.material.alphaCutoff > 0, let albedo = draw.material.albedo {
+                    encoder.setFragmentTexture(try texture(albedo), index: 0)
+                    customAlbedo = true
+                } else if customAlbedo {
+                    encoder.setFragmentTexture(white, index: 0)
+                    customAlbedo = false
+                }
+                Self.submit(draw, mesh, to: encoder)
+            }
+        }
+        return objectIDTexture!
+    }
+
     private func encode(_ scene: RenderScene, settings: RenderSettings, headroom: Float = 0,
-                        into command: any MTLCommandBuffer) throws -> any MTLTexture {
+                        needsDepth: Bool = false, needsObjectID: Bool = false,
+                        into command: any MTLCommandBuffer) throws -> (color: any MTLTexture, inverseDepth: V2, objectID: (any MTLTexture)?) {
         let width = settings.renderWidth, height = settings.renderHeight
         let frame = MetalFrame(scene, width: width, height: height, shadowCache: shadowCache)
         textures.beginFrame(frame.textureDemand)
@@ -664,7 +729,7 @@ public final class MetalRenderer {
         lit = frame.emitters
         activeArea = frame.areaLights
         let hasVolumes = !scene.volumes.isEmpty
-        let keepDepth = frame.keepDepth || hasVolumes
+        let keepDepth = frame.keepDepth || hasVolumes || needsDepth || needsObjectID
         try encodeView(frame.draws, frame: frame.main, target: target, mirror: reflection?.color,
                        panorama: frame.panorama, shoreline: frame.shoreline,
                        saveDepth: keepDepth || frame.hasTransmission, into: command)
@@ -744,12 +809,37 @@ public final class MetalRenderer {
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             encoder.endEncoding()
         }
-        let color = try post.optics(target, frame: frame) { try fullscreen($0, into: command) }
+        let color = try post.optics(target, frame: frame, draw: { try fullscreen($0, into: command) },
+                                    drawAO: { try self.runComposite($0, into: command) })
         if !frame.overlays.isEmpty {
             try encodeView(frame.overlays, frame: frame.main, target: MetalTargets(color: color, depth: target.depth),
-                           mirror: nil, panorama: frame.panorama, overlay: true, strandGrade: frame.grade, into: command)
+                           mirror: nil, panorama: frame.panorama, saveDepth: needsDepth || needsObjectID, overlay: true, strandGrade: frame.grade, into: command)
         }
-        return color
+        let oid: (any MTLTexture)?
+        if needsObjectID {
+            oid = try encodeObjectID(frame, target: target, keepDepth: needsDepth, into: command)
+        } else {
+            objectIDTexture = nil
+            oid = nil
+        }
+        return (color, frame.main.inverseDepth, oid)
+    }
+
+    private func runComposite(_ pass: MetalComposite.Pass, into command: any MTLCommandBuffer) throws {
+        let descriptor = MTLRenderPassDescriptor()
+        descriptor.colorAttachments[0].texture = pass.target
+        descriptor.colorAttachments[0].loadAction = .dontCare
+        descriptor.colorAttachments[0].storeAction = .store
+        guard let encoder = command.makeRenderCommandEncoder(descriptor: descriptor)
+        else { throw MetalFailure("Cannot encode Metal composite pass") }
+        encoder.label = pass.pipeline.label
+        encoder.setRenderPipelineState(pass.pipeline)
+        for (tex, index) in pass.textures { encoder.setFragmentTexture(tex, index: index) }
+        var uniforms = pass.uniforms
+        encoder.setFragmentBytes(&uniforms, length: MemoryLayout<MetalComposite.Uniforms>.stride, index: 0)
+        if let idBuf = pass.idBuffer { encoder.setFragmentBuffer(idBuf, offset: pass.idOffset, index: 1) }
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        encoder.endEncoding()
     }
 
     private func fullscreen(_ pass: MetalPost.Pass, into command: any MTLCommandBuffer) throws {
@@ -777,7 +867,7 @@ public final class MetalRenderer {
             liveUsed = false
             if !committed { distantCache.reset() }
         }
-        let image = try encode(scene, settings: settings, into: command)
+        let image = try encode(scene, settings: settings, into: command).color
         let output = try post.captureTarget(device: device, width: image.width, height: image.height,
                                             filtered: scene.bloomEnabled)
         try post.capture(image, to: output, draw: { try fullscreen($0, into: command) }) { texture, y, band in
@@ -797,11 +887,16 @@ public final class MetalRenderer {
     }
 
     /// GPU-only presentation. A temporarily unavailable drawable (e.g. a minimized window) skips the frame.
-    @MainActor public func present(_ scene: RenderScene, settings: RenderSettings, in view: MTKView, edr: Bool) throws {
-        _ = try submit(scene, settings: settings, to: .view(view, edr: edr))
+    @MainActor public func present(_ scene: RenderScene, settings: RenderSettings, in view: MTKView, edr: Bool,
+                                   transform: DisplayTransform = .filmic, grade: CompositeStack? = nil,
+                                   frameIndex: Int = 0, assetRoot: URL? = nil) throws {
+        _ = try submit(scene, settings: settings, to: .view(view, edr: edr),
+                       transform: transform, grade: grade, frameIndex: frameIndex, assetRoot: assetRoot)
     }
 
-    @MainActor func submit(_ scene: RenderScene, settings: RenderSettings, to output: MetalPresentation) throws -> MetalCompletion? {
+    @MainActor func submit(_ scene: RenderScene, settings: RenderSettings, to output: MetalPresentation,
+                           transform: DisplayTransform = .filmic, grade: CompositeStack? = nil,
+                           frameIndex: Int = 0, assetRoot: URL? = nil) throws -> MetalCompletion? {
         let headroom = try output.headroom(device: device)
         guard let command = queue.makeCommandBuffer() else { throw MetalFailure("Cannot create Metal command buffer") }
         // A frame that is not committed, for want of a drawable, leaves its slot free.
@@ -810,10 +905,20 @@ public final class MetalRenderer {
             liveUsed = false
             if !committed { distantCache.reset() }
         }
-        let image = try encode(scene, settings: settings, headroom: headroom, into: command)
+        let req = grade.activeRequiredPasses
+        let needsDepth = req.contains(.depth)
+        let needsObject = req.contains(.object)
+        let encoded = try encode(scene, settings: settings, headroom: headroom,
+                                 needsDepth: needsDepth, needsObjectID: needsObject, into: command)
         guard let destination = output.acquire() else { return nil }
-        try post.present(image, to: destination.texture, enabled: scene.bloomEnabled,
-                         exposure: settings.exposure, headroom: headroom) { try fullscreen($0, into: command) }
+        let depthInput: MetalCompositeDepth? = needsDepth ? targets.map { .raster(depth: $0.depth, inverseDepth: encoded.inverseDepth) } : nil
+        try post.present(encoded.color, to: destination.texture, enabled: scene.bloomEnabled,
+                         exposure: settings.exposure, headroom: headroom,
+                         transform: transform, grade: grade, depth: depthInput, objectID: encoded.objectID,
+                         frameIndex: frameIndex, assetRoot: assetRoot,
+                         draw: { try fullscreen($0, into: command) },
+                         drawComposite: { try self.runComposite($0, into: command) })
+        lastCompositeError = post.lastCompositeError
         if let drawable = destination.drawable {
             if let onPresented { drawable.addPresentedHandler { onPresented($0.presentedTime) } }
             command.present(drawable)

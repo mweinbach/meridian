@@ -718,11 +718,13 @@ struct ObjectUniforms {
 struct MetalFrame {
     let main: FrameUniforms
     let optics, grade: V4?
+    let ambientOcclusion: AmbientOcclusionSettings?
+    let focal: Float
     let reflection: FrameUniforms?
     let draws, reflectedDraws, casters, overlays, oceans, liquids, closedLiquids, whitewater, panes, translucent: [Draw]
     let foamOrder: WhitewaterOrder
     var hasTransmission: Bool { !oceans.isEmpty || !liquids.isEmpty || !whitewater.isEmpty || !panes.isEmpty || !translucent.isEmpty }
-    var keepDepth: Bool { !overlays.isEmpty || grade != nil || !modeled.isEmpty }
+    var keepDepth: Bool { !overlays.isEmpty || grade != nil || ambientOcclusion != nil || !modeled.isEmpty }
     /// The draws of the main view a modeling view changes, each with its look.
     let modeled: [(draw: Draw, look: ModelingLook)]
     let distantCasters: [Draw]?
@@ -779,6 +781,8 @@ struct MetalFrame {
         shoreline = scene.shorelineAtlas
         optics = scene.camera.needsOpticalPass(draws, height: height) ? scene.camera.opticalParameters(height: height) : nil
         grade = scene.effects?.cameraParameters(scene.camera, height: height)
+        ambientOcclusion = scene.clipBelowWater ? nil : scene.effects?.activeAmbientOcclusion
+        focal = 0.5 * Float(height) / tanf(scene.camera.fovY * 0.5)
         let mirror = visible.contains { $0.material.kind == .water } ? scene.reflection() : nil
         let scale = min(0.5, 1024 / Float(max(width, height)))
         reflectionWidth = max(1, Int((Float(width) * scale).rounded()))

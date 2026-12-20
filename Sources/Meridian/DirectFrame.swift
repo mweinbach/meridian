@@ -66,7 +66,8 @@ final class DirectFrame {
     }
 
     /// Wait before recycling either command storage or the CPU-written uniform arena.
-    func record<Result>(_ plan: MetalFrame, outputUniforms: Int, encode: () throws -> Result) throws -> Result {
+    func record<Result>(_ plan: MetalFrame, outputUniforms: Int, extraObjectDraws: Int = 0,
+                        encode: () throws -> Result) throws -> Result {
         try wait()
         let shadows = plan.casters.count + (plan.distantCasters?.count ?? 0)
             + plan.emitters.views.reduce(0) { $0 + $1.casters.count }
@@ -79,13 +80,16 @@ final class DirectFrame {
             list.contains { $0.material.boxBlend != nil }
         }
         let optics = plan.optics.map { $0.x > 6 ? 2 : 1 } ?? 0
-        let params = outputUniforms + optics + (plan.grade == nil ? 0 : 1)
-        let views = 1 + (plan.reflection == nil ? 0 : 1) + (plan.distantCasters == nil ? 0 : 1)
+        let ao = MetalAO.uniformBudget(for: plan.ambientOcclusion)
+        let params = outputUniforms + optics + ao + (plan.grade == nil ? 0 : 1)
+        let views = 1 + (plan.reflection == nil ? 0 : 1) + (plan.distantCasters == nil ? 0 : 1) + (extraObjectDraws > 0 ? 1 : 0)
         let bytes = Self.stride(FrameUniforms.self) * views + Self.stride(EmitterUniforms.self) * 2
             + Self.stride(AreaLightUniforms.self) * 2
             + Self.stride(EmitterFace.self) * plan.emitters.views.count
             + Self.stride(LocalShadowSlot.self) * plan.areaLights.views.count
-            + (Self.stride(ObjectUniforms.self) + (blended ? Self.stride(BoxUniforms.self) : 0)) * count + Self.stride(MetalPost.Uniforms.self) * params
+            + (Self.stride(ObjectUniforms.self) + (blended ? Self.stride(BoxUniforms.self) : 0)) * count
+            + (Self.stride(ObjectUniforms.self) + Self.stride(UInt32.self)) * extraObjectDraws
+            + max(Self.stride(MetalPost.Uniforms.self), Self.stride(MetalComposite.Uniforms.self)) * params
             // A modeling view draws its surface again, and once more for a cavity guide.
             + (Self.stride(ObjectUniforms.self) + Self.stride(ModelingUniforms.self)) * plan.modeled.count * 2
         if (uniforms?.length ?? 0) < bytes {
