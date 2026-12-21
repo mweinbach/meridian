@@ -1,5 +1,14 @@
 import Foundation
 
+/// Non-overlapping lookup key for accumulating per-tick Coulomb friction across
+/// substeps for a single `(mass, triangle, part, feature)` face contact.
+struct DeformableFaceKey: Hashable, Sendable {
+    let mass: Int
+    let triangle: Int
+    let part: Int
+    let feature: Int
+}
+
 /// One face-vs-rigid-body touch recorded during a deformable substep for two-way
 /// dynamic impulse exchange and end-of-tick Coulomb friction.
 /// `normal` is a unit vector pointing from the rigid body toward the triangle.
@@ -12,7 +21,7 @@ struct DeformableFaceStrike {
     let left, borne: Double
     let arm, surface: D3
     let friction: Double
-    let key: UInt64
+    let key: DeformableFaceKey
 }
 
 private struct FaceHit {
@@ -24,7 +33,8 @@ private struct FaceHit {
     let onTriangle: D3
     /// True when the rigid feature crossed past the triangle plane.
     let crossed: Bool
-    let subID: UInt64
+    let part: Int
+    let feature: Int
 }
 
 extension DeformableSolver {
@@ -224,7 +234,7 @@ extension DeformableSolver {
                         }
                         let left = depth * (1.0 - yield.step)
                         let borne = 1.0 - yield.share
-                        let key = (UInt64(m) << 40) ^ (UInt64(ti) << 8) ^ hit.subID
+                        let key = DeformableFaceKey(mass: m, triangle: ti, part: hit.part, feature: hit.feature)
                         faceStruck.append(DeformableFaceStrike(
                             a: ia, b: ib, c: ic,
                             u: hit.u, v: hit.v, w: hit.w,
@@ -411,7 +421,7 @@ extension DeformableSolver {
         pa: D3, pb: D3, pc: D3,
         facing: D3, isSoft: Bool,
         skin: Double, maxPen: Double,
-        subID: UInt64, into hits: inout [FaceHit]
+        part: Int = 0, feature: Int, into hits: inout [FaceHit]
     ) {
         let closest = closestBarycentric(point, pa, pb, pc)
         let diff = point - closest.point
@@ -429,7 +439,7 @@ extension DeformableSolver {
                 hits.append(FaceHit(
                     u: closest.u, v: closest.v, w: closest.w,
                     normal: -facing, depth: depth,
-                    onTriangle: closest.point, crossed: signed < 0, subID: subID
+                    onTriangle: closest.point, crossed: signed < 0, part: part, feature: feature
                 ))
             }
             return
@@ -442,7 +452,7 @@ extension DeformableSolver {
         hits.append(FaceHit(
             u: closest.u, v: closest.v, w: closest.w,
             normal: -out, depth: target - dist,
-            onTriangle: closest.point, crossed: false, subID: subID
+            onTriangle: closest.point, crossed: false, part: part, feature: feature
         ))
     }
 
@@ -501,7 +511,7 @@ extension DeformableSolver {
     private static func testEdgeAgainstBox(
         l0: D3, l1: D3, half: D3,
         edgeIndex: Int, body: RigidBody,
-        skin: Double, subID: UInt64,
+        skin: Double, part: Int = 0, feature: Int,
         into hits: inout [FaceHit]
     ) {
         let seg = l1 - l0
@@ -600,7 +610,7 @@ extension DeformableSolver {
         hits.append(FaceHit(
             u: u, v: v, w: w,
             normal: surf.normal, depth: depth,
-            onTriangle: worldPt, crossed: intersects, subID: subID
+            onTriangle: worldPt, crossed: intersects, part: part, feature: feature
         ))
     }
 
@@ -622,7 +632,7 @@ extension DeformableSolver {
                     pa: pa, pb: pb, pc: pc,
                     facing: facing, isSoft: isSoft,
                     skin: skin, maxPen: maxPen,
-                    subID: 0, into: &hits
+                    feature: 0, into: &hits
                 )
             } else {
                 // Box: test all 8 oriented corners against triangle.
@@ -630,7 +640,7 @@ extension DeformableSolver {
                 let by = body.basis.y * body.half.y
                 let bz = body.basis.z * body.half.z
                 let pos = body.position
-                var cid: UInt64 = 0
+                var cid = 0
                 for sx in [-1.0, 1.0] {
                     let ox = bx * sx
                     for sy in [-1.0, 1.0] {
@@ -642,7 +652,7 @@ extension DeformableSolver {
                                 pa: pa, pb: pb, pc: pc,
                                 facing: facing, isSoft: isSoft,
                                 skin: skin, maxPen: maxPen,
-                                subID: cid, into: &hits
+                                feature: cid, into: &hits
                             )
                             cid += 1
                         }
@@ -653,13 +663,13 @@ extension DeformableSolver {
                 let lb = body.basis.inverse(pb - pos)
                 let lc = body.basis.inverse(pc - pos)
                 if !(hitA || hitB) {
-                    testEdgeAgainstBox(l0: la, l1: lb, half: body.half, edgeIndex: 0, body: body, skin: skin, subID: 16, into: &hits)
+                    testEdgeAgainstBox(l0: la, l1: lb, half: body.half, edgeIndex: 0, body: body, skin: skin, feature: 16, into: &hits)
                 }
                 if !(hitB || hitC) {
-                    testEdgeAgainstBox(l0: lb, l1: lc, half: body.half, edgeIndex: 1, body: body, skin: skin, subID: 17, into: &hits)
+                    testEdgeAgainstBox(l0: lb, l1: lc, half: body.half, edgeIndex: 1, body: body, skin: skin, feature: 17, into: &hits)
                 }
                 if !(hitC || hitA) {
-                    testEdgeAgainstBox(l0: lc, l1: la, half: body.half, edgeIndex: 2, body: body, skin: skin, subID: 18, into: &hits)
+                    testEdgeAgainstBox(l0: lc, l1: la, half: body.half, edgeIndex: 2, body: body, skin: skin, feature: 18, into: &hits)
                 }
             }
 
@@ -673,7 +683,7 @@ extension DeformableSolver {
                 pa: pa, pb: pb, pc: pc,
                 facing: facing, isSoft: isSoft,
                 skin: skin, maxPen: maxPen,
-                subID: 0, into: &hits
+                feature: 0, into: &hits
             )
             // Also test capsule endpoints so a penetrating tip or flat-lying capsule stays supported.
             if (p0 - pair.segPt).norm > 1e-4 {
@@ -682,7 +692,7 @@ extension DeformableSolver {
                     pa: pa, pb: pb, pc: pc,
                     facing: facing, isSoft: isSoft,
                     skin: skin, maxPen: maxPen,
-                    subID: 1, into: &hits
+                    feature: 1, into: &hits
                 )
             }
             if (p1 - pair.segPt).norm > 1e-4 {
@@ -691,7 +701,7 @@ extension DeformableSolver {
                     pa: pa, pb: pb, pc: pc,
                     facing: facing, isSoft: isSoft,
                     skin: skin, maxPen: maxPen,
-                    subID: 2, into: &hits
+                    feature: 2, into: &hits
                 )
             }
 
@@ -703,7 +713,7 @@ extension DeformableSolver {
             let radial = -facing + dir * (facing * dir).sum()
             let rLen = radial.norm
             let rimDir = rLen > 1e-9 ? radial / rLen : uAxis
-            var sid: UInt64 = 0
+            var sid = 0
             for sign in [-1.0, 1.0] {
                 let cap = body.position + dir * (sign * halfLen)
                 let rim = cap + rimDir * radius
@@ -712,7 +722,7 @@ extension DeformableSolver {
                     pa: pa, pb: pb, pc: pc,
                     facing: facing, isSoft: isSoft,
                     skin: skin, maxPen: maxPen,
-                    subID: sid, into: &hits
+                    feature: sid, into: &hits
                 )
                 sid += 1
                 // Also test 4 cardinal rim points when the cylinder cap sits nearly parallel to the face.
@@ -724,7 +734,7 @@ extension DeformableSolver {
                             pa: pa, pb: pb, pc: pc,
                             facing: facing, isSoft: isSoft,
                             skin: skin, maxPen: maxPen,
-                            subID: sid, into: &hits
+                            feature: sid, into: &hits
                         )
                         sid += 1
                     }
@@ -732,12 +742,12 @@ extension DeformableSolver {
             }
 
         case .hull(let hull):
-            testHullAgainstTriangle(hull, baseID: 0, pa: pa, pb: pb, pc: pc, facing: facing, isSoft: isSoft,
+            testHullAgainstTriangle(hull, part: 0, pa: pa, pb: pb, pc: pc, facing: facing, isSoft: isSoft,
                                     body: body, skin: skin, maxPen: maxPen, into: &hits)
 
         case .compound(let hulls):
             for (hi, hull) in hulls.enumerated() {
-                testHullAgainstTriangle(hull, baseID: UInt64(hi) << 6, pa: pa, pb: pb, pc: pc, facing: facing, isSoft: isSoft,
+                testHullAgainstTriangle(hull, part: hi, pa: pa, pb: pb, pc: pc, facing: facing, isSoft: isSoft,
                                         body: body, skin: skin, maxPen: maxPen, into: &hits)
             }
 
@@ -748,7 +758,7 @@ extension DeformableSolver {
     }
 
     private static func testHullAgainstTriangle(
-        _ hull: ConvexHull, baseID: UInt64,
+        _ hull: ConvexHull, part: Int,
         pa: D3, pb: D3, pc: D3,
         facing: D3, isSoft: Bool,
         body: RigidBody, skin: Double, maxPen: Double,
@@ -763,7 +773,7 @@ extension DeformableSolver {
                 pa: pa, pb: pb, pc: pc,
                 facing: facing, isSoft: isSoft,
                 skin: skin, maxPen: maxPen,
-                subID: baseID ^ UInt64(vi & 0xff), into: &hits
+                part: part, feature: vi, into: &hits
             )
         }
     }

@@ -148,6 +148,100 @@ final class DeformableFaceContactTests: XCTestCase {
         XCTAssertEqual(try runA.save(), try runB.save())
     }
 
+    func testCompoundHullAndTriangleFaceKeysDoNotCollide() throws {
+        // Previously `(m << 40) ^ (ti << 8) ^ (hi << 6) ^ (vi & 0xff)` collided on
+        // `(ti: 0, hi: 4, vi: 0)` vs `(ti: 1, hi: 0, vi: 0)`, `(hi: 1, vi: 0)` vs `(hi: 0, vi: 64)`,
+        // and any vertex index differing by 256.
+        XCTAssertNotEqual(
+            DeformableFaceKey(mass: 0, triangle: 0, part: 4, feature: 0),
+            DeformableFaceKey(mass: 0, triangle: 1, part: 0, feature: 0)
+        )
+        XCTAssertNotEqual(
+            DeformableFaceKey(mass: 0, triangle: 0, part: 1, feature: 0),
+            DeformableFaceKey(mass: 0, triangle: 0, part: 0, feature: 64)
+        )
+        XCTAssertNotEqual(
+            DeformableFaceKey(mass: 0, triangle: 0, part: 0, feature: 0),
+            DeformableFaceKey(mass: 0, triangle: 0, part: 0, feature: 256)
+        )
+
+        func boxHull(center: D3, half: D3) throws -> ConvexHull {
+            var pts = [D3]()
+            for sx in [-1.0, 1.0] {
+                for sy in [-1.0, 1.0] {
+                    for sz in [-1.0, 1.0] {
+                        pts.append(center + D3(sx * half.x, sy * half.y, sz * half.z))
+                    }
+                }
+            }
+            return try XCTUnwrap(ConvexHull.build(pts, budget: 16)).hull
+        }
+
+        // 1x1 cloth at y = 0: triangle 0 covers (-x, -z) corner, triangle 1 covers (+x, +z) corner.
+        // Place hull 0 onto triangle 1 and hull 4 onto triangle 0 so their old packed keys collide.
+        let half = D3(0.1, 0.1, 0.1)
+        let hulls: [ConvexHull] = [
+            try boxHull(center: D3(0.8, 0.09, 0.8), half: half),   // hull 0 -> triangle 1
+            try boxHull(center: D3(0.0, 3.0, 0.0), half: half),
+            try boxHull(center: D3(0.0, 4.0, 0.0), half: half),
+            try boxHull(center: D3(0.0, 5.0, 0.0), half: half),
+            try boxHull(center: D3(-0.8, 0.09, -0.8), half: half), // hull 4 -> triangle 0
+            try boxHull(center: D3(0.0, 6.0, 0.0), half: half),
+        ]
+        let compoundShape = ColliderShape(
+            form: .compound(hulls), half: D3(2.0, 7.0, 2.0),
+            gyration: D3(repeating: 1.0), volume: 0.048
+        )
+
+        func runOnce() throws -> (strikes: [DeformableFaceStrike], rubs: [(strike: DeformableFaceStrike, press: Double)],
+                                  index: [DeformableFaceKey: Int], kick: D3) {
+            let game = Game(terrain: false)
+            game.register(mesh: makeGridMesh(width: 4.0, depth: 4.0, segments: 1), as: "quad1x1")
+            var cloth = Entity(id: "cloth", mesh: "quad1x1", position: .zero)
+            let settings = Deformable(kind: .cloth, density: 1.0, pins: [DeformablePin(vertices: [0, 1, 2, 3])])
+            cloth.deformable = settings
+            try game.upsert(cloth)
+
+            let rig = try XCTUnwrap(game.deformableRig(cloth, settings))
+            let state = game.deformableState("cloth", rig, settings, at: cloth)
+            var solver = DeformableSolver(rig, settings, state: state)
+
+            let entity = Entity(id: "comp", mesh: "cube", position: .zero,
+                                body: Body(kind: .dynamic, mass: 2.0, friction: 0.8))
+            let body = RigidBody(entity, shape: compoundShape)
+            let motion = RigidMotion(linear: D3(0, -1.0, 0), angular: .zero)
+            var frame = DeformableFrame()
+            frame.masses = [DeformableMass(id: "comp", body: body, linear: motion.linear, angular: .zero)]
+            frame.colliders = [DeformableCollider(id: "comp", body: body, motion: motion,
+                                                  friction: 0.8, mass: 0, exempt: nil)]
+            let _ = solver.beginTick(&frame, steps: 1)
+            solver.faceColliderStamp = [UInt32](repeating: 0, count: solver.x.count)
+            solver.collideFaces(&frame, h: Game.timeStep, stampBase: 1)
+            let strikes = solver.faceStruck
+            solver.exchangeFaces(&frame, h: Game.timeStep)
+            return (strikes, solver.faceRubs, solver.faceRubIndex, frame.masses[0].kick)
+        }
+
+        let a = try runOnce()
+        let b = try runOnce()
+        let hull0OnTri1 = a.strikes.filter { $0.key.part == 0 && $0.key.triangle == 1 }
+        let hull4OnTri0 = a.strikes.filter { $0.key.part == 4 && $0.key.triangle == 0 }
+        XCTAssertEqual(hull0OnTri1.count, 4, "Hull 0 bottom vertices should hit triangle 1")
+        XCTAssertEqual(hull4OnTri0.count, 4, "Hull 4 bottom vertices should hit triangle 0")
+        XCTAssertEqual(a.rubs.count, a.strikes.count, "Distinct compound hull contacts must not merge in faceRubIndex")
+        XCTAssertEqual(a.index.count, a.rubs.count)
+        let matchedFeatures = Set(hull0OnTri1.map(\.key.feature)).intersection(hull4OnTri0.map(\.key.feature))
+        XCTAssertEqual(matchedFeatures.count, 4)
+        for vi in matchedFeatures {
+            let idx0 = try XCTUnwrap(a.index[DeformableFaceKey(mass: 0, triangle: 1, part: 0, feature: vi)])
+            let idx4 = try XCTUnwrap(a.index[DeformableFaceKey(mass: 0, triangle: 0, part: 4, feature: vi)])
+            XCTAssertNotEqual(idx0, idx4)
+        }
+        XCTAssertEqual(a.rubs.map(\.strike.key), b.rubs.map(\.strike.key))
+        XCTAssertEqual(a.rubs.map(\.press), b.rubs.map(\.press))
+        XCTAssertEqual(a.kick, b.kick)
+    }
+
     func testOptionalVisualCapture() throws {
         guard let outDir = ProcessInfo.processInfo.environment["MERIDIAN_FACE_CONTACT_OUT"] else { return }
         let outURL = URL(fileURLWithPath: outDir, isDirectory: true)
