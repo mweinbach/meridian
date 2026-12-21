@@ -87,7 +87,7 @@ struct DeformableSolver {
     /// Face-vs-rigid dynamic contacts for the current substep and tick friction.
     var faceStruck = [DeformableFaceStrike]()
     var faceRubs = [(strike: DeformableFaceStrike, press: Double)]()
-    var faceRubIndex = [UInt64: Int]()
+    var faceRubIndex = [DeformableFaceKey: Int]()
     /// Scratch storage for triangle broadphase on dense deformables.
     var faceLows = [D3](), faceHighs = [D3]()
     /// Per-collider particle hit stamps for the current substep (populated in `collide`).

@@ -29,7 +29,8 @@ extension Game {
     /// `blended` marks a state made between two ticks. Its quaternions were
     /// turned or slerped on their own, so the angles renderers read are
     /// mirrored from them again rather than taken from the lerped values.
-    func restoreSimulation(_ columns: SimulationColumns, blended: Bool = false) throws {
+    @discardableResult
+    func restoreSimulation(_ columns: SimulationColumns, blended: Bool = false) throws -> Set<String> {
         var snapshot: Snapshot
         do { snapshot = try columns.decode(Snapshot.self) }
         catch { throw SimulationCacheError.corrupt("a cached frame does not decode as scene state: \(error)") }
@@ -42,6 +43,7 @@ extension Game {
         do { try restore(snapshot, root: nil, sharedShapes: true) }
         catch { throw SimulationCacheError.corrupt("a cached frame does not fit this scene: \(error)") }
         if let cachedSmoke { restoreCachedSmokeStates(cachedSmoke) }
+        return cachedSmoke.map { Set($0.keys) } ?? []
     }
 
     /// A fork at the source's start: its sequence playing from tick 0, its shot pinned.

@@ -43,7 +43,7 @@ Setting `dragStrength` (`0...100`) on a `SmokeVolume` couples the plume back ont
 
 ## Simulation Cache Persistence
 
-`SimulationCache` and `SimulationBake` record active smoke grids (`density`, `temperature`, `fuel` when active, and staggered `u`, `v`, `w` velocity faces) using portable IEEE-754 binary16 values split into two byte planes for high XOR delta + zlib/RLE compression, and linearly interpolate them during sub-tick `present(at:)` scrubbing. Scenes with zero smoke volumes emit no smoke columns and stay bit-identical. See [SimulationCache.md](SimulationCache.md) for format details.
+`SimulationCache` and `SimulationBake` record active smoke grids (`density`, `temperature`, `fuel` when active, and staggered `u`, `v`, `w` velocity faces) using portable IEEE-754 binary16 values split into two byte planes for high XOR delta + zlib/RLE compression, and linearly interpolate them during sub-tick `present(at:)` scrubbing. Finalized bakes with active smoke also append one compressed exact Float32 `SMCK` checkpoint right before the index (for the last frame when lossless, or the last key frame when lossy) so resuming or extending a bake matches an uninterrupted run bit-for-bit; interrupted or legacy caches without a valid checkpoint replay exact Float32 smoke from frame 0. Scenes with zero smoke volumes emit no smoke columns or checkpoints and stay bit-identical. See [SimulationCache.md](SimulationCache.md) for format details.
 
 ## OpenVDB Export and `UsdVol`
 
@@ -175,12 +175,12 @@ Measured on Apple Silicon (`swift test -c release --filter SmokeVolumeTests`):
 - `512x384` Metal 3 raster (full frame + volume raymarch + 16-step volumetric shadows onto sunlit floor, `36x32x36` simulated plume): `1.43 ms`.
 - `512x384` Metal 4 raster (`DirectMetalRenderer`, same scene): `1.33 ms`.
 - `512x384` Software raster (full frame + volume raymarch): `14.99 ms` (no backdrop) / `397.36 ms` (with full-screen dusk backdrop, 2 point lights, bloom, and volumetric shadows; Metal 3 on the same scene: `1.85 ms`).
-- `SimulationCache` bake of `16x16x16` `fireAndSmoke` (16 frames, `density` + `temperature` + `fuel` + `u`/`v`/`w` in binary16 byte planes): `22.27 ms` (`1.4 ms/frame`), `306,070` bytes (`5.14x` smaller than uncompressed Float32). `32x24x16` `fireAndSmoke` (26 frames): `55.5 KB/frame` (`3.25 MB/s` at 60 Hz).
+- `SimulationCache` bake of `16x16x16` `fireAndSmoke` (16 frames, `density` + `temperature` + `fuel` + `u`/`v`/`w` in binary16 byte planes plus one trailing exact Float32 `SMCK` checkpoint): `33.66 ms` (`2.1 ms/frame`), `351,327` bytes (`4.48x` smaller than uncompressed Float32). `32x24x16` `fireAndSmoke` (26 frames, frame data): `55.5 KB/frame` (`3.25 MB/s` at 60 Hz).
 - OpenVDB v224 export (`16x8x12` `fireAndSmoke`, 3 grids, 4 non-empty leaves): `0.53 ms`.
 
 ## Limits
 
-- Live voxel grids (`density`, `temperature`, `fuel`, `u`, `v`, `w`) are transient in plain scene JSON (`save()` persists `smokeVolume` and `smokeEmitter` configuration only; `load()`, `playAgain()`, stopping Studio playback, changing resolution, or calling `resetSmokeVolume` resets the grid to zero). `Game.fork()` copies live voxel buffers, and `SimulationCache` persists them as IEEE-754 binary16 planes.
+- Live voxel grids (`density`, `temperature`, `fuel`, `u`, `v`, `w`) are transient in plain scene JSON (`save()` persists `smokeVolume` and `smokeEmitter` configuration only; `load()`, `playAgain()`, stopping Studio playback, changing resolution, or calling `resetSmokeVolume` resets the grid to zero). `Game.fork()` copies live voxel buffers, and `SimulationCache` persists per-frame grids as IEEE-754 binary16 planes plus a single trailing exact Float32 `SMCK` checkpoint for bit-identical bake resume/extend.
 - At most 8 active `RenderVolume`s are rendered per frame. Overlapping volumes are marched in front-to-back entry-distance order rather than unified interleaved stepping.
 - Single scattering evaluates direct sun (8-step shadow march), sky ambient gradient, and up to 4 nearest local point lights without shadow maps or multiple-scattering GI bounces from fire emission into surrounding geometry (add a warm `PointLight` for fire bounce light).
 - Volumetric shadows onto opaque geometry use 16 deterministic midpoint steps per volume and attenuate sun and point lights in the rasterizers (analytic area lights and emissive meshes are attenuated by volumes in CPU and Metal path tracers only).

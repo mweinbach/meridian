@@ -55,11 +55,13 @@ public final class SimulationBake {
     public let manifest: SimulationCacheManifest
     public private(set) var frames = 0
     public var source: SimulationCacheSource { manifest.source }
-    private let game: Game
+    private var game: Game
     private let options: SimulationBakeOptions
     private var handle: FileHandle
     private var entries: [SimulationCacheFile.Entry] = []
     private var previous: SimulationColumns?
+    private var keySmokeCheckpoint: (frame: Int, states: [String: SmokeGridState])?
+    private var smokeMatchesLastFrame = true
     private var offset: UInt64
     private var stats: SimulationBakeStats
     private var resumedAt: Int?
@@ -102,10 +104,30 @@ public final class SimulationBake {
         }
         try files.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         if let reader = resume, reader.frameCount > 0 {
+            let startSmoke = game.smokeStates
+            let hadSmokeAtStart = game.smokeVolumeCount > 0
             var keep = reader.frameCount - 1
             if manifest.floatBits != nil { while !reader.entries[keep].key { keep -= 1 } }
             let columns = try reader.columns(at: keep)
-            try game.restoreSimulation(columns)
+            let restoredSmoke = try game.restoreSimulation(columns)
+            if hadSmokeAtStart || game.smokeVolumeCount > 0 || !restoredSmoke.isEmpty {
+                if let checkpoint = reader.readSmokeCheckpoint(for: keep, matching: game),
+                   Set(checkpoint.keys) == restoredSmoke {
+                    game.smokeStates = checkpoint
+                } else if keep == 0 {
+                    game.smokeStates = startSmoke
+                } else if restoredSmoke.isEmpty {
+                    game.smokeStates = [:]
+                } else {
+                    let replayed = try scene.cacheStart(source)
+                    replayed.simulationQuality = options.effectiveQuality
+                    for _ in 0..<keep { replayed.step(Input()) }
+                    game = replayed
+                }
+                if manifest.floatBits != nil {
+                    keySmokeCheckpoint = game.exactSmokeSnapshot().map { (keep, $0) }
+                }
+            }
             previous = columns
             entries = Array(reader.entries[...keep])
             frames = keep + 1
@@ -140,6 +162,10 @@ public final class SimulationBake {
         entries.append(.init(offset: offset, key: key))
         offset += UInt64(chunk.count)
         previous = key && manifest.floatBits != nil ? columns : decoded
+        if key && manifest.floatBits != nil {
+            keySmokeCheckpoint = game.exactSmokeSnapshot().map { (frame, $0) }
+        }
+        smokeMatchesLastFrame = true
         frames = entries.count
         written += 1
     }
@@ -148,6 +174,7 @@ public final class SimulationBake {
     public func step() throws {
         guard !closed else { throw SimulationCacheError.invalid("The bake of \(url.path) has finished") }
         guard frames < SimulationCacheLimits().maximumFrames else { throw SimulationCacheError.limit("a cache holds at most \(SimulationCacheLimits().maximumFrames) frames") }
+        smokeMatchesLastFrame = false
         game.step(Input())
         try append(game.simulationColumns())
     }
@@ -165,8 +192,27 @@ public final class SimulationBake {
         let elapsed = (ContinuousClock.now - started).seconds
         if !closed {
             stats.seconds += elapsed
+            var indexOffset = offset
             try handle.seek(toOffset: offset)
-            try handle.write(contentsOf: SimulationCacheFile.index(entries, stats: stats, at: offset))
+            let checkpoint = manifest.floatBits == nil
+                ? (smokeMatchesLastFrame ? game.exactSmokeSnapshot().map { (frames - 1, $0) } : nil)
+                : keySmokeCheckpoint
+            if let (cpFrame, cpStates) = checkpoint,
+               cpFrame >= 0, cpFrame < frames,
+               let raw = ExactSmokeCheckpoint.encode(cpStates) {
+                let limit = SimulationCacheLimits().maximumFrameBytes
+                if raw.count <= limit, UInt32(exactly: raw.count) != nil {
+                    let (codec, stored) = SimulationFrameCodec.compress(raw, codec: SimulationFrameCodec.preferred)
+                    if stored.count <= limit, UInt32(exactly: stored.count) != nil {
+                        let chunk = SimulationCacheFile.smokeCheckpoint(
+                            frame: cpFrame, codec: codec, stored: stored, raw: raw.count
+                        )
+                        try handle.write(contentsOf: chunk)
+                        indexOffset += UInt64(chunk.count)
+                    }
+                }
+            }
+            try handle.write(contentsOf: SimulationCacheFile.index(entries, stats: stats, at: indexOffset))
             try handle.truncate(atOffset: try handle.offset())
             try handle.close()
             closed = true

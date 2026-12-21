@@ -83,7 +83,7 @@ How blending works:
 - **Values.** Floats and doubles interpolate. Rotations slerp on the short arc. Angles named `yaw`, `pitch` and `roll` take the short way round, and wherever a record has a quaternion they are mirrored from the blended quaternion, so renderers and tools read the same turn. Integers, flags, strings and data come from the nearer tick. Past the midpoint that is the later tick, so `presentationFraction` is the signed offset from it (−0.5…0.5), and cameras, curves and clips still sample the exact time.
 - **Changing structure.** Records with an `id`, such as entities, match by id. A body that spawns or breaks off, a fracture piece or a new particle appears at the nearer tick.
 - **Particles.** A particle that moved further than its speed allows was respawned. It follows its old velocity until the midpoint and its new one after, so it never streaks across the tank.
-- **Smoke and fire grids.** Active `SmokeVolume` grids (`density`, `temperature`, `fuel` when active, and staggered `u`, `v`, `w` velocity faces) are stored in the cache as portable IEEE-754 binary16 values split into two byte planes (all low bytes, then all high bytes) so XOR delta coding and zlib/RLE compress sparse smoke tightly. Plain `save()` JSON still omits them, and scenes without smoke volumes write zero extra bytes and keep identical cache keys. Between ticks, `SimulationBlend` linearly interpolates every matching grid voxel-by-voxel (falling back to the nearer tick if dimensions differ or a grid exists on only one side). Restoring skips missing entities, non-smoke entities, or mismatched dimensions without failing, and assigns a deterministic 64-bit FNV-1a `revision` so GPU 3D textures refresh on every distinct frame or sub-tick blend.
+- **Smoke and fire grids.** Active `SmokeVolume` grids (`density`, `temperature`, `fuel` when active, and staggered `u`, `v`, `w` velocity faces) are stored in each frame chunk as portable IEEE-754 binary16 values split into two byte planes (all low bytes, then all high bytes) so XOR delta coding and zlib/RLE compress sparse smoke tightly. Plain `save()` JSON still omits them, and scenes without smoke volumes write zero extra bytes and keep identical cache keys. When `SimulationBake.finish()` closes a cache with active smoke grids, it also appends a single compressed exact Float32 `SMCK` checkpoint (for the last frame of a lossless cache, or the last key frame of a lossy cache) right before the index so resumed or extended bakes continue bit-identically; if that checkpoint is absent or damaged on an interrupted or legacy file, resuming replays exact Float32 smoke from frame 0. Between ticks, `SimulationBlend` linearly interpolates every matching grid voxel-by-voxel (falling back to the nearer tick if dimensions differ or a grid exists on only one side). Restoring skips missing entities, non-smoke entities, or mismatched dimensions without failing, and assigns a deterministic 64-bit FNV-1a `revision` so GPU 3D textures refresh on every distinct frame or sub-tick blend.
 - **Cameras, curves and clips.** Sequence cameras, camera moves, tracks, curves, environment keys and animation clips are evaluated at the fractional time, not interpolated from neighbouring poses.
 - **`velocity` mode.** A body's position follows the cubic through both ticks' positions and velocities. Its orientation turns forward from one tick and back from the next by its angular velocity, and the two meet in between. A body spinning faster than half a turn per tick therefore turns the right way, where `blend` would take the short arc backwards.
 
@@ -154,11 +154,13 @@ A cache is one little-endian file, `MRDNSIMC` version 1:
 header (24 bytes): magic "MRDNSIMC", u32 version, u32 manifest length, u32 manifest CRC-32, u32 reserved
 manifest: JSON {format, key, source, quality, floatBits, keyInterval, sections}
 frame chunks, one per tick
+optional smoke checkpoint chunk (finalized smoke caches only)
 index chunk
 trailer (16 bytes): "MSCEND01", u64 index offset
 ```
 
 - **Frame chunks.** Each has a 28-byte header ("FRAM", u32 frame, u8 kind, u8 codec, u16 pad, u32 stored bytes, u32 raw bytes, u32 payload CRC-32, u32 header CRC-32) and a payload.
+- **Smoke checkpoint chunk.** When a finalized bake holds active smoke grids, a single "SMCK" chunk (same 28-byte header layout, with kind 0) sits between the last frame chunk and the index. Its compressed payload stores exact Float32 byte planes and carried metadata for the resume frame (last frame when lossless, last key frame when lossy). `frameBytes` and resume truncation exclude it, and non-smoke caches omit it.
 - **Index chunk.** "INDX", u32 count, u32 stats length, u32 CRC-32, then one (u64 offset, u8 kind) per frame, then JSON bake statistics.
 
 How a frame is encoded:
@@ -189,7 +191,7 @@ Measured on this machine (Apple silicon, release build, one process) with `bakeC
 | Sluice, *Tidal release* | 300 | lossless | 84.3 MB | 16.86 MB | 7.42 s | 1.48 s |
 | Sluice, *Tidal release* | 300 | `floatBits: 12` | 54.3 MB | 10.85 MB | 6.63 s | 1.33 s |
 | Sluice, *Tidal release* | 300 | lossless, `rate: 4` | 84.3 MB | 16.86 MB | 7.89 s | 1.58 s |
-| `16x16x16` `fireAndSmoke` (`SmokeWave2Tests`) | 16 | binary16 smoke | 0.29 MB | 1.17 MB | 0.02 s | 0.08 s |
+| `16x16x16` `fireAndSmoke` (`SmokeWave2Tests`) | 16 | binary16 smoke + `SMCK` | 0.34 MB | 1.34 MB | 0.03 s | 0.13 s |
 | `32x24x16` `fireAndSmoke` (`SmokeWave2Tests`) | 26 | binary16 smoke | 1.41 MB | 3.25 MB | - | - |
 
 A bake costs about as much as stepping the sequence. Encoding and compression run while the next tick steps. Sluice is dominated by its basins, which the offline rate does not scale, so `rate: 4` costs only 6% more there.
@@ -237,7 +239,7 @@ A stage with a blade spinning at 60 rad/s, a blade at 240 rad/s (four radians a 
 
 - **Live input.** A cache records one run. Input during a sequence is ignored, so cutscenes are fine, but gameplay with live input cannot be baked as presentation.
 - **Lossy caches.** A lossy cache (`floatBits`) is for presentation only. It is not exact between key frames, and the game never plays it.
-- **Smoke grids.** Cached smoke and fire fields are quantized to IEEE-754 binary16 and do not persist `pressure` or `divergence` scratch buffers (solid masks are rebuilt automatically on the next tick). Continuing live smoke simulation from a cached frame therefore differs slightly from a continuous Float32 run.
+- **Smoke grids.** Per-frame cached smoke and fire fields are quantized to IEEE-754 binary16 for playback and scrubbing, so continuing live simulation directly from `SimulationCachePlayer` or baked playback differs slightly from a continuous Float32 run. Resuming or extending a bake with `SimulationBake` restores the single trailing exact Float32 `SMCK` checkpoint (or replays from frame 0 if the file is torn, legacy, or its checkpoint is damaged), so resumed and extended bakes match an uninterrupted run bit-for-bit.
 - **Restore cost.** Restoring a frame re-validates and reinstalls the whole scene state. For small scenes this costs about as much as a tick. The saving is in heavy solvers, such as liquids, fabric and the volume ocean, and in not stepping to the first frame.
 - **Sub-tick sampling.** Animatics and contact sheets hold whole ticks. `frameRange` applies to sequence and shot renders, not to edits.
 - **HUD.** The movie HUD draws whole ticks, so it is refused with sub-tick renders and cached sequence renders.
