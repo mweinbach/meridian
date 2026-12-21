@@ -71,6 +71,9 @@ final class SmokeWave2Tests: XCTestCase {
         XCTAssertGreaterThan(info.bytes, 0)
         XCTAssertTrue(info.finished)
         XCTAssertEqual(info.frames, 12)
+        let readerA = try SimulationCacheReader(url: a)
+        XCTAssertNil(readerA.smokeCheckpoint)
+        XCTAssertNil(try Data(contentsOf: a).range(of: Data("SMCK".utf8)))
     }
 
     func testSmokeCacheRoundTripCompressionAndGracefulMismatch() throws {
@@ -192,6 +195,185 @@ final class SmokeWave2Tests: XCTestCase {
         try playerA.present(at: 10.5, into: inPlace)
         XCTAssertEqual(inPlace.smokeStates["smoke"]?.density, midA.density)
         XCTAssertEqual(inPlace.presentationFraction, 0.5 - 1.0, accuracy: 1e-12)
+    }
+
+    private func assertSmokeStateBitEqual(
+        _ lhs: SmokeGridState, _ rhs: SmokeGridState,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        XCTAssertEqual(lhs.nx, rhs.nx, file: file, line: line)
+        XCTAssertEqual(lhs.ny, rhs.ny, file: file, line: line)
+        XCTAssertEqual(lhs.nz, rhs.nz, file: file, line: line)
+        XCTAssertEqual(lhs.stepTick, rhs.stepTick, file: file, line: line)
+        XCTAssertEqual(lhs.revision, rhs.revision, file: file, line: line)
+        XCTAssertEqual(lhs.hasActiveContent, rhs.hasActiveContent, file: file, line: line)
+        XCTAssertEqual(lhs.preProjectionRMSDivergence.bitPattern, rhs.preProjectionRMSDivergence.bitPattern, file: file, line: line)
+        XCTAssertEqual(lhs.postProjectionRMSDivergence.bitPattern, rhs.postProjectionRMSDivergence.bitPattern, file: file, line: line)
+        XCTAssertEqual(lhs.density.map(\.bitPattern), rhs.density.map(\.bitPattern), file: file, line: line)
+        XCTAssertEqual(lhs.temperature.map(\.bitPattern), rhs.temperature.map(\.bitPattern), file: file, line: line)
+        XCTAssertEqual(lhs.fuel.map(\.bitPattern), rhs.fuel.map(\.bitPattern), file: file, line: line)
+        XCTAssertEqual(lhs.u.map(\.bitPattern), rhs.u.map(\.bitPattern), file: file, line: line)
+        XCTAssertEqual(lhs.v.map(\.bitPattern), rhs.v.map(\.bitPattern), file: file, line: line)
+        XCTAssertEqual(lhs.w.map(\.bitPattern), rhs.w.map(\.bitPattern), file: file, line: line)
+    }
+
+    func testSmokeCacheResumeMatchesUninterruptedBitForBit() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let game = try makeFireAndSmokeGame(resolution: [16, 16, 16])
+        var dom = try XCTUnwrap(game.entities["smoke"])
+        dom.smokeVolume?.dragStrength = 15.0
+        try game.upsert(dom)
+        try game.upsert(Entity(
+            id: "crate", mesh: "cube", position: D3(0.25, 1.3, 0.0),
+            scale: V3(repeating: 0.35), body: Body(kind: .dynamic, mass: 0.5)
+        ))
+
+        let live = try game.fork()
+        live.step(ticks: 15)
+        let liveSmoke15 = try XCTUnwrap(live.smokeStates["smoke"])
+        let liveCrate15 = try XCTUnwrap(live.entities["crate"])
+        XCTAssertNotEqual(liveCrate15.position.x, 0.25, "Smoke drag should accelerate the crate")
+
+        // 1. Lossless uninterrupted vs resumed/extended bake (uses SMCK fast path).
+        let wholeURL = dir.appendingPathComponent("whole.mcache")
+        let partURL = dir.appendingPathComponent("part.mcache")
+        try SimulationCache.bake(game, source: SimulationCacheSource(), frames: 16, to: wholeURL,
+                                 options: SimulationBakeOptions(keyInterval: 8))
+        try SimulationCache.bake(game, source: SimulationCacheSource(), frames: 9, to: partURL,
+                                 options: SimulationBakeOptions(keyInterval: 8))
+        let midReader = try SimulationCacheReader(url: partURL)
+        let midCP = try XCTUnwrap(midReader.smokeCheckpoint)
+        XCTAssertTrue(midReader.finalized)
+        XCTAssertEqual(midCP.frame, 8)
+        XCTAssertEqual(midReader.validEnd, midCP.offset, "frameBytes/validEnd must exclude the trailing SMCK chunk")
+        let firstOffset = try XCTUnwrap(midReader.entries.first?.offset)
+        XCTAssertEqual(midReader.frameBytes, midCP.offset - firstOffset)
+
+        let resumedReport = try SimulationCache.bake(game, source: SimulationCacheSource(), frames: 16, to: partURL,
+                                                     options: SimulationBakeOptions(keyInterval: 8))
+        XCTAssertEqual(resumedReport.resumedAt, 9)
+        XCTAssertEqual(resumedReport.baked, 7)
+
+        let wholeReader = try SimulationCacheReader(url: wholeURL)
+        let partReader = try SimulationCacheReader(url: partURL)
+        for f in 0..<16 {
+            XCTAssertEqual(try wholeReader.columns(at: f), try partReader.columns(at: f), "lossless frame \(f)")
+        }
+        let wholeData = try Data(contentsOf: wholeURL)
+        let partData = try Data(contentsOf: partURL)
+        let wStart = Int(try XCTUnwrap(wholeReader.entries.first?.offset))
+        let pStart = Int(try XCTUnwrap(partReader.entries.first?.offset))
+        XCTAssertEqual(wholeData[wStart..<Int(wholeReader.validEnd)], partData[pStart..<Int(partReader.validEnd)])
+
+        let wholeCP = try XCTUnwrap(wholeReader.readSmokeCheckpoint(for: 15, matching: live)?["smoke"])
+        let partCP = try XCTUnwrap(partReader.readSmokeCheckpoint(for: 15, matching: live)?["smoke"])
+        assertSmokeStateBitEqual(wholeCP, liveSmoke15)
+        assertSmokeStateBitEqual(partCP, liveSmoke15)
+
+        let resumedPlayer = try SimulationCachePlayer(url: partURL, scene: game)
+        let resumedCrate15 = try XCTUnwrap(try resumedPlayer.seek(15).entities["crate"])
+        XCTAssertEqual(resumedCrate15.position, liveCrate15.position)
+        XCTAssertEqual(resumedCrate15.velocity, liveCrate15.velocity)
+
+        // 2. Lossy bake resume retains the last key-frame checkpoint even if stopped before the next key frame.
+        let lossyOpts = SimulationBakeOptions(floatBits: 12, keyInterval: 8)
+        let lossyWhole = dir.appendingPathComponent("lossy-whole.mcache")
+        let lossyPart = dir.appendingPathComponent("lossy-part.mcache")
+        try SimulationCache.bake(game, source: SimulationCacheSource(), frames: 18, to: lossyWhole, options: lossyOpts)
+        try SimulationCache.bake(game, source: SimulationCacheSource(), frames: 12, to: lossyPart, options: lossyOpts)
+        XCTAssertEqual(try SimulationCacheReader(url: lossyPart).smokeCheckpoint?.frame, 8)
+        let lossyMid = try SimulationCache.bake(game, source: SimulationCacheSource(), frames: 14, to: lossyPart, options: lossyOpts)
+        XCTAssertEqual(lossyMid.resumedAt, 9)
+        XCTAssertEqual(try SimulationCacheReader(url: lossyPart).smokeCheckpoint?.frame, 8)
+        try SimulationCache.bake(game, source: SimulationCacheSource(), frames: 18, to: lossyPart, options: lossyOpts)
+        let lwReader = try SimulationCacheReader(url: lossyWhole)
+        let lpReader = try SimulationCacheReader(url: lossyPart)
+        XCTAssertEqual(lpReader.smokeCheckpoint?.frame, 16)
+        for f in 0..<18 {
+            XCTAssertEqual(try lwReader.columns(at: f), try lpReader.columns(at: f), "lossy frame \(f)")
+        }
+
+        // 3. Torn (SMCK + INDX stripped), corrupt SMCK payload, and corrupt SMCK header all replay bit-identically.
+        let basePartial = dir.appendingPathComponent("base9.mcache")
+        try SimulationCache.bake(game, source: SimulationCacheSource(), frames: 9, to: basePartial,
+                                 options: SimulationBakeOptions(keyInterval: 8))
+        let baseData = try Data(contentsOf: basePartial)
+        let baseReader = try SimulationCacheReader(url: basePartial)
+        let baseCP = try XCTUnwrap(baseReader.smokeCheckpoint)
+
+        let tornURL = dir.appendingPathComponent("torn.mcache")
+        try baseData.prefix(Int(baseReader.validEnd)).write(to: tornURL)
+        let tornReader = try SimulationCacheReader(url: tornURL)
+        XCTAssertFalse(tornReader.finalized)
+        XCTAssertNil(tornReader.smokeCheckpoint)
+        try SimulationCache.bake(game, source: SimulationCacheSource(), frames: 16, to: tornURL,
+                                 options: SimulationBakeOptions(keyInterval: 8))
+        let tornDone = try SimulationCacheReader(url: tornURL)
+        for f in 0..<16 {
+            XCTAssertEqual(try wholeReader.columns(at: f), try tornDone.columns(at: f), "torn frame \(f)")
+        }
+        assertSmokeStateBitEqual(try XCTUnwrap(tornDone.readSmokeCheckpoint(for: 15, matching: live)?["smoke"]), liveSmoke15)
+
+        let badPayloadURL = dir.appendingPathComponent("bad-payload.mcache")
+        var badPayload = baseData
+        badPayload[Int(baseCP.offset) + SimulationCacheFile.chunkHeaderSize] ^= 0x5a
+        try badPayload.write(to: badPayloadURL)
+        let bpReader = try SimulationCacheReader(url: badPayloadURL)
+        XCTAssertTrue(bpReader.finalized)
+        XCTAssertNil(bpReader.readSmokeCheckpoint(for: 8, matching: live))
+        try SimulationCache.bake(game, source: SimulationCacheSource(), frames: 16, to: badPayloadURL,
+                                 options: SimulationBakeOptions(keyInterval: 8))
+        assertSmokeStateBitEqual(
+            try XCTUnwrap(try SimulationCacheReader(url: badPayloadURL).readSmokeCheckpoint(for: 15, matching: live)?["smoke"]),
+            liveSmoke15
+        )
+
+        let badHeaderURL = dir.appendingPathComponent("bad-header.mcache")
+        var badHeader = baseData
+        badHeader[Int(baseCP.offset) + 2] ^= 0xff
+        try badHeader.write(to: badHeaderURL)
+        let bhReader = try SimulationCacheReader(url: badHeaderURL)
+        XCTAssertFalse(bhReader.finalized)
+        XCTAssertEqual(bhReader.frameCount, 9)
+        XCTAssertNil(bhReader.smokeCheckpoint)
+        try SimulationCache.bake(game, source: SimulationCacheSource(), frames: 16, to: badHeaderURL,
+                                 options: SimulationBakeOptions(keyInterval: 8))
+        assertSmokeStateBitEqual(
+            try XCTUnwrap(try SimulationCacheReader(url: badHeaderURL).readSmokeCheckpoint(for: 15, matching: live)?["smoke"]),
+            liveSmoke15
+        )
+
+        // 4. Pre-stepped scene resumed at frame 0 (torn) preserves exact Float32 start smoke, and codec preserves -0.0 and rejects NaN.
+        let preStepped = try game.fork()
+        preStepped.step(ticks: 3)
+        let preWhole = dir.appendingPathComponent("pre-whole.mcache")
+        let prePart = dir.appendingPathComponent("pre-part.mcache")
+        try SimulationCache.bake(preStepped, source: SimulationCacheSource(), frames: 6, to: preWhole)
+        try SimulationCache.bake(preStepped, source: SimulationCacheSource(), frames: 1, to: prePart)
+        let preReader0 = try SimulationCacheReader(url: prePart)
+        try Data(contentsOf: prePart).prefix(Int(preReader0.validEnd)).write(to: prePart)
+        try SimulationCache.bake(preStepped, source: SimulationCacheSource(), frames: 6, to: prePart)
+        let pwReader = try SimulationCacheReader(url: preWhole)
+        let ppReader = try SimulationCacheReader(url: prePart)
+        for f in 0..<6 {
+            XCTAssertEqual(try pwReader.columns(at: f), try ppReader.columns(at: f), "pre-stepped frame \(f)")
+        }
+
+        var probeState = SmokeGridState(nx: 16, ny: 16, nz: 16)
+        probeState.u[0] = -0.0
+        probeState.density[5] = 0.12345679
+        let noFuelBytes = try XCTUnwrap(ExactSmokeCheckpoint.encode(["smoke": probeState]))
+        let decodedProbe = try XCTUnwrap(ExactSmokeCheckpoint.decode(noFuelBytes, matching: game)?["smoke"])
+        XCTAssertEqual(decodedProbe.u[0].bitPattern, (-Float(0)).bitPattern)
+        XCTAssertEqual(decodedProbe.density[5].bitPattern, Float(0.12345679).bitPattern)
+        probeState.fuel[0] = 1.0
+        let withFuelBytes = try XCTUnwrap(ExactSmokeCheckpoint.encode(["smoke": probeState]))
+        XCTAssertGreaterThan(withFuelBytes.count, noFuelBytes.count)
+        probeState.u[0] = .nan
+        let nanBytes = try XCTUnwrap(ExactSmokeCheckpoint.encode(["smoke": probeState]))
+        XCTAssertNil(ExactSmokeCheckpoint.decode(nanBytes, matching: game))
     }
 
     // MARK: - 2. Volumetric shadows onto opaque geometry (all 5 renderers)

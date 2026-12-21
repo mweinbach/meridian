@@ -23,12 +23,22 @@ public struct SimulationCacheManifest: Codable, Equatable, Sendable {
 /// the chunks and keeps every frame before the first bad one.
 enum SimulationCacheFile {
     static let magic = Array("MRDNSIMC".utf8), frameMagic = Array("FRAM".utf8), indexMagic = Array("INDX".utf8)
+    static let smokeCheckpointMagic = Array("SMCK".utf8)
     static let trailerMagic = Array("MSCEND01".utf8)
     static let headerSize = 24, chunkHeaderSize = 28, trailerSize = 16
 
     struct Entry: Equatable {
         var offset: UInt64
         var key: Bool
+    }
+
+    struct SmokeCheckpointRef: Equatable {
+        var offset: UInt64
+        var frame: Int
+        var codec: SimulationFrameCodec.Codec
+        var stored: Int
+        var raw: Int
+        var crc: UInt32
     }
 
     static func header(_ manifest: [UInt8]) -> [UInt8] {
@@ -44,6 +54,19 @@ enum SimulationCacheFile {
         var c = frameMagic
         c.appendLE(UInt32(frame))
         c.append(key ? 0 : 1)
+        c.append(codec.rawValue)
+        c.appendLE(UInt16(0))
+        c.appendLE(UInt32(stored.count))
+        c.appendLE(UInt32(raw))
+        c.appendLE(CacheCRC.of(stored))
+        c.appendLE(CacheCRC.of(c))
+        return c + stored
+    }
+
+    static func smokeCheckpoint(frame: Int, codec: SimulationFrameCodec.Codec, stored: [UInt8], raw: Int) -> [UInt8] {
+        var c = smokeCheckpointMagic
+        c.appendLE(UInt32(frame))
+        c.append(0)
         c.append(codec.rawValue)
         c.appendLE(UInt16(0))
         c.appendLE(UInt32(stored.count))
@@ -84,8 +107,9 @@ final class SimulationCacheReader {
     let manifest: SimulationCacheManifest
     private(set) var entries: [SimulationCacheFile.Entry] = []
     private(set) var stats = SimulationBakeStats()
-    /// Bytes of frames that a reader can use; a torn tail is past this.
+    /// Bytes of frames that a reader can use; a trailing checkpoint or torn tail is past this.
     private(set) var validEnd: UInt64 = 0
+    private(set) var smokeCheckpoint: SimulationCacheFile.SmokeCheckpointRef?
     private(set) var finalized = false
     let limits: SimulationCacheLimits
     private let handle: FileHandle
@@ -157,9 +181,44 @@ final class SimulationCacheReader {
             previous = entry.offset + UInt64(SimulationCacheFile.chunkHeaderSize)
             list.append(entry)
         }
+        var end = offset
+        var checkpoint: SimulationCacheFile.SmokeCheckpointRef?
+        let chunkHeader = UInt64(SimulationCacheFile.chunkHeaderSize)
+        if let last = list.last {
+            if let lastHead = try? read(last.offset, SimulationCacheFile.chunkHeaderSize),
+               let (lastStored, _, lastKey) = try? checkHeader(lastHead, frame: list.count - 1),
+               lastKey == last.key {
+                let (frameEnd, overflow) = last.offset.addingReportingOverflow(chunkHeader + UInt64(lastStored))
+                if !overflow, frameEnd < offset {
+                    guard offset - frameEnd >= chunkHeader,
+                          let cpHead = try? read(frameEnd, SimulationCacheFile.chunkHeaderSize),
+                          Array(cpHead[0..<4]) == SimulationCacheFile.smokeCheckpointMagic,
+                          CacheCRC.of(cpHead[0..<24]) == cpHead.readLE(UInt32.self, at: 24),
+                          cpHead[8] == 0,
+                          cpHead.readLE(UInt16.self, at: 10) == 0,
+                          let codec = SimulationFrameCodec.Codec(rawValue: cpHead[9]),
+                          let cpFrame = Int(exactly: cpHead.readLE(UInt32.self, at: 4)),
+                          let cpStored = Int(exactly: cpHead.readLE(UInt32.self, at: 12)),
+                          let cpRaw = Int(exactly: cpHead.readLE(UInt32.self, at: 16)),
+                          list.indices.contains(cpFrame),
+                          cpStored <= limits.maximumFrameBytes,
+                          cpRaw <= limits.maximumFrameBytes else { return false }
+                    let (cpEnd, cpOverflow) = frameEnd.addingReportingOverflow(chunkHeader + UInt64(cpStored))
+                    guard !cpOverflow, cpEnd == offset else { return false }
+                    checkpoint = SimulationCacheFile.SmokeCheckpointRef(
+                        offset: frameEnd, frame: cpFrame, codec: codec,
+                        stored: cpStored, raw: cpRaw, crc: cpHead.readLE(UInt32.self, at: 20)
+                    )
+                    end = frameEnd
+                }
+            }
+        } else if first != offset {
+            return false
+        }
         stats = (try? JSONDecoder().decode(SimulationBakeStats.self, from: Data(body[(count * 9)...]))) ?? SimulationBakeStats()
         entries = list
-        validEnd = offset
+        validEnd = end
+        smokeCheckpoint = checkpoint
         finalized = true
         return true
     }
@@ -237,6 +296,28 @@ final class SimulationCacheReader {
         return previous!
     }
 
-    /// Bytes of the frames themselves, without header, manifest or index.
+    /// Decode the optional trailing exact `Float32` smoke checkpoint when it matches `frame`
+    /// and passes CRC, decompression, layout, and scene entity bounds checks.
+    func readSmokeCheckpoint(for frame: Int, matching game: Game) -> [String: SmokeGridState]? {
+        guard let cp = smokeCheckpoint, cp.frame == frame,
+              cp.raw >= ExactSmokeCheckpoint.headerSize,
+              cp.stored <= limits.maximumFrameBytes,
+              cp.raw <= limits.maximumFrameBytes else { return nil }
+        let dataOffset = cp.offset + UInt64(SimulationCacheFile.chunkHeaderSize)
+        guard dataOffset <= fileSize, fileSize - dataOffset >= UInt64(cp.stored) else { return nil }
+        do {
+            try handle.seek(toOffset: dataOffset)
+            let data = try handle.read(upToCount: cp.stored) ?? Data()
+            guard data.count == cp.stored else { return nil }
+            let bytes = Array(data)
+            guard CacheCRC.of(bytes) == cp.crc else { return nil }
+            let raw = try SimulationFrameCodec.decompress(bytes, codec: cp.codec, size: cp.raw)
+            return ExactSmokeCheckpoint.decode(raw, matching: game)
+        } catch {
+            return nil
+        }
+    }
+
+    /// Bytes of the frames themselves, without header, manifest, checkpoint or index.
     var frameBytes: UInt64 { (entries.first?.offset).map { validEnd - $0 } ?? 0 }
 }

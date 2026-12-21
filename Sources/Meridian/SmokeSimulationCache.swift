@@ -181,7 +181,187 @@ extension SmokeGridState {
     }
 }
 
+/// Exact IEEE-754 Float32 binary codec for the single trailing `SMCK` resume
+/// checkpoint written by `SimulationBake.finish()`. Preserves every carried field
+/// (including exact `-0.0` bit patterns) using 4-byte-plane transposition so
+/// resumed or extended bakes match an uninterrupted run bit-for-bit while keeping
+/// per-frame `FRAM` chunks in compact binary16.
+enum ExactSmokeCheckpoint {
+    private static let magic = Array("MSMK".utf8)
+    private static let version: UInt8 = 1
+    static let headerSize = 9 // 4-byte magic + u8 version + u32 entry count
+
+    static func encode(_ states: [String: SmokeGridState]) -> [UInt8]? {
+        guard !states.isEmpty else { return nil }
+        let ids = states.keys.sorted()
+        guard let count = UInt32(exactly: ids.count) else { return nil }
+        var out = magic
+        out.append(version)
+        out.appendLE(count)
+        for id in ids {
+            let idBytes = Array(id.utf8)
+            guard let state = states[id],
+                  SmokeVolume.axisRange.contains(state.nx),
+                  SmokeVolume.axisRange.contains(state.ny),
+                  SmokeVolume.axisRange.contains(state.nz),
+                  state.stepTick >= 0,
+                  let idLen = UInt32(exactly: idBytes.count) else { return nil }
+            let cells = state.nx * state.ny * state.nz
+            guard Int64(cells) <= Int64(SmokeVolume.maximumCells),
+                  state.density.count == cells,
+                  state.temperature.count == cells,
+                  state.fuel.count == cells,
+                  state.u.count == (state.nx + 1) * state.ny * state.nz,
+                  state.v.count == state.nx * (state.ny + 1) * state.nz,
+                  state.w.count == state.nx * state.ny * (state.nz + 1) else { return nil }
+            let hasFuel = state.fuel.contains { $0.bitPattern != 0 }
+            let flags: UInt8 = (state.hasActiveContent ? 1 : 0) | (hasFuel ? 2 : 0)
+            out.appendLE(idLen)
+            out.append(contentsOf: idBytes)
+            out.appendLE(UInt32(state.nx))
+            out.appendLE(UInt32(state.ny))
+            out.appendLE(UInt32(state.nz))
+            out.appendLE(Int64(state.stepTick))
+            out.appendLE(state.revision)
+            out.appendLE(state.preProjectionRMSDivergence.bitPattern)
+            out.appendLE(state.postProjectionRMSDivergence.bitPattern)
+            out.append(flags)
+            packFloatPlanes(state.density, into: &out)
+            packFloatPlanes(state.temperature, into: &out)
+            if hasFuel { packFloatPlanes(state.fuel, into: &out) }
+            packFloatPlanes(state.u, into: &out)
+            packFloatPlanes(state.v, into: &out)
+            packFloatPlanes(state.w, into: &out)
+        }
+        return out
+    }
+
+    static func decode(_ bytes: [UInt8], matching game: Game) -> [String: SmokeGridState]? {
+        guard bytes.count >= headerSize,
+              Array(bytes[0..<4]) == magic,
+              bytes[4] == version else { return nil }
+        guard let count = Int(exactly: bytes.readLE(UInt32.self, at: 5)),
+              count <= game.smokeVolumeCount else { return nil }
+        var cursor = headerSize
+        var out = [String: SmokeGridState]()
+        out.reserveCapacity(count)
+        let fixedEntryBytes = 4 * 3 + 8 + 8 + 4 + 4 + 1
+        for _ in 0..<count {
+            guard bytes.count - cursor >= 4,
+                  let idLen = Int(exactly: bytes.readLE(UInt32.self, at: cursor)) else { return nil }
+            cursor += 4
+            guard bytes.count - cursor >= idLen,
+                  let id = String(bytes: bytes[cursor..<(cursor + idLen)], encoding: .utf8),
+                  out[id] == nil else { return nil }
+            cursor += idLen
+            guard bytes.count - cursor >= fixedEntryBytes else { return nil }
+            guard let nx = Int(exactly: bytes.readLE(UInt32.self, at: cursor)),
+                  let ny = Int(exactly: bytes.readLE(UInt32.self, at: cursor + 4)),
+                  let nz = Int(exactly: bytes.readLE(UInt32.self, at: cursor + 8)) else { return nil }
+            let rawTick = bytes.readLE(Int64.self, at: cursor + 12)
+            let revision = bytes.readLE(UInt64.self, at: cursor + 20)
+            let preRMS = Float(bitPattern: bytes.readLE(UInt32.self, at: cursor + 28))
+            let postRMS = Float(bitPattern: bytes.readLE(UInt32.self, at: cursor + 32))
+            let flags = bytes[cursor + 36]
+            cursor += fixedEntryBytes
+            guard flags <= 3,
+                  rawTick >= 0, let stepTick = Int(exactly: rawTick),
+                  preRMS.isFinite, postRMS.isFinite,
+                  SmokeVolume.axisRange.contains(nx),
+                  SmokeVolume.axisRange.contains(ny),
+                  SmokeVolume.axisRange.contains(nz),
+                  Int64(nx) * Int64(ny) * Int64(nz) <= Int64(SmokeVolume.maximumCells),
+                  let settings = game.entities[id]?.smokeVolume,
+                  settings.nx == nx, settings.ny == ny, settings.nz == nz else { return nil }
+            var state = SmokeGridState(nx: nx, ny: ny, nz: nz)
+            let hasFuel = (flags & 2) != 0
+            guard unpackFloatPlanes(bytes, cursor: &cursor, into: &state.density),
+                  unpackFloatPlanes(bytes, cursor: &cursor, into: &state.temperature),
+                  (!hasFuel || unpackFloatPlanes(bytes, cursor: &cursor, into: &state.fuel)),
+                  unpackFloatPlanes(bytes, cursor: &cursor, into: &state.u),
+                  unpackFloatPlanes(bytes, cursor: &cursor, into: &state.v),
+                  unpackFloatPlanes(bytes, cursor: &cursor, into: &state.w) else { return nil }
+            state.stepTick = stepTick
+            state.revision = revision
+            state.preProjectionRMSDivergence = preRMS
+            state.postProjectionRMSDivergence = postRMS
+            state.hasActiveContent = (flags & 1) != 0
+            out[id] = state
+        }
+        guard cursor == bytes.count else { return nil }
+        return out
+    }
+
+    private static func packFloatPlanes(_ values: [Float], into out: inout [UInt8]) {
+        let count = values.count
+        guard count > 0 else { return }
+        let base = out.count
+        out.append(contentsOf: repeatElement(0, count: count * 4))
+        out.withUnsafeMutableBufferPointer { dst in
+            values.withUnsafeBufferPointer { src in
+                guard let dp = dst.baseAddress, let sp = src.baseAddress else { return }
+                let p0 = dp + base
+                let p1 = p0 + count
+                let p2 = p1 + count
+                let p3 = p2 + count
+                for i in 0..<count {
+                    let bits = sp[i].bitPattern
+                    p0[i] = UInt8(truncatingIfNeeded: bits)
+                    p1[i] = UInt8(truncatingIfNeeded: bits >> 8)
+                    p2[i] = UInt8(truncatingIfNeeded: bits >> 16)
+                    p3[i] = UInt8(truncatingIfNeeded: bits >> 24)
+                }
+            }
+        }
+    }
+
+    private static func unpackFloatPlanes(_ bytes: [UInt8], cursor: inout Int, into target: inout [Float]) -> Bool {
+        let count = target.count
+        let needed = count * 4
+        guard needed <= bytes.count - cursor else { return false }
+        guard count > 0 else { return true }
+        let start = cursor
+        cursor += needed
+        var allFinite = true
+        bytes.withUnsafeBufferPointer { src in
+            target.withUnsafeMutableBufferPointer { dst in
+                guard let sp = src.baseAddress, let dp = dst.baseAddress else { return }
+                let p0 = sp + start
+                let p1 = p0 + count
+                let p2 = p1 + count
+                let p3 = p2 + count
+                for i in 0..<count {
+                    let bits = UInt32(p0[i])
+                        | (UInt32(p1[i]) << 8)
+                        | (UInt32(p2[i]) << 16)
+                        | (UInt32(p3[i]) << 24)
+                    let value = Float(bitPattern: bits)
+                    if !value.isFinite {
+                        allFinite = false
+                        return
+                    }
+                    dp[i] = value
+                }
+            }
+        }
+        return allFinite
+    }
+}
+
 extension Game {
+    /// Capture live `Float32` smoke grids whose entity and dimensions match the scene.
+    func exactSmokeSnapshot() -> [String: SmokeGridState]? {
+        guard smokeVolumeCount > 0, !smokeStates.isEmpty else { return nil }
+        var out: [String: SmokeGridState] = [:]
+        for id in orderedSmokeVolumes {
+            guard let settings = entities[id]?.smokeVolume,
+                  let state = smokeStates[id],
+                  state.nx == settings.nx, state.ny == settings.ny, state.nz == settings.nz else { continue }
+            out[id] = state
+        }
+        return out.isEmpty ? nil : out
+    }
+
     /// Encode active smoke grids for `SimulationCache`. Returns `nil` when none exist so
     /// non-smoke scenes emit zero extra bytes and stay bit-identical.
     func encodedSmokeStates() -> [String: CachedSmokeGrid]? {
