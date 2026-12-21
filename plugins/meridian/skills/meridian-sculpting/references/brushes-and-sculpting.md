@@ -23,12 +23,13 @@ Reference for `sculptStrokes`, `sculptMask`, `sculptGroups`, `sculptFilter`, `sc
 | `mask`, `group` | Paint mask (0 free, 1 held) or face group number | `invert` erases mask or paints group 0. |
 | `restore` | Return toward the sculpt's saved or post-remesh form | Not an arbitrary undo; use `sculptUndo` for that. |
 | `simplify` | Refine, coarsen and flip triangles toward `detail` without moving vertices | Dynamic topology only; uses `detail` and `strength`. |
+| `cloth` | Local deterministic XPBD cloth stretch/bend relaxation and pinch/drag wrinkling | Respects masks, `groups`, `symmetry` and `falloff`. |
 
 Common per-stroke flags: `invert`, `autosmooth` (0...1), `accumulate`, `frontOnly` (protects the back of thin walls), `connected` (reaches only topology joined within radius), `sameGroup` (stays inside the first dab's face group), `holdBorders`, `groups`, `pressureCurve` (0.25...4), and `alpha` (`texture`, `rotation`: `fixed`/`travel`/`random`, `angle`, `seed`, `tile`, `middle` 0...0.95).
 
 ## Filters, masks, groups and transforms
 
-- **`sculptFilter`**: `filter: {kind, strength (0...1), count (1...200), groups, distance, size, octaves (1...8), seed}`. Kinds: `smooth` (shrinks slightly), `volumeSmooth` (preserves volume), `relax` (evens spacing along the surface), `sharpen`, `inflate`, `noise`, `sphere`.
+- **`sculptFilter`**: `filter: {kind, strength (0...1), count (1...200), groups, distance, size, octaves (1...8), seed}`. Kinds: `smooth` (shrinks slightly), `volumeSmooth` (preserves volume), `relax` (evens spacing along the surface), `sharpen`, `inflate`, `noise`, `sphere`, `flattenFacets` (planarizes regions into crisp facets).
 - **`sculptMask`**: `mask: {kind, combine (replace|add|subtract|multiply), invert, ...}`. Kinds: `fill` (`value`), `clear`, `invert`, `blur`/`sharpen`/`grow`/`shrink` (`count` 1...200), `select` (`selector`), `gradient` (`from`, `to`), `normal` (`direction` or `view`/`preview`, `angle`), `cavity` (`strength` negative for ridges), `group` (`groups`), `lasso` (`outline`/`uv`/`imagePixels`/`pixels` with `lens`/`view`/`preview`/`sheet`, `frontOnly`).
 - **`sculptGroups`**: `groups: {kind, group, angle, count, from}` with kinds `parts`, `shells`, `mask`, `flood`, `grow`, `shrink`, `set`. Session visibility: `hide`, `show`, `isolate`, `showAll`. Hidden groups are skipped by previews, raycasts and edits without explicit `groups`.
 - **`sculptTransform`**: `transform: {move, axis, angle, scale, pivot, groups}`. Moves only unmasked vertices (scaled by `1 - mask`).

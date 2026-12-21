@@ -66,7 +66,7 @@ enum SimulationBlend {
             return end
         }
 
-        func near(_ i: Int, _ j: Int) throws { try nearA ? copy(a, i) : copy(b, j) }
+        func near(_ i: Int, _ j: Int) throws { _ = try nearA ? copy(a, i) : copy(b, j) }
 
         func lerp(_ x: Double, _ y: Double) -> Double {
             guard x.isFinite, y.isFinite else { return nearA ? x : y }
@@ -123,10 +123,13 @@ enum SimulationBlend {
 
         func keyed(_ i: Int, _ j: Int) throws {
             let ea = try entries(a, i), eb = try entries(b, j)
+            let smokeMatch = try smokeGridMatch(ea, eb)
+            if smokeMatch == false { return try near(i, j) }
+            let blendSmoke = smokeMatch == true
             let (lead, other) = nearA ? (ea, eb) : (eb, ea)
             let lookup = Dictionary(other.map { ($0.key, $0.value) }, uniquingKeysWith: { x, _ in x })
-            let particles = try particleJumps(ea, eb)
-            let motion = velocity ? try rigidMotion(ea, eb) : nil
+            let particles = blendSmoke ? nil : try particleJumps(ea, eb)
+            let motion = (!blendSmoke && velocity) ? try rigidMotion(ea, eb) : nil
             out.shape.append(SimulationColumns.Tag.keyed.rawValue)
             var turned = false
             for entry in lead {
@@ -142,7 +145,9 @@ enum SimulationBlend {
                     continue
                 }
                 let (x, y) = nearA ? (entry.value, match) : (match, entry.value)
-                if entry.key == "positions", let particles { try reborn(x, y, particles) }
+                if blendSmoke, CachedSmokeGrid.fieldKeys.contains(entry.key) {
+                    try blendSmokeData(x, y)
+                } else if entry.key == "positions", let particles { try reborn(x, y, particles) }
                 else if let motion, entry.key == "position", let pa = d3(a, x), let pb = d3(b, y) {
                     write(hermite(pa, motion.va, pb, motion.vb))
                 } else if let motion, entry.key == "orientation", let p = try attitude(a, ea), let q = try attitude(b, eb) {
@@ -314,6 +319,35 @@ enum SimulationBlend {
             }
             out.shape.append(SimulationColumns.Tag.unkeyedEnd.rawValue)
             _ = (i, j)
+        }
+
+        /// Returns `nil` when neither container is a `CachedSmokeGrid`, `true` when both match in
+        /// `(nx, ny, nz)` and can be linearly blended, and `false` when dimensions differ.
+        func smokeGridMatch(_ ea: [(key: String, value: Int)], _ eb: [(key: String, value: Int)]) throws -> Bool? {
+            func dims(_ r: ColumnReader, _ e: [(key: String, value: Int)]) throws -> (Int, Int, Int)? {
+                guard e.contains(where: { $0.key == "smokeDensity" }),
+                      let ix = e.first(where: { $0.key == "nx" })?.value,
+                      let iy = e.first(where: { $0.key == "ny" })?.value,
+                      let iz = e.first(where: { $0.key == "nz" })?.value else { return nil }
+                return (try r.integer(ix, as: Int.self), try r.integer(iy, as: Int.self), try r.integer(iz, as: Int.self))
+            }
+            guard let da = try dims(a, ea), let db = try dims(b, eb) else { return nil }
+            return da == db
+        }
+
+        func blendSmokeData(_ i: Int, _ j: Int) throws {
+            guard a.tag(i) == .data, b.tag(j) == .data else { return try near(i, j) }
+            let ta = a.tokens[i], tb = b.tokens[j]
+            let len = Int(ta.b)
+            guard len == Int(tb.b), len >= 0, (len & 1) == 0 else { return try near(i, j) }
+            out.shape.append(SimulationColumns.Tag.data.rawValue)
+            SimulationColumns.appendVarint(len, to: &out.shape)
+            CachedSmokeGrid.blendHalfPlanes(
+                a.columns.bytes, offsetA: Int(ta.a),
+                b.columns.bytes, offsetB: Int(tb.a),
+                count: len / 2, t: Float(t), nearA: nearA,
+                into: &out.bytes
+            )
         }
     }
 }

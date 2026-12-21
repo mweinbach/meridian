@@ -43,7 +43,7 @@ struct MechanismState {
     /// Loads in newtons or newton-metres per slot of each link, resumed by
     /// the next slice. A gear keeps its load and then its accumulated slip.
     var loads: [[Double]] = []
-    private(set) var couplingLoads: [[Double]] = []
+    var couplingLoads: [[Double]] = []
     var rows: [JointRow] = []
     var couplingRows: [CouplingRow] = []
     /// Links that broke in the latest solve, for the world to retire.

@@ -482,8 +482,8 @@ final class USDUpgradesTests: XCTestCase {
             scene.environment.sunColor = V3(1.2, 1.1, 0.9)
             try scene.upsert(Entity(id: "floor", mesh: "cube", position: D3(0, -0.25, 0),
                                     scale: V3(10, 0.5, 10), color: V3(0.22, 0.24, 0.28), roughness: 0.6))
-            try scene.importUSD(from: usdaURL, assetRoot: dir.appendingPathComponent("rp1"), options: opts)
-            try scene.importUSD(from: rURL, assetRoot: dir.appendingPathComponent("rp2"), options: USDImportOptions(name: "HeroR"))
+            _ = try scene.importUSD(from: usdaURL, assetRoot: dir.appendingPathComponent("rp1"), options: opts)
+            _ = try scene.importUSD(from: rURL, assetRoot: dir.appendingPathComponent("rp2"), options: USDImportOptions(name: "HeroR"))
             for id in ["World", "Sphere"] {
                 if var placeholder = scene.entities[id] {
                     placeholder.hidden = true

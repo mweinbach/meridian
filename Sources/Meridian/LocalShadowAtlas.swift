@@ -6,31 +6,63 @@ import Dispatch
 import Metal
 #endif
 
-/// Shared deterministic layout for up to 4 perspective local shadow maps packed
-/// into a 2x2 atlas (`2048x2048`, four `1024x1024` tiles).
+/// Shared deterministic layout for perspective local shadow maps inside `texture(14)`.
 ///
-/// Only spot `PointLight`s (`cone != nil`) and directional `AreaLight`s
-/// (`rectangle` and `disk`) with `castsShadow == true` receive raster shadow tiles.
-/// Omnidirectional `point`, `sphere`, and `tube` local shadows are path-tracer-only.
+/// - When only spot `PointLight`s (`cone != nil`) and directional `AreaLight`s
+///   (`rectangle` and `disk`) cast shadows, the atlas stays an exact `2048x2048` 2x2 grid
+///   of four `1024x1024` tiles (bit-identical to the legacy layout).
+/// - When one or more omnidirectional `PointLight`s (`cone == nil`), `sphere`, or `tube`
+///   `AreaLight`s cast shadows, the atlas expands to `4096x2048` (an 8x4 grid of thirty-two
+///   `512x512` tiles): up to 4 omnidirectional lights each occupy a 3x2 block of six
+///   perspective `512x512` cube faces (columns 0...5, rows 0...3), and up to 4 spot or
+///   directional lights pack into columns 6...7 (two `1024x1024` tiles when 1...2 are active,
+///   or four `512x512` tiles when 3...4 are active).
+/// - `tube` raster shadows are centered on the tube origin (an omnidirectional approximation
+///   of the path tracer's soft capsule shadow).
 enum LocalShadowAtlas {
     static let maximumSlots = 4
+    static let maximumOmniSlots = 4
     static let tile = 1024
+    static let omniTile = 512
     static let size = tile * 2
+    static let omniAtlasWidth = omniTile * 8
+    static let omniAtlasHeight = omniTile * 4
+    /// 2-texel overlap beyond 90 degrees on every cube face so 4-tap rotated PCF never clips a border.
+    static let omniTanHalfFov: Float = 1.0 + 4.0 / Float(omniTile)
     static let defaultPointBias: Float = 0.002
 
+    /// Canonical right-handed orthonormal cube-face bases (`+X, -X, +Y, -Y, +Z, -Z`),
+    /// matching `spotBasis` (`cross(right, forward) == up`).
+    static let cubeFaces: [(right: V3, up: V3, forward: V3)] = [
+        (V3(0, 0, 1), V3(0, 1, 0), V3(1, 0, 0)),
+        (V3(0, 0, -1), V3(0, 1, 0), V3(-1, 0, 0)),
+        (V3(1, 0, 0), V3(0, 0, 1), V3(0, 1, 0)),
+        (V3(1, 0, 0), V3(0, 0, -1), V3(0, -1, 0)),
+        (V3(-1, 0, 0), V3(0, 1, 0), V3(0, 0, 1)),
+        (V3(1, 0, 0), V3(0, 1, 0), V3(0, 0, -1)),
+    ]
+
     struct View: Sendable {
-        let slotIndex: Int
+        let bufferIndex: Int
+        let originX: Int
+        let originY: Int
+        let tileSize: Int
         let slot: LocalShadowSlot
         let casters: [Draw]
     }
 
     struct Plan: Sendable {
         let slots: [LocalShadowSlot]
+        let omniSlots: [OmniShadowSlot]
         let views: [View]
+        let atlasWidth: Int
+        let atlasHeight: Int
+        let spotTileSize: Int
         let areaSlotByIndex: [Int]
         let pointSlotByIndex: [Int]
 
-        var isEmpty: Bool { slots.isEmpty }
+        var hasOmni: Bool { !omniSlots.isEmpty }
+        var isEmpty: Bool { slots.isEmpty && omniSlots.isEmpty }
         var totalCasters: Int { views.reduce(0) { $0 + $1.casters.count } }
     }
 
@@ -48,6 +80,15 @@ enum LocalShadowAtlas {
         let bias: Float
     }
 
+    private struct OmniCandidate {
+        let isArea: Bool
+        let index: Int
+        let score: Double
+        let origin: V3
+        let far: Float
+        let bias: Float
+    }
+
     private static func spotBasis(_ direction: V3) -> (right: V3, up: V3, forward: V3) {
         let fwd = normalized(direction)
         let helper = abs(fwd.y) < 0.99 ? V3(0, 1, 0) : V3(1, 0, 0)
@@ -56,57 +97,75 @@ enum LocalShadowAtlas {
         return (right, up, fwd)
     }
 
-    /// Select up to 4 shadow-casting local lights deterministically and cull their casters.
+    /// Select up to 4 spot/directional and up to 4 omnidirectional shadow-casting local lights
+    /// deterministically and cull their casters.
     static func plan(_ scene: RenderScene, shadows: Bool) -> Plan {
         let areaCount = min(scene.areaLights.count, AreaLight.maximumActive)
         let pointCount = min(scene.lights.count, 32)
         var areaSlots = [Int](repeating: -1, count: areaCount)
         var pointSlots = [Int](repeating: -1, count: pointCount)
         guard shadows, scene.hasLocalShadowCasters else {
-            return Plan(slots: [], views: [], areaSlotByIndex: areaSlots, pointSlotByIndex: pointSlots)
+            return Plan(slots: [], omniSlots: [], views: [], atlasWidth: size, atlasHeight: size,
+                        spotTileSize: tile, areaSlotByIndex: areaSlots, pointSlotByIndex: pointSlots)
         }
         let eye = scene.camera.position
         var candidates = [Candidate]()
+        var omniCandidates = [OmniCandidate]()
         for i in 0..<areaCount {
             let item = scene.areaLights[i]
             let l = item.light
             guard l.castsRasterShadow, l.isEnabled, l.intensity > 0, l.color.max() > 0 else { continue }
             let far = max(0.05, l.effectiveRasterRange)
-            let halfFov: Float
-            if let s = l.spread, s < 150 * Float.pi / 180 {
-                halfFov = min(s * 0.5 * 1.08, 75 * Float.pi / 180)
-            } else {
-                halfFov = 70 * Float.pi / 180
-            }
-            let t = tanf(max(0.01, halfFov))
             let dist = max(0, (item.position - eye).norm - Double(l.boundingRadius))
             let peak = Double(l.emittedRadiance.max()) * Double(max(0.01, l.surfaceArea))
             let score = peak / (1 + dist * dist)
-            candidates.append(Candidate(
-                isArea: true, index: i, score: score,
-                origin: V3(item.position - eye),
-                right: item.right, up: item.up, forward: item.forward,
-                tanX: t, tanY: t, far: far, bias: l.resolvedShadowBias
-            ))
+            if l.shape == .sphere || l.shape == .tube {
+                omniCandidates.append(OmniCandidate(
+                    isArea: true, index: i, score: score,
+                    origin: V3(item.position - eye), far: far, bias: l.resolvedShadowBias
+                ))
+            } else {
+                let halfFov: Float
+                if let s = l.spread, s < 150 * Float.pi / 180 {
+                    halfFov = min(s * 0.5 * 1.08, 75 * Float.pi / 180)
+                } else {
+                    halfFov = 70 * Float.pi / 180
+                }
+                let t = tanf(max(0.01, halfFov))
+                candidates.append(Candidate(
+                    isArea: true, index: i, score: score,
+                    origin: V3(item.position - eye),
+                    right: item.right, up: item.up, forward: item.forward,
+                    tanX: t, tanY: t, far: far, bias: l.resolvedShadowBias
+                ))
+            }
         }
         for i in 0..<pointCount {
             let l = scene.lights[i]
-            guard l.castsShadow == true, let cone = l.cone, l.intensity > 0, l.color.max() > 0 else { continue }
+            guard l.castsShadow == true, l.intensity > 0, l.color.max() > 0 else { continue }
             let far = max(0.05, l.radius)
-            let halfFov = min(cone.outer * 1.05, 80 * Float.pi / 180)
-            let t = tanf(max(0.01, halfFov))
-            let (right, up, fwd) = spotBasis(cone.direction)
             let dist = max(0, (l.position - eye).norm - Double(l.radius))
             let score = Double(l.intensity * l.color.max()) / (1 + dist * dist)
-            candidates.append(Candidate(
-                isArea: false, index: i, score: score,
-                origin: V3(l.position - eye),
-                right: right, up: up, forward: fwd,
-                tanX: t, tanY: t, far: far, bias: defaultPointBias
-            ))
+            if let cone = l.cone {
+                let halfFov = min(cone.outer * 1.05, 80 * Float.pi / 180)
+                let t = tanf(max(0.01, halfFov))
+                let (right, up, fwd) = spotBasis(cone.direction)
+                candidates.append(Candidate(
+                    isArea: false, index: i, score: score,
+                    origin: V3(l.position - eye),
+                    right: right, up: up, forward: fwd,
+                    tanX: t, tanY: t, far: far, bias: defaultPointBias
+                ))
+            } else {
+                omniCandidates.append(OmniCandidate(
+                    isArea: false, index: i, score: score,
+                    origin: V3(l.position - eye), far: far, bias: defaultPointBias
+                ))
+            }
         }
-        guard !candidates.isEmpty else {
-            return Plan(slots: [], views: [], areaSlotByIndex: areaSlots, pointSlotByIndex: pointSlots)
+        guard !candidates.isEmpty || !omniCandidates.isEmpty else {
+            return Plan(slots: [], omniSlots: [], views: [], atlasWidth: size, atlasHeight: size,
+                        spotTileSize: tile, areaSlotByIndex: areaSlots, pointSlotByIndex: pointSlots)
         }
         let chosen: [Candidate]
         if candidates.count <= maximumSlots {
@@ -118,10 +177,77 @@ enum LocalShadowAtlas {
             }.prefix(maximumSlots)
             chosen = ranked.sorted { $0.offset < $1.offset }.map(\.element)
         }
-        var slots = [LocalShadowSlot]()
-        slots.reserveCapacity(chosen.count)
-        var views = [View]()
-        views.reserveCapacity(chosen.count)
+        let chosenOmni: [OmniCandidate]
+        if omniCandidates.count <= maximumOmniSlots {
+            chosenOmni = omniCandidates
+        } else {
+            let ranked = omniCandidates.enumerated().sorted { a, b in
+                if a.element.score != b.element.score { return a.element.score > b.element.score }
+                return a.offset < b.offset
+            }.prefix(maximumOmniSlots)
+            chosenOmni = ranked.sorted { $0.offset < $1.offset }.map(\.element)
+        }
+
+        // 1. Cull omni candidates first so we know whether the atlas expands to 4096x2048.
+        var omniSlots = [OmniShadowSlot]()
+        omniSlots.reserveCapacity(chosenOmni.count)
+        var builtOmni = [(omniIndex: Int, face: Int, slot: LocalShadowSlot, casters: [Draw])]()
+        let omniSlant = (1 + omniTanHalfFov * omniTanHalfFov).squareRoot()
+        let omniStep = omniTanHalfFov * (2 / Float(omniTile))
+        for c in chosenOmni {
+            let near = max(0.002, min(0.05, c.far * 0.01))
+            let invSpan = 1 / max(1e-5, c.far - near)
+            var faceLists = [[Draw]](repeating: [], count: 6)
+            var anyCaster = false
+            for draw in scene.allDraws where draw.material.castsShadow && draw.strandColumns == 0 && draw.mesh.indexCount > 0 {
+                let rel = draw.offset - c.origin
+                let r = draw.radius
+                let reach = c.far + r
+                guard dot(rel, rel) < reach * reach else { continue }
+                for f in 0..<6 {
+                    let basis = cubeFaces[f]
+                    let z = dot(rel, basis.forward)
+                    guard z + r > near && z - r < c.far else { continue }
+                    guard abs(dot(rel, basis.right)) - omniTanHalfFov * z <= r * omniSlant else { continue }
+                    guard abs(dot(rel, basis.up)) - omniTanHalfFov * z <= r * omniSlant else { continue }
+                    faceLists[f].append(scene.shadowCaster(draw, texel: max(0.25, z - r) * omniStep))
+                    anyCaster = true
+                }
+            }
+            guard anyCaster else { continue }
+            let omniIndex = omniSlots.count
+            omniSlots.append(OmniShadowSlot(
+                origin: V4(c.origin, near),
+                params: V4(c.far, c.bias, invSpan, omniTanHalfFov)
+            ))
+            let encoded = maximumSlots + omniIndex
+            if c.isArea { areaSlots[c.index] = encoded } else { pointSlots[c.index] = encoded }
+            let colBase = (omniIndex & 1) * 3
+            let rowBase = (omniIndex >> 1) * 2
+            for f in 0..<6 where !faceLists[f].isEmpty {
+                let basis = cubeFaces[f]
+                let col = colBase + (f >= 3 ? f - 3 : f)
+                let row = rowBase + (f >= 3 ? 1 : 0)
+                let tileU = Float(col) * 0.125
+                let tileV = Float(row) * 0.25
+                let faceSlot = LocalShadowSlot(
+                    origin: V4(c.origin, near),
+                    right: V4(basis.right, omniTanHalfFov),
+                    up: V4(basis.up, omniTanHalfFov),
+                    forward: V4(basis.forward, c.far),
+                    params: V4(tileU, tileV, c.bias, invSpan)
+                )
+                builtOmni.append((omniIndex, f, faceSlot, faceLists[f]))
+            }
+        }
+
+        let hasOmni = !omniSlots.isEmpty
+        let atlasW = hasOmni ? omniAtlasWidth : size
+        let atlasH = hasOmni ? omniAtlasHeight : size
+
+        // 2. Cull spot/directional candidates; finalize tile placement once final count is known.
+        var builtSpots = [(candidate: Candidate, near: Float, invSpan: Float, casters: [Draw])]()
+        builtSpots.reserveCapacity(chosen.count)
         let invTile = 2 / Float(tile)
         for c in chosen {
             let near = max(0.002, min(0.05, c.far * 0.01))
@@ -140,21 +266,51 @@ enum LocalShadowAtlas {
                 casters.append(scene.shadowCaster(draw, texel: max(0.25, z - r) * step))
             }
             guard !casters.isEmpty else { continue }
-            let slotIndex = slots.count
-            let tileX: Float = (slotIndex & 1) == 0 ? 0.0 : 0.5
-            let tileY: Float = (slotIndex >> 1) == 0 ? 0.0 : 0.5
+            builtSpots.append((c, near, invSpan, casters))
+        }
+
+        let spotTile = (!hasOmni || builtSpots.count <= 2) ? tile : omniTile
+        var slots = [LocalShadowSlot]()
+        slots.reserveCapacity(builtSpots.count)
+        var views = [View]()
+        views.reserveCapacity(builtSpots.count + builtOmni.count)
+        for (slotIndex, item) in builtSpots.enumerated() {
+            let c = item.candidate
+            let ox: Int
+            let oy: Int
+            if !hasOmni {
+                ox = (slotIndex & 1) * tile
+                oy = (slotIndex >> 1) * tile
+            } else if builtSpots.count <= 2 {
+                ox = 6 * omniTile
+                oy = slotIndex * tile
+            } else {
+                ox = (6 + (slotIndex & 1)) * omniTile
+                oy = (slotIndex >> 1) * omniTile
+            }
+            let tileX = Float(ox) / Float(atlasW)
+            let tileY = Float(oy) / Float(atlasH)
             let slot = LocalShadowSlot(
-                origin: V4(c.origin, near),
+                origin: V4(c.origin, item.near),
                 right: V4(c.right, c.tanX),
                 up: V4(c.up, c.tanY),
                 forward: V4(c.forward, c.far),
-                params: V4(tileX, tileY, c.bias, invSpan)
+                params: V4(tileX, tileY, c.bias, item.invSpan)
             )
             slots.append(slot)
             if c.isArea { areaSlots[c.index] = slotIndex } else { pointSlots[c.index] = slotIndex }
-            views.append(View(slotIndex: slotIndex, slot: slot, casters: casters))
+            views.append(View(bufferIndex: slotIndex, originX: ox, originY: oy, tileSize: spotTile, slot: slot, casters: item.casters))
         }
-        return Plan(slots: slots, views: views, areaSlotByIndex: areaSlots, pointSlotByIndex: pointSlots)
+        let spotCount = slots.count
+        for item in builtOmni {
+            let col = (item.omniIndex & 1) * 3 + (item.face >= 3 ? item.face - 3 : item.face)
+            let row = (item.omniIndex >> 1) * 2 + (item.face >= 3 ? 1 : 0)
+            let bufIdx = spotCount + item.omniIndex * 6 + item.face
+            views.append(View(bufferIndex: bufIdx, originX: col * omniTile, originY: row * omniTile,
+                              tileSize: omniTile, slot: item.slot, casters: item.casters))
+        }
+        return Plan(slots: slots, omniSlots: omniSlots, views: views, atlasWidth: atlasW, atlasHeight: atlasH,
+                    spotTileSize: spotTile, areaSlotByIndex: areaSlots, pointSlotByIndex: pointSlots)
     }
 
     static func pointPathShadowMask(_ scene: RenderScene) -> UInt32 {
@@ -167,47 +323,51 @@ enum LocalShadowAtlas {
 }
 
 /// CPU reverse-Z perspective shadow atlas for the software renderer.
-/// Allocated lazily only when at least one active spot or directional area light enables `castsShadow`.
+/// Allocated lazily only when at least one active local light enables `castsShadow`.
 struct SoftwareLocalShadowAtlas: Sendable {
-    private let tileSize: Int
+    private let spotTileSize: Int
     private let slots: [LocalShadowSlot]
+    private let omniSlots: [OmniShadowSlot]
     private let buffers: [[Float]]
     private let areaSlots: [Int]
     private let pointSlots: [Int]
 
     init?(_ plan: LocalShadowAtlas.Plan) {
         guard !plan.isEmpty else { return nil }
-        let side = LocalShadowAtlas.tile
-        tileSize = side
+        spotTileSize = plan.spotTileSize
         slots = plan.slots
+        omniSlots = plan.omniSlots
         areaSlots = plan.areaSlotByIndex
         pointSlots = plan.pointSlotByIndex
-        var built = [[Float]](repeating: [], count: plan.slots.count)
-        let viewsBySlot = Dictionary(uniqueKeysWithValues: plan.views.map { ($0.slotIndex, $0) })
-        let slotCount = plan.slots.count
-        nonisolated(unsafe) let storage = UnsafeMutablePointer<[Float]>.allocate(capacity: slotCount)
-        storage.initialize(repeating: [], count: slotCount)
-        defer { storage.deallocate() }
-        let rasterSlot: @Sendable (Int) -> Void = { idx in
-            var depth = [Float](repeating: 0, count: side * side)
-            if let view = viewsBySlot[idx] {
+        let totalBuffers = plan.slots.count + plan.omniSlots.count * 6
+        var built = [[Float]](repeating: [], count: totalBuffers)
+        let views = plan.views
+        let viewCount = views.count
+        if viewCount > 0 {
+            nonisolated(unsafe) let storage = UnsafeMutablePointer<[Float]>.allocate(capacity: viewCount)
+            storage.initialize(repeating: [], count: viewCount)
+            defer { storage.deallocate() }
+            let rasterView: @Sendable (Int) -> Void = { idx in
+                let view = views[idx]
+                let side = view.tileSize
+                var depth = [Float](repeating: 0, count: side * side)
                 Self.rasterize(view, size: side, into: &depth)
+                storage.advanced(by: idx).pointee = depth
             }
-            storage.advanced(by: idx).pointee = depth
+            #if canImport(Dispatch)
+            if viewCount > 1 {
+                DispatchQueue.concurrentPerform(iterations: viewCount, execute: rasterView)
+            } else {
+                rasterView(0)
+            }
+            #else
+            for idx in 0..<viewCount { rasterView(idx) }
+            #endif
+            for idx in 0..<viewCount {
+                built[views[idx].bufferIndex] = storage.advanced(by: idx).pointee
+            }
+            storage.deinitialize(count: viewCount)
         }
-        #if canImport(Dispatch)
-        if slotCount > 1 {
-            DispatchQueue.concurrentPerform(iterations: slotCount, execute: rasterSlot)
-        } else {
-            rasterSlot(0)
-        }
-        #else
-        for idx in 0..<slotCount { rasterSlot(idx) }
-        #endif
-        for idx in 0..<slotCount {
-            built[idx] = storage.advanced(by: idx).pointee
-        }
-        storage.deinitialize(count: slotCount)
         buffers = built
     }
 
@@ -226,7 +386,13 @@ struct SoftwareLocalShadowAtlas: Sendable {
     }
 
     func visibility(slotIndex: Int, at p: V3, normal: V3) -> Float {
+        if slotIndex >= LocalShadowAtlas.maximumSlots {
+            return omniVisibility(omniIndex: slotIndex - LocalShadowAtlas.maximumSlots, at: p, normal: normal)
+        }
         guard slotIndex >= 0 && slotIndex < slots.count else { return 1 }
+        let buf = buffers[slotIndex]
+        guard !buf.isEmpty else { return 1 }
+        let tileSize = spotTileSize
         let slot = slots[slotIndex]
         let origin = V3(slot.origin.x, slot.origin.y, slot.origin.z)
         let near = slot.origin.w
@@ -262,18 +428,69 @@ struct SoftwareLocalShadowAtlas: Sendable {
         let sideF = Float(tileSize)
         let baseX = uvX * sideF - 0.5
         let baseY = uvY * sideF - 0.5
-        let buf = buffers[slotIndex]
-        let s0 = compareBilinear(buf, x: baseX + 0.72, y: baseY + 0.32, refZ: refZ)
-        let s1 = compareBilinear(buf, x: baseX - 0.72, y: baseY - 0.32, refZ: refZ)
-        let s2 = compareBilinear(buf, x: baseX - 0.32, y: baseY + 0.72, refZ: refZ)
-        let s3 = compareBilinear(buf, x: baseX + 0.32, y: baseY - 0.72, refZ: refZ)
+        let s0 = compareBilinear(buf, size: tileSize, x: baseX + 0.72, y: baseY + 0.32, refZ: refZ)
+        let s1 = compareBilinear(buf, size: tileSize, x: baseX - 0.72, y: baseY - 0.32, refZ: refZ)
+        let s2 = compareBilinear(buf, size: tileSize, x: baseX - 0.32, y: baseY + 0.72, refZ: refZ)
+        let s3 = compareBilinear(buf, size: tileSize, x: baseX + 0.32, y: baseY - 0.72, refZ: refZ)
         let lit = 0.25 * (s0 + s1 + s2 + s3)
         let fade = softwareSmooth(0.90, 1.0, edge)
         return lit + (1 - lit) * fade
     }
 
+    private func omniVisibility(omniIndex: Int, at p: V3, normal: V3) -> Float {
+        guard omniIndex >= 0 && omniIndex < omniSlots.count else { return 1 }
+        let omni = omniSlots[omniIndex]
+        let origin = V3(omni.origin.x, omni.origin.y, omni.origin.z)
+        let near = omni.origin.w
+        let far = omni.params.x
+        let bias = omni.params.y
+        let invSpan = omni.params.z
+        let tanFov = omni.params.w
+        let toLight = origin - p
+        let dist2 = dot(toLight, toLight)
+        guard dist2 > near * near && dist2 < far * far else { return 1 }
+        let lDir = toLight / dist2.squareRoot()
+        let nl = dot(normal, lDir)
+        guard nl > 0 else { return 1 }
+        let raw = p - origin
+        let rawZ = max(abs(raw.x), max(abs(raw.y), abs(raw.z)))
+        let tileSize = LocalShadowAtlas.omniTile
+        let texelWorld = 2 * tanFov * max(near, rawZ) / Float(tileSize)
+        let sinTheta = max(0, 1 - nl * nl).squareRoot()
+        let normalOffset = max(bias, 1.8 * texelWorld) * sinTheta + bias * 0.5
+        let q = (p + normal * normalOffset + lDir * (bias * 0.5)) - origin
+        let ax = abs(q.x), ay = abs(q.y), az = abs(q.z)
+        let face: Int
+        let qz: Float, rx: Float, ry: Float
+        if ax >= ay && ax >= az {
+            if q.x >= 0 { face = 0; qz = q.x; rx = q.z; ry = q.y }
+            else { face = 1; qz = -q.x; rx = -q.z; ry = q.y }
+        } else if ay >= az {
+            if q.y >= 0 { face = 2; qz = q.y; rx = q.x; ry = q.z }
+            else { face = 3; qz = -q.y; rx = q.x; ry = -q.z }
+        } else {
+            if q.z >= 0 { face = 4; qz = q.z; rx = -q.x; ry = q.y }
+            else { face = 5; qz = -q.z; rx = q.x; ry = q.y }
+        }
+        guard qz > near && qz < far else { return 1 }
+        let buf = buffers[slots.count + omniIndex * 6 + face]
+        guard !buf.isEmpty else { return 1 }
+        let invDen = 1 / (tanFov * qz)
+        let uvX = (rx * invDen) * 0.5 + 0.5
+        let uvY = -(ry * invDen) * 0.5 + 0.5
+        let refZ = near * (far - qz) * invSpan / qz
+        let sideF = Float(tileSize)
+        let baseX = uvX * sideF - 0.5
+        let baseY = uvY * sideF - 0.5
+        let s0 = compareBilinear(buf, size: tileSize, x: baseX + 0.72, y: baseY + 0.32, refZ: refZ)
+        let s1 = compareBilinear(buf, size: tileSize, x: baseX - 0.72, y: baseY - 0.32, refZ: refZ)
+        let s2 = compareBilinear(buf, size: tileSize, x: baseX - 0.32, y: baseY + 0.72, refZ: refZ)
+        let s3 = compareBilinear(buf, size: tileSize, x: baseX + 0.32, y: baseY - 0.72, refZ: refZ)
+        return 0.25 * (s0 + s1 + s2 + s3)
+    }
+
     @inline(__always)
-    private func compareBilinear(_ buf: [Float], x: Float, y: Float, refZ: Float) -> Float {
+    private func compareBilinear(_ buf: [Float], size tileSize: Int, x: Float, y: Float, refZ: Float) -> Float {
         let maxCoord = Float(tileSize - 1)
         let cx = max(0, min(maxCoord, x))
         let cy = max(0, min(maxCoord, y))
@@ -427,10 +644,12 @@ struct SoftwareLocalShadowAtlas: Sendable {
 }
 
 #if canImport(MetalKit)
-/// Per-view Metal packaging for analytic area lights and the optional 2x2 local shadow atlas.
+/// Per-view Metal packaging for analytic area lights and the optional local shadow atlas.
 struct MetalAreaLights {
     let uniforms: AreaLightUniforms
     let views: [LocalShadowAtlas.View]
+    let atlasWidth: Int
+    let atlasHeight: Int
     let hasAreaLights: Bool
     var castsShadows: Bool { !views.isEmpty }
     /// `true` when neither area lights, local shadows, nor light linking are active, allowing the legacy shader path.
@@ -443,6 +662,8 @@ struct MetalAreaLights {
         if !activeAreas && !hasShadows && !hasLinks {
             uniforms = .empty
             views = []
+            atlasWidth = LocalShadowAtlas.size
+            atlasHeight = LocalShadowAtlas.size
             hasAreaLights = false
             return
         }
@@ -458,30 +679,26 @@ struct MetalAreaLights {
             pointShadowSlots: plan.pointSlotByIndex,
             pointPathShadowMask: LocalShadowAtlas.pointPathShadowMask(scene),
             pointLinkBits: scene.pointLightLinkBits,
-            areaLinkBits: scene.areaLightLinkBits
+            areaLinkBits: scene.areaLightLinkBits,
+            omniShadowSlots: plan.omniSlots
         )
         views = plan.views
-        hasAreaLights = !packed.isEmpty || !plan.slots.isEmpty || hasLinks
+        atlasWidth = plan.atlasWidth
+        atlasHeight = plan.atlasHeight
+        hasAreaLights = !packed.isEmpty || !plan.isEmpty || hasLinks
     }
 
-    static func atlas(device: any MTLDevice) throws -> any MTLTexture {
-        try metalTarget(.depth32Float, width: LocalShadowAtlas.size, height: LocalShadowAtlas.size,
-                        device: device, usage: .shaderRead)
+    static func atlas(device: any MTLDevice, width: Int, height: Int) throws -> any MTLTexture {
+        try metalTarget(.depth32Float, width: width, height: height, device: device, usage: .shaderRead)
     }
 
     static func viewport(_ view: LocalShadowAtlas.View) -> MTLViewport {
-        let tile = LocalShadowAtlas.tile
-        let ox = (view.slotIndex & 1) * tile
-        let oy = (view.slotIndex >> 1) * tile
-        return MTLViewport(originX: Double(ox), originY: Double(oy),
-                           width: Double(tile), height: Double(tile), znear: 0, zfar: 1)
+        MTLViewport(originX: Double(view.originX), originY: Double(view.originY),
+                    width: Double(view.tileSize), height: Double(view.tileSize), znear: 0, zfar: 1)
     }
 
     static func scissor(_ view: LocalShadowAtlas.View) -> MTLScissorRect {
-        let tile = LocalShadowAtlas.tile
-        let ox = (view.slotIndex & 1) * tile
-        let oy = (view.slotIndex >> 1) * tile
-        return MTLScissorRect(x: ox, y: oy, width: tile, height: tile)
+        MTLScissorRect(x: view.originX, y: view.originY, width: view.tileSize, height: view.tileSize)
     }
 }
 #endif

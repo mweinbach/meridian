@@ -158,13 +158,20 @@ public enum PhysicsChange: String, CaseIterable, Codable, Sendable {
     /// leaving cold pairs, sleeping pairs, triggers, meshes and dynamic-static
     /// pairs unchanged.
     case paired
+    /// Partitions awake dynamic bodies into deterministic connected TOI groups
+    /// when any body triggers a substep split (`duration < dt`), sub-stepping only
+    /// fast groups up to 16 times while calm separated groups advance once across
+    /// `dt`. No-split substeps stay on the exact global single-step path, and fast
+    /// groups with active 6-axis mechanisms or cross-group rebound escapes fall
+    /// back cleanly to the global loop.
+    case islandTOI
 }
 
 /// Which corrections are in force. All of them, unless a measurement says otherwise.
 struct PhysicsChanges: Equatable {
     var drives = true, depths = true, spin = true, squeezed = true, stops = true, stalls = true, parted = true
     var springs = true, rollingLoad = true, held = true, claimed = true, corners = true, wedged = true
-    var shared = true, meshCorners = true, carried = true, slack = true, rolled = true, downslope = true, stacked = true, paired = true
+    var shared = true, meshCorners = true, carried = true, slack = true, rolled = true, downslope = true, stacked = true, paired = true, islandTOI = true
 
     init(without left: Set<PhysicsChange> = []) {
         drives = !left.contains(.drives)
@@ -188,5 +195,6 @@ struct PhysicsChanges: Equatable {
         downslope = !left.contains(.downslope)
         stacked = !left.contains(.stacked)
         paired = !left.contains(.paired)
+        islandTOI = !left.contains(.islandTOI)
     }
 }

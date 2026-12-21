@@ -5,7 +5,7 @@ public extension PolyMesh {
     /// millionth of the mesh extent; UV seams survive as corner UVs and split
     /// normals become sharp edges. Collapsed triangles are dropped, bowtie
     /// vertices are split, and triangle pairs that clearly form a quad merge.
-    public init(_ mesh: Mesh, recoverQuads: Bool = true) throws {
+    init(_ mesh: Mesh, recoverQuads: Bool = true) throws {
         let source = mesh.vertices, (low, high) = mesh.bounds
         let span = max(high.x - low.x, high.y - low.y, high.z - low.z)
         let tolerance: Float = span > 0 ? max(1e-12, 1e-6 * span) : 1e-9
@@ -77,7 +77,7 @@ public extension PolyMesh {
     /// Triangulate every face and split render vertices at UV seams, part
     /// boundaries, sharp edges and, if given, edges bent more than
     /// `smoothingAngle` radians. Normals are corner-angle weighted per smooth fan.
-    public func mesh(smoothingAngle: Float? = nil) throws -> Mesh {
+    func mesh(smoothingAngle: Float? = nil) throws -> Mesh {
         try renderMesh(smoothingAngle: smoothingAngle, scaleInvariant: false)
     }
 
@@ -151,7 +151,7 @@ public extension PolyMesh {
     }
 
     /// Wavefront OBJ that keeps n-gons, seams and parts (as `g part<n>` groups).
-    public func exportOBJ() -> String {
+    func exportOBJ() -> String {
         var text = ""
         for p in positions { text += "v \(p.x) \(p.y) \(p.z)\n" }
         for uv in uvs { text += "vt \(uv.x) \(1 - uv.y)\n" }

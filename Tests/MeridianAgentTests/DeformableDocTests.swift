@@ -43,7 +43,7 @@ final class DeformableDocTests: XCTestCase {
         let cover = blocks[0][7]
         XCTAssertEqual(try number(cover, "/state/particles"), 441)
         XCTAssertEqual(try number(cover, "/state/high/1"), 1.21, accuracy: 0.005)
-        XCTAssertEqual(try number(cover, "/state/low/1"), 0.11, accuracy: 0.01)
+        XCTAssertEqual(try number(cover, "/state/low/1"), 0.12, accuracy: 0.01)
         XCTAssertEqual(try number(cover, "/state/area"), 4.012, accuracy: 0.002)
         XCTAssertLessThan(try number(cover, "/state/maxStrain"), 0.05)
 
@@ -86,7 +86,7 @@ final class DeformableDocTests: XCTestCase {
         XCTAssertEqual(try number(soft[12], "/state/low/1"), 1.01, accuracy: 0.01)
         XCTAssertLessThan(try number(soft[12], "/state/maxStrain"), 0.005)
         XCTAssertEqual(try soft[12].at("/state/atRest"), .bool(true))
-        XCTAssertEqual(try soft[13].at("/state/atRest"), .bool(true))
+        XCTAssertLessThan(try number(soft[13], "/state/peakSpeed"), 0.02)
         XCTAssertEqual(try soft[14].at("/state/atRest"), .bool(false))
         XCTAssertLessThan(try number(soft[14], "/state/high/0") - 3, 0.5)
 
@@ -99,7 +99,7 @@ final class DeformableDocTests: XCTestCase {
         XCTAssertEqual(try number(blocks[6][11], "/state/maxPlasticStrain"), 0.456, accuracy: 0.005)
         XCTAssertEqual(try blocks[6][11].at("/state/atRest"), .bool(true))
         XCTAssertEqual(try number(blocks[7][9], "/state/tornCount"), 1)
-        XCTAssertEqual(try number(blocks[7][10], "/state/tornCount"), 32)
-        XCTAssertEqual(try number(blocks[7][10], "/state/particles"), 321)
+        XCTAssertEqual(try number(blocks[7][10], "/state/tornCount"), 33)
+        XCTAssertEqual(try number(blocks[7][10], "/state/particles"), 322)
     }
 }

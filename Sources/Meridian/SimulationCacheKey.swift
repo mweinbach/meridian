@@ -17,9 +17,11 @@ public struct SimulationCacheSource: Codable, Equatable, Hashable, Sendable {
 }
 
 extension Game {
-    /// Everything `save()` would write, as columns.
+    /// Everything `save()` would write, as columns, plus compact half-float smoke grids when active.
     func simulationColumns() throws -> SimulationColumns {
-        try SimulationColumns.encode(snapshot(startingWith: playback))
+        var snap = try snapshot(startingWith: playback)
+        if smokeVolumeCount > 0 { snap.smokeStates = encodedSmokeStates() }
+        return try SimulationColumns.encode(snap)
     }
 
     /// Restore a cached state with the scene's own validation. The asset
@@ -31,6 +33,7 @@ extension Game {
         var snapshot: Snapshot
         do { snapshot = try columns.decode(Snapshot.self) }
         catch { throw SimulationCacheError.corrupt("a cached frame does not decode as scene state: \(error)") }
+        let cachedSmoke = snapshot.smokeStates
         if blended {
             for i in snapshot.entities.indices {
                 if let q = snapshot.entities[i].orientation { snapshot.entities[i].orientation = q }
@@ -38,6 +41,7 @@ extension Game {
         }
         do { try restore(snapshot, root: nil, sharedShapes: true) }
         catch { throw SimulationCacheError.corrupt("a cached frame does not fit this scene: \(error)") }
+        if let cachedSmoke { restoreCachedSmokeStates(cachedSmoke) }
     }
 
     /// A fork at the source's start: its sequence playing from tick 0, its shot pinned.

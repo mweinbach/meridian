@@ -46,6 +46,9 @@ public struct USDExportOptions: Sendable, Equatable {
     /// the part keeps its charted coordinates and their lines. Parts whose
     /// points are time-sampled keep them either way.
     public var bakeBlend = true
+    /// Active `SmokeVolume` entities export as `UsdVol` `Volume` prims referencing
+    /// companion OpenVDB `.vdb` files placed beside the `.usda` or inside the `.usdz`.
+    public var exportVolumes = true
 
     public static let defaultTolerance = 1e-6
 

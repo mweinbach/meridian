@@ -22,6 +22,9 @@ struct SoftwareVolumes: Sendable {
 
     private static let maxSteps = 256
     private static let shadowSteps = 8
+    private static let receiverShadowSteps = 16
+    private static let receiverShadowOpticalDepthCap: Float = 5.30
+    private static let receiverShadowTransmittanceCutoff: Float = 0.005
     private static let invFourPi: Float = 1.0 / (4.0 * Float.pi)
     private static let transmittanceCutoff: Float = 1e-3
 
@@ -163,6 +166,114 @@ struct SoftwareVolumes: Sendable {
         let ty1 = tx01 + (tx11 - tx01) * fy
         let temp = ty0 + (ty1 - ty0) * fz
         return (dens, temp)
+    }
+
+    @inline(__always)
+    private static func sampleGridDensity(
+        _ data: UnsafePointer<UInt16>, nx: Int, ny: Int, nz: Int,
+        _ uvw: V3, _ lut: UnsafePointer<Float>
+    ) -> Float {
+        let gx = min(Float(nx - 1), max(0, uvw.x * Float(nx) - 0.5))
+        let gy = min(Float(ny - 1), max(0, uvw.y * Float(ny) - 0.5))
+        let gz = min(Float(nz - 1), max(0, uvw.z * Float(nz) - 0.5))
+        let i0 = Int(gx), j0 = Int(gy), k0 = Int(gz)
+        let i1 = min(nx - 1, i0 + 1)
+        let j1 = min(ny - 1, j0 + 1)
+        let k1 = min(nz - 1, k0 + 1)
+        let fx = gx - Float(i0), fy = gy - Float(j0), fz = gz - Float(k0)
+        let strideZ = nx * ny
+        let r00 = (k0 * strideZ + j0 * nx) * 2
+        let r10 = (k0 * strideZ + j1 * nx) * 2
+        let r01 = (k1 * strideZ + j0 * nx) * 2
+        let r11 = (k1 * strideZ + j1 * nx) * 2
+        let o0 = i0 * 2, o1 = i1 * 2
+        let d000 = lut[Int(data[r00 + o0])], d100 = lut[Int(data[r00 + o1])]
+        let d010 = lut[Int(data[r10 + o0])], d110 = lut[Int(data[r10 + o1])]
+        let d001 = lut[Int(data[r01 + o0])], d101 = lut[Int(data[r01 + o1])]
+        let d011 = lut[Int(data[r11 + o0])], d111 = lut[Int(data[r11 + o1])]
+        let dx00 = d000 + (d100 - d000) * fx
+        let dx10 = d010 + (d110 - d010) * fx
+        let dx01 = d001 + (d101 - d001) * fx
+        let dx11 = d011 + (d111 - d011) * fx
+        let dy0 = dx00 + (dx10 - dx00) * fy
+        let dy1 = dx01 + (dx11 - dx01) * fy
+        return dy0 + (dy1 - dy0) * fz
+    }
+
+    @inline(__always)
+    private static func sampleDensity(
+        _ vol: RenderVolume, data: UnsafePointer<UInt16>, lut: UnsafePointer<Float>,
+        hasGrid: Bool, uvw: V3
+    ) -> Float {
+        if uvw.x < 0 || uvw.x > 1 || uvw.y < 0 || uvw.y > 1 || uvw.z < 0 || uvw.z > 1 {
+            return 0
+        }
+        var dens: Float = 0
+        if hasGrid {
+            dens = max(0, sampleGridDensity(data, nx: vol.storage.gridNX, ny: vol.storage.gridNY, nz: vol.storage.gridNZ, uvw, lut))
+        }
+        if vol.ambientDensity > 0 {
+            if vol.noiseAmount > 0 {
+                let ns = vol.noiseScale
+                let rawN = SmokeNoise.fbm3D(uvw.x * ns, uvw.y * ns, uvw.z * ns)
+                let nt = saturate((rawN - 0.28) / 0.44)
+                let n = nt * nt * (3.0 - 2.0 * nt)
+                dens += vol.ambientDensity * ((1.0 - vol.noiseAmount) + vol.noiseAmount * n)
+            } else {
+                dens += vol.ambientDensity
+            }
+        }
+        return dens
+    }
+
+    /// Deterministic Beer-Lambert shadow transmittance across `volumes` along `[tMin, tMax]`.
+    /// Returns `1` immediately when no volumes exist or none intersect the ray segment.
+    static func transmittance(
+        _ volumes: [RenderVolume], origin: V3, direction: V3, tMin: Float, tMax: Float
+    ) -> Float {
+        guard !volumes.isEmpty && tMax > tMin else { return 1.0 }
+        let clampedMax = min(tMax, 1e20)
+        guard clampedMax > tMin else { return 1.0 }
+        let count = min(volumes.count, SmokeVolume.maximumActiveVolumes)
+        var trans: Float = 1.0
+        VolumeHalf.lut.withUnsafeBufferPointer { lutBuf in
+            let lut = lutBuf.baseAddress!
+            let steps = Self.receiverShadowSteps
+            let invSteps = 1.0 / Float(steps)
+            for i in 0..<count {
+                let vol = volumes[i]
+                let oL = vol.worldToLocal.transformPoint(origin)
+                let dL = vol.worldToLocal.transformVector(direction)
+                let (tn, tf) = Self.intersectUnitBox(origin: oL, invDir: Self.safeInvDir(dL))
+                let enter = max(tMin, tn)
+                let exit = min(clampedMax, tf)
+                guard exit > enter + 1e-5 else { continue }
+                let ds = (exit - enter) * invSteps
+                let densScale = vol.densityScale
+                let hasGrid = vol.storage.gridNX > 1 || vol.storage.gridNY > 1 || vol.storage.gridNZ > 1 || vol.revision != 0
+                var opticalDepth: Float = 0
+                vol.storage.data.withUnsafeBufferPointer { dBuf in
+                    let data = dBuf.baseAddress!
+                    for s in 0..<steps {
+                        let t = enter + (Float(s) + 0.5) * ds
+                        let uvw = oL + dL * t
+                        let d = Self.sampleDensity(vol, data: data, lut: lut, hasGrid: hasGrid, uvw: uvw)
+                        opticalDepth += d * densScale * ds
+                        if opticalDepth >= Self.receiverShadowOpticalDepthCap { break }
+                    }
+                }
+                if opticalDepth > 0 {
+                    trans *= expf(-opticalDepth)
+                    if trans < Self.receiverShadowTransmittanceCutoff { break }
+                }
+            }
+        }
+        return trans
+    }
+
+    @inline(__always)
+    func transmittance(origin: V3, direction: V3, tMin: Float, tMax: Float) -> Float {
+        Self.transmittance(volumes, origin: origin, direction: direction, tMin: tMin, tMax: tMax)
     }
 
     @inline(__always)

@@ -33,6 +33,7 @@ extension Catalog {
                 "ambientDensity": "optional static local fog density added everywhere in the box (0...10); null clears to 0",
                 "noiseAmount": "optional 3D fBM breakup fraction for ambientDensity (0...1); null clears to 0",
                 "noiseScale": "optional spatial frequency of ambientDensity noise in cycles per domain (0.05...64); null clears to 3.0",
+                "dragStrength": "optional aerodynamic drag pushing dynamic rigid bodies and deformables toward local smoke velocity (0...100); null clears to 0 (off)",
                 "enabled": "enable simulation and rendering, default true"
             ]
         ),
@@ -77,6 +78,14 @@ extension Catalog {
                 "name": "optional single smokeVolume entity ID; omit to sum all active smoke domains",
                 "ticks": "optional preview ticks to advance a fork before sampling (0...216000)"
             ]
+        ),
+        "exportSmokeVDB": Operation(
+            "Export a smokeVolume entity's active voxel grids (density, temperature, and fuel when active) to an uncompressed OpenVDB v224 .vdb file with its world-space AffineMap transform.",
+            required: ["name", "path"],
+            [
+                "name": "entity ID with a smokeVolume",
+                "path": "workspace-relative or @folder output .vdb path, e.g. @builds/smoke.vdb"
+            ]
         )
     ]
 
@@ -119,7 +128,7 @@ extension Catalog {
 
         var shape: [String: JSON]
         switch name {
-        case "name":
+        case "name", "path":
             shape = ["type": .string("string")]
         case "resolution":
             shape = [
@@ -154,6 +163,7 @@ extension Catalog {
         case "ambientDensity": shape = num(0, 10, nullable: true)
         case "noiseAmount", "noise": shape = num(0, 1, nullable: true)
         case "noiseScale": shape = num(0.05, 64, nullable: true)
+        case "dragStrength": shape = num(0, 100, nullable: true)
         case "density": shape = num(0, 50)
         case "temperature", "fuel": shape = num(0, 20)
         case "velocity": shape = vec3()
@@ -210,6 +220,22 @@ extension AgentSession {
             let name = try a.optionalString("name")
             let target = try a.fields["ticks"] != nil ? previewGame(a) : game
             return try points.map { try target.smokeSample(at: $0, entity: name) }
+        case "exportSmokeVDB":
+            let name = try a.string("name")
+            let path = try a.string("path")
+            guard let entity = game.entities[name] else { throw Fault("No entity named \(name)", code: "notFound") }
+            guard entity.smokeVolume != nil else { throw Fault("Entity \(name) does not have a smokeVolume") }
+            let url = try file(path, suffix: ".vdb")
+            let report = try game.exportSmokeVDB(entity: name, to: url)
+            return OpenVDBExportReport(
+                path: path,
+                entity: report.entity,
+                resolution: report.resolution,
+                grids: report.grids,
+                activeVoxels: report.activeVoxels,
+                leafNodes: report.leafNodes,
+                bytes: report.bytes
+            )
         default:
             throw Fault("Unknown smoke operation \(op)")
         }
@@ -295,6 +321,9 @@ extension AgentSession {
         }
         if let val = a.fields["noiseScale"] {
             vol.noiseScale = val == .null ? nil : try a.float("noiseScale", default: 3.0)
+        }
+        if let val = a.fields["dragStrength"] {
+            vol.dragStrength = val == .null ? nil : try a.float("dragStrength", default: 0)
         }
         if a.fields["enabled"] != nil { vol.enabled = try a.bool("enabled", default: true) }
 

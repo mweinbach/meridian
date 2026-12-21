@@ -29,9 +29,14 @@ final class SmokeAgentTests: XCTestCase {
         XCTAssertEqual(session.game.entities["dom"]?.smokeVolume?.kind, .fireAndSmoke)
 
         // Clear optional nullable fields.
-        XCTAssertTrue(try run(session, #"{"op":"setSmokeVolume","name":"dom","closedFloor":null,"temperatureRange":null}"#).ok)
+        XCTAssertTrue(try run(session, #"{"op":"setSmokeVolume","name":"dom","dragStrength":12.5}"#).ok)
+        XCTAssertEqual(session.game.entities["dom"]?.smokeVolume?.dragStrength, 12.5)
+        XCTAssertFalse(try run(session, #"{"op":"setSmokeVolume","name":"dom","dragStrength":-1}"#).ok)
+        XCTAssertFalse(try run(session, #"{"op":"setSmokeVolume","name":"dom","dragStrength":150}"#).ok)
+        XCTAssertTrue(try run(session, #"{"op":"setSmokeVolume","name":"dom","closedFloor":null,"temperatureRange":null,"dragStrength":null}"#).ok)
         XCTAssertNil(session.game.entities["dom"]?.smokeVolume?.closedFloor)
         XCTAssertNil(session.game.entities["dom"]?.smokeVolume?.temperatureRange)
+        XCTAssertNil(session.game.entities["dom"]?.smokeVolume?.dragStrength)
 
         // Validation refusal.
         XCTAssertFalse(try run(session, #"{"op":"setSmokeVolume","name":"dom","resolution":[4,16,16]}"#).ok)
@@ -58,6 +63,18 @@ final class SmokeAgentTests: XCTestCase {
         guard case .array(let samples) = try sample.body.at("/result") else { return XCTFail("Expected sample array") }
         XCTAssertEqual(samples.count, 3)
 
+        // Export OpenVDB .vdb atomically and validate rejection of bad paths/entities.
+        let vdbRes = try run(session, #"{"op":"exportSmokeVDB","name":"dom","path":"smoke.vdb"}"#)
+        XCTAssertTrue(vdbRes.ok)
+        XCTAssertEqual(try vdbRes.body.at("/result/path"), .string("smoke.vdb"))
+        let vdbURL = workspace.appendingPathComponent("smoke.vdb")
+        let vdbData = try Data(contentsOf: vdbURL)
+        XCTAssertEqual(Array(vdbData.prefix(8)), [0x20, 0x42, 0x44, 0x56, 0x00, 0x00, 0x00, 0x00])
+        XCTAssertFalse(try run(session, #"{"op":"exportSmokeVDB","name":"dom","path":"smoke.txt"}"#).ok)
+        XCTAssertFalse(try run(session, #"{"op":"exportSmokeVDB","name":"dom","path":"../escape.vdb"}"#).ok)
+        XCTAssertFalse(try run(session, #"{"op":"exportSmokeVDB","name":"missing","path":"bad.vdb"}"#).ok)
+        XCTAssertFalse(try run(session, #"{"op":"exportSmokeVDB","name":"em","path":"bad.vdb"}"#).ok)
+
         // Clear components.
         XCTAssertTrue(try run(session, #"{"op":"clearSmokeEmitter","name":"em"}"#).ok)
         XCTAssertNil(session.game.entities["em"]?.smokeEmitter)
@@ -74,10 +91,11 @@ final class SmokeAgentTests: XCTestCase {
         let json = try JSONDecoder().decode(JSON.self, from: response)
         guard case .array(let tools) = try json.at("/result/tools") else { return XCTFail("Missing tools") }
 
-        for name in ["setSmokeVolume", "clearSmokeVolume", "setSmokeEmitter", "clearSmokeEmitter", "smokeReport", "smokeSample"] {
+        for name in ["setSmokeVolume", "clearSmokeVolume", "setSmokeEmitter", "clearSmokeEmitter", "smokeReport", "smokeSample", "exportSmokeVDB"] {
             let tool = try XCTUnwrap(tools.first { try $0.at("/name") == .string(name) }, "Missing MCP tool \(name)")
             let ro = (name == "smokeReport" || name == "smokeSample")
             XCTAssertEqual(try tool.at("/annotations/readOnlyHint"), .bool(ro))
         }
+        XCTAssertFalse(ToolIndex.readOnly.contains("exportSmokeVDB"))
     }
 }

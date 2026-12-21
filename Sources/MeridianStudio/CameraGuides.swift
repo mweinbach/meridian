@@ -2,6 +2,29 @@
 import Foundation
 import Meridian
 
+/// Session-only camera safe frame and composition guide settings.
+struct CameraCompositionGuides: Equatable, Sendable {
+    static let phi: Double = 1.6180339887
+    static let defaultPassepartoutOpacity: Double = 0.62
+
+    var actionSafe: Bool = false
+    var titleSafe: Bool = false
+    var thirds: Bool = false
+    var goldenRatio: Bool = false
+    var centerCross: Bool = false
+    var diagonal: Bool = false
+    var passepartoutOpacity: Double = defaultPassepartoutOpacity
+
+    var clampedPassepartoutOpacity: Double {
+        guard passepartoutOpacity.isFinite else { return Self.defaultPassepartoutOpacity }
+        return min(1, max(0, passepartoutOpacity))
+    }
+
+    var hasAnyGuide: Bool {
+        actionSafe || titleSafe || thirds || goldenRatio || centerCross || diagonal
+    }
+}
+
 /// Camera frames, overlays and gizmos as plain geometry: the viewport draws
 /// them, tests check them. View points have y growing downwards.
 enum CameraGuides {
@@ -36,9 +59,63 @@ enum CameraGuides {
 
     /// Two vertical and two horizontal thirds lines.
     static func thirds(_ frame: CGRect) -> [(CGPoint, CGPoint)] {
-        [1.0 / 3, 2.0 / 3].flatMap { t -> [(CGPoint, CGPoint)] in
+        guard frame.width > 0, frame.height > 0 else { return [] }
+        return [1.0 / 3, 2.0 / 3].flatMap { t -> [(CGPoint, CGPoint)] in
             let x = frame.minX + frame.width * t, y = frame.minY + frame.height * t
             return [(CGPoint(x: x, y: frame.minY), CGPoint(x: x, y: frame.maxY)), (CGPoint(x: frame.minX, y: y), CGPoint(x: frame.maxX, y: y))]
+        }
+    }
+
+    /// Golden ratio phi-grid lines at `1 - 1/phi` and `1/phi` (2 vertical, 2 horizontal).
+    static func goldenRatio(_ frame: CGRect) -> [(CGPoint, CGPoint)] {
+        guard frame.width > 0, frame.height > 0 else { return [] }
+        let invPhi = 1.0 / CameraCompositionGuides.phi
+        return [1.0 - invPhi, invPhi].flatMap { t -> [(CGPoint, CGPoint)] in
+            let x = frame.minX + frame.width * t, y = frame.minY + frame.height * t
+            return [(CGPoint(x: x, y: frame.minY), CGPoint(x: x, y: frame.maxY)),
+                    (CGPoint(x: frame.minX, y: y), CGPoint(x: frame.maxX, y: y))]
+        }
+    }
+
+    /// Horizontal and vertical center crosshair segments sized relative to the shorter frame side.
+    static func centerCross(_ frame: CGRect, armFraction: Double = 0.04) -> [(CGPoint, CGPoint)] {
+        guard frame.width > 0, frame.height > 0, armFraction > 0 else { return [] }
+        let arm = min(frame.width, frame.height) * armFraction
+        return [
+            (CGPoint(x: frame.midX - arm, y: frame.midY), CGPoint(x: frame.midX + arm, y: frame.midY)),
+            (CGPoint(x: frame.midX, y: frame.midY - arm), CGPoint(x: frame.midX, y: frame.midY + arm)),
+        ]
+    }
+
+    /// Two corner-to-corner diagonals (baroque and sinister) followed by four
+    /// perpendicular reciprocal diagonals anchored at the four frame corners.
+    static func diagonals(_ frame: CGRect) -> [(CGPoint, CGPoint)] {
+        let w = frame.width, h = frame.height
+        guard w > 0, h > 0 else { return [] }
+        let topLeft = CGPoint(x: frame.minX, y: frame.minY)
+        let topRight = CGPoint(x: frame.maxX, y: frame.minY)
+        let bottomLeft = CGPoint(x: frame.minX, y: frame.maxY)
+        let bottomRight = CGPoint(x: frame.maxX, y: frame.maxY)
+        if w >= h {
+            let inset = (h * h) / w
+            return [
+                (topLeft, bottomRight),
+                (bottomLeft, topRight),
+                (topRight, CGPoint(x: frame.maxX - inset, y: frame.maxY)),
+                (bottomLeft, CGPoint(x: frame.minX + inset, y: frame.minY)),
+                (topLeft, CGPoint(x: frame.minX + inset, y: frame.maxY)),
+                (bottomRight, CGPoint(x: frame.maxX - inset, y: frame.minY)),
+            ]
+        } else {
+            let inset = (w * w) / h
+            return [
+                (topLeft, bottomRight),
+                (bottomLeft, topRight),
+                (topRight, CGPoint(x: frame.minX, y: frame.minY + inset)),
+                (bottomLeft, CGPoint(x: frame.maxX, y: frame.maxY - inset)),
+                (topLeft, CGPoint(x: frame.maxX, y: frame.minY + inset)),
+                (bottomRight, CGPoint(x: frame.minX, y: frame.maxY - inset)),
+            ]
         }
     }
 

@@ -8,9 +8,21 @@ struct ShotSession: Equatable {
     struct Guides: Equatable {
         var mask = true
         var aspect = 16.0 / 9
-        var safe = false
-        var thirds = false
+        var composition = CameraCompositionGuides()
         var focus = true
+
+        var safe: Bool {
+            get { composition.actionSafe || composition.titleSafe }
+            set {
+                composition.actionSafe = newValue
+                composition.titleSafe = newValue
+            }
+        }
+
+        var thirds: Bool {
+            get { composition.thirds }
+            set { composition.thirds = newValue }
+        }
     }
 
     /// Camera entity the viewport looks through, if any.

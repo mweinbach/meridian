@@ -17,14 +17,14 @@ A film is a **sequence** (`cutscene`) cut into **shots**, each looking through a
 | Dolly, crane, orbit, aim, follow, shake, rack focus | `cameraMove` |
 | What a shot sees, and what is in focus | `shotReport` with `subjects` |
 | A still, raster or path traced | `render` with `sequence` and `ticks`; add `samples` to path trace |
-| Cuts, dissolves, fades, speed, overlays, grades and extra audio tracks | `edit`, checked with `sampleEdit` |
+| Cuts, dissolves, fades, `speed` / `speedCurve` ramps, stacked `track` overlays, grades and extra audio tracks (with `gainCurve`) | `edit`, checked with `sampleEdit` |
 | Scene or shot color grading, compositing and `.cube` LUTs | `setGrade`, `clearGrade`, `gradeReport`, `compositeFrame`, `inspectLUT` |
 | An EDL or OTIO for an editor | `exportEdit` |
-| PNG or EXR frames, passes, movies, contact sheets | `renderJob` |
-| Physics that renders in any frame order, or motion blur from exact times | `bakeCache`, then `cache` on job items |
-| The shot for Blender, Houdini or usdview | `exportUSD` with `sequence`, `shot`, `fps` and `cameras` |
+| PNG or EXR frames, AOV passes, adaptive sampling, movies, contact sheets | `renderJob` |
+| Physics and smoke that render in any frame order, or motion blur from exact times | `bakeCache`, then `cache` on job items |
+| The shot for Blender, Houdini or usdview (including `UsdSkel`, `UsdLux` area lights, `UsdVol`) | `exportUSD` with `sequence`, `shot`, `fps`, `skeletons` and `cameras` |
 | A prop as GLB | `exportModel` |
-| A USD stage into the scene | `importUSD` |
+| A USD stage into the scene (`.usda`, `.usdz`, and `.usdc` via `usdcat` on macOS when `convertBinary` is true) | `importUSD` |
 
 ## How a shot works
 

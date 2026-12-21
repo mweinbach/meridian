@@ -14,7 +14,9 @@ struct USDMaterialTable {
         let specular, ior, clearcoat, clearcoatRoughness: Float?
         let specularTint, sheenTint, attenuationColor, subsurfaceRadius: V3?
         let sheen, sheenRoughness, transmission, attenuationDistance, subsurface, subsurfaceScale, opacity: Float?
-        let thinWalled: Bool?
+        let anisotropy, anisotropyRotation: Float?
+        let thinWalled, energyCompensation: Bool?
+        let clearcoatMap, sheenMap, transmissionMap, opacityMap: ObjectIdentifier?
     }
     struct Entry {
         let name: String
@@ -43,7 +45,12 @@ struct USDMaterialTable {
                       subsurfaceRadius: m.subsurfaceRadius, sheen: m.sheen, sheenRoughness: m.sheenRoughness,
                       transmission: m.transmission, attenuationDistance: m.attenuationDistance,
                       subsurface: m.subsurface, subsurfaceScale: m.subsurfaceScale, opacity: m.opacity,
-                      thinWalled: m.thinWalled)
+                      anisotropy: m.anisotropy, anisotropyRotation: m.anisotropyRotation,
+                      thinWalled: m.thinWalled, energyCompensation: m.energyCompensation,
+                      clearcoatMap: m.clearcoatMap.map(ObjectIdentifier.init),
+                      sheenMap: m.sheenMap.map(ObjectIdentifier.init),
+                      transmissionMap: m.transmissionMap.map(ObjectIdentifier.init),
+                      opacityMap: m.opacityMap.map(ObjectIdentifier.init))
         if let i = index[key] { return entries[i].name }
         let name = names.unique(library ?? fallback)
         index[key] = entries.count
@@ -110,6 +117,18 @@ struct USDMaterialTable {
             if let v = m.attenuationColor { out.line("custom color3f meridian:attenuationColor = \(USDNumber.tuple(v))") }
             if let v = m.attenuationDistance { out.line("custom float meridian:attenuationDistance = \(USDNumber.text(v))") }
             if let v = m.thinWalled { out.line("custom bool meridian:thinWalled = \(v ? 1 : 0)") }
+            if let v = m.anisotropy { out.line("custom float meridian:anisotropy = \(USDNumber.text(v))") }
+            if let v = m.anisotropyRotation { out.line("custom float meridian:anisotropyRotation = \(USDNumber.text(v))") }
+            if let v = m.energyCompensation { out.line("custom bool meridian:energyCompensation = \(v ? 1 : 0)") }
+            if let map = m.sheenMap {
+                out.line("custom asset meridian:sheenMap = @./\(file(map, sRGB: true, folder: folder, keys: keys))@")
+            }
+            if let map = m.transmissionMap {
+                out.line("custom asset meridian:transmissionMap = @./\(file(map, sRGB: true, folder: folder, keys: keys))@")
+            }
+            if m.alphaCutoff > 0, let map = m.opacityMap {
+                out.line("custom asset meridian:opacityMap = @./\(file(map, sRGB: true, folder: folder, keys: keys))@")
+            }
         }
         out.open("def Shader \"Surface\"")
         out.line("uniform token info:id = \"UsdPreviewSurface\"")
@@ -137,11 +156,17 @@ struct USDMaterialTable {
         if m.alphaCutoff > 0 {
             if m.albedo != nil { out.line("float inputs:opacity.connect = <\(base)/BaseColor.outputs:a>") }
             put("float inputs:opacityThreshold", USDNumber.text(m.alphaCutoff), pick(8..<9))
+        } else if m.opacityMap != nil {
+            out.line("float inputs:opacity.connect = <\(base)/OpacityMap.outputs:r>")
         } else if let opacity = m.opacity {
             out.line("float inputs:opacity = \(USDNumber.text(opacity))")
         }
         if let ior = m.ior { out.line("float inputs:ior = \(USDNumber.text(ior))") }
-        if let clearcoat = m.clearcoat { out.line("float inputs:clearcoat = \(USDNumber.text(clearcoat))") }
+        if m.clearcoatMap != nil {
+            out.line("float inputs:clearcoat.connect = <\(base)/ClearcoatMap.outputs:r>")
+        } else if let clearcoat = m.clearcoat {
+            out.line("float inputs:clearcoat = \(USDNumber.text(clearcoat))")
+        }
         if let clearcoatRoughness = m.clearcoatRoughness {
             out.line("float inputs:clearcoatRoughness = \(USDNumber.text(clearcoatRoughness))")
         }
@@ -150,6 +175,7 @@ struct USDMaterialTable {
         if e.height != nil { out.line("token outputs:displacement") }
         out.close()
         let any = m.albedo != nil || m.orm != nil || m.normalMap != nil || e.height != nil || m.emissionMap != nil
+            || m.clearcoatMap != nil || (m.alphaCutoff == 0 && m.opacityMap != nil)
         if any {
             out.open("def Shader \"PrimvarST\"")
             out.line("uniform token info:id = \"UsdPrimvarReader_float2\"")
@@ -194,6 +220,12 @@ struct USDMaterialTable {
             texture("Normal", map, sRGB: false, scale: V4(2, 2, 2, 1), bias: V4(-1, -1, -1, 0), outputs: ["float3 outputs:rgb"])
         }
         if let map = e.height { texture("Height", map, sRGB: false, scale: V4(repeating: 1), outputs: ["float outputs:r"]) }
+        if let map = m.clearcoatMap {
+            texture("ClearcoatMap", map, sRGB: true, scale: V4(m.clearcoat ?? 1, 1, 1, 1), outputs: ["float outputs:r"])
+        }
+        if m.alphaCutoff == 0, let map = m.opacityMap {
+            texture("OpacityMap", map, sRGB: true, scale: V4(m.opacity ?? 1, 1, 1, 1), outputs: ["float outputs:r"])
+        }
         out.close()
     }
 }

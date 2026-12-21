@@ -14,6 +14,7 @@ struct USDStageWriter {
     var worldLights: [PointLight] = []
     var worldCurves: [USDLightCurves] = []
     var captures = 0
+    private var volumeNames = USDNames()
     private var names: [ObjectIdentifier: String]
     private let full: Bool
     private let tolerance: Double?
@@ -68,6 +69,17 @@ struct USDStageWriter {
             track.areaLightCurves?.add(world.areaLight, time: time)
             if track.camera != nil, let eye = game.cameraView(id) { track.camera?.add(eye, time: time, placement: false) }
             if track.skeleton != nil { try track.skeleton?.capture(world, in: game, time: time) }
+            if options.exportVolumes, let smoke = source.smokeVolume, smoke.isEnabled {
+                let active = game.smokeStates[id]?.hasActiveContent == true || smoke.resolvedAmbientDensity > 0
+                if active || track.volume == nil || track.volume?.lastWasEmpty == false {
+                    let (encoded, _) = try game.encodeSmokeVDB(entity: id, localSpace: true)
+                    if track.volume == nil { track.volume = USDVolume() }
+                    if active && track.volume!.baseName.isEmpty {
+                        track.volume!.baseName = volumeNames.unique(id)
+                    }
+                    track.volume?.append(time: time, encoded: encoded, active: active)
+                }
+            }
             let restyled = full && (track.animatedLooks != nil || USDTrack.lookKey(world) != track.lookKey)
             if track.parts.isEmpty || track.deforms || restyled {
                 // A camera entity or hidden standalone area light is never drawn; its placeholder mesh would enclose the lens or block the emitter.
@@ -205,17 +217,20 @@ struct USDStageWriter {
         }
         var topNames = USDNames()
         ["Materials", "Camera", "Lights"].forEach { topNames.reserve($0) }
-        for id in roots { writeEntity(id, start: start, names: &topNames, children: children, out: &out) }
+        var volumeFiles: [(String, Data)] = []
+        for id in roots { writeEntity(id, parentPath: "/World", start: start, names: &topNames, children: children, volumeFiles: &volumeFiles, out: &out) }
         if options.camera { writeCamera(&out) }
-        var extra = files
+        var extra = files + volumeFiles
         if options.lights { extra += writeLights(&out) }
         out.close()
         return USDPackage(layer: out.text, files: extra, samples: captures)
     }
 
-    private func writeEntity(_ id: String, start: Int, names: inout USDNames, children: [String: [String]], out: inout USDText) {
+    private func writeEntity(_ id: String, parentPath: String, start: Int, names: inout USDNames, children: [String: [String]],
+                             volumeFiles: inout [(String, Data)], out: inout USDText) {
         guard let track = tracks[id] else { return }
         let name = names.unique(id)
+        let primPath = "\(parentPath)/\(name)"
         let kids = children[id] ?? []
         if let area = track.areaLight, track.parts.isEmpty, track.light == nil, track.camera == nil,
            track.skeleton == nil, kids.isEmpty {
@@ -229,10 +244,14 @@ struct USDStageWriter {
             }
             return
         }
-        let type = track.camera != nil ? "Camera" : track.skeleton != nil ? "SkelRoot" : "Xform"
+        let activeVolume = track.volume?.hasActive == true ? track.volume : nil
+        let type = track.camera != nil ? "Camera" : track.skeleton != nil ? "SkelRoot" : activeVolume != nil ? "Volume" : "Xform"
         var schemas = ""
         if let skeleton = track.skeleton { schemas = skeleton.rootSchemas }
         out.open("def \(type) \(USDNumber.quoted(name)) (\n    customData = {\n        string meridianId = \(USDNumber.quoted(id))\n    }\(schemas)\n)")
+        if let volume = activeVolume, type == "Volume" {
+            volume.writeRelationships(primPath: primPath, out: &out)
+        }
         out.curve("matrix4d xformOp:transform", track.matrices, format: USDFormat.matrix)
         out.line("uniform token[] xformOpOrder = [\"xformOp:transform\"]")
         if track.first > start || track.visible.contains(where: { !$0.1 }) {
@@ -263,7 +282,12 @@ struct USDStageWriter {
                 else { USDMeshText.write(part, name: parts[i], out: &out) }
             }
         }
-        for child in kids { writeEntity(child, start: start, names: &local, children: children, out: &out) }
+        if let volume = activeVolume, type == "Volume" {
+            for grid in volume.grids { local.reserve(grid) }
+            volume.writeAssets(out: &out)
+            volumeFiles.append(contentsOf: volume.files)
+        }
+        for child in kids { writeEntity(child, parentPath: primPath, start: start, names: &local, children: children, volumeFiles: &volumeFiles, out: &out) }
         out.close()
     }
 

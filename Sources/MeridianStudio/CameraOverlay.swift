@@ -60,28 +60,63 @@ import Meridian
         if let id = editor.shots.pickingFocus { badge("Click what \(id) focuses on  ·  Esc to cancel", size: size) }
     }
 
-    private static func drawFrame(_ editor: Editor, size: CGSize) {
-        let guides = editor.shots.guides, frame = editor.outputFrame(in: size)
-        if guides.mask {
+    /// Draw the passepartout mask, output gate border, safe areas, and composition guides
+    /// inside a flipped top-left-origin `NSGraphicsContext`.
+    static func drawCompositionFrame(guides: ShotSession.Guides, frame: CGRect, in size: CGSize) {
+        let comp = guides.composition
+        let opacity = comp.clampedPassepartoutOpacity
+        if guides.mask && opacity > 0 {
             let mask = NSBezierPath(rect: CGRect(origin: .zero, size: size))
             mask.append(NSBezierPath(rect: frame))
             mask.windingRule = .evenOdd
-            NSColor.black.withAlphaComponent(0.62).setFill()
+            NSColor.black.withAlphaComponent(opacity).setFill()
             mask.fill()
         }
-        stroke(NSBezierPath(rect: frame), NSColor.white.withAlphaComponent(0.55), 1)
-        if guides.safe {
-            for (share, alpha) in [(CameraGuides.actionSafe, 0.45), (CameraGuides.titleSafe, 0.3)] {
-                let path = NSBezierPath(rect: CameraGuides.inset(frame, keeping: share))
-                path.setLineDash([3, 3], count: 2, phase: 0)
-                stroke(path, NSColor.white.withAlphaComponent(alpha), 0.8)
-            }
+        stroke(NSBezierPath(rect: frame), NSColor.white.withAlphaComponent(0.6), 1)
+        if comp.actionSafe {
+            let path = NSBezierPath(rect: CameraGuides.inset(frame, keeping: CameraGuides.actionSafe))
+            path.setLineDash([4, 3], count: 2, phase: 0)
+            stroke(path, NSColor.white.withAlphaComponent(0.48), 0.85)
         }
-        if guides.thirds {
+        if comp.titleSafe {
+            let path = NSBezierPath(rect: CameraGuides.inset(frame, keeping: CameraGuides.titleSafe))
+            path.setLineDash([2, 3], count: 2, phase: 0)
+            stroke(path, NSColor.white.withAlphaComponent(0.36), 0.8)
+        }
+        if comp.thirds {
             let path = NSBezierPath()
             for (a, b) in CameraGuides.thirds(frame) { path.move(to: a); path.line(to: b) }
-            stroke(path, NSColor.white.withAlphaComponent(0.35), 0.7)
+            stroke(path, NSColor.white.withAlphaComponent(0.38), 0.75)
         }
+        if comp.goldenRatio {
+            let path = NSBezierPath()
+            for (a, b) in CameraGuides.goldenRatio(frame) { path.move(to: a); path.line(to: b) }
+            stroke(path, NSColor(srgbRed: 1.0, green: 0.78, blue: 0.36, alpha: 0.52), 0.75)
+        }
+        if comp.diagonal {
+            let segments = CameraGuides.diagonals(frame)
+            if segments.count >= 2 {
+                let main = NSBezierPath()
+                for (a, b) in segments.prefix(2) { main.move(to: a); main.line(to: b) }
+                stroke(main, NSColor(srgbRed: 0.62, green: 0.82, blue: 1.0, alpha: 0.36), 0.7)
+            }
+            if segments.count > 2 {
+                let recip = NSBezierPath()
+                for (a, b) in segments.dropFirst(2) { recip.move(to: a); recip.line(to: b) }
+                recip.setLineDash([4, 4], count: 2, phase: 0)
+                stroke(recip, NSColor(srgbRed: 0.62, green: 0.82, blue: 1.0, alpha: 0.28), 0.65)
+            }
+        }
+        if comp.centerCross {
+            let path = NSBezierPath()
+            for (a, b) in CameraGuides.centerCross(frame) { path.move(to: a); path.line(to: b) }
+            stroke(path, NSColor(srgbRed: 0.35, green: 0.91, blue: 0.78, alpha: 0.88), 1.1)
+        }
+    }
+
+    private static func drawFrame(_ editor: Editor, size: CGSize) {
+        let guides = editor.shots.guides, frame = editor.outputFrame(in: size)
+        drawCompositionFrame(guides: guides, frame: frame, in: size)
         guard guides.focus else { return }
         let source = editor.stagedGame() ?? editor.game
         var parts: [String] = []

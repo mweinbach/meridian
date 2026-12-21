@@ -1,6 +1,6 @@
 # Area Lights and Local Shadow Maps
 
-Meridian supports physically based analytic area lights (`AreaLight`) attached to entities alongside perspective local shadow maps for spot `PointLight` and directional `AreaLight` fixtures.
+Meridian supports physically based analytic area lights (`AreaLight`) attached to entities alongside perspective local shadow maps for spot `PointLight`, omnidirectional `PointLight`, and all four `AreaLight` shapes (`rectangle`, `disk`, `sphere`, and `tube`).
 
 ## Overview
 
@@ -83,9 +83,12 @@ Removing `areaLight` from an entity referenced by an `areaLight.*` property driv
   - All four shapes cast physically accurate soft shadows unless `castsShadow` is `false`.
 - **Metal, Metal 4, and Software rasterizers (`MetalRenderer`, `DirectMetalRenderer`, `SoftwareRenderer`)**:
   - Horizon-clipped analytic diffuse form factors (`rectangle`, `disk`, `sphere`, `tube` strip plus weighted caps) paired with Karis representative-point GGX specular (including separate clearcoat reflection on `PrincipledBSDF` materials).
-  - Local shadow atlas: a lazily allocated `2048x2048` 2x2 depth atlas (four `1024x1024` tiles) with 4-tap rotated PCF.
-  - Raster local shadows apply to up to 4 active enabled lights whose `castsShadow` is `true`, supporting spot `PointLight` (`cone != nil`) and directional `AreaLight` (`rectangle` and `disk`).
-  - Omnidirectional `PointLight`, `sphere`, and `tube` local shadows are path-tracer-only.
+  - Local shadow atlas: a lazily allocated depth atlas (`texture(14)`) with 4-tap rotated PCF.
+    - When only spot `PointLight` (`cone != nil`) and directional `AreaLight` (`rectangle` and `disk`) casters are active, the atlas stays an exact `2048x2048` 2x2 grid of up to 4 `1024x1024` tiles (bit-identical to the legacy layout).
+    - When one or more omnidirectional `PointLight` (`cone == nil`), `sphere`, or `tube` casters are active, the atlas expands to `4096x2048` (an 8x4 grid of thirty-two `512x512` tiles): up to 4 omnidirectional lights each occupy a 3x2 block of 6 perspective `512x512` cube faces (with a 2-texel overlap beyond 90 degrees so rotated PCF crosses no seam), and up to 4 spot or directional lights pack into the rightmost two columns (`1024x1024` tiles when 1 or 2 are active, `512x512` tiles when 3 or 4 are active).
+    - Perspective cube faces are used instead of paraboloid or octahedral projections so large 2-triangle room walls and floors have straight, undistorted shadow edges.
+    - When more than 4 directional/spot or more than 4 omnidirectional shadow casters are active, each pool is deterministically ranked by estimated influence at the camera and truncated to 4.
+    - For `tube` lights, the raster cube shadow is centered on the tube origin as an omnidirectional approximation of the path tracer's soft capsule shadow.
   - `visibleInCamera` applies to path tracers only; rasterizers do not draw an analytic glowing card.
   - `Desktop` OpenGL does not evaluate `areaLights` or the local shadow atlas.
 
@@ -126,11 +129,11 @@ Update a light with area normalization and remove the rim light:
 {"op":"listAreaLights"}
 ```
 
-Create a spherical bulb with path-tracer occlusion disabled:
+Create a spherical bulb with raster shadow mapping enabled (6-face cube atlas), then remove it:
 
 ```jsonl
 {"op":"put","name":"bulb","mesh":"cube","position":[0,2,0],"hidden":true}
-{"op":"setAreaLight","name":"bulb","shape":"sphere","intensity":25,"radius":0.25,"castsShadow":false,"range":12}
+{"op":"setAreaLight","name":"bulb","shape":"sphere","intensity":25,"radius":0.25,"castsShadow":true,"range":12}
 {"op":"clearAreaLight","name":"bulb"}
 ```
 
@@ -156,6 +159,14 @@ Measured on Apple Silicon (`swift test -c release`, `512x384` frame, 4 active ar
 | `DirectMetalRenderer` (Metal 4) | raster + 2 local shadow tiles | 1.3 ms |
 | `SoftwareRenderer` | raster + 2 local shadow tiles | 27.4 ms |
 | `MetalRayRenderer` | 128 spp, 2 bounces | 91.0 ms |
+
+Omnidirectional 6-face cube raster shadows measured on Apple Silicon (release build, `384x384`, 4-walled room with 4 cardinal pillars around 1 central caster, warmed pipelines, `4096x2048` atlas):
+
+| Light | `MetalRenderer` (Metal 3) | `DirectMetalRenderer` (Metal 4) | `SoftwareRenderer` | `MetalRayRenderer` (64 spp, 1 bounce) |
+| --- | ---: | ---: | ---: | ---: |
+| `PointLight` (omni) | 1.54 ms | 1.58 ms | 23.76 ms | 60.92 ms |
+| `sphere` `AreaLight` | 1.30 ms | 1.39 ms | 23.47 ms | 15.50 ms |
+| `tube` `AreaLight` | 0.58 ms | 0.94 ms | 21.09 ms | 15.66 ms |
 
 Light linking steady-state cost measured on Apple M5 Ultra (macOS 27.4, release build, `192x128`, 16 spp, 1 bounce, 1 area light + 1 point light, warmed pipelines): `2.13 ms` unlinked vs `2.08 ms` linked (within measurement noise).
 

@@ -44,7 +44,7 @@ public enum SimulationCache {
         guard let reader = try? SimulationCacheReader(url: url) else { return nil }
         let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? UInt64) ?? 0
         return Info(source: reader.manifest.source, quality: reader.manifest.quality, lossless: reader.manifest.floatBits == nil,
-                    finished: reader.finalized, frames: reader.frameCount, bytes: bytes ?? 0,
+                    finished: reader.finalized, frames: reader.frameCount, bytes: bytes,
                     bakeSeconds: reader.stats.seconds, sessions: reader.stats.sessions)
     }
 

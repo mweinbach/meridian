@@ -99,7 +99,7 @@ final class DetailBakeTests: XCTestCase {
                                          options: DetailBakeOptions(maps: [.normal], width: 128, height: 128, samples: 4))
         XCTAssertGreaterThan(result.report.overlap, 0.97)
         XCTAssertFalse(result.report.overlapRegions.isEmpty)
-        var worst: Float = 0, chain: Float = 0, checked = 0
+        var worst: Float = 0, checked = 0
         for probe in probes(result, step: 5) {
             let encoded = result.texel(.normal, x: probe.x, y: probe.y)
             // Shade the right half (triangles 2 and 3) from the map baked on the left.

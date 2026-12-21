@@ -20,7 +20,7 @@ extension Game {
             throw USDError("maxSamples must be 1...\(USDImportOptions.maximumSamples)")
         }
         let source = try USDSource(url: url, convertBinary: options.convertBinary)
-        var plan = try USDImportPlan(source: source, game: self, options: options)
+        let plan = try USDImportPlan(source: source, game: self, options: options)
         var written: [URL] = []
         func write(_ data: Data, _ path: String) throws {
             let target = try SceneAsset.resolve(path, root: assetRoot)

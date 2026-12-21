@@ -33,6 +33,7 @@ struct USDTrack {
     var last = 0
     var polygon: USDPolygonMesh?
     var skeleton: USDSkelTrack?
+    var volume: USDVolume?
 
     static func record<T: Equatable>(_ value: T, at time: Int, in channel: inout [(Int, T)]) {
         if channel.last?.1 != value { channel.append((time, value)) }

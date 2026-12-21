@@ -50,12 +50,13 @@ Moves ease in and out; `"easing":"linear"` keeps a constant speed. A move replac
 | `width`, `height`, `fps` | 1920, 1080, 30 | Movies need even sizes; `fps` 24, 25, 30 or 60 |
 | `renderer` | `metal` | `metal`, `software`, `metalPath`, `cpuPath` |
 | `samples`, `bounces`, `denoise` | 64, 3, false | Path renderers; `denoise` with `metalPath` only |
+| `noiseThreshold`, `minSamples` | none | Optional deterministic Welford adaptive sampling (`noiseThreshold` 0.0001...1.0) |
 | `shutter`, `shutterSamples` | 0, 1 | Degrees; time samples per frame for exact-time blur |
-| `passes` | none | `depth`, `normal`, `albedo`, `emission`, `motion`, `object` |
+| `passes` | none | `depth`, `normal`, `albedo`, `emission`, `motion`, `object`, `position`, `uv`, `ao`, `mist`, `shadow`, `diffuse`, `specular`, `indirect` |
 | `codec`, `transform` | `h264`, `filmic` | See below |
 | `grade` | none | Optional `CompositeStack` override for the item (also applies to offline movie export) |
 | `cache`, `bake` | none, false | Play a `.mcache`; `bake` makes or extends it first |
-| `frameRange` | all | `[first, last]`, to split a shot across processes |
+| `frameRange` | all | `[first, last]`, to split a shot or trim an edit (including trimmed movie audio) |
 | `contactSheet`, `animatic` | false | One PNG of every shot; one held pose per clip |
 | `hud`, `audio` | false, true | Captions burn into sequence and edit movies; movies carry the mix |
 
@@ -86,7 +87,7 @@ An HDR movie needs a 10-bit codec:
 | Operation | Useful fields |
 | --- | --- |
 | `exportUSD` | `sequence`, `shot`, `fps`, `cameras` (real camera prims), `skeletons`, `deforming`, `root` (one subtree), `.usda` or `.usdz` |
-| `importUSD` | `source`, `name`, `cameras`, `sequence` (time samples become tracks), `parent`; binary `.usdc` is refused |
+| `importUSD` | `source`, `name`, `cameras`, `skeletons`, `sequence` (time samples become tracks), `parent`, `convertBinary` (auto-converts `.usdc` via `usdcat` on macOS, default true) |
 | `exportModel` | `name`, `path`; a static GLB of the posed entity and its children |
 | `exportEdit` | `path` `.edl` or `.otio`, `media` pattern with `{sequence}`, `{shot}`, `{edit}`, `firstFrame` |
 

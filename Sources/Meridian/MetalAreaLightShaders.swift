@@ -15,15 +15,20 @@ struct LocalShadowSlot {
     float4 right;   // xyz = unit right, w = tanHalfFovX
     float4 up;      // xyz = unit up, w = tanHalfFovY
     float4 forward; // xyz = unit forward, w = far
-    float4 params;  // x, y = tile UV origin (0 or 0.5), z = bias, w = 1 / (far - near)
+    float4 params;  // x, y = tile UV origin, z = bias, w = 1 / (far - near)
+};
+struct OmniShadowSlot {
+    float4 origin;  // xyz = camera-relative light origin, w = near
+    float4 params;  // x = far, y = bias, z = 1 / (far - near), w = tanHalfFov
 };
 struct AreaLights {
-    uint4 counts;               // x = area count, y = shadow count, z = PT point shadow bitmask, w = hasLinks
-    int4 pointSlots[8];         // 32 raster local shadow slot indices for Frame.lights (-1 = none)
-    LocalShadowSlot shadows[4]; // up to 4 2x2 perspective shadow atlas tiles
+    uint4 counts;               // x = area count, y = spotCount | (omniCount << 4), z = PT point shadow bitmask, w = hasLinks
+    int4 pointSlots[8];         // 32 raster local shadow slot indices for Frame.lights (-1 none, 0..3 spot, 4..7 omni)
+    LocalShadowSlot shadows[4]; // up to 4 perspective shadow atlas tiles
     PackedAreaLight lights[16]; // up to 16 analytic area lights
     uint4 pointLinkMasks[8];    // 32 point-light link bits (0 = unlinked, 1 << bit = linked)
     uint4 areaLinkMasks[4];     // 16 area-light link bits (0 = unlinked, 1 << bit = linked)
+    OmniShadowSlot omnis[4];    // up to 4 omnidirectional 6-face cube shadow descriptors
 };
 
 inline uint pointLinkBit(uint i, constant AreaLights &a) {
@@ -64,7 +69,14 @@ float areaRangeFade(float d2, float invRangeSq) {
 let meridianAreaLightMath = meridianAreaLightTypes + """
 constant float areaInset = 1.29f;
 constant float localShadowTile = \(LocalShadowAtlas.tile).0f;
+constant float localShadowOmniTile = \(LocalShadowAtlas.omniTile).0f;
 constant float localShadowInvAtlas = \(1.0 / Float(LocalShadowAtlas.size))f;
+constant float2 localShadowOmniInvAtlas = float2(\(1.0 / Float(LocalShadowAtlas.omniAtlasWidth))f, \(1.0 / Float(LocalShadowAtlas.omniAtlasHeight))f);
+
+struct LocalShadowVis {
+    float4 spot;
+    float4 omni;
+};
 
 vertex Screen localShadowVertex(VertexIn v [[stage_in]], constant LocalShadowSlot &slot [[buffer(1)]],
                                 constant Object &o [[buffer(2)]]) {
@@ -74,7 +86,8 @@ vertex Screen localShadowVertex(VertexIn v [[stage_in]], constant LocalShadowSlo
     return {float4(dot(p, slot.right.xyz) / slot.right.w, dot(p, slot.up.xyz) / slot.up.w, depth, z), v.uv};
 }
 
-float sampleLocalShadow(float3 p, float3 geom, LocalShadowSlot slot, depth2d<float> atlas) {
+float sampleLocalShadow(float3 p, float3 geom, LocalShadowSlot slot, depth2d<float> atlas,
+                        float tilePx, float2 tileScale, float2 invAtlas) {
     constexpr sampler pcf(coord::normalized, address::clamp_to_edge, filter::linear, compare_func::greater_equal);
     float near = slot.origin.w;
     float far = slot.forward.w;
@@ -85,7 +98,7 @@ float sampleLocalShadow(float3 p, float3 geom, LocalShadowSlot slot, depth2d<flo
     float nl = dot(geom, lDir);
     if (nl <= 0.0f) return 1.0f;
     float rawZ = dot(p - slot.origin.xyz, slot.forward.xyz);
-    float texelWorld = 2.0f * max(slot.right.w, slot.up.w) * max(near, rawZ) / localShadowTile;
+    float texelWorld = 2.0f * max(slot.right.w, slot.up.w) * max(near, rawZ) / tilePx;
     float bias = slot.params.z;
     float sinTheta = sqrt(saturate(1.0f - nl * nl));
     float normalOffset = max(bias, 1.8f * texelWorld) * sinTheta + bias * 0.5f;
@@ -98,11 +111,11 @@ float sampleLocalShadow(float3 p, float3 geom, LocalShadowSlot slot, depth2d<flo
     if (edge >= 1.0f) return 1.0f;
     float2 uv = ndc * float2(0.5f, -0.5f) + 0.5f;
     float refZ = near * (far - qz) * slot.params.w / qz;
-    float2 tileMin = slot.params.xy + 0.5f * localShadowInvAtlas;
-    float2 tileMax = slot.params.xy + 0.5f - 0.5f * localShadowInvAtlas;
-    float2 baseUV = slot.params.xy + uv * 0.5f;
-    float2 d = float2(0.72f, 0.32f) * localShadowInvAtlas;
-    float2 e = float2(-0.32f, 0.72f) * localShadowInvAtlas;
+    float2 tileMin = slot.params.xy + 0.5f * invAtlas;
+    float2 tileMax = slot.params.xy + tileScale - 0.5f * invAtlas;
+    float2 baseUV = slot.params.xy + uv * tileScale;
+    float2 d = float2(0.72f, 0.32f) * invAtlas;
+    float2 e = float2(-0.32f, 0.72f) * invAtlas;
     float lit = atlas.sample_compare(pcf, clamp(baseUV + d, tileMin, tileMax), refZ, level(0))
               + atlas.sample_compare(pcf, clamp(baseUV - d, tileMin, tileMax), refZ, level(0))
               + atlas.sample_compare(pcf, clamp(baseUV + e, tileMin, tileMax), refZ, level(0))
@@ -110,31 +123,105 @@ float sampleLocalShadow(float3 p, float3 geom, LocalShadowSlot slot, depth2d<flo
     return mix(0.25f * lit, 1.0f, smoothstep(0.90f, 1.0f, edge));
 }
 
-float4 evalLocalShadows(float3 p, float3 geom, constant AreaLights &a, depth2d<float> atlas) {
-    float4 vis = float4(1.0f);
-    uint n = min(a.counts.y, 4u);
-    if (n == 0u) return vis;
-    for (uint s = 0u; s < n; ++s) {
-        LocalShadowSlot slot = s == 0u ? a.shadows[0]
-            : (s == 1u ? a.shadows[1] : (s == 2u ? a.shadows[2] : a.shadows[3]));
-        float v = sampleLocalShadow(p, geom, slot, atlas);
-        if (s == 0u) vis.x = v;
-        else if (s == 1u) vis.y = v;
-        else if (s == 2u) vis.z = v;
-        else vis.w = v;
+float sampleOmniShadow(float3 p, float3 geom, OmniShadowSlot omni, uint omniIndex, depth2d<float> atlas) {
+    constexpr sampler pcf(coord::normalized, address::clamp_to_edge, filter::linear, compare_func::greater_equal);
+    float near = omni.origin.w;
+    float far = omni.params.x;
+    float3 toLight = omni.origin.xyz - p;
+    float dist2 = dot(toLight, toLight);
+    if (dist2 <= near * near || dist2 >= far * far) return 1.0f;
+    float3 lDir = toLight * rsqrt(dist2);
+    float nl = dot(geom, lDir);
+    if (nl <= 0.0f) return 1.0f;
+    float3 raw = abs(p - omni.origin.xyz);
+    float rawZ = max(raw.x, max(raw.y, raw.z));
+    float tanFov = omni.params.w;
+    float texelWorld = 2.0f * tanFov * max(near, rawZ) / localShadowOmniTile;
+    float bias = omni.params.y;
+    float sinTheta = sqrt(saturate(1.0f - nl * nl));
+    float normalOffset = max(bias, 1.8f * texelWorld) * sinTheta + bias * 0.5f;
+    float3 q = (p + geom * normalOffset + lDir * (bias * 0.5f)) - omni.origin.xyz;
+    float3 aq = abs(q);
+    uint face;
+    float qz, rx, ry;
+    if (aq.x >= aq.y && aq.x >= aq.z) {
+        if (q.x >= 0.0f) { face = 0u; qz = q.x; rx = q.z; ry = q.y; }
+        else { face = 1u; qz = -q.x; rx = -q.z; ry = q.y; }
+    } else if (aq.y >= aq.z) {
+        if (q.y >= 0.0f) { face = 2u; qz = q.y; rx = q.x; ry = q.z; }
+        else { face = 3u; qz = -q.y; rx = q.x; ry = -q.z; }
+    } else {
+        if (q.z >= 0.0f) { face = 4u; qz = q.z; rx = -q.x; ry = q.y; }
+        else { face = 5u; qz = -q.z; rx = q.x; ry = q.y; }
+    }
+    if (qz <= near || qz >= far) return 1.0f;
+    float invDen = 1.0f / (tanFov * qz);
+    float2 uv = float2(rx * invDen, -ry * invDen) * 0.5f + 0.5f;
+    float refZ = near * (far - qz) * omni.params.z / qz;
+    uint col = (omniIndex & 1u) * 3u + (face >= 3u ? face - 3u : face);
+    uint row = (omniIndex >> 1) * 2u + (face >= 3u ? 1u : 0u);
+    float2 tileOrigin = float2(float(col) * 0.125f, float(row) * 0.25f);
+    float2 tileScale = float2(0.125f, 0.25f);
+    float2 tileMin = tileOrigin + 0.5f * localShadowOmniInvAtlas;
+    float2 tileMax = tileOrigin + tileScale - 0.5f * localShadowOmniInvAtlas;
+    float2 baseUV = tileOrigin + uv * tileScale;
+    float2 d = float2(0.72f, 0.32f) * localShadowOmniInvAtlas;
+    float2 e = float2(-0.32f, 0.72f) * localShadowOmniInvAtlas;
+    float lit = atlas.sample_compare(pcf, clamp(baseUV + d, tileMin, tileMax), refZ, level(0))
+              + atlas.sample_compare(pcf, clamp(baseUV - d, tileMin, tileMax), refZ, level(0))
+              + atlas.sample_compare(pcf, clamp(baseUV + e, tileMin, tileMax), refZ, level(0))
+              + atlas.sample_compare(pcf, clamp(baseUV - e, tileMin, tileMax), refZ, level(0));
+    return 0.25f * lit;
+}
+
+LocalShadowVis evalLocalShadows(float3 p, float3 geom, constant AreaLights &a, depth2d<float> atlas) {
+    LocalShadowVis vis;
+    vis.spot = float4(1.0f);
+    vis.omni = float4(1.0f);
+    uint spotCount = min(a.counts.y & 0xfu, 4u);
+    uint omniCount = min((a.counts.y >> 4) & 0xfu, 4u);
+    if (spotCount > 0u) {
+        float tilePx = (omniCount == 0u || spotCount <= 2u) ? localShadowTile : localShadowOmniTile;
+        float2 invAtlas = omniCount == 0u ? float2(localShadowInvAtlas) : localShadowOmniInvAtlas;
+        float2 tileScale = omniCount == 0u ? float2(0.5f)
+            : (spotCount <= 2u ? float2(0.25f, 0.5f) : float2(0.125f, 0.25f));
+        for (uint s = 0u; s < spotCount; ++s) {
+            LocalShadowSlot slot = s == 0u ? a.shadows[0]
+                : (s == 1u ? a.shadows[1] : (s == 2u ? a.shadows[2] : a.shadows[3]));
+            float v = sampleLocalShadow(p, geom, slot, atlas, tilePx, tileScale, invAtlas);
+            if (s == 0u) vis.spot.x = v;
+            else if (s == 1u) vis.spot.y = v;
+            else if (s == 2u) vis.spot.z = v;
+            else vis.spot.w = v;
+        }
+    }
+    if (omniCount > 0u) {
+        for (uint k = 0u; k < omniCount; ++k) {
+            OmniShadowSlot omni = k == 0u ? a.omnis[0]
+                : (k == 1u ? a.omnis[1] : (k == 2u ? a.omnis[2] : a.omnis[3]));
+            float v = sampleOmniShadow(p, geom, omni, k, atlas);
+            if (k == 0u) vis.omni.x = v;
+            else if (k == 1u) vis.omni.y = v;
+            else if (k == 2u) vis.omni.z = v;
+            else vis.omni.w = v;
+        }
     }
     return vis;
 }
 
-float pickLocalSlot(float4 vis, int slot) {
-    if (slot == 0) return vis.x;
-    if (slot == 1) return vis.y;
-    if (slot == 2) return vis.z;
-    if (slot == 3) return vis.w;
+float pickLocalSlot(LocalShadowVis vis, int slot) {
+    if (slot == 0) return vis.spot.x;
+    if (slot == 1) return vis.spot.y;
+    if (slot == 2) return vis.spot.z;
+    if (slot == 3) return vis.spot.w;
+    if (slot == 4) return vis.omni.x;
+    if (slot == 5) return vis.omni.y;
+    if (slot == 6) return vis.omni.z;
+    if (slot == 7) return vis.omni.w;
     return 1.0f;
 }
 
-float pointLocalShadow(uint i, constant AreaLights &a, float4 vis) {
+float pointLocalShadow(uint i, constant AreaLights &a, LocalShadowVis vis) {
     if (a.counts.y == 0u) return 1.0f;
     uint word = i >> 2;
     int4 row = a.pointSlots[word];
@@ -318,7 +405,7 @@ float3 areaMirrorDir(PackedAreaLight light, float3 c, float3 front, float3 r, fl
     return unit(anchor + off * min(1.0f, held / max(1e-6f, length(off))));
 }
 
-float3 areaLightStandard(Finish s, float3 v, float3 p, constant AreaLights &a, float4 localVis, uint linkMask = 0xffffffffu) {
+float3 areaLightStandard(Finish s, float3 v, float3 p, constant AreaLights &a, LocalShadowVis localVis, uint linkMask = 0xffffffffu) {
     uint count = min(a.counts.x, 16u);
     if (count == 0u) return float3(0.0f);
     float3 n = s.normal;
@@ -363,7 +450,7 @@ float3 areaLightPrincipled(float3 n, float3 v, float3 p, float nv,
                            float alphaB, float aB2, float visB, float tr, float eta,
                            float coat, float alphaC, float aC2, float visC,
                            float3 sheenColor, float alphaS, float belowCoat, float sheenAtten,
-                           constant AreaLights &a, float4 localVis, uint linkMask = 0xffffffffu) {
+                           constant AreaLights &a, LocalShadowVis localVis, uint linkMask = 0xffffffffu) {
     uint count = min(a.counts.x, 16u);
     if (count == 0u) return float3(0.0f);
     float3 refl = n * (2.0f * dot(n, v)) - v;

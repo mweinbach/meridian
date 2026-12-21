@@ -64,6 +64,15 @@ struct ManifoldCache {
     var manifolds: [(key: UInt64, loads: ArraySlice<ContactLoad>)] {
         spans.keys.sorted().map { ($0, loads[spans[$0]!]) }
     }
+
+    /// Append every manifold from `other` in deterministic ascending key order.
+    mutating func merge(_ other: ManifoldCache) {
+        guard !other.isEmpty else { return }
+        for (key, slice) in other.manifolds {
+            for load in slice { append(load, to: key) }
+        }
+        close()
+    }
 }
 
 /// Saved warm-start state. Shapes are named by entity, with the ordinal of

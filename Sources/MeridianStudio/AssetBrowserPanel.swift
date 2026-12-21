@@ -228,6 +228,7 @@ struct AssetBrowserPanel: View {
         }
         .frame(height: fixedHeight ?? editor.assetBrowserHeight)
         .background(Ink.raised)
+        .onAppear { editor.enableMaterialDrops() }
     }
 
     private var resizeHandle: some View {
@@ -369,6 +370,7 @@ struct AssetBrowserPanel: View {
                         editor.performPrimaryAssetAction(item)
                     }
                     .onTapGesture { selectedID = item.id }
+                    .modifier(AssetDraggable(item: item, accent: categoryAccent(item.category)))
                     .contextMenu { itemContextMenu(item) }
                     .help("\(item.name) · \(item.subtitle)")
                 }
@@ -413,6 +415,7 @@ struct AssetBrowserPanel: View {
                         editor.performPrimaryAssetAction(item)
                     }
                     .onTapGesture { selectedID = item.id }
+                    .modifier(AssetDraggable(item: item, accent: categoryAccent(item.category)))
                     .contextMenu { itemContextMenu(item) }
                 }
             }.padding(6)
@@ -593,6 +596,32 @@ struct AssetBrowserPanel: View {
         case .environments: Color(red: 0.45, green: 0.84, blue: 0.98)
         case .poseClips: Color(red: 0.96, green: 0.78, blue: 0.34)
         case .audio: Color(red: 0.94, green: 0.46, blue: 0.46)
+        }
+    }
+}
+
+private struct AssetDraggable: ViewModifier {
+    let item: AssetBrowserItem
+    let accent: Color
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let payload = AssetDragPayload(item: item) {
+            content.draggable(payload) {
+                HStack(spacing: 6) {
+                    Image(systemName: item.category.symbol)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(accent)
+                    Text(item.name)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Ink.text)
+                }
+                .padding(.horizontal, 9).padding(.vertical, 5)
+                .background(Ink.raised, in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(accent.opacity(0.65), lineWidth: 1))
+            }
+        } else {
+            content
         }
     }
 }

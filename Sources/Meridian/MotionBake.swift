@@ -60,7 +60,7 @@ extension Game {
         guard request.fit.mode != .tick || request.fit.resolvedStep == 1 else { throw RecipeError("A bake samples whole ticks; leave fit.step at 1") }
         if let actor = request.ragdoll, ragdolls[actor] == nil { throw RecipeError("\(actor) has no ragdoll") }
         let boneBodies = Set(ragdolls.values.flatMap { $0.bones.map(\.body) })
-        let ids = try request.bodies ?? entities.keys.sorted().filter {
+        let ids = request.bodies ?? entities.keys.sorted().filter {
             entities[$0]?.body?.kind == .dynamic && !boneBodies.contains($0)
         }
         for id in ids {

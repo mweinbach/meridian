@@ -109,6 +109,7 @@ private func fail(_ error: Error) -> Never {
     private let editor: Editor
     private let window: NSWindow
     private let agentConnections = AgentConnectionsWindow()
+    private var keyMonitor: Any?
     private var closed = false
 
     init(_ options: Options) throws {
@@ -208,6 +209,15 @@ private func fail(_ error: Error) -> Never {
                 } catch { fail(error) }
             }
         } else {
+            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self else { return event }
+                let mods = event.modifierFlags.intersection([.command, .option, .control])
+                if event.keyCode == 99 && mods.isEmpty && !event.isARepeat {
+                    self.editor.toggleCommandPalette()
+                    return nil
+                }
+                return event
+            }
             NSApp.activate()
             window.makeKeyAndOrderFront(nil)
             window.orderFrontRegardless()
@@ -245,6 +255,7 @@ private func fail(_ error: Error) -> Never {
         closed || editor.confirmDiscard() ? .terminateNow : .terminateCancel
     }
     func applicationWillTerminate(_ notification: Notification) {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor); self.keyMonitor = nil }
         editor.cancelSceneLoad()
         editor.cancelSequenceSeek()
         editor.exportTask?.cancel()
@@ -336,10 +347,20 @@ private func fail(_ error: Error) -> Never {
         item(edit, "Edit", "", #selector(editPanel))
         item(edit, "Play / Stop", "\r", #selector(play))
         let view = submenu("View")
+        item(view, "Command Palette…", "k", #selector(commandPalette))
+        view.addItem(.separator())
+        item(view, "Quad-View", "q", #selector(quadView))
+        view.items.last?.keyEquivalentModifierMask = [.control, .option]
         item(view, "Asset Browser", "b", #selector(assetBrowser), option: true)
         view.addItem(.separator())
         item(view, "New Collection", "", #selector(newCollection))
         item(view, "Move to Collection…", "", #selector(moveToCollection))
+        let workspace = submenu("Workspace")
+        for preset in WorkspacePreset.allCases {
+            let entry = workspace.addItem(withTitle: preset.title, action: #selector(selectWorkspacePreset(_:)), keyEquivalent: "")
+            entry.representedObject = preset.rawValue
+            entry.target = self
+        }
         NSApp.mainMenu = root
     }
 
@@ -360,6 +381,16 @@ private func fail(_ error: Error) -> Never {
         case #selector(align(_:)), #selector(distribute(_:)): return !editor.playing && editor.picked.count > 1
         case #selector(assetBrowser):
             menuItem.state = editor.showingAssetBrowser ? .on : .off
+            return !editor.playing
+        case #selector(commandPalette):
+            return true
+        case #selector(quadView):
+            menuItem.state = editor.quadView ? .on : .off
+            return !editor.playing
+        case #selector(selectWorkspacePreset(_:)):
+            if let raw = menuItem.representedObject as? String, let preset = WorkspacePreset(rawValue: raw) {
+                menuItem.state = editor.activeWorkspacePreset == preset ? .on : .off
+            }
             return !editor.playing
         case #selector(newCollection): return !editor.playing
         case #selector(moveToCollection): return !editor.playing && !editor.selectedIDs.isEmpty
@@ -420,6 +451,13 @@ private func fail(_ error: Error) -> Never {
         if let id = editor.entity?.id { editor.addObjective(id) }
     }
     @objc private func play() { editor.togglePlay() }
+    @objc private func commandPalette() { editor.toggleCommandPalette() }
+    @objc private func quadView() { editor.toggleQuadView() }
+    @objc private func selectWorkspacePreset(_ sender: NSMenuItem) {
+        if let raw = sender.representedObject as? String, let preset = WorkspacePreset(rawValue: raw) {
+            editor.applyWorkspacePreset(preset)
+        }
+    }
     @objc private func assetBrowser() { editor.toggleAssetBrowser() }
     @objc private func newCollection() { editor.createCollection(entities: editor.selectedIDs) }
     @objc private func moveToCollection() { editor.showingMoveToCollection = true }

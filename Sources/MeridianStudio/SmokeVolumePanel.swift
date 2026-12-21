@@ -2,6 +2,7 @@
 import AppKit
 import Meridian
 import SwiftUI
+import UniformTypeIdentifiers
 
 extension Editor {
     /// Attach, update, or remove `smokeVolume` on the selected entity as one undo step.
@@ -35,6 +36,28 @@ extension Editor {
         guard let id = entity?.id, entity?.smokeVolume != nil else { return }
         game.resetSmokeVolume(id)
         objectWillChange.send()
+    }
+
+    /// Open a save panel and export the selected smoke domain to an OpenVDB `.vdb` file.
+    func exportSelectedSmokeVDBPanel() {
+        guard let id = entity?.id, entity?.smokeVolume != nil else { return }
+        focusViewport()
+        finishGesture()
+        let panel = NSSavePanel()
+        panel.title = "Export Smoke Domain as OpenVDB"
+        if let vdbType = UTType(filenameExtension: "vdb") {
+            panel.allowedContentTypes = [vdbType]
+        }
+        panel.allowsOtherFileTypes = false
+        panel.nameFieldStringValue = id + ".vdb"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let target = url.pathExtension.lowercased() == "vdb" ? url : url.appendingPathExtension("vdb")
+        do {
+            let report = try game.exportSmokeVDB(entity: id, to: target)
+            message = "Exported \(target.lastPathComponent) · \(report.grids.count) grid\(report.grids.count == 1 ? "" : "s"), \(report.leafNodes) leaf node\(report.leafNodes == 1 ? "" : "s")."
+        } catch {
+            report(error)
+        }
     }
 
     /// Create a new smoke domain entity (4x4x4 box) and select it.
@@ -135,6 +158,9 @@ struct SmokeVolumePanel: View {
                     number("Pressure iters", Double(vol.pressureIterations)) { v in
                         updateVolume("pressureIterations") { $0.pressureIterations = Int(v.rounded()) }
                     }
+                    number("Drag strength", Double(vol.resolvedDragStrength)) { v in
+                        updateVolume("dragStrength") { $0.dragStrength = v <= 0 ? nil : Float(v) }
+                    }
                     Toggle("Open bounds", isOn: Binding(
                         get: { vol.openBounds },
                         set: { on in updateVolume("openBounds") { $0.openBounds = on } }
@@ -193,6 +219,11 @@ struct SmokeVolumePanel: View {
                     } label: {
                         Text("Reset Simulation").frame(maxWidth: .infinity)
                     }
+                    Button {
+                        editor.exportSelectedSmokeVDBPanel()
+                    } label: {
+                        Text("Export .vdb...").frame(maxWidth: .infinity)
+                    }.disabled(editor.playing)
                     Button(role: .destructive) {
                         volumeRefused = editor.setSmokeVolume(nil)
                     } label: {

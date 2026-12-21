@@ -104,7 +104,7 @@ struct SolverIslands {
     /// Group the rows of one slice. A row's body counts when the row can
     /// move it: it has mass, and a body asleep has no rows at all.
     mutating func partition(bodies all: [RigidBody], constraints: [PhysicsConstraint], joints rows: [JointConstraint],
-                            mechanism: MechanismState, reports: Int) {
+                            mechanism: MechanismState, reports: Int, includeMechanisms: Bool = true) {
         if island.count != all.count {
             island = Array(repeating: -1, count: all.count)
             parent = Array(repeating: 0, count: all.count)
@@ -127,7 +127,7 @@ struct SolverIslands {
             let a = row.massA > 0, b = row.massB > 0
             if a && b { join(row.link.i, row.link.j) } else if a { admit(row.link.i) } else if b { admit(row.link.j) }
         }
-        if !mechanism.isEmpty { mechanism.tie(&self) }
+        if includeMechanisms && !mechanism.isEmpty { mechanism.tie(&self) }
         // Number the islands by their lowest slot.
         members.sort()
         count = 0
@@ -154,7 +154,7 @@ struct SolverIslands {
         joints.close(islands: count)
         groups.removeAll()
         couplings.removeAll()
-        if !mechanism.isEmpty { mechanism.file(groups: &groups, couplings: &couplings, island: island) }
+        if includeMechanisms && !mechanism.isEmpty { mechanism.file(groups: &groups, couplings: &couplings, island: island) }
         groups.close(islands: count)
         couplings.close(islands: count)
     }

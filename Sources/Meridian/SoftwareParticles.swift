@@ -83,19 +83,17 @@ enum SoftwareParticles {
             waterYRel: Float((scene.waterLevel ?? 0) - scene.camera.position.y)
         )
 
-        var opaque: [ParticleBatch] = []
-        var blended: [ParticleBatch] = []
-        for batch in scene.particles where !batch.instances.isEmpty {
-            if batch.mode.kind == .mesh && batch.mesh == nil { continue }
-            if batch.isOpaque { opaque.append(batch) } else { blended.append(batch) }
-        }
-        let ordered = opaque + blended
-        guard !ordered.isEmpty else { return }
+        let plan = ParticleDrawPlan(batches: scene.particles, forward: forward)
+        guard !plan.isEmpty else { return }
 
         let faceNormal = -forward
         pixels.withUnsafeMutableBufferPointer { buf in
             guard let out = buf.baseAddress else { return }
-            for batch in ordered {
+            for run in plan.runs {
+                let batch = plan.sources[run.sourceIndex]
+                let instances = run.fromInterleaved
+                    ? plan.interleaved[run.start..<(run.start + run.count)]
+                    : batch.instances[run.start..<(run.start + run.count)]
                 let isAdditive = batch.blend == .additive
                 let tex = batch.texture
                 let writeDepth = batch.isOpaque
@@ -104,7 +102,7 @@ enum SoftwareParticles {
                     let indices = mesh.indices
                     let meshRadius = mesh.radius
                     guard !verts.isEmpty && !indices.isEmpty else { continue }
-                    for inst in batch.instances {
+                    for inst in instances {
                         let size = inst.positionAndSize.w
                         if size <= 1e-6 || inst.color.w <= 1e-4 { continue }
                         let center = V3(inst.positionAndSize.x, inst.positionAndSize.y, inst.positionAndSize.z)
@@ -141,7 +139,7 @@ enum SoftwareParticles {
                     }
                 } else {
                     let uv0 = V2(0, 0), uv1 = V2(1, 0), uv2 = V2(1, 1), uv3 = V2(0, 1)
-                    for inst in batch.instances {
+                    for inst in instances {
                         let size = inst.positionAndSize.w
                         if size <= 1e-6 || inst.color.w <= 1e-4 { continue }
                         let center = V3(inst.positionAndSize.x, inst.positionAndSize.y, inst.positionAndSize.z)

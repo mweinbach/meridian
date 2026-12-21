@@ -187,7 +187,7 @@ float3 pbrShadowPass(Object o, float cosTheta, float opScale = 1.0f, float trSca
 }
 """
 
-func meridianPrincipledRaster(area: Bool = false) -> String {
+func meridianPrincipledRaster(area: Bool = false, volumes: Bool = false) -> String {
     """
 
 float3 pbrEnv(float3 r, float roughness, constant Frame &f, texture2d<float> panorama) {
@@ -263,7 +263,7 @@ float3 pbrRasterBRDF(float3 n, float3 v, float3 l, float nv, float visible,
 float4 pbrRasterSurface(Surface in, float3 rawBase, float metalness, float rawRough, float3 n, float3 geom,
                         float occlusion, float3 v, float visibility, constant Frame &f, constant Object &o,
                         texture2d<float> atlas, texture2d<float> panorama, texture2d<float> backdrop,
-                        float3 glow, float3 extraEmit, float4 pbrMap\(area ? ", constant AreaLights &areaLights, depth2d<float> localShadows" : "")) {
+                        float3 glow, float3 extraEmit, float4 pbrMap\(area ? ", constant AreaLights &areaLights, depth2d<float> localShadows" : "")\(volumes ? ", constant VolumeBatch &volumeBatch, array<texture3d<float>, 8> volumeTextures" : "")) {
     if (dot(n, v) < 0.0f) n = -n;
     if (dot(geom, v) < 0.0f) geom = -geom;
     float nv = max(0.001f, dot(n, v));
@@ -364,7 +364,7 @@ float4 pbrRasterSurface(Surface in, float3 rawBase, float metalness, float rawRo
                          hasSSS, sss, wrap, wrapDenom, sssThrough, thinWalled) * f.radiance.xyz;
     uint2 tile = min(uint2(15, 8), uint2(in.clip.xy * f.viewport.xy * float2(16.0f, 9.0f)));
     uint mask = f.tiles[tile.y * 16 + tile.x];
-\(area ? "    float4 localVis = evalLocalShadows(in.relative, geom, areaLights, localShadows);\n" : "")    while (mask != 0) {
+\(area ? "    LocalShadowVis localVis = evalLocalShadows(in.relative, geom, areaLights, localShadows);\n" : "")    while (mask != 0) {
         uint i = ctz(mask);
         mask &= mask - 1;
 \(area ? "        if (areaLights.counts.w != 0u && !lightLinked(pointLinkBit(i, areaLights), o.lightMask)) continue;\n" : "")        float4 light = f.lights[i].position;
@@ -374,7 +374,7 @@ float4 pbrRasterSurface(Surface in, float3 rawBase, float metalness, float rawRo
         float3 l = unit(delta);
         float cone = spotWeight(f.lights[i], l);
         if (cone > 0.0f) {
-            lit += pbrRasterBRDF(n, v, l, nv, \(area ? "pointLocalShadow(i, areaLights, localVis)" : "1.0f"), diffuseKD, f0Base, f90Base, aB2, visB,
+            lit += pbrRasterBRDF(n, v, l, nv, \(area ? "pointLocalShadow(i, areaLights, localVis)" : "1.0f")\(volumes ? " * volumeTransmittance(in.relative, l, 0.0f, sqrt(d2), volumeBatch, volumeTextures)" : ""), diffuseKD, f0Base, f90Base, aB2, visB,
                                  anisoFrame, anisoA, avB, useAnisoOrMS, msScale, tr, eta,
                                  coat, aC2, visC, sheenColor, alphaS, belowCoat, sheenAtten,
                                  hasSSS, sss, wrap, wrapDenom, sssThrough, thinWalled)
@@ -457,7 +457,7 @@ float4 pbrRasterSurface(Surface in, float3 rawBase, float metalness, float rawRo
 """
 }
 
-func meridianPrincipledFragment(emitters: Bool, area: Bool = false) -> String {
+func meridianPrincipledFragment(emitters: Bool, area: Bool = false, volumes: Bool = false) -> String {
     let emitterArgs = emitters ? """
 constant Emitters &e [[buffer(3)]], depth2d<float> emitterShadows [[texture(12)]],
                         texture2d_array<float> emitterTiles [[texture(13)]],
@@ -484,7 +484,7 @@ constant AreaLights &areaLights [[buffer(5)]], depth2d<float> localShadows [[tex
                         texture2d<float> exits [[texture(8)]], depth2d<float> wideShadow [[texture(9)]],
                         texture2d<float> shoreline [[texture(10)]], texture2d<float> emissive [[texture(11)]],
                         texture2d<float> clearcoatMap [[texture(15)]], texture2d<float> sheenMap [[texture(16)]],
-                        texture2d<float> transmissionMap [[texture(17)]], texture2d<float> opacityMap [[texture(18)]]) {
+                        texture2d<float> transmissionMap [[texture(17)]], texture2d<float> opacityMap [[texture(18)]]\(volumes ? ",\n                        constant VolumeBatch &volumeBatch [[buffer(6)]], array<texture3d<float>, 8> volumeTextures [[texture(19)]]" : "")) {
     if (f.effects.y > 0 && in.relative.y + f.effects.x < 0) discard_fragment();
     float4 texel = albedo.sample(tiled, in.uv);
     if (texel.a < o.material.y) discard_fragment();
@@ -502,7 +502,7 @@ constant AreaLights &areaLights [[buffer(5)]], depth2d<float> localShadows [[tex
     float3 rawBase = o.color.xyz * texel.rgb;
     float metalness = saturate(o.color.w * factors.b);
     float occlusion = saturate(factors.r);
-    float visibility = sunlight(in.relative, n, f, shadowMap, wideShadow, 0.0f, false);
+    float visibility = sunlight(in.relative, n, f, shadowMap, wideShadow, 0.0f, false);\(volumes ? "\n    if (visibility > 0.0f) visibility *= volumeTransmittance(in.relative + geom * 0.001f, f.sun.xyz, 0.0f, 1e20f, volumeBatch, volumeTextures);" : "")
     uint pbrFlags = uint(o.lights.z);
     float4 pbrMap = float4(1.0f);
     if ((pbrFlags & 512u) != 0u) pbrMap.x = saturate(clearcoatMap.sample(tiled, in.uv).r);
@@ -511,7 +511,7 @@ constant AreaLights &areaLights [[buffer(5)]], depth2d<float> localShadows [[tex
     if ((pbrFlags & 4096u) != 0u) pbrMap.w = saturate(opacityMap.sample(tiled, in.uv).r);
     float3 extraEmit = float3(0.0f);
 \(emitterEval)    return pbrRasterSurface(in, rawBase, metalness, rawRough, n, geom, occlusion, v,
-                            visibility, f, o, atlas, panorama, backdrop, glow, extraEmit, pbrMap\(area ? ", areaLights, localShadows" : ""));
+                            visibility, f, o, atlas, panorama, backdrop, glow, extraEmit, pbrMap\(area ? ", areaLights, localShadows" : "")\(volumes ? ", volumeBatch, volumeTextures" : ""));
 }
 """
 }

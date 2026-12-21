@@ -2,7 +2,7 @@
 import Foundation
 import Meridian
 
-enum AssetBrowserCategory: String, CaseIterable, Identifiable, Sendable {
+enum AssetBrowserCategory: String, CaseIterable, Codable, Identifiable, Sendable {
     case all = "All"
     case models = "Models"
     case shapes = "Shapes"
@@ -131,6 +131,14 @@ enum AssetBrowserIndex {
         }
         for bank in game.footstepSounds.values {
             for key in bank { audioUsage[key, default: 0] += 1 }
+        }
+        for edit in game.edits.values {
+            for overlay in edit.overlays ?? [] where overlay.kind == .image {
+                if let texture = overlay.texture { textureUsage[texture, default: 0] += 1 }
+            }
+            for track in edit.audioTracks ?? [] {
+                audioUsage[track.audio, default: 0] += 1
+            }
         }
         if let map = game.environment.skyLight?.map { envUsage[map, default: 0] += 1 }
         for preset in game.environmentPresets.values {

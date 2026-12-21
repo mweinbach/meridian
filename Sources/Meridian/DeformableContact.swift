@@ -92,11 +92,27 @@ extension DeformableSolver {
     /// speeds are known.
     mutating func collide(_ frame: inout DeformableFrame, h: Double) {
         let skin = settings.resolvedThickness, own = settings.resolvedFriction, n = x.count
+        let trackFaces = rig.kind != .rope && !triangles.isEmpty && !frame.colliders.isEmpty
+        if trackFaces && faceColliderStamp.count != n {
+            faceColliderStamp = [UInt32](repeating: 0, count: n)
+            faceColliderGen = 0
+        }
+        var baseGen = faceColliderGen
+        if trackFaces {
+            let need = UInt32(frame.colliders.count)
+            if UInt32.max - faceColliderGen <= need + 1 {
+                faceColliderStamp = [UInt32](repeating: 0, count: n)
+                faceColliderGen = 0
+            }
+            baseGen = faceColliderGen
+            faceColliderGen &+= need
+        }
         for c in frame.colliders.indices {
             let collider = frame.colliders[c], body = collider.body
             let mu = (own * collider.friction).squareRoot(), carried = collider.linear * h
             let near = collider.reach + skin, surface = body.triangleSurface
             let taker = collider.mass.map { frame.masses[$0] }
+            let stamp = (baseGen &+ UInt32(c) &+ 1) == 0 ? 1 : (baseGen &+ UInt32(c) &+ 1)
             for i in 0..<n where weight[i] > 0 {
                 if let exempt = collider.exempt, i < exempt.count, exempt[i] { continue }
                 let p = x[i], start = prior[i] + carried, move = p - start
@@ -105,6 +121,7 @@ extension DeformableSolver {
                 let found = surface.map { body.meshTouch($0, from: start, to: p, skin: skin) }
                     ?? rest(body, from: start, to: p, moved: moved, skin: skin)
                 guard let (hitTarget, normal) = found else { continue }
+                if trackFaces && i < faceColliderStamp.count { faceColliderStamp[i] = stamp }
                 var target = hitTarget
                 let depth = max(0, ((target - p) * normal).sum())
                 let slot = collider.mass.map(Int32.init) ?? Self.world
@@ -128,6 +145,7 @@ extension DeformableSolver {
                 x[i] = target
             }
         }
+        if trackFaces { collideFaces(&frame, h: h, stampBase: faceColliderGen &- UInt32(frame.colliders.count)) }
         guard !floor.isEmpty else { return }
         for i in 0..<n where weight[i] > 0 {
             guard let plane = floor[i] else { continue }
