@@ -52,15 +52,20 @@ extension Editor {
     /// 1, 2 and 3: change element kind, carrying the selection across as the core converts it.
     func setMeshElement(_ element: PolyElement) {
         guard let session = meshSession, session.operation == nil, session.element != element else { return }
-        let converted = session.mesh.converting(session.selection, to: element)
-        session.element = element
-        session.select(converted, at: token)
+        for target in session.targets {
+            let converted = target.mesh.converting(target.selection, to: element)
+            target.element = element
+            target.select(converted, at: token)
+        }
         meshChanged()
     }
 
     func meshSelect(_ indices: [Int], mode: SelectMode, region: Bool = false) {
         guard let session = meshSession, session.operation == nil else { return }
         let (next, lead) = session.picking(indices, mode: mode, region: region)
+        if mode == .replace {
+            for peer in session.peers { peer.select(PolySelection(peer.element, []), at: token) }
+        }
         session.select(next, active: lead, at: token)
         meshChanged()
     }
@@ -70,6 +75,9 @@ extension Editor {
         guard let session = meshSession, session.operation == nil else { return false }
         do {
             let found = try session.mesh.select(PolySelector(kind: "union", element: session.element, of: [selector]))
+            if mode == .replace {
+                for peer in session.peers { peer.select(PolySelection(peer.element, []), at: token) }
+            }
             meshCombine(found, mode: mode, in: session)
             return true
         } catch {
@@ -87,9 +95,22 @@ extension Editor {
         meshChanged()
     }
 
-    func meshSelectAll() { if let session = meshSession { meshSelect(.all(session.element)) } }
+    func meshSelectAll() {
+        guard let session = meshSession, session.operation == nil else { return }
+        for target in session.targets {
+            target.select(PolySelection(target.element, [Bool](repeating: true, count: target.mesh.count(of: target.element))), at: token)
+        }
+        meshChanged()
+    }
     func meshSelectNone() { meshSelect([], mode: .replace) }
-    func meshInvertSelection() { if let session = meshSession { meshSelect(PolySelector(kind: "invert", of: [session.current])) } }
+    func meshInvertSelection() {
+        guard let session = meshSession, session.operation == nil else { return }
+        for target in session.targets {
+            let inverted = PolySelection(target.element, target.selection.mask.map { !$0 })
+            target.select(inverted, at: token)
+        }
+        meshChanged()
+    }
     func meshGrow() { if let session = meshSession { meshSelect(PolySelector(kind: "grow", of: [session.current])) } }
     func meshShrink() { if let session = meshSession { meshSelect(PolySelector(kind: "shrink", of: [session.current])) } }
 

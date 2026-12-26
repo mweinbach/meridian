@@ -5,6 +5,23 @@ import Meridian
 extension Editor {
     /// World pivot for transforming the selected elements, by the pivot setting.
     func meshPivot(_ session: MeshEdit, pose: Pose) -> D3? {
+        if !session.peers.isEmpty, pivot == .median || pivot == .bounds {
+            var sum = D3.zero, count = 0
+            var low = D3(repeating: .infinity), high = -low
+            for target in session.targets {
+                guard let world = Pose.world(target.entity, in: transformEntities) else { continue }
+                let selected = target.mesh.converting(target.selection, to: .vertex).indices
+                for index in selected {
+                    let p = world.position + world.rotation(D3(target.mesh.positions[index]) * world.scale)
+                    sum += p
+                    low = pointwiseMin(low, p)
+                    high = pointwiseMax(high, p)
+                }
+                count += selected.count
+            }
+            guard count > 0 else { return nil }
+            return pivot == .bounds ? (low + high) / 2 : sum / Double(count)
+        }
         let mesh = session.mesh
         let points = mesh.converting(session.selection, to: .vertex).indices.map { mesh.positions[$0] }
         guard let first = points.first else { return nil }
@@ -38,8 +55,13 @@ extension Editor {
         beginGesture()
         guard pending != nil else { return false }
         var op = MeshOperation(tool: tool, base: mesh, before: session.selection, lead: session.active, index: session.shown,
-                               pose: pose, live: mesh.faceCount <= MeshEdit.liveFaces)
+                               pose: pose, live: session.peers.isEmpty && mesh.faceCount <= MeshEdit.liveFaces)
         op.select = tool == .loopCut ? nil : session.selector
+        if tool.transform != nil || tool == .extrude || tool == .inset || tool == .bevel {
+            for peer in session.peers where !peer.selection.isEmpty {
+                op.companions.append((peer, peer.mesh, peer.selection, peer.active))
+            }
+        }
         op.gizmo = gizmo
         op.origin = pointer
         if let pivot = meshPivot(session, pose: pose) { op.anchor = pivot }
@@ -70,6 +92,7 @@ extension Editor {
         let next = edit ?? op.proposal
         do {
             let result = try next.map { try op.base.applying($0) } ?? op.base
+            if !op.companions.isEmpty { try previewMeshPeers(op, proposal: next) }
             if op.live {
                 let recipe = next.map { meshRecipe(session, placing: $0, at: op.index) } ?? session.recipe
                 if game.shapes[session.key] != recipe { try game.modelShape(recipe, as: session.key) }
@@ -258,6 +281,18 @@ extension Editor {
             return
         }
         let recipe = meshRecipe(session, placing: edit, at: op.index), result = session.mesh, kept = session.selection
+        if !op.companions.isEmpty {
+            if let note = op.note {
+                settleMeshOperation(op, in: session)
+                message = note
+                return
+            }
+            // Multi-object previews only touch overlay geometry. Restore the active
+            // selection before deriving each mesh's own selector and world transform.
+            settleMeshOperation(op, in: session)
+            applyMeshGroup(edit, in: session, label: edit.label, transform: op.transform)
+            return
+        }
         do { if game.shapes[session.key] != recipe { try game.modelShape(recipe, as: session.key) } }
         catch {
             settleMeshOperation(op, in: session)
@@ -280,6 +315,10 @@ extension Editor {
 
     /// Put the scene and the session back where the operation found them.
     private func settleMeshOperation(_ op: MeshOperation, in session: MeshEdit) {
+        for peer in op.companions {
+            peer.mode.show(peer.base, recipe: peer.mode.recipe, rollback: peer.mode.rollback, token: token,
+                           keep: peer.before, active: peer.lead)
+        }
         // Restoring the recipe first lets the gesture cancel in place instead of reloading the scene.
         if game.shapes[session.key] != session.recipe { try? game.modelShape(session.recipe, as: session.key) }
         finishGesture(cancel: true)
@@ -290,6 +329,7 @@ extension Editor {
     /// The gesture ended elsewhere (undo, a scene load): drop the operation and follow the scene.
     func abandonMeshOperation(_ session: MeshEdit) {
         session.operation = nil
+        for peer in session.peers { refreshMesh(peer, rollback: peer.rollback) }
         snapCache = nil
         refreshMesh(session, rollback: session.rollback)
     }

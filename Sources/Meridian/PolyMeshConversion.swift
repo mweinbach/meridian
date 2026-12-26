@@ -81,7 +81,8 @@ public extension PolyMesh {
         try renderMesh(smoothingAngle: smoothingAngle, scaleInvariant: false)
     }
 
-    internal func renderMesh(smoothingAngle: Float? = nil, scaleInvariant: Bool = false) throws -> Mesh {
+    internal func renderMesh(smoothingAngle: Float? = nil, scaleInvariant: Bool = false,
+                             onVertex: ((Int) -> Void)? = nil) throws -> Mesh {
         guard corners.count <= Int(UInt32.max) else { throw ModelingError("Too many corners to render") }
         let normals = (0..<faceCount).map { scaleInvariant ? unitFaceNormal($0) : faceNormal($0) }
         var hard = [Bool](repeating: false, count: edgeCount)
@@ -125,6 +126,7 @@ public extension PolyMesh {
             render[h] = UInt32(vertices.count)
             lookup[key] = render[h]
             vertices.append(Vertex(position: positions[corners[h]], normal: normal, uv: uv))
+            onVertex?(corners[h])
         }
         var indices: [UInt32] = []
         indices.reserveCapacity(triangleCount * 3)

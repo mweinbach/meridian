@@ -48,6 +48,11 @@ public struct ShapeRecipe: Codable, Sendable, Equatable {
     public var smoothing: Float?
     /// Kind `mesh` with a model `source`: the part to start from, by index or material name.
     public var sourcePart: ModelPartReference?
+    /// Keep the entire imported model while editing one of its primitives.
+    public var preserveModel: Bool?
+    /// Model parts to chart in a derived copy, without modifying the imported file.
+    public var unwrapParts: [Int]?
+    public var unwrapOptions: MeshUnwrapOptions?
     /// Kind `polygons`: the starting polygon mesh, with every attribute it carries.
     public var base: PolyMesh?
     /// Kinds `curve`, `text` and `loft`: what to generate (see Docs/Curves.md).
@@ -89,6 +94,9 @@ public struct ShapeRecipe: Codable, Sendable, Equatable {
         source = try c.decodeIfPresent(String.self, forKey: .source)
         smoothing = try c.decodeIfPresent(Float.self, forKey: .smoothing)
         sourcePart = try c.decodeIfPresent(ModelPartReference.self, forKey: .sourcePart)
+        preserveModel = try c.decodeIfPresent(Bool.self, forKey: .preserveModel)
+        unwrapParts = try c.decodeIfPresent([Int].self, forKey: .unwrapParts)
+        unwrapOptions = try c.decodeIfPresent(MeshUnwrapOptions.self, forKey: .unwrapOptions)
         base = try c.decodeIfPresent(PolyMesh.self, forKey: .base)
         curve = try c.decodeIfPresent(CurveShape.self, forKey: .curve)
         text = try c.decodeIfPresent(TextShape.self, forKey: .text)

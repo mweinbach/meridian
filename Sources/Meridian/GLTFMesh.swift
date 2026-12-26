@@ -55,27 +55,27 @@ struct GLTFPalette: Sendable {
 
 struct GLTFPrimitive: Sendable {
     private struct Influence: Sendable {
-        let joints: [SIMD4<UInt16>]
+        var joints: [SIMD4<UInt16>]
         var weights: [V4]
     }
     private struct Target: Sendable {
         let positions, normals: [V3]?
     }
-    let vertexCount: Int
-    let indexCount: Int
+    private(set) var vertexCount: Int
+    private(set) var indexCount: Int
     let refinement: RigRefinement?
-    private let vertices: [Vertex]
-    private let indices: [UInt32]
+    private var vertices: [Vertex]
+    private var indices: [UInt32]
     private let material: Material
     private let materialName: String?
-    private let targets: [Target]
-    private let influences: [Influence]
-    private let orderedWeights: Bool
+    private var targets: [Target]
+    private var influences: [Influence]
+    private var orderedWeights: Bool
     private let weightedJoints: [UInt16]
     private let largestJoint: UInt16
-    private let flat: Bool
+    private var flat: Bool
     /// Per triangle, which sides are polygon sides, when the file says.
-    private let polygonEdges: [UInt8]?
+    private var polygonEdges: [UInt8]?
 
     init(_ primitive: GLTFDocument.Primitive, morphCount: Int, source: GLTFSource,
          materials: GLTFMaterials) throws {
@@ -402,6 +402,119 @@ struct GLTFPrimitive: Sendable {
 }
 
 extension GLTFPrimitive {
+    /// The editor works in baked model space. Keep the animation in bind space,
+    /// including the node's initial morph weights, under every new render vertex.
+    mutating func remap(_ change: ModelPartChange, transform: GLTFAffine,
+                        weights: [Float], palette: GLTFPalette?) throws {
+        guard refinement == nil else {
+            throw ModelingError("This rig has a subdivision control cage. Edit its source cage instead.")
+        }
+        let reversed = palette == nil && transform.normals.reversed
+        let samples = change.samples.map { sample in
+            sample.mapIndices { index in
+                guard flat else { return index }
+                var corner = index
+                if reversed && corner % 3 != 0 { corner += corner % 3 == 1 ? 1 : -1 }
+                return Int(indices[corner])
+            }
+        }
+        let mesh = change.mesh
+        let old = vertices
+        vertices = samples.enumerated().map { i, sample in
+            var vertex = old[sample.indices.x]
+            vertex.uv = mesh.vertices[i].uv
+            return vertex
+        }
+        for index in targets.indices {
+            let source = targets[index]
+            targets[index] = Target(positions: source.positions.map { values in samples.map { $0.interpolate(values) } },
+                                    normals: source.normals.map { values in samples.map { $0.interpolate(values) } })
+        }
+        if samples.allSatisfy({ $0.weights == V3(1, 0, 0) }) {
+            // Copy exact parents verbatim, including all JOINTS_n sets and
+            // equal-weight joint order (the dual-quaternion sign reference).
+            influences = influences.map { group in
+                Influence(joints: samples.map { group.joints[$0.indices.x] },
+                          weights: samples.map { group.weights[$0.indices.x] })
+            }
+        } else if !influences.isEmpty {
+            // Each triangle can contribute up to three disjoint sets. Never truncate a joint.
+            let groups = influences
+            var remapped = [Influence]()
+            for (i, sample) in samples.enumerated() {
+                var sums = [UInt16: Float]()
+                for k in 0..<3 where sample.weights[k] > 0 {
+                    let from = sample.indices[k]
+                    for group in groups {
+                        for j in 0..<4 where group.weights[from][j] > 0 {
+                            sums[group.joints[from][j], default: 0] += sample.weights[k] * group.weights[from][j]
+                        }
+                    }
+                }
+                let sorted = sums.sorted { a, b in
+                    if a.value == b.value { return a.key < b.key }
+                    return a.value > b.value
+                }
+                let sum = sorted.reduce(Float.zero) { $0 + $1.value }
+                guard sum.isFinite, sum > 0 else { throw ModelingError("Cannot transfer skin weights to vertex \(i)") }
+                while remapped.count * 4 < sorted.count {
+                    remapped.append(Influence(joints: .init(repeating: .zero, count: samples.count),
+                                              weights: .init(repeating: .zero, count: samples.count)))
+                }
+                for (slot, entry) in sorted.enumerated() {
+                    remapped[slot / 4].joints[i][slot % 4] = entry.key
+                    remapped[slot / 4].weights[i][slot % 4] = entry.value / sum
+                }
+            }
+            influences = remapped
+            orderedWeights = remapped.count == 1
+        }
+        indices = mesh.indices
+        if reversed {
+            for i in stride(from: 0, to: indices.count, by: 3) { indices.swapAt(i + 1, i + 2) }
+        }
+        indexCount = indices.count
+        vertexCount = vertices.count
+        polygonEdges = mesh.topology.polygonEdges
+        if change.layoutOnly { return }
+        flat = false
+        for i in vertices.indices {
+            let skin: GLTFAffine
+            if let palette, let motions = palette.rigid {
+                // Use the same dual-quaternion blend as the renderer.
+                func point(_ p: V3) -> V3 {
+                    var vertex = Vertex(position: p, normal: .zero, uv: .zero)
+                    deformRigid(&vertex, i, palette, motions)
+                    return vertex.position
+                }
+                let origin = point(.zero)
+                skin = GLTFAffine(x: point(V3(1, 0, 0)) - origin, y: point(V3(0, 1, 0)) - origin,
+                                  z: point(V3(0, 0, 1)) - origin, t: origin)
+            } else if let palette {
+                skin = blended(i, palette.matrices)
+            } else {
+                skin = transform
+            }
+            let world = mesh.vertices[i], p = world.position - skin.t
+            let determinant = dot(skin.x, cross(skin.y, skin.z))
+            guard determinant.isFinite, abs(determinant) > 1e-12 else { throw ModelingError("Cannot edit a singular skin or node transform") }
+            var position = V3(dot(p, cross(skin.y, skin.z)), dot(p, cross(skin.z, skin.x)), dot(p, cross(skin.x, skin.y))) / determinant
+            let n = world.normal
+            var normal = normalized(V3(dot(n, skin.x), dot(n, skin.y), dot(n, skin.z)))
+            if palette != nil && determinant < 0 { normal = -normal }
+            for t in targets.indices where weights[t] != 0 {
+                if let delta = targets[t].positions { position -= delta[i] * weights[t] }
+                if let delta = targets[t].normals { normal -= delta[i] * weights[t] }
+            }
+            vertices[i].position = position
+            vertices[i].normal = normal
+            guard position.x.isFinite, position.y.isFinite, position.z.isFinite,
+                  normal.x.isFinite, normal.y.isFinite, normal.z.isFinite else {
+                throw ModelingError("Cannot represent vertex \(i) in the model's bind pose")
+            }
+        }
+    }
+
     /// Bind-pose geometry, joint influences and morph offsets, for exporters
     /// that skin elsewhere. `normals` is false when the source had none.
     var bindData: (vertices: [Vertex], indices: [UInt32], normals: Bool, joints: [[SIMD4<UInt16>]], weights: [[V4]],

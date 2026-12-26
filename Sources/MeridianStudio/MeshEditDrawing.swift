@@ -33,7 +33,8 @@ extension MeshEditInput {
             return path
         }
         let shown = picture(session, view: view)
-        if let (image, _) = shown {
+        for target in session.peers + [session] {
+            guard let (image, _) = target === session ? shown : picture(target, view: view) else { continue }
             // The picture's first row is the top of the view; this layer's y runs downward.
             context.saveGState()
             context.translateBy(x: 0, y: bounds.height)

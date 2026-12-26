@@ -135,6 +135,13 @@ Steps run in that order. A planar hole is filled by ear clipping, any other with
 
 ## Lay out a texture
 
+For a rigged or animated model, or a live model edit, `unwrapMesh` returns
+`operation:"modelLayout"` and a scene key. Leave out `path` and `overwrite`.
+The scene saves the chart settings and rebuilds from the source on reload.
+Choosing one part retains the other parts unchanged. A tool that can only
+write a static model refuses animated input. Use a [live polygon stack](PolygonModeling.md#imported-parts-and-multiple-objects)
+to keep the rig.
+
 ```json
 {"name":"HullUV","source":"Hull","method":"charts","maximumStretch":1.15,"resolution":2048,"margin":4}
 ```

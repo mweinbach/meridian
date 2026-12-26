@@ -32,7 +32,7 @@ extension Catalog {
             "sharpAngle": "also keep edges whose faces meet at more than this many degrees, 0...180",
             "lockBoundaries": "keep every boundary vertex in place, default false"
         ]) { a, _ in a }),
-        "unwrapMesh": Operation("Give a mesh its own texture layout and register the result as a model: cut seams, flatten each chart conformally, pack charts into the unit square at one texel density. Vertices are split along seams. Reports distortion, overlap and coverage.", required: ["name", "source"], input.merging(output) { a, _ in a }.merging([
+        "unwrapMesh": Operation("Chart and pack texture coordinates. Animated models and editable model stacks keep all parts and animation in a scene recipe without a static GLB. Reports distortion, overlap and coverage.", required: ["name", "source"], input.merging(output) { a, _ in a }.merging([
             "method": "charts (default) grows charts and splits any that stretch, angle cuts creases, seams cuts only the listed edges",
             "seams": "edges to cut as [vertex, vertex] index pairs into one part, honored by every method",
             "seamSelect": "edges to cut chosen by a PolySelector with element edge on one part's welded polygons, added to seams",
@@ -164,6 +164,12 @@ extension AgentSession {
 
     /// Write and register the result, then describe what was registered.
     private func publish(_ meshes: [(mesh: Mesh, material: Material)], _ report: MeshToolReport, _ a: Arguments) throws -> any Encodable {
+        for field in ["source", "a", "b"] where a.fields[field] != nil {
+            let source = try a.string(field)
+            if game.model(source)?.hasAnimationData == true {
+                throw Fault("This tool writes a static mesh and cannot retain \(source)'s skin, morphs or animation. Use editMeshes or a live stack instead.")
+            }
+        }
         let target = try destination(a)
         var report = report
         let output = try game.registerMeshParts(meshes, as: target.key, path: target.path, assetRoot: root) { data in
@@ -299,6 +305,22 @@ extension AgentSession {
             entry.uv = result.metrics
             report.parts.append(entry)
             meshes.append((result.mesh, part.material))
+        }
+        if let key = report.source, let model = game.model(key),
+           model.hasAnimationData || game.shapes[key]?.preserveModel == true {
+            guard a.fields["path"] == nil, a.fields["overwrite"] == nil else {
+                throw Fault("This unwrap preserves animation as a scene recipe. Omit path and overwrite.")
+            }
+            try checkKey(report.name, kind: "model")
+            guard game.shapes[report.name] == nil else { throw Fault("Choose a new model name") }
+            let recipe = try ShapeRecipe.unwrappedModel(key, parts: source.map(\.index), options: options)
+            try game.modelShape(recipe, as: report.name)
+            report.operation = "modelLayout"
+            for mesh in meshes {
+                report.vertices += mesh.mesh.vertices.count
+                report.triangles += mesh.mesh.indices.count / 3
+            }
+            return changed(report)
         }
         return try publish(meshes, report, a)
     }

@@ -436,6 +436,7 @@ struct Inspector: View {
             }
         } else if let model = editor.game.model(item.mesh) {
             ModelGeometryPanel(model: model) {
+                MeshEditEntry(editor: editor, item: item)
                 SculptEntry(editor: editor, item: item)
                 Button("Bake detail onto this…", action: editor.openDetailBake).controlSize(.small)
             }

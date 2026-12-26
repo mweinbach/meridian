@@ -288,8 +288,11 @@ project's texture folder whose `source` is the object's mesh. With none, the
 panel offers to make one: a name, a size (512 to 4096), a part for a model of
 several parts, and base colour, roughness and metallic. If the mesh has no
 texture layout, making the document first unwraps a copy of it, as
-`unwrapMesh` does, registers it as `<mesh>-unwrapped` and points the object
-at it, in one undo step. The document itself is made by the same calls
+`unwrapMesh` does, names it `<mesh>-unwrapped` and points the object
+at it, in one undo step. On an imported model this is a saved scene recipe.
+It charts only the selected parts with missing layouts and keeps the sibling
+parts, materials, skin, clips and morphs. Other objects keep the source asset.
+The document itself is made by the same calls
 `paintSurface` makes and written to the same `@textures/<name>/paint.json`.
 
 While painting, the object wears the document's maps in place of its

@@ -454,6 +454,12 @@ public final class AgentSession {
             let recipe = try shapeRecipe(a)
             try game.modelShape(recipe, as: a.string("name"))
             return changed(try noted(recipe, shape: a.string("name")))
+        case "editMeshes":
+            let ids = try a.strings("objects")
+            let part: Int? = try a.patch("part", nil)
+            let edits: [PolyEdit] = try a.patch("edits", nil) ?? []
+            let privateCopies = try a.bool("singleUser", default: false)
+            return changed(try game.editMeshes(ids, part: part, singleUser: privateCopies, edits: edits))
         case "shapeEdits": return try shapeEdits(a)
         case "shapeTopology": return try shapeTopology(a)
         case "uvLayout": return try uvLayout(a)
@@ -851,6 +857,13 @@ public final class AgentSession {
             throw Fault("shape takes sourcePart or part, not both")
         }
         recipe.sourcePart = explicitPart ?? aliasPart
+        let animated = recipe.source.flatMap { game.model($0) }?.hasAnimationData == true
+        if animated || a.fields["preserveModel"] != nil {
+            recipe.preserveModel = try a.bool("preserveModel", default: animated)
+            if animated && recipe.preserveModel != true {
+                throw Fault("Use preserveModel:true to keep the rig and animation while editing a part")
+            }
+        }
         if a.fields["smoothing"] != nil { recipe.smoothing = try a.float("smoothing", default: 0) }
         recipe.curve = try a.patch("curve", nil)
         recipe.text = try a.patch("text", nil)

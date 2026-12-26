@@ -244,6 +244,7 @@ struct Catalog: Encodable {
             "model": "mesh kind alias for source when extracting from a registered glTF/GLB model asset",
             "sourcePart": "mesh kind with a model source: the part to start from, a zero-based index, glTF node name, or material name",
             "part": "mesh kind alias for sourcePart: zero-based index, glTF node name, or material name",
+            "preserveModel": "keep all parts, materials, skin, morphs and clips in a live model-part stack. Defaults to true on animated sources",
             "smoothing": "auto-smooth angle of an edited shape in radians, 0...π, default 0.5236",
             "radius": "XZ radius, half-width, hair root disk radius or torus centerline radius, default 0.5",
             "height": "Y span (capsule at least diameter), hair rise along +Y or plane Z depth, default 1",
@@ -256,6 +257,11 @@ struct Catalog: Encodable {
             "loft": "loft kind: {sections, rail, caps, ...} or {patch}; see Docs/Curves.md",
             "skin": "skin kind: {points: [x,y,z] meters, radii: one per point, links: [a,b] index pairs without loops, names: optional joint names, flatEnds: optional single-link indices cut flat, secondRadii: optional per-point through-axis radii (null matches radii)}",
             "retopology": "polygon kinds: {target, part?, offset?, symmetry?, weld?}, the surface the polygons are drawn on; see retopologyTarget"
+        ]),
+        "editMeshes": Operation("Make selected objects editable and append one stack per distinct surface. Keeps all parts and animation. Returns entity IDs mapped to editable keys.", required: ["objects"], [
+            "objects": "array of distinct entity IDs", "part": "zero-based primitive index for each model, default current or 0",
+            "singleUser": "copy each object's stack to isolate edits. By default linked shapes update all their users once.",
+            "edits": Catalog.polyEditGuide
         ]),
         "shapeEdits": Catalog.shapeEdits,
         "shapeTopology": Catalog.shapeTopology,

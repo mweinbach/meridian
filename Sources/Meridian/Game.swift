@@ -417,6 +417,13 @@ public final class Game {
     public func sound(_ key: String) -> AudioClip? { assets.sounds[key] }
 
     public func modelShape(_ recipe: ShapeRecipe, as key: String) throws {
+        var recipe = recipe
+        // New live stacks should never accidentally extract the rest pose of a rig.
+        // Scene loading still honors the extraction semantics of legacy recipes.
+        if recipe.kind == "mesh", let source = recipe.source, model(source)?.hasAnimationData == true {
+            guard recipe.preserveModel != false else { throw ModelingError("Keep preserveModel enabled for animated models") }
+            recipe.preserveModel = true
+        }
         for entity in entities.values where entity.mesh == key && entity.cloth?.valid(for: recipe) == false {
             throw SceneError.invalidEntity(entity.id, reason: "is cloth made from \(key), which must stay a plane of at most 32 segments without edits or smoothing")
         }
