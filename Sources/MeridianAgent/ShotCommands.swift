@@ -202,7 +202,7 @@ extension AgentSession {
                 }
                 for i in (parsed.videoTracks ?? []).indices {
                     if var look = parsed.videoTracks?[i].clip.grade {
-                        try expandLUTs(&look)
+                        try expandGradeAssets(&look)
                         parsed.videoTracks?[i].clip.grade = look
                     }
                 }
