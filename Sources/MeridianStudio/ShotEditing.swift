@@ -81,8 +81,8 @@ extension Editor {
     /// Drag a shot edge: the gesture records one step when it ends.
     func dragShotEdge(_ edge: ShotOperations.Edge, to tick: Int) {
         if pending == nil { beginGesture() }
-        let minimum = max(1, Int(timeline.rate.ticksPerFrame.rounded()))
-        updateShots(nil) { ShotOperations.moving(edge, to: tick, in: $0, minimum: minimum) }
+        let rate = timeline.rate
+        updateShots(nil) { ShotOperations.moving(edge, to: tick, in: $0, rate: rate) }
     }
 
     func endShotDrag() { finishGesture(label: "Retime shot") }

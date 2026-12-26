@@ -15,21 +15,43 @@ final class EditEditorTests: XCTestCase {
         Edit(clips: [EditClip(sequence: "s", shot: "a"), EditClip(sequence: "s", shot: "b"), EditClip(sequence: "t", start: 20, end: 70)], fps: fps)
     }
 
-    func testFrameGridFollowsTheEditRate() {
-        XCTAssertEqual(EditOperations.grid(Edit(clips: [], fps: 24)), 5)
-        XCTAssertEqual(EditOperations.grid(Edit(clips: [], fps: 25)), 12)
-        XCTAssertEqual(EditOperations.grid(Edit(clips: [], fps: 30)), 2)
-        XCTAssertEqual(EditOperations.grid(Edit(clips: [], fps: 60)), 1)
-        XCTAssertEqual(EditOperations.snap(13, grid: 5), 15)
-        XCTAssertEqual(EditExport.record(60, fps: 24), "01:00:01:00")
+    func testFrameEditsConformAtEveryRate() throws {
+        let ops = operations()
+        for fps in [24, 25, 30, 60] {
+            let rate = FrameRate(fps: fps)
+            let one = Int(rate.tick(frame: 1))
+            var edit = Edit(clips: [EditClip(sequence: "t", start: 0, end: 60),
+                                    EditClip(sequence: "t", start: 60, end: 120)], fps: fps, handles: one)
+            edit = try ops.trimming(0, tail: true, by: -one, mode: .roll, in: edit)
+            edit = try ops.trimming(1, tail: false, by: -one, mode: .ripple, in: edit)
+            edit = try ops.setting(.dissolve, ticks: one, on: 1, in: edit)
+            edit = try ops.setting(.fadeOut, ticks: one, on: 1, in: edit)
+            let conform = EditConform(title: "Frame", fps: fps, handles: one)
+            let events = try EditExport.events(edit, sequences: ops.sequences, conform: conform)
+            XCTAssertEqual(events[0].recordOut, fps - 1)
+            XCTAssertEqual(events[1].sourceIn, fps)
+            XCTAssertEqual(events[1].recordOut, 2 * fps - 1)
+            XCTAssertEqual(events[1].dissolve, 1)
+            XCTAssertEqual(events[1].fadeOut, 1)
+            XCTAssertEqual(EditExport.record(one, fps: fps), "01:00:00:01")
+
+            var slip = Edit(clips: [EditClip(sequence: "t", start: 0, end: one)], fps: fps)
+            for frame in 1...fps {
+                slip = try ops.slipping(0, by: one, in: slip)
+                let event = try XCTUnwrap(EditExport.events(slip, sequences: ops.sequences, conform: conform).first)
+                XCTAssertEqual(event.sourceIn, frame)
+                XCTAssertEqual(event.sourceOut, frame + 1)
+                XCTAssertEqual(event.recordOut, 1)
+            }
+        }
     }
 
     func testRippleTrimMovesLaterClipsAndSnapsToFrames() throws {
         let ops = operations()
         let trimmed = try ops.trimming(0, tail: true, by: -12, mode: .ripple, in: cut())
-        XCTAssertEqual(trimmed.clips[0].trimEnd, 10, "12 ticks rounds to two 24 fps frames")
+        XCTAssertEqual(trimmed.clips[0].trimEnd, 13, "five frames from the end places the out point at tick 28")
         let spans = try ops.spans(trimmed)
-        XCTAssertEqual(spans.map(\.record), [0..<30, 30..<70, 70..<120], "everything after ripples earlier")
+        XCTAssertEqual(spans.map(\.record), [0..<28, 28..<68, 68..<118], "everything after ripples earlier")
         let head = try ops.trimming(1, tail: false, by: -10, mode: .ripple, in: cut())
         XCTAssertEqual(head.clips[1].trimStart, 10)
         XCTAssertThrowsError(try ops.trimming(0, tail: true, by: -60, mode: .ripple, in: cut()), "a clip keeps at least a tick")
@@ -47,7 +69,7 @@ final class EditEditorTests: XCTestCase {
         XCTAssertEqual(spans[0].source, 0..<30)
         XCTAssertEqual(spans[1].source, 60..<80, "the incoming clip starts later by the same ticks")
         XCTAssertEqual(try ops.spans(e).last?.record.upperBound, spans.last?.record.upperBound, "the edit keeps its length")
-        let back = try ops.trimming(1, tail: false, by: -10, mode: .roll, in: rolled)
+        let back = try ops.trimming(1, tail: false, by: 10, mode: .roll, in: rolled)
         XCTAssertEqual(try ops.spans(back).map(\.source), try ops.spans(e).map(\.source), "rolling a head is the same cut")
     }
 
@@ -69,7 +91,7 @@ final class EditEditorTests: XCTestCase {
     func testReorderInsertRemoveAndTransitions() throws {
         let ops = operations()
         var e = try ops.setting(.dissolve, ticks: 12, on: 1, in: cut())
-        XCTAssertEqual(e.clips[1].dissolve, 10)
+        XCTAssertEqual(e.clips[1].dissolve, 13)
         e = try ops.moving(1, to: 0, in: e)
         XCTAssertEqual(e.clips.map(\.label), ["b", "a", "t"])
         XCTAssertNil(e.clips[0].dissolve, "the first clip never dissolves")

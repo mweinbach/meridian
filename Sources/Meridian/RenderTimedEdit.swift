@@ -9,7 +9,7 @@ extension EditTimeline {
         let local = time - Double(span.record.lowerBound)
         var weight = fade(span, at: local + 0.5)
         var layers = [(clip: Int, tick: Double, weight: Double)]()
-        if let dissolve = span.clip.dissolve, local < Double(dissolve) {
+        if let dissolve = span.dissolveTicks, local < Double(dissolve) {
             let mix = min(1, (local + 0.5) / Double(dissolve))
             let previous = spans[span.index - 1]
             let prevTick = tailPosition(after: previous, local: local)
@@ -22,14 +22,12 @@ extension EditTimeline {
     }
 
     /// Record ticks a clip plays past its out point while the next clip dissolves in.
-    func tail(_ clip: Int) -> Int { clip + 1 < spans.count ? spans[clip + 1].clip.dissolve ?? 0 : 0 }
+    func tail(_ clip: Int) -> Int { clip + 1 < spans.count ? spans[clip + 1].dissolveTicks ?? 0 : 0 }
 
     /// Source ticks a clip plays past its out point while the next clip dissolves in.
     func tailSourceTicks(_ clip: Int) -> Int {
-        let recordTail = tail(clip)
-        guard recordTail > 0 else { return 0 }
-        let span = spans[clip]
-        return Self.sourceTail(recordTicks: recordTail, speed: span.clip.speed, ramp: span.speedRamp)
+        guard clip + 1 < spans.count, let dissolve = spans[clip + 1].clip.dissolve else { return 0 }
+        return spans[clip].sourceTail(for: dissolve)
     }
 }
 
@@ -85,7 +83,7 @@ public final class TimedEdit {
         self.caches = caches
     }
 
-    public var frames: Int { MovieShutter(ticks: timeline.duration, fps: plan.fps, degrees: plan.shutter).frames }
+    public var frames: Int { plan.frames(ticks: timeline.duration) }
     /// The cache pattern, when any clip plays from a cache.
     public var cache: String? { caches.isEmpty ? nil : plan.item.cache }
 

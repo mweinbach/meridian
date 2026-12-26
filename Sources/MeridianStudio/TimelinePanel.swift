@@ -128,7 +128,7 @@ struct TimelineHeader: View {
             GlyphButton("chevron.right", "Next frame  →") { editor.setPlayhead(Int(rate.step(Double(editor.playhead), by: 1))) }
                 .disabled(doc == nil)
             Readout(text: rate.timecode(time))
-            Readout(text: "f \(Int(rate.frame(Double(time)).rounded(.down)))", tint: Ink.muted)
+            Readout(text: "f \(rate.grid.display(time))", tint: Ink.muted)
             if let doc {
                 // The total gives way first when the toolbar is tight; the Length field still states it.
                 ViewThatFits(in: .horizontal) {

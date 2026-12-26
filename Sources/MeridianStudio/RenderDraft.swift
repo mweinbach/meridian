@@ -97,7 +97,9 @@ struct RenderDraft: Equatable {
     /// Length in frames the job renders, given the chosen sequence.
     func frameCount(in game: Game) -> Int? {
         if cut.contactSheet && cut.whole { return 1 }
-        if let ticks = cut.ticks(sequence: sequence, in: game, rate: rate) { return Int((Double(ticks) * Double(fps) / 60).rounded(.up)) }
+        if let ticks = cut.ticks(sequence: sequence, in: game, rate: rate) {
+            return rate.grid.boundary(ticks) ?? (ticks * fps + 59) / 60
+        }
         if let frames, cut.source == .range { return frames }
         guard let name = sequence, let shot = game.cutscenes[name] else { return nil }
         let ticks = shot.duration - Int(rate.tick(frame: Double(startFrame)))

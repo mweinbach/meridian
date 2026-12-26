@@ -95,7 +95,7 @@ public enum AppleTimedMovie {
               (1...216000).contains(ticks), !plan.hud, plan.hdr == nil || transform.isHDR
         else { throw AppleMovie.Failure.invalidSettings }
         let meter = plan.hdr?.measure == true ? LightMeter(transform) : nil
-        let count = MovieShutter(ticks: ticks, fps: fps, degrees: plan.shutter).frames
+        let count = plan.frames(ticks: ticks)
         let activeRange: Range<Int>
         if let frameRange {
             guard count > 0, frameRange.lowerBound >= 0, frameRange.upperBound < count else {

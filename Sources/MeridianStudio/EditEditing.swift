@@ -429,7 +429,7 @@ extension Editor {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             let conform = EditConform(title: name, fps: cut.fps ?? 24, handles: cut.handles ?? 0)
-            if otio { try EditExport.otio(cut, sequences: game.cutscenes, conform: conform).write(to: url) }
+            if otio { try EditExport.otio(cut, game: game, assetRoot: root, conform: conform).write(to: url) }
             else { try EditExport.edl(cut, sequences: game.cutscenes, conform: conform).write(to: url, atomically: true, encoding: .utf8) }
         } catch { report(error) }
     }

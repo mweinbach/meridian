@@ -72,6 +72,92 @@ final class ShotCommandTests: XCTestCase {
         try send(#"{"op":"shotReport","sequence":"scene","shot":"nope"}"#, ok: false)
     }
 
+    /// Exercise the agent's asset registration, edit decoding and file output.
+    private func exportAudioCut() throws -> URL {
+        try send(#"{"op":"createProject","path":"Film"}"#)
+        let project = root.appendingPathComponent("Film")
+        // Four seconds of interleaved 48 kHz stereo. A 400 ms trim leaves 3.6 s.
+        try GameSound.wave(Array(repeating: Float.zero, count: 4 * 48_000 * 2))
+            .write(to: project.appendingPathComponent("Station bell.wav"))
+        try send(#"{"op":"asset","kind":"audio","name":"bell","path":"Station bell.wav"}"#)
+        try send(#"{"op":"cutscene","name":"four","timeline":{"duration":240,"cameras":[{"tick":0,"position":[0,2,6]}]}}"#)
+        try send(#"{"op":"edit","name":"bells","edit":{"fps":24,"handles":3,"clips":[{"sequence":"four","start":0,"end":120,"speed":2},{"sequence":"four","start":60,"end":240}],"audioTracks":[{"audio":"bell","name":"Bed","start":60,"trimStart":0.4},{"audio":"bell","name":"Accent","start":90,"duration":30,"trimStart":0.0125},{"audio":"bell","name":"Tail","start":121,"duration":1},{"audio":"bell","name":"Outside","start":240,"duration":60}]}}"#)
+        let result = try send(#"{"op":"exportEdit","name":"bells","path":"bells.otio"}"#)
+        XCTAssertEqual(try result.at("/frames"), .integer(96))
+        try send(#"{"op":"exportEdit","name":"bells","path":"bells.edl"}"#)
+        let text = try String(contentsOf: project.appendingPathComponent("bells.edl"), encoding: .utf8)
+        XCTAssertTrue(text.contains("01:00:00:00 01:00:01:00"))
+        XCTAssertTrue(text.contains("01:00:01:00 01:00:04:00"))
+        return project.appendingPathComponent("bells.otio")
+    }
+
+    func testExportEditPlacesOverlappingAudioAndLinksTheFile() throws {
+        let url = try exportAudioCut()
+        typealias Object = [String: Any]
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? Object)
+        let stack = try XCTUnwrap(json["tracks"] as? Object)
+        let tracks = try XCTUnwrap(stack["children"] as? [Object])
+        XCTAssertEqual(tracks.compactMap { $0["kind"] as? String }, ["Video", "Audio", "Audio"])
+        let bed = try XCTUnwrap(tracks[1]["children"] as? [Object])
+        let accents = try XCTUnwrap(tracks[2]["children"] as? [Object])
+        XCTAssertEqual(bed.compactMap { $0["OTIO_SCHEMA"] as? String }, ["Gap.1", "Clip.2"])
+        XCTAssertEqual(accents.compactMap { $0["OTIO_SCHEMA"] as? String }, ["Gap.1", "Clip.2", "Gap.1", "Clip.2"])
+        func samples(_ child: Object, _ field: String = "duration") throws -> Int {
+            let range = try XCTUnwrap(child["source_range"] as? Object)
+            let time = try XCTUnwrap(range[field] as? Object)
+            XCTAssertEqual(time["rate"] as? Double, 48_000)
+            return Int(try XCTUnwrap(time["value"] as? Double).rounded())
+        }
+        XCTAssertEqual(try bed.map { try samples($0) }, [48_000, 144_000])
+        XCTAssertEqual(try accents.map { try samples($0) }, [72_000, 24_000, 800, 800])
+        XCTAssertEqual(try samples(bed[1], "start_time"), 19_200)
+        XCTAssertEqual(try samples(accents[1], "start_time"), 600)
+        let refs = try XCTUnwrap(bed[1]["media_references"] as? [String: Object])
+        let ref = try XCTUnwrap(refs["DEFAULT_MEDIA"])
+        let target = try XCTUnwrap(ref["target_url"] as? String)
+        XCTAssertEqual(URL(string: target)?.lastPathComponent, "Station bell.wav")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(URL(string: target)).path))
+        let available = try XCTUnwrap(ref["available_range"] as? Object)
+        XCTAssertEqual((available["duration"] as? Object)?["value"] as? Double, 192_000)
+    }
+
+    #if os(macOS) || os(Linux)
+    func testExportEditWithOpenTimelineIOReader() throws {
+        let url = try exportAudioCut()
+        let reader = Process()
+        reader.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        reader.arguments = [ProcessInfo.processInfo.environment["OTIO_PYTHON"] ?? "python3", "-c", #"""
+        import sys
+        try:
+            import opentimelineio as otio
+        except ModuleNotFoundError as e:
+            if e.name == "opentimelineio":
+                sys.exit(77)
+            raise
+        timeline = otio.adapters.read_from_file(sys.argv[1])
+        assert timeline.duration().to_seconds() == 4
+        video = timeline.video_tracks()[0]
+        assert video[0].effects[0].time_scalar == 2
+        assert video[1].range_in_parent().start_time.to_seconds() == 1
+        a, b = timeline.audio_tracks()
+        assert a[1].range_in_parent().start_time.to_seconds() == 1
+        assert a[1].duration().to_seconds() == 3
+        assert a[1].media_reference.available_range.duration.to_seconds() == 4
+        assert a[1].media_reference.target_url.endswith("Station%20bell.wav")
+        assert b[1].range_in_parent().start_time.to_seconds() == 1.5
+        assert b[1].duration().to_seconds() == 0.5
+        assert b[1].source_range.start_time.to_seconds() == 0.0125
+        assert abs(b[3].range_in_parent().start_time.to_seconds() - 121 / 60) < 1e-9
+        rebuilt = otio.adapters.read_from_string(otio.adapters.write_to_string(timeline, "otio_json"), "otio_json")
+        assert rebuilt.duration().to_seconds() == 4
+        """#, url.path]
+        try reader.run()
+        reader.waitUntilExit()
+        if reader.terminationStatus == 77 { throw XCTSkip("OpenTimelineIO unavailable in OTIO_PYTHON or python3") }
+        XCTAssertEqual(reader.terminationStatus, 0)
+    }
+    #endif
+
     func testEditsSampleExportAndRenderInProcess() throws {
         try send(#"{"op":"createProject","path":"Film"}"#)
         try stage()

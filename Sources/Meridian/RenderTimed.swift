@@ -170,7 +170,9 @@ public enum RenderTimed {
         let mode = plan.subTick
         return sampler.times(frame, close: close).map { time in
             let t = min(max(time, 0), Double(ticks - 1)), n = t.rounded(.down), f = t - n
-            if mode == .nearest { return n }
+            if mode == .nearest {
+                return plan.item.edit != nil || plan.item.shot != nil ? t.rounded() : n
+            }
             // A frame that opens between the two sides of a cut shows the nearer side.
             if f > 0, cut(Int(n)) { return f < 0.5 ? n : n + 1 }
             return t
@@ -245,7 +247,7 @@ public enum RenderTimed {
         let look = (transform: plan.transform(for: shot, environment: env), settings: try plan.settings(for: shot))
         let source = try self.source(plan, game: game, ticks: ticks, base: base)
         let sampler = plan.sampler
-        let count = MovieShutter(ticks: ticks, fps: plan.fps, degrees: plan.shutter).frames
+        let count = plan.frames(ticks: ticks)
         var indices = 0..<count
         if let range = plan.item.frameRange {
             let first = range[0] - plan.firstFrame, last = range[1] - plan.firstFrame

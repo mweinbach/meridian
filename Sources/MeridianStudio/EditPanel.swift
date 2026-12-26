@@ -75,7 +75,7 @@ struct EditPanel: View {
             GlyphButton("repeat", "Loop play", active: editor.shots.loopEdit) { editor.shots.loopEdit.toggle() }
             GlyphButton(editor.shots.muteEdit ? "speaker.slash.fill" : "speaker.wave.2.fill", "Mute the edit's sound",
                         active: editor.shots.muteEdit) { editor.shots.muteEdit.toggle() }
-            Text("\(EditExport.record(editor.shots.editTick, fps: fps)) / \(EditExport.timecode(duration * fps / 60, fps: fps))")
+            Text("\(EditExport.record(editor.shots.editTick, fps: fps)) / \(EditExport.timecode(EditFrameGrid(fps).display(duration), fps: fps))")
                 .font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.text).lineLimit(1).fixedSize()
             GlyphButton("eye", "Show the edit in the viewport", active: editor.shots.previewEdit) { editor.shots.previewEdit.toggle() }
             Divider().frame(height: 16).padding(.horizontal, 4)
@@ -101,8 +101,8 @@ struct EditPanel: View {
                     ForEach(FrameRate.choices, id: \.self) { rate in Button("\(rate) fps") { editor.setEditFPS(rate) } }
                 } label: { Text("\(fps) fps") }.menuStyle(.borderlessButton).fixedSize()
                 Text("Handles").foregroundStyle(Ink.muted).lineLimit(1).fixedSize()
-                NumberField(value: Double((cut?.handles ?? 0) * fps / 60), fieldLabel: "Handles in frames") { v in
-                    editor.setEditHandles(Int(v.rounded()) * 60 / fps)
+                NumberField(value: Double(EditFrameGrid(fps).frame(cut?.handles ?? 0)), fieldLabel: "Handles in frames") { v in
+                    editor.setEditHandles(EditFrameGrid(fps).tick(Int(v.rounded())))
                 }.frame(width: 50)
                 GlyphButton("plus.rectangle.on.rectangle", "Add the active shot to the edit") {
                     if let shot = editor.activeShot { editor.appendClip(ShotReference(sequence: editor.sequenceName, shot: shot.name)) }
@@ -157,7 +157,7 @@ private struct EditTrack: View {
     }
 
     private func changed(_ value: DragGesture.Value, layout: EditLayout) {
-        let grid = Double(EditOperations.grid(edit))
+        let rate = FrameRate(fps: edit.fps ?? 24)
         if drag == nil {
             let hit = layout.hit(value.startLocation)
             drag = (hit, edit, hit == nil)
@@ -167,11 +167,12 @@ private struct EditTrack: View {
             }
         }
         guard let drag else { return }
-        let delta = Int((Double(value.translation.width) * layout.axis.ticksPerPoint / grid).rounded()) * Int(grid)
+        let frames = Int(rate.frame(Double(value.translation.width) * layout.axis.ticksPerPoint).rounded())
+        let delta = rate.grid.tick(frames)
         let ops = editor.editOperations
         switch drag.hit {
         case nil:
-            editor.setEditTick(Int(layout.axis.tick(Double(value.location.x)).rounded()))
+            editor.setEditTick(Int(rate.snap(layout.axis.tick(Double(value.location.x)))))
         case .clip(let i):
             if mode == .slip { editor.dragEdit(from: drag.start) { try ops.slipping(i, by: -delta, in: $0) } }
             else if abs(value.translation.width) > 4 { dropSlot = layout.slot(at: Double(value.location.x)) }
@@ -179,13 +180,13 @@ private struct EditTrack: View {
         case .head(let i): editor.dragEdit(from: drag.start) { try ops.trimming(i, tail: false, by: -delta, mode: mode, in: $0) }
         case .tail(let i): editor.dragEdit(from: drag.start) { try ops.trimming(i, tail: true, by: delta, mode: mode, in: $0) }
         case .dissolve(let i):
-            let length = (drag.start.clips[i].dissolve ?? 0) + delta
+            let length = rate.grid.shifted(drag.start.clips[i].dissolve ?? 0, by: frames)
             editor.dragEdit(from: drag.start) { try ops.setting(.dissolve, ticks: length, on: i, in: $0) }
         case .fadeIn(let i):
-            let length = (drag.start.clips[i].fadeIn ?? 0) + delta
+            let length = rate.grid.shifted(drag.start.clips[i].fadeIn ?? 0, by: frames)
             editor.dragEdit(from: drag.start) { try ops.setting(.fadeIn, ticks: length, on: i, in: $0) }
         case .fadeOut(let i):
-            let length = (drag.start.clips[i].fadeOut ?? 0) - delta
+            let length = rate.grid.shifted(drag.start.clips[i].fadeOut ?? 0, by: -frames)
             editor.dragEdit(from: drag.start) { try ops.setting(.fadeOut, ticks: length, on: i, in: $0) }
         }
     }
@@ -241,7 +242,7 @@ private struct EditTrack: View {
                 let subtitle = badges.isEmpty ? span.clip.sequence : "\(span.clip.sequence) · \(badges.joined(separator: " · "))"
                 inner.draw(Text(subtitle).font(.system(size: 10)).foregroundStyle(badges.isEmpty ? Ink.muted : Ink.gold),
                            at: CGPoint(x: textX, y: rect.minY + 27), anchor: .leading)
-                inner.draw(Text(EditExport.timecode(span.source.lowerBound * fps / 60, fps: fps)).font(.system(size: 9, design: .monospaced))
+                inner.draw(Text(EditExport.timecode(EditFrameGrid(fps).display(span.source.lowerBound), fps: fps)).font(.system(size: 9, design: .monospaced))
                     .foregroundStyle(Ink.muted), at: CGPoint(x: textX, y: rect.minY + 42), anchor: .leading)
             }
             if let curve = span.clip.speedCurve, rect.width > 12 {
@@ -285,9 +286,9 @@ private struct EditTrack: View {
             context.fill(path, with: .color(color.opacity(0.28)))
         }
         let r = span.record
-        if let d = span.clip.dissolve { ramp(from: axis.x(Double(r.lowerBound)), to: axis.x(Double(r.lowerBound + d)), rising: true, color: Ink.gold) }
-        if let f = span.clip.fadeIn { ramp(from: axis.x(Double(r.lowerBound)), to: axis.x(Double(r.lowerBound + f)), rising: true, color: .black) }
-        if let f = span.clip.fadeOut { ramp(from: axis.x(Double(r.upperBound - f)), to: axis.x(Double(r.upperBound)), rising: false, color: .black) }
+        if let d = span.dissolveTicks { ramp(from: axis.x(Double(r.lowerBound)), to: axis.x(Double(r.lowerBound + d)), rising: true, color: Ink.gold) }
+        if let f = span.fadeInTicks { ramp(from: axis.x(Double(r.lowerBound)), to: axis.x(Double(r.lowerBound + f)), rising: true, color: .black) }
+        if let f = span.fadeOutTicks { ramp(from: axis.x(Double(r.upperBound - f)), to: axis.x(Double(r.upperBound)), rising: false, color: .black) }
     }
 
     /// Each clip's gain across the edit, so crossfades show as crossing curves.
@@ -478,7 +479,9 @@ private struct EditInspector: View {
                     onSetInterpolation: { k, interp in editor.setClipSpeedKeyInterpolation(on: idx, key: k, interp) }
                 )
             }
-            Text("Duration: \(span.length) ticks (\(EditExport.timecode(span.length * fps / 60, fps: fps)))")
+            let grid = EditFrameGrid(fps)
+            let frames = grid.length(span.record) ?? grid.frame(span.length)
+            Text("Duration: \(span.length) ticks (\(EditExport.timecode(frames, fps: fps)))")
                 .font(.system(size: 10, design: .monospaced)).foregroundStyle(Ink.muted)
             Divider()
             gradeControls(

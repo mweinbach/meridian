@@ -80,19 +80,21 @@ enum ShotOperations {
 
     /// Move an edge, keeping at least one frame in every shot and never crossing a neighbour.
     /// A cut between touching shots moves both sides.
-    static func moving(_ edge: Edge, to tick: Int, in sequence: Cutscene, minimum: Int = 1) -> Cutscene {
+    static func moving(_ edge: Edge, to tick: Int, in sequence: Cutscene, minimum: Int = 1, rate: FrameRate? = nil) -> Cutscene {
         var shots = sequence.shots ?? []
         guard !shots.isEmpty else { return sequence }
+        func following(_ t: Int) -> Int { rate?.grid.shifted(t, by: 1) ?? (t + minimum) }
+        func previous(_ t: Int) -> Int { rate?.grid.shifted(t, by: -1) ?? (t - minimum) }
         switch edge {
         case .start(let i):
             let low = i > 0 ? shots[i - 1].end : 0
-            shots[i].start = max(low, min(shots[i].end - minimum, tick))
+            shots[i].start = max(low, min(previous(shots[i].end), tick))
         case .end(let i):
             let high = i + 1 < shots.count ? shots[i + 1].start : sequence.duration
-            shots[i].end = min(high, max(shots[i].start + minimum, tick))
+            shots[i].end = min(high, max(following(shots[i].start), tick))
         case .cut(let i):
             guard i + 1 < shots.count else { return sequence }
-            let t = max(shots[i].start + minimum, min(shots[i + 1].end - minimum, tick))
+            let t = max(following(shots[i].start), min(previous(shots[i + 1].end), tick))
             shots[i].end = t
             shots[i + 1].start = t
         }

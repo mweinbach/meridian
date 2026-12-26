@@ -29,7 +29,7 @@ public enum AppleEditMovie {
         let hasOverlays = player.edit.overlays?.isEmpty == false
         let uniformOutput = settings.scale != 1 && player.hasAnyGrade(jobGrade: grade)
         try MovieShutter.validate(shutter, fps: fps)
-        let schedule = MovieShutter(ticks: ticks, fps: fps, degrees: animatic ? 0 : shutter)
+        let schedule = MovieShutter(ticks: ticks, fps: fps, degrees: animatic ? 0 : shutter, frameAligned: true)
         let activeRange: Range<Int>
         if let frameRange {
             guard schedule.frames > 0, frameRange.lowerBound >= 0, frameRange.upperBound < schedule.frames else {

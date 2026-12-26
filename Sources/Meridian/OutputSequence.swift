@@ -176,7 +176,7 @@ public enum RenderSequence {
         let lutRoot = Compositor.jobAssetRoot(scene: plan.item.scene, base: base)
         let look = (transform: plan.transform(for: shot, environment: env), settings: try plan.settings(for: shot))
         let startTick = game.playback?.tick
-        let schedule = MovieShutter(ticks: ticks, fps: plan.fps, degrees: plan.shutter)
+        let schedule = MovieShutter(ticks: ticks, fps: plan.fps, degrees: plan.shutter, frameAligned: plan.item.shot != nil)
         let files = FileManager.default
         func url(_ path: String) -> URL { URL(fileURLWithPath: path, relativeTo: base).standardizedFileURL }
         let passes = Set(plan.passes).union(activeGrade?.requiredPasses ?? [])
