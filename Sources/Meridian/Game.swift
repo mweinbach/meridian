@@ -1800,10 +1800,17 @@ public final class Game {
 
     /// Author a launch sequence without moving the editor camera or playhead.
     public func save(startingWith playback: CutscenePlayback?) throws -> Data {
+        try preparedSave(startingWith: playback)()
+    }
+
+    /// Capture the authored values on the game's owner, then encode them off that actor.
+    package func preparedSave(startingWith playback: CutscenePlayback?) throws -> @Sendable () throws -> Data {
         let snapshot = try snapshot(startingWith: playback)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        return try encoder.encode(snapshot)
+        return {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+            return try encoder.encode(snapshot)
+        }
     }
 
     func snapshot(startingWith playback: CutscenePlayback?) throws -> Snapshot {

@@ -20,7 +20,9 @@ extension Editor {
         case .alertFirstButtonReturn:
             if playing { togglePlay() }
             return save()
-        case .alertThirdButtonReturn: return true
+        case .alertThirdButtonReturn:
+            recovery?.discard(for: self)
+            return true
         default: return false
         }
     }
