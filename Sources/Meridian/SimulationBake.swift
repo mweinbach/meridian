@@ -78,21 +78,30 @@ public final class SimulationBake {
         game = try scene.cacheStart(source)
         game.simulationQuality = options.effectiveQuality
         let start = try game.simulationColumns()
+        let gameplay = source.sequence != nil && source.shot == nil
         manifest = SimulationCacheManifest(format: SimulationCacheManifest.format,
                                            key: try SimulationCacheKey.key(start: start, source: source,
                                                                            quality: options.effectiveQuality, floatBits: options.floatBits),
                                            source: source, quality: options.effectiveQuality, floatBits: options.floatBits,
-                                           keyInterval: options.keyInterval ?? 30, sections: try SimulationCacheKey.sections(start))
+                                           keyInterval: options.keyInterval ?? 30, sections: try SimulationCacheKey.sections(start),
+                                           gameplayStart: gameplay ? game.gameplayStart() : nil)
         let files = FileManager.default
         var resume: SimulationCacheReader?
         if files.fileExists(atPath: url.path) {
             do {
                 let reader = try SimulationCacheReader(url: url)
-                if reader.manifest.key == manifest.key && reader.manifest.keyInterval == manifest.keyInterval {
+                if reader.manifest.key == manifest.key && reader.manifest.keyInterval == manifest.keyInterval &&
+                    reader.manifest.gameplayStart == manifest.gameplayStart {
                     resume = reader
                 } else {
-                    let why = reader.manifest.key == manifest.key ? ["it uses key frames every \(reader.manifest.keyInterval) ticks"]
-                        : SimulationCacheKey.reasons(cached: reader.manifest, current: manifest)
+                    let why: [String]
+                    if reader.manifest.key != manifest.key {
+                        why = SimulationCacheKey.reasons(cached: reader.manifest, current: manifest)
+                    } else if reader.manifest.gameplayStart != manifest.gameplayStart {
+                        why = ["it lacks matching gameplay data"]
+                    } else {
+                        why = ["it uses key frames every \(reader.manifest.keyInterval) ticks"]
+                    }
                     guard options.replace == true else { throw SimulationCacheError.stale(path: url.path, reasons: why) }
                     replaced = why
                 }
@@ -109,7 +118,7 @@ public final class SimulationBake {
             var keep = reader.frameCount - 1
             if manifest.floatBits != nil { while !reader.entries[keep].key { keep -= 1 } }
             let columns = try reader.columns(at: keep)
-            let restoredSmoke = try game.restoreSimulation(columns)
+            let restoredSmoke = try game.restoreSimulation(columns, resumingBake: true)
             if hadSmokeAtStart || game.smokeVolumeCount > 0 || !restoredSmoke.isEmpty {
                 if let checkpoint = reader.readSmokeCheckpoint(for: keep, matching: game),
                    Set(checkpoint.keys) == restoredSmoke {
@@ -176,7 +185,7 @@ public final class SimulationBake {
         guard frames < SimulationCacheLimits().maximumFrames else { throw SimulationCacheError.limit("a cache holds at most \(SimulationCacheLimits().maximumFrames) frames") }
         smokeMatchesLastFrame = false
         game.step(Input())
-        try append(game.simulationColumns())
+        try append(game.simulationColumns(gameplay: manifest.gameplayStart != nil))
     }
 
     /// Bake until the cache holds frame `last`. `cancelled` is checked between ticks.

@@ -123,11 +123,19 @@ Authored timing stays at 60 Hz. Keys, cues, sequence ticks, triggers and audio s
 "$m" call bakedPlayback '{"folder":"Caches"}' --project Examples/Sluice
 ```
 
-With baked playback on, a sequence named *X* plays from `X.mcache` in the folder when its first tick matches the cache's first frame exactly. Each tick then restores the next cached frame instead of simulating. Where the cache ends, the game simulates on from the last frame, which equals the stepped state, so nothing jumps. If the cache is missing, stale, lossy or baked at offline quality, or if the sequence was started anywhere but its first tick, the sequence simply simulates live. `bakedPlayback` reports why in `fallback`.
+With baked playback on, a sequence named *X* looks for `X.mcache` in the selected folder. The game checks the sequence, gameplay settings, simulation start state and full-precision smoke grids. The display clock keeps its fractional time. A missing, stale, lossy or offline-quality cache, or a sequence started after tick 0, plays live. Use `bakedPlayback` to check `presented`, `playing` and `fallback`.
 
-While a cache plays, input is ignored, as it is for any sequence. Per-tick hooks do not run, and sounds that the simulation raises, such as impacts and splashes, are not produced. Baked playback is a runtime setting and is not saved with the scene.
+Frame 0 establishes the starting state. The first step consumes frame 1. Each unpaused tick follows the live order and calls `onTick` once before advancing, with neutral sequence input. A hook can read the preceding contacts and broken joints. If it edits the scene, that tick continues live with the edit intact. Pausing, resuming or presenting the same picture twice emits no extra events.
+
+The impact and footstep cues come from the baked tick. Liquid, basin and ocean sounds use the restored solver outputs and the live listener. The mixer keeps playing existing tails across frames, key frames and the transition to live play. Timed movies and edits still step a separate copy for their soundtrack. Scrubbing a picture never publishes gameplay cues.
+
+**Older caches** remain readable for presentation. When a cache lacks gameplay events, the sequence steps live and `fallback` explains why. Re-bake the full sequence with `"replace":true` to enable in-game playback. A damaged frame also switches to live simulation on the same tick. Baked playback is a runtime setting and is never saved with the scene.
+
+[BakedPlayback.jsonl](../Examples/BakedPlayback.jsonl) bakes the first two ticks of a short sequence with two impacts. Run it in a fresh workspace. The first `bakedPlayback` query after stepping reports two presented ticks. The next tick runs live.
 
 ## Scrubbing
+
+For a live copy to continue past the end, call `try player.continuation()`. A lossless, gameplay-quality bake with active smoke needs a matching final `SMCK` checkpoint. If that checkpoint is unavailable, the method returns `nil`. Studio then steps from its earlier live state. Whole-frame seeks and viewport restores also use a valid final checkpoint when available. Other random seeks retain the compact picture grids.
 
 `SimulationCachePlayer` is the API for timelines:
 
@@ -156,7 +164,7 @@ A cache is one little-endian file, `MRDNSIMC` version 1:
 
 ```
 header (24 bytes): magic "MRDNSIMC", u32 version, u32 manifest length, u32 manifest CRC-32, u32 reserved
-manifest: JSON {format, key, source, quality, floatBits, keyInterval, sections}
+manifest: JSON {format, key, source, quality, floatBits, keyInterval, sections, gameplayStart?}
 frame chunks, one per tick
 optional smoke checkpoint chunk (finalized smoke caches only)
 index chunk
@@ -164,6 +172,7 @@ trailer (16 bytes): "MSCEND01", u64 index offset
 ```
 
 - **Frame chunks.** Each has a 28-byte header ("FRAM", u32 frame, u8 kind, u8 codec, u16 pad, u32 stored bytes, u32 raw bytes, u32 payload CRC-32, u32 header CRC-32) and a payload.
+- **Sequence events.** Whole-sequence bakes include an optional `gameplayStart` manifest digest that checks the event format and exact initial smoke fields. Frames after frame 0 carry the contacts, broken joints, sleep flag, resolved impacts and footfalls for that tick. Active sound emitters and fluid work already belong to the scene snapshot. Listener history stays on the host.
 - **Smoke checkpoint chunk.** When a finalized bake holds active smoke grids, a single "SMCK" chunk (same 28-byte header layout, with kind 0) sits between the last frame chunk and the index. Its compressed payload stores exact Float32 byte planes and carried metadata for the resume frame (last frame when lossless, last key frame when lossy). `frameBytes` and resume truncation exclude it, and non-smoke caches omit it.
 - **Index chunk.** "INDX", u32 count, u32 stats length, u32 CRC-32, then one (u64 offset, u8 kind) per frame, then JSON bake statistics.
 
@@ -243,7 +252,7 @@ A stage with a blade spinning at 60 rad/s, a blade at 240 rad/s (four radians a 
 
 - **Live input.** A cache records one run. Input during a sequence is ignored, so cutscenes are fine, but gameplay with live input cannot be baked as presentation.
 - **Lossy caches.** A lossy cache (`floatBits`) is for presentation only. It is not exact between key frames, and the game never plays it.
-- **Smoke grids.** Per-frame cached smoke and fire fields are quantized to IEEE-754 binary16 for playback and scrubbing, so continuing live simulation directly from `SimulationCachePlayer` or baked playback differs slightly from a continuous Float32 run. Resuming or extending a bake with `SimulationBake` restores the single trailing exact Float32 `SMCK` checkpoint (or replays from frame 0 if the file is torn, legacy, or its checkpoint is damaged), so resumed and extended bakes match an uninterrupted run bit-for-bit.
+- **Smoke grids.** Scrubbing with `SimulationCachePlayer` uses binary16 smoke and fire fields, so stepping directly from a scrubbed frame can differ from a continuous Float32 run. In-game playback checks the exact starting grids and advances just smoke and particles from their live buffers using the cached poses. This costs a smoke and particle update on each active tick. The game can resume at full precision even if the file ends early, a later frame is damaged, or playback is disabled. The trailing Float32 `SMCK` checkpoint still serves bake resumption and extension.
 - **Restore cost.** Restoring a frame re-validates and reinstalls the whole scene state. For small scenes this costs about as much as a tick. The saving is in heavy solvers, such as liquids, fabric and the volume ocean, and in not stepping to the first frame.
 - **Sub-tick sampling.** Animatics and contact sheets hold whole ticks. `frameRange` applies to sequence and shot renders, not to edits.
 - **HUD.** The movie HUD draws whole ticks, so it is refused with sub-tick renders and cached sequence renders.

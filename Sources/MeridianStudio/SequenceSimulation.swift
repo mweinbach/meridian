@@ -59,13 +59,14 @@ actor SequenceSimulation {
 
     /// A second player for the main actor to play ticks from; nil without a usable cache.
     func playbackPlayer() -> sending SimulationCachePlayer? {
-        guard let cache, openCache() != nil, let start = try? checkpoints[0]?.fork() else { return nil }
+        guard let cache, let opened = openCache(), checkpoints[opened.frames - 1] != nil,
+              let start = try? checkpoints[0]?.fork() else { return nil }
         return try? SimulationCachePlayer(url: cache.url, scene: start, source: SimulationCacheSource(sequence: cache.sequence))
     }
 
     /// Lossy frames are for renders only; stepping on from one would drift.
-    /// An exact cache's last frame equals the stepped state, so later ticks
-    /// step on from it rather than from the start.
+    /// Use the exact smoke checkpoint when present. A damaged or missing
+    /// checkpoint leaves the original live start in charge of later ticks.
     private func openCache() -> SimulationCachePlayer? {
         if let player { return player }
         var opened: SimulationCachePlayer?
@@ -74,7 +75,7 @@ actor SequenceSimulation {
            candidate.lossless {
             opened = candidate
             let end = candidate.frames - 1
-            if candidate.exact, end > 0, let seeded = try? candidate.seek(end).fork() { checkpoints[end] = seeded }
+            if end > 0, let seeded = try? candidate.continuation() { checkpoints[end] = seeded }
         }
         player = .some(opened)
         return opened
