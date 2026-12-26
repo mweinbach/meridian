@@ -161,9 +161,9 @@ public struct RenderJobItem: Codable, Sendable, Equatable {
     /// Store every EXR channel as `half` or `float`. Omit for half colour with float depth and motion.
     public var pixelType: EXRPixelType?
     public var firstFrame: Int?
-    /// Skip sequence frames already complete on disk. Default true.
+    /// Reuse only frames with matching render inputs and verified output hashes. Default true.
     public var resume: Bool?
-    /// Replace an existing movie, or re-render complete frames. Default false.
+    /// Explicitly replace existing output, including unverified sequence files. Default false.
     public var overwrite: Bool?
     public var audio, hud: Bool?
     /// A shot of `sequence`, or `*` for every shot of the sequence or edit.

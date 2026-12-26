@@ -75,6 +75,8 @@ struct Assets {
     var sounds: [String: AudioClip] = [:]
     var fonts: [String: FontFile] = [:]
     var files: [String: SceneAsset] = [:]
+    /// Source locations for offline render dependency checks. Scene files stay portable.
+    var fileRoots: [String: URL] = [:]
     var vibrations: [String: PreparedVibration] = [:]
     var materials: [String: VisualMaterial] = [:]
 
@@ -98,6 +100,7 @@ struct Assets {
             sounds[key] = nil
             fonts[key] = nil
             files[key] = nil
+            fileRoots[key] = nil
         }
     }
 
@@ -164,6 +167,7 @@ struct Assets {
             throw SceneError.invalidAsset(key)
         }
         files[key] = asset
+        fileRoots[key] = root
         try rebuildDependants(of: key)
     }
 

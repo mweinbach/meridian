@@ -345,7 +345,7 @@ final class EditV25Tests: XCTestCase {
         XCTAssertEqual(partReport.frames, 4)
         XCTAssertEqual(partReport.written, 4)
         XCTAssertEqual(partReport.skipped, 0)
-        let files = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("part").path).sorted()
+        let files = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("part").path).filter { $0 != ".meridian-resume" }.sorted()
         XCTAssertEqual(files, ["f.0004.png", "f.0005.png", "f.0006.png", "f.0007.png"])
         for f in files {
             let a = try Data(contentsOf: root.appendingPathComponent("full/\(f)"))
@@ -358,7 +358,7 @@ final class EditV25Tests: XCTestCase {
         XCTAssertEqual(timedFull.frames, 10)
         let timedPart = try RenderSequence.render(try makeItem("tpart/t.####.png", range: [102, 104], first: 100, subTick: .blend).plan(), base: root, live: game, renderer: renderer)
         XCTAssertEqual(timedPart.frames, 3)
-        let tfiles = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("tpart").path).sorted()
+        let tfiles = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("tpart").path).filter { $0 != ".meridian-resume" }.sorted()
         XCTAssertEqual(tfiles, ["t.0102.png", "t.0103.png", "t.0104.png"])
         for f in tfiles {
             XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("tfull/\(f)")),

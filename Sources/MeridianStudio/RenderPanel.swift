@@ -49,13 +49,17 @@ struct RenderPanel: View {
             HStack {
                 Label("Render", systemImage: "square.stack.3d.down.forward").font(.system(size: 13, weight: .semibold))
                 Spacer()
-                if queue.entries.contains(where: { !$0.active }) {
+                if queue.entries.contains(where: { $0.clearable }) {
                     Button("Clear finished", action: queue.clearFinished).controlSize(.small)
                 }
             }.padding(.horizontal, 13).frame(height: 40)
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    if let warning = queue.storageWarning {
+                        Label(warning, systemImage: "exclamationmark.triangle").foregroundStyle(Ink.gold)
+                            .fixedSize(horizontal: false, vertical: true).padding(12)
+                    }
                     RenderForm(editor: editor, draft: draft)
                     HStack(alignment: .top) {
                         if let problem = form.problem {
@@ -94,7 +98,8 @@ struct RenderPanel: View {
     private func add(_ item: RenderJobItem, base: URL, warnings: [String?]) {
         do {
             try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-            let entries = try queue.enqueueAll(item, from: editor.game, base: base)
+            let entries = try queue.enqueueAll(item, from: editor.game, base: base,
+                                               assetRoot: editor.root, copyAssets: editor.root == editor.staging)
             for (entry, warning) in zip(entries, warnings) { entry.cacheWarning = warning }
         } catch { editor.report(error) }
     }
@@ -115,8 +120,8 @@ struct RenderRow: View {
                 switch entry.status {
                 case .queued, .running:
                     GlyphButton("xmark.circle", "Cancel after this frame") { queue.cancel(entry) }
-                case .failed, .cancelled:
-                    GlyphButton("arrow.clockwise", "Resume, keeping finished frames") { queue.resume(entry) }
+                case .interrupted, .failed, .cancelled:
+                    GlyphButton("arrow.clockwise", "Retry the queued scene with its original output settings") { queue.resume(entry) }
                     GlyphButton("trash", "Remove from the queue") { queue.remove(entry) }
                 case .done:
                     GlyphButton("magnifyingglass", "Reveal in Finder") { queue.reveal(entry) }
@@ -140,7 +145,7 @@ struct RenderRow: View {
     private var symbol: String {
         switch entry.status {
         case .queued: "clock"; case .running: "play.circle"; case .done: "checkmark.circle"
-        case .failed: "exclamationmark.triangle"; case .cancelled: "pause.circle"
+        case .failed: "exclamationmark.triangle"; case .cancelled, .interrupted: "pause.circle"
         }
     }
 
@@ -151,6 +156,7 @@ struct RenderRow: View {
     private var status: String {
         switch entry.status {
         case .queued: return "Waiting"
+        case .interrupted: return "Interrupted · Retry to continue"
         case .running:
             let left = entry.remaining.map { " · \(Duration.seconds($0).formatted(.time(pattern: .hourMinuteSecond))) left" } ?? ""
             return "Rendering\(left)" + (entry.skipped > 0 ? " · \(entry.skipped) already on disk" : "")

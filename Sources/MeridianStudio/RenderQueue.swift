@@ -5,12 +5,13 @@ import Meridian
 /// One queued shot: a validated plan and a private copy of the scene as it was
 /// queued. Rendering never touches the document, which stays editable.
 @MainActor final class RenderEntry: ObservableObject, Identifiable {
-    enum Status: Equatable { case queued, running, done, failed(String), cancelled }
+    enum Status: Codable, Equatable, Sendable { case queued, running, interrupted, done, failed(String), cancelled }
 
-    let id = UUID()
+    let id: UUID
     let plan: RenderJobPlan
     let base: URL
-    let scene: Game
+    fileprivate var scene: Game?
+    fileprivate(set) var snapshot: RenderQueueStorage.Snapshot?
     @Published fileprivate(set) var status = Status.queued
     @Published fileprivate(set) var frame = 0
     @Published fileprivate(set) var frames: Int
@@ -20,9 +21,10 @@ import Meridian
     /// Why the item's cache would fail, found when it was queued.
     @Published var cacheWarning: String?
 
-    fileprivate init(plan: RenderJobPlan, base: URL, scene: Game, frames: Int) {
+    fileprivate init(id: UUID = UUID(), plan: RenderJobPlan, base: URL, scene: Game?, frames: Int) {
+        self.id = id
         self.plan = plan
-        self.base = base
+        self.base = base.absoluteURL
         self.scene = scene
         self.frames = frames
     }
@@ -30,6 +32,7 @@ import Meridian
     var fraction: Double { frames > 0 ? Double(frame) / Double(frames) : 0 }
     var finished: Bool { status == .done }
     var active: Bool { status == .queued || status == .running }
+    var clearable: Bool { !active && status != .interrupted }
 
     /// Average time of the frames rendered so far, applied to those still to come.
     var remaining: Double? {
@@ -43,6 +46,7 @@ import Meridian
     }
 
     func record(_ progress: RenderProgress) {
+        guard status == .running else { return }
         frame = progress.frame + 1
         frames = progress.frames
         if progress.written { written += 1; renderSeconds += progress.seconds } else { skipped += 1 }
@@ -52,19 +56,65 @@ import Meridian
 /// Runs queued shots one at a time, strictly in order. Every job simulates,
 /// renders and encodes on a worker thread with a forked scene, so the editor
 /// stays responsive. Cancel stops after the current frame and leaves no
-/// partial movie; resume skips sequence frames already complete on disk.
+/// partial movie. Resume verifies sequence frames against their render inputs.
 @MainActor final class RenderQueue: ObservableObject {
     @Published private(set) var entries = [RenderEntry]()
+    @Published private(set) var storageWarning: String?
+    private var storage: RenderQueueStorage?
     private var worker: Task<Void, Never>?
     private var current: RenderEntry?
+    private var lastCheckpoint = ContinuousClock.now
 
     var running: Bool { current != nil }
 
-    /// Validate an item against the core's rules and queue it with a copy of the scene.
-    @discardableResult func enqueue(_ item: RenderJobItem, from game: Game, base: URL) throws -> RenderEntry {
-        let plan = try item.plan()
+    /// Studio supplies an Application Support folder. Tests and temporary
+    /// editor sessions use their own folder or a memory-only queue.
+    init(directory: URL? = nil) {
+        if let directory { restore(from: directory) }
+    }
+
+    func restore(from directory: URL) {
+        guard entries.isEmpty, storage == nil else { return }
+        let store = RenderQueueStorage(directory: directory)
+        do {
+            entries = try store.read().map { row in
+                let entry = RenderEntry(id: row.id, plan: try row.item.plan(), base: row.base, scene: nil, frames: row.frames)
+                entry.snapshot = row.snapshot
+                entry.status = row.status == .running || row.status == .queued ? .interrupted : row.status
+                entry.frame = row.frame
+                entry.written = row.written
+                entry.skipped = row.skipped
+                entry.renderSeconds = row.renderSeconds
+                return entry
+            }
+            storage = store
+        } catch {
+            // Never replace an unreadable index with an empty queue.
+            storageWarning = "Could not restore \(directory.path). Queue changes are temporary. \(error.localizedDescription)"
+        }
+    }
+
+    private func persist(removing removed: [RenderEntry] = []) {
+        guard let storage else { return }
+        do {
+            try storage.write(entries)
+            for entry in removed { try storage.remove(entry.id) }
+            storageWarning = nil
+        } catch {
+            storageWarning = "Could not save the render queue. \(error.localizedDescription)"
+        }
+    }
+
+    private func isBusy(_ plan: RenderJobPlan, base: URL) -> Bool {
         let output = URL(fileURLWithPath: plan.output, relativeTo: base).standardizedFileURL.path
-        if entries.contains(where: { $0.active && URL(fileURLWithPath: $0.plan.output, relativeTo: $0.base).standardizedFileURL.path == output }) {
+        return entries.contains { $0.active && URL(fileURLWithPath: $0.plan.output, relativeTo: $0.base).standardizedFileURL.path == output }
+    }
+
+    /// Validate an item against the core's rules and queue it with a copy of the scene.
+    @discardableResult func enqueue(_ item: RenderJobItem, from game: Game, base: URL,
+                                   assetRoot: URL? = nil, copyAssets: Bool = false) throws -> RenderEntry {
+        let plan = try item.plan()
+        if isBusy(plan, base: base) {
             throw RenderJobError("Another queued shot already writes \(plan.output)")
         }
         let length = try plan.length(in: game)
@@ -72,8 +122,15 @@ import Meridian
         if let name = item.sequence, game.cutscenes[name] == nil { throw RenderJobError("No sequence named \(name)") }
         let copy = try game.fork()
         copy.stopCutscene()
-        let ticks = length
-        let entry = RenderEntry(plan: plan, base: base, scene: copy, frames: plan.contactSheet ? 1 : plan.frames(ticks: ticks))
+        let entry = RenderEntry(plan: plan, base: base, scene: copy, frames: plan.contactSheet ? 1 : plan.frames(ticks: length))
+        if let storage {
+            entry.snapshot = try storage.capture(entry, game: copy, root: assetRoot ?? base, copyAssets: copyAssets)
+            do { try storage.write(entries + [entry]) }
+            catch {
+                try? storage.remove(entry.id)
+                throw error
+            }
+        }
         entries.append(entry)
         startNext()
         return entry
@@ -81,26 +138,41 @@ import Meridian
 
     func cancel(_ entry: RenderEntry) {
         if current === entry { worker?.cancel() }
-        else if entry.status == .queued { entry.status = .cancelled }
+        else if entry.status == .queued {
+            entry.status = .cancelled
+            if storage != nil { entry.scene = nil }
+            persist()
+        }
     }
 
-    /// Queue a stopped or failed shot again. Complete sequence frames are kept.
+    /// Retry a stopped or failed item using the original scene and output policy.
     func resume(_ entry: RenderEntry) {
-        guard !entry.active, !entry.finished else { return }
+        guard entries.contains(where: { $0 === entry }), !entry.active, !entry.finished else { return }
+        guard !isBusy(entry.plan, base: entry.base) else {
+            entry.status = .failed("Another queued shot already writes \(entry.plan.output)")
+            persist()
+            return
+        }
         entry.status = .queued
         entry.frame = 0
         entry.written = 0
         entry.skipped = 0
         entry.renderSeconds = 0
+        persist()
         startNext()
     }
 
     func remove(_ entry: RenderEntry) {
-        guard current !== entry else { return }
+        guard current !== entry, entries.contains(where: { $0 === entry }) else { return }
         entries.removeAll { $0 === entry }
+        persist(removing: [entry])
     }
 
-    func clearFinished() { entries.removeAll { !$0.active && current !== $0 } }
+    func clearFinished() {
+        let removed = entries.filter { $0.clearable && current !== $0 }
+        entries.removeAll { $0.clearable && current !== $0 }
+        persist(removing: removed)
+    }
 
     func reveal(_ entry: RenderEntry) {
         let url = entry.outputURL
@@ -117,10 +189,13 @@ import Meridian
         guard current == nil, let next = entries.first(where: { $0.status == .queued }) else { return }
         current = next
         next.status = .running
+        lastCheckpoint = .now
+        persist()
         worker = Task { [weak self] in
             let status: RenderEntry.Status
             do {
-                try await Self.render(next)
+                guard let self else { return }
+                try await self.render(next)
                 status = .done
             } catch is CancellationError {
                 status = .cancelled
@@ -128,19 +203,45 @@ import Meridian
                 status = .failed((error as? LocalizedError)?.errorDescription ?? String(describing: error))
             }
             next.status = status
+            if next.finished || next.snapshot != nil { next.scene = nil }
             guard let self else { return }
             self.current = nil
             self.worker = nil
+            self.persist()
             self.startNext()
         }
     }
 
-    private static func render(_ entry: RenderEntry) async throws {
+    private func render(_ entry: RenderEntry) async throws {
         let plan = entry.plan, base = entry.base
+        let scene: Game
+        if let copy = entry.scene {
+            scene = try copy.fork()
+        } else if let storage, let snapshot = entry.snapshot {
+            scene = try await storage.restore(snapshot, id: entry.id, plan: plan, base: base)
+        } else {
+            throw RenderJobError("Missing scene snapshot for \(plan.name)")
+        }
+        try Task.checkCancellation()
         let raster = plan.renderer == .metal ? try AppleRenderer() : nil
-        let report: @Sendable (RenderProgress) -> Void = { progress in Task { @MainActor in entry.record(progress) } }
+        let report: @Sendable (RenderProgress) -> Void = { progress in
+            Task { @MainActor [weak self] in
+                guard let self, self.current === entry else { return }
+                entry.record(progress)
+                if self.storage != nil, ContinuousClock.now - self.lastCheckpoint >= .seconds(5) {
+                    self.lastCheckpoint = .now
+                    self.persist()
+                }
+            }
+        }
         guard plan.format == .movie else {
-            try await sequence(plan, scene: try entry.scene.fork(), base: base, raster: raster, progress: report)
+            let result = try await Self.sequence(plan, scene: scene, base: base, raster: raster, progress: report)
+            // UI progress is delivered asynchronously. Commit final counts
+            // from the report even if the last progress event is still queued.
+            entry.frame = result.frames
+            entry.frames = result.frames
+            entry.written = result.written
+            entry.skipped = result.skipped
             return
         }
         let target = entry.outputURL, files = FileManager.default
@@ -148,8 +249,8 @@ import Meridian
             throw RenderJobError("\(target.lastPathComponent) exists. Turn on Replace existing to overwrite it.")
         }
         try files.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if RenderEdit.handles(plan) { try await editMovie(plan, scene: try entry.scene.fork(), base: base, to: target, raster: raster, progress: report) }
-        else { try await movie(plan, scene: try entry.scene.fork(), base: base, to: target, raster: raster, progress: report) }
+        if RenderEdit.handles(plan) { try await Self.editMovie(plan, scene: scene, base: base, to: target, raster: raster, progress: report) }
+        else { try await Self.movie(plan, scene: scene, base: base, to: target, raster: raster, progress: report) }
     }
 
     /// Frames for a job on a worker thread. The raster renderer lives on the
@@ -218,14 +319,13 @@ import Meridian
 
     /// Prepare and render on a worker thread, so a long start tick or trace never stalls the editor.
     @concurrent private static func sequence(_ plan: RenderJobPlan, scene: sending Game, base: URL, raster: AppleRenderer?,
-                                             progress: @escaping @Sendable (RenderProgress) -> Void) async throws {
+                                             progress: @escaping @Sendable (RenderProgress) -> Void) async throws -> RenderItemReport {
         let frames = try frames(plan, raster: raster)
         if RenderEdit.handles(plan) {
-            _ = try RenderSequence.render(plan, base: base, live: scene, renderer: frames, progress: progress)
-            return
+            return try RenderSequence.render(plan, base: base, live: scene, renderer: frames, progress: progress)
         }
         let (game, ticks) = try RenderSequence.prepare(plan, base: base, game: scene)
-        _ = try RenderSequence.run(plan, game: game, ticks: ticks, base: base, renderer: frames, progress: progress)
+        return try RenderSequence.run(plan, game: game, ticks: ticks, base: base, renderer: frames, progress: progress)
     }
 
     /// Simulate, render and encode a movie on a worker thread. The movie

@@ -61,7 +61,27 @@ With `--shutter-samples N`, frames instead open at their exact times (2.5 ticks 
   --size 1920x1080 --fps 24 --duration 2 --shutter 180
 ```
 
-Sequences can be resumed. Running the same command again skips every frame that is already complete on disk. An EXR counts when every part and chunk decodes, and a PNG counts when it ends in `IEND`. The simulation still runs through the skipped frames, so a resumed frame matches an uninterrupted render. Each file is written to a hidden `.partial` file and then renamed, so an interrupted write never leaves a half-written frame under the final name.
+### Resuming a sequence
+
+Keep the hidden `.meridian-resume` directory beside the numbered PNGs or EXRs. It holds one JSON receipt per frame. A retry skips a frame only when its job settings, renderer, starting scene, referenced assets, grades, simulation caches and frame index match and the beauty and every requested pass still match their recorded SHA-256 hashes. Rendering a subset with the same sampling schedule or changing the job label leaves matching frames reusable. The simulation still steps through skipped frames.
+
+Changing the camera, lighting, size, pass list or encoding causes Meridian to render its own stale frames again. A missing or truncated pass makes the whole frame due. Meridian stages the complete frame set, saves the receipt atomically and renames each output into place. If installation stops between files, a retry checks the old and new hashes before repairing the set. It leaves sidecars no longer requested alone.
+
+An existing file without a readable receipt, including output from an older release, or a file replaced by another tool stops the job before rendering. Choose a new pattern or explicitly set `overwrite: true` to replace the requested files. With `resume: false`, any existing output stops the job unless overwrite is enabled. Movies and contact sheets keep their separate single-file replacement rules.
+
+For example, submit these jobs in order to `meridian` in a fresh workspace. The second request skips the matching frame. The last writes a 64x32 image to the same path.
+
+```jsonl
+{"op":"renderJob","job":{"items":[{"output":"Renders/resume.####.png","renderer":"software","width":32,"height":16,"ticks":2}]}}
+{"op":"renderJob","job":{"items":[{"output":"Renders/resume.####.png","renderer":"software","width":32,"height":16,"ticks":2,"resume":true}]}}
+{"op":"renderJob","job":{"items":[{"output":"Renders/resume.####.png","renderer":"software","width":64,"height":32,"ticks":2}]}}
+```
+
+### Studio queue recovery
+
+Studio saves its queue in `~/Library/Application Support/Meridian Studio/Render Queue`. Jobs retain the scene as queued, including unsaved document edits, sculpts and temporary project assets. Keep saved project files and referenced LUTs available. Studio checks their content before retrying a restored job and reports a failure if the required files are missing or changed.
+
+After a restart, running and waiting jobs appear as **Interrupted**. Use the retry arrow on an individual row to continue from the queued scene. Nothing starts automatically. The original resume and overwrite settings still apply. Removing a row or clearing finished entries also removes the associated queue snapshots. Rendered files and receipts stay in the output folder.
 
 ### EXR layout
 

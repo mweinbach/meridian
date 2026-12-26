@@ -256,26 +256,13 @@ public enum RenderTimed {
             }
             indices = first..<min(count, last + 1)
         }
-        let files = FileManager.default
-        func url(_ path: String) -> URL { URL(fileURLWithPath: path, relativeTo: base).standardizedFileURL }
-        func outputs(_ frame: Int) -> [URL] {
-            [url(plan.path(frame: frame))] + (plan.passFiles ? plan.passes.map { url(plan.path(frame: frame, pass: $0)) } : [])
-        }
-        var skip = Set<Int>()
-        for frame in indices {
-            let existing = outputs(frame).filter { files.fileExists(atPath: $0.path) }
-            if existing.isEmpty || plan.overwrite { continue }
-            guard plan.resume else { throw RenderJobError("\(existing[0].path) exists; set resume or overwrite") }
-            if outputs(frame).allSatisfy(FrameFile.isComplete) { skip.insert(frame) }
-        }
-        try files.createDirectory(at: url(plan.path(frame: indices.lowerBound)).deletingLastPathComponent(),
-                                  withIntermediateDirectories: true)
+        let store = try RenderFrameStore(plan, game: game, base: base, renderer: renderer, ticks: ticks, frames: indices)
         let passes = Set(plan.passes).union(activeGrade?.requiredPasses ?? []), tracer = passes.isEmpty ? nil : PassTracer()
         let names = game.entities.keys.sorted(), cuts = Cuts(plan, game: game)
         var written = 0, renders = 0, integrated = 0, renderSeconds = 0.0
         for frame in indices {
             let started = clock.now
-            if skip.contains(frame) {
+            if store.skipped.contains(frame) {
                 progress(RenderProgress(item: item, name: plan.name, frame: frame, frames: count, written: false, seconds: 0))
                 continue
             }
@@ -310,7 +297,9 @@ public enum RenderTimed {
             let graded = try Compositor.applyForJob(activeGrade, to: image, settings: settings,
                                                     passes: data, frameIndex: plan.firstFrame + frame, assetRoot: lutRoot)
             let savedPasses = activeGrade == nil ? data : data?.keeping(plan.passes)
-            try RenderSequence.write(graded, passes: savedPasses, frame: frame, plan: plan, url: url, look: look)
+            try store.write(frame) { url in
+                try RenderSequence.write(graded, passes: savedPasses, frame: frame, plan: plan, url: url, look: look)
+            }
             written += 1
             let seconds = (clock.now - started).seconds
             renderSeconds += seconds

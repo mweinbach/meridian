@@ -5,7 +5,7 @@ extension Catalog {
     static let clampNote = "cap on the bounced light one path sample adds past its first blurry surface, above 0; biased, omit for the true image"
     static let noiseThresholdNote = "relative standard error threshold 0.0001...1.0 for deterministic adaptive path sampling; requires samples, omit to trace every sample"
     static let minSamplesNote = "minimum path samples per pixel 1...samples when noiseThreshold is set; defaults to min(samples, 16)"
-    static let renderJob = Operation("Run an ordered render job: EXR or PNG frame sequences with optional passes, and movies. Items without a scene render a copy of the live session. Sequences resume by skipping complete frames. Software and cpuPath sequences run in-process on any platform; Metal renderers and movies use meridian-metal beside the CLI. Returns per-item frames written, skipped, seconds per frame and samples. See Docs/FilmOutput.md.", [
+    static let renderJob = Operation("Run an ordered render job: EXR or PNG frame sequences with optional passes, and movies. Items without a scene render a copy of the live session. Sequences reuse only verified frames from matching render inputs. Software and cpuPath sequences run in-process on any platform; Metal renderers and movies use meridian-metal beside the CLI. Returns per-item frames written, skipped, seconds per frame and samples. See Docs/FilmOutput.md.", [
         "job": "renderJob object {items:[renderJobItem]}; paths are project-relative",
         "path": "project-relative .json render job file; use instead of job"
     ])
@@ -39,7 +39,8 @@ extension Catalog {
         "maxCLL": "content light level in cd/m² for a pq or hlg movie, with maxFALL", "maxFALL": "frame-average light level in cd/m², with maxCLL",
         "measureLightLevel": "compute maxCLL and maxFALL from the encoded frames instead; the report states them",
         "firstFrame": "number of the first frame, default 1",
-        "resume": "skip complete frames, default true", "overwrite": "re-render existing frames or replace a movie, default false",
+        "resume": "reuse frames with matching settings, scene, assets and output hashes, default true",
+        "overwrite": "replace existing outputs, including unverified files, default false",
         "audio": "movie soundtrack, default true", "hud": "movie captions and objectives, SDR only",
         "shot": "shot of sequence with its handles, or * for every shot of the sequence or edit; name outputs with {shot}",
         "edit": "named edit to render with its transitions, instead of a sequence",

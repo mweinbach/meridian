@@ -119,6 +119,8 @@ private func fail(_ error: Error) -> Never {
             editor = try Editor(url: options.scene, audioEnabled: false)
         } else {
             editor = try SceneRecovery().launch(url: options.scene, decide: SceneRecovery.prompt)
+            let support = URL.applicationSupportDirectory.appendingPathComponent("Meridian Studio/Render Queue", isDirectory: true)
+            editor.renders.restore(from: support)
         }
         if options.world || (options.physics && options.selection == nil) {
             editor.showingMission = false

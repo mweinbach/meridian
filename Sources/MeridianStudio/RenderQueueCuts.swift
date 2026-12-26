@@ -4,11 +4,12 @@ import Meridian
 
 extension RenderQueue {
     /// Queue an item, first expanding `shot: "*"` into one item per shot of its sequence or edit.
-    @discardableResult func enqueueAll(_ item: RenderJobItem, from game: Game, base: URL) throws -> [RenderEntry] {
+    @discardableResult func enqueueAll(_ item: RenderJobItem, from game: Game, base: URL,
+                                      assetRoot: URL? = nil, copyAssets: Bool = false) throws -> [RenderEntry] {
         let items = item.shot == "*" ? try RenderJob(items: [item]).expandingShots { _ in game }.items : [item]
         // Validate every item before queueing any, so a bad shot leaves the queue unchanged.
         for each in items { _ = try each.plan().length(in: game) }
-        return try items.map { try enqueue($0, from: game, base: base) }
+        return try items.map { try enqueue($0, from: game, base: base, assetRoot: assetRoot, copyAssets: copyAssets) }
     }
 
     /// An edit or animatic movie: clips mixed in scene-linear light, encoded on a worker thread.

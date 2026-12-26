@@ -266,7 +266,7 @@ final class FilmOutputTests: XCTestCase {
         XCTAssertEqual(report.samples, 2)
         XCTAssertEqual(events.map(\.frame), [0, 1, 2, 3])
         let frames = root.appendingPathComponent("frames")
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: frames.path).sorted(), [
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: frames.path).filter { $0 != ".meridian-resume" }.sorted(), [
             "run.0001.exr", "run.0002.exr", "run.0003.exr", "run.0004.exr",
             "run.depth.0001.exr", "run.depth.0002.exr", "run.depth.0003.exr", "run.depth.0004.exr",
             "run.motion.0001.exr", "run.motion.0002.exr", "run.motion.0003.exr", "run.motion.0004.exr",

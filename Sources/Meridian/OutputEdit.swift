@@ -144,16 +144,6 @@ public enum RenderEdit {
         return EditPicture(image: HDRFrame(width: w, height: h, pixels: pixels), layers: contributions)
     }
 
-    /// Use the same set of files as the sequence writer, including PNG sidecars.
-    static func skipFrame(_ frame: Int, plan: RenderJobPlan, url: (String) -> URL) throws -> Bool {
-        guard !plan.overwrite else { return false }
-        let files = [url(plan.path(frame: frame))] +
-            (plan.passFiles ? plan.passes.map { url(plan.path(frame: frame, pass: $0)) } : [])
-        guard let existing = files.first(where: { FileManager.default.fileExists(atPath: $0.path) }) else { return false }
-        guard plan.resume else { throw RenderJobError("\(existing.path) exists; set resume or overwrite") }
-        return files.allSatisfy(FrameFile.isComplete)
-    }
-
     /// Write one edit frame as EXR or PNG, applying active `overlays` after display
     /// encoding (for PNG) or in scene-linear space (for EXR).
     static func writeFrame(_ image: HDRFrame, passes: PassFrame?, frame: Int, overlayTick: Int, edit: Edit, game: Game,
@@ -181,7 +171,7 @@ public enum RenderEdit {
     }
 
     /// Render an edit as an EXR or PNG sequence. Like `RenderSequence.run`,
-    /// complete frames are skipped and the shutter never integrates across a cut.
+    /// matching frames are verified and the shutter never integrates across a cut.
     public static func run(_ plan: RenderJobPlan, player: EditPlayer, game: Game, base: URL, renderer: FrameRenderer,
                            item: Int = 0, progress: (RenderProgress) -> Void = { _ in }) throws -> RenderItemReport {
         guard plan.format != .movie else { throw RenderJobError("\(plan.name): movies need meridian-metal") }
@@ -193,13 +183,9 @@ public enum RenderEdit {
         let transform = plan.transform(forEdit: player.edit, environment: game.currentEnvironment)
         let schedule = MovieShutter(ticks: player.duration, fps: plan.fps, degrees: plan.animatic ? 0 : plan.shutter, frameAligned: true)
         let indices = try plan.editFrameRange(totalFrames: schedule.frames)
-        let files = FileManager.default
-        func url(_ path: String) -> URL { URL(fileURLWithPath: path, relativeTo: base).standardizedFileURL }
-        var skip = [Bool](repeating: false, count: schedule.frames)
-        for frame in indices { skip[frame] = try skipFrame(frame, plan: plan, url: url) }
-        try files.createDirectory(at: url(plan.path(frame: indices.lowerBound)).deletingLastPathComponent(), withIntermediateDirectories: true)
+        let store = try RenderFrameStore(plan, game: game, base: base, renderer: renderer, ticks: player.duration, edit: player.edit, frames: indices)
         let stills: [EditPicture]?
-        if plan.animatic {
+        if plan.animatic && store.skipped.count < indices.count {
             do {
                 stills = try heldPictures(player, base: game, renderer: renderer, settings: settings,
                                          display: display, grade: plan.item.grade, assetRoot: lutRoot, master: masterGrade)
@@ -208,7 +194,7 @@ public enum RenderEdit {
         var source = EditPassSource(settings, master: masterGrade, plan: plan, tracer: PassTracer())
         var passes = EditPassExposure(master: masterGrade, requested: plan.passes)
         let motionTicks = plan.passes.contains(.motion)
-            ? Set(indices.filter { !skip[$0] }.flatMap { index in
+            ? Set(indices.filter { !store.skipped.contains($0) }.flatMap { index in
                 let window = schedule[index]
                 return (window.first - 1)..<window.last
             }) : []
@@ -219,7 +205,7 @@ public enum RenderEdit {
             if frame >= indices.upperBound { break }
             var mixed: EditPicture?
             while frame < indices.upperBound, schedule[frame].first <= player.tick {
-                let window = schedule[frame], inRange = indices.contains(frame), skipping = !inRange || skip[frame]
+                let window = schedule[frame], inRange = indices.contains(frame), skipping = !inRange || store.skipped.contains(frame)
                 if previous?.continues(into: player) != false {
                     if !skipping {
                         if exposure.samples == 0 { started = clock.now }
@@ -249,12 +235,14 @@ public enum RenderEdit {
                     if exposure.samples > 1 { integrated += 1 }
                     let data = passes.finish()
                     let graded = try passes.gradeForJob(exposure.image, settings: settings,
-                                                        frameIndex: plan.firstFrame + frame, assetRoot: lutRoot)
-                    if player.edit.overlays?.isEmpty == false || transform != plan.transform {
-                        try writeFrame(graded, passes: data, frame: frame, overlayTick: window.first, edit: player.edit,
-                                       game: game, plan: plan, url: url, transform: transform)
-                    } else {
-                        try RenderSequence.write(graded, passes: data, frame: frame, plan: plan, url: url)
+                                                       frameIndex: plan.firstFrame + frame, assetRoot: lutRoot)
+                    try store.write(frame) { url in
+                        if player.edit.overlays?.isEmpty == false || transform != plan.transform {
+                            try writeFrame(graded, passes: data, frame: frame, overlayTick: window.first, edit: player.edit,
+                                           game: game, plan: plan, url: url, transform: transform)
+                        } else {
+                            try RenderSequence.write(graded, passes: data, frame: frame, plan: plan, url: url)
+                        }
                     }
                     written += 1
                     renderSeconds += (clock.now - started).seconds
