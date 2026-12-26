@@ -174,6 +174,7 @@ public final class AgentSession {
         frame = nil
         lastDamage = nil
         groomDesk = GroomDesk()
+        sculptDesk = SculptDesk()
         renderer = AgentRenderer()
     }
 

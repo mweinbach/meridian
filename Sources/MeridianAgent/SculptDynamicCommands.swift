@@ -5,6 +5,7 @@ extension Catalog {
     static let sculptDynamicCommands: [String: Operation] = [
         "sculptDynamicTopology": Operation("Turn triangle-only dynamic topology mode on or off for a sculpt. Turning it on splits any quads symmetrically into triangles and drops UVs, reporting quadsSplit and uvsDropped. Turning it off compacts the surface back into a fixed-topology sculpt.", required: ["name", "enabled"], [
             "name": "sculpt",
+            "topologyCheckpoint": "multires only: save all levels under this new name and edit the active surface as a plain sculpt",
             "enabled": "true to enter dynamic topology mode, false to compact back to a plain sculpt",
             "symmetry": "optional symmetry object {mirror: [\"x\"], pivot} to preserve when splitting quads on entry",
             "preview": "a picture of the result: {views, yaw, pitch, target, zoom, width, height, shading, matcap, cavity, wireframe, flat, grid, difference, show, landmarks, exposure, png}",
@@ -12,6 +13,7 @@ extension Catalog {
         ]),
         "sculptDetailFlood": Operation("Bring the whole sculpt (or selected face groups, respecting masks) to one target triangle edge length in metres. Enters dynamic topology automatically if needed (splitting quads and dropping UVs).", required: ["name", "size"], [
             "name": "sculpt",
+            "topologyCheckpoint": "multires only: save all levels under this new name and edit the active surface as a plain sculpt",
             "size": "target edge length in metres, 0.000001...1000000",
             "mode": "refine, coarsen or both (default)",
             "collapseRatio": "collapse edges shorter than size * collapseRatio, 0.1...0.49 (default 0.4)",
@@ -24,6 +26,7 @@ extension Catalog {
         ]),
         "sculptTrim": Operation("Cut a closed sculpt with a box or lasso outline swept along the view direction and close the cut with exact boolean geometry. Keeps masks (interpolated), face groups and parts; assigns the cut cap its own face group.", required: ["name"], [
             "name": "sculpt",
+            "topologyCheckpoint": "multires only: save all levels under this new name and edit the active surface as a plain sculpt",
             "outline": "3...4096 corners [[u,v],...] in [0,0] top-left to [1,1] bottom-right of the picture. Give one of outline, uv, imagePixels, pixels, box, boxUV or boxPixels",
             "uv": "3...4096 normalized corners [[u,v],...] in [0,0]...[1,1] of the picture (works with view, sheet + picture, or lens)",
             "imagePixels": "3...4096 pixel corners [[x,y],...] of the image (whole sheet when paired with sheet or a named preview picture, else view.width × view.height)",
@@ -80,9 +83,7 @@ extension Catalog {
 extension AgentSession {
     func sculptDynamicOperation(_ op: String, _ a: Arguments, renderer: AgentRenderer) throws -> any Encodable {
         let name = try a.string("name")
-        guard game.multires(name) == nil else {
-            throw Fault("Sculpt \(name) has subdivision levels, and \(op) rebuilds its faces. Export a level with multiresExport first, or reproject onto a new cage with multiresReproject")
-        }
+        try requireTopologyCheckpoint(name, a)
         switch op {
         case "sculptDynamicTopology": return try sculptDynamicTopology(a, renderer: renderer)
         case "sculptDetailFlood": return try sculptDetailFlood(a, renderer: renderer)

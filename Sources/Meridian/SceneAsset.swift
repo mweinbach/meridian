@@ -60,6 +60,7 @@ struct Assets {
     var renderMeshes: [String: Mesh] = [:]
     /// Landmarks and stroke counts of sculpts, by sculpt name.
     var sculptNotes: [String: SculptNotes] = [:]
+    var sculptCheckpoints: [String: [String: SavedSculptCheckpoint]] = [:]
     /// Saved material references carried by sculpts (and shapes exported from them).
     var sculptMaterials: [String: [SculptPartMaterial]] = [:]
     /// Live resolved materials per part (preserving embedded textures while in memory).

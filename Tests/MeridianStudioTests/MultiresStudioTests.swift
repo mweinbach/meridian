@@ -15,6 +15,77 @@ final class MultiresStudioTests: XCTestCase {
         return (editor, ViewRays(camera: editor.game.camera, size: V2(800, 600)), mode.name)
     }
 
+    @MainActor func testTopologyConversionRequiresConsentAndRestoresWithUndo() throws {
+        let (editor, _, name) = try multiresEditor()
+        let key = try XCTUnwrap(editor.game.multires(name)).key
+        let steps = editor.history.undo.count
+        XCTAssertThrowsError(try editor.applySculpt(name, label: "Convert", .subdivide(1)))
+        editor.changeSculptMode(store: false) { $0.multires.topologyCheckpoint = "levels" }
+        editor.changeSculptMode(store: false) { $0.multires.topologyCheckpoint = nil }
+        XCTAssertThrowsError(try editor.applySculpt(name, label: "Convert", .subdivide(1)))
+        editor.changeSculptMode(store: false) { $0.multires.topologyCheckpoint = "levels" }
+        XCTAssertThrowsError(try editor.applySculpt(name, label: "Bad", .subdivide(-1)))
+        XCTAssertEqual(editor.history.undo.count, steps)
+        XCTAssertTrue(editor.game.sculptCheckpointNames(name).isEmpty)
+        XCTAssertEqual(editor.game.multires(name)?.key, key)
+        XCTAssertTrue(try editor.applySculpt(name, label: "Convert", .subdivide(1)))
+        XCTAssertEqual(editor.history.undo.count, steps + 1)
+        XCTAssertNil(editor.game.multires(name))
+        XCTAssertEqual(editor.game.sculptCheckpointNames(name), ["levels"])
+        editor.undo()
+        XCTAssertEqual(editor.game.multires(name)?.key, key)
+        editor.redo()
+        XCTAssertNil(editor.game.multires(name))
+        editor.restoreSculptCheckpoint("levels")
+        XCTAssertEqual(editor.game.multires(name)?.key, key)
+        editor.undo()
+        XCTAssertNil(editor.game.multires(name))
+    }
+
+    @MainActor func testStudioTreeAndSelectorPreviewCancelAndCommit() throws {
+        let (editor, _, name) = try multiresEditor()
+        let original = try XCTUnwrap(editor.game.multires(name))
+        let pick = try SculptRecipes.mask(#"{"kind":"normal","direction":[0,1,0],"angle":0.8}"#, combine: .replace, invert: false)
+        let steps = editor.history.undo.count
+        editor.previewSculpt(pick)
+        XCTAssertNotNil(editor.sculptBench?.preview)
+        editor.endSculptPreview(apply: false)
+        XCTAssertEqual(editor.history.undo.count, steps)
+        XCTAssertEqual(editor.game.multires(name)?.key, original.key)
+        XCTAssertThrowsError(try SculptRecipes.mask(#"{"kind":"grow","of":[]}"#, combine: .replace, invert: true))
+        XCTAssertTrue(try editor.applySculpt(name, label: "Selector", pick))
+        let masked = try XCTUnwrap(editor.game.multires(name))
+        XCTAssertTrue(try masked.sculpt().masks.contains { $0 > 0 })
+        editor.setSculptHidden([9])
+        editor.setSculptCheckpoint("working")
+        editor.setSculptHidden([])
+        editor.restoreSculptCheckpoint("working")
+        XCTAssertEqual(editor.sculptMode?.hidden, [9])
+        XCTAssertEqual(editor.sculptBench?.hidden, [9])
+        editor.setSculptHidden([])
+
+        editor.changeSculptMode(store: false) {
+            $0.form.tree = SculptRecipes.union
+            $0.form.position = V3(0.4, 0, 0)
+            $0.form.scale = V3(repeating: 0.6)
+            $0.form.size = 0.08
+            $0.multires.topologyCheckpoint = "before form"
+        }
+        let count = editor.history.undo.count
+        editor.applySculptForm(preview: true)
+        XCTAssertNotNil(editor.sculptBench?.preview)
+        editor.endSculptPreview(apply: false)
+        XCTAssertEqual(editor.history.undo.count, count)
+        XCTAssertEqual(editor.game.multires(name)?.key, masked.key)
+        XCTAssertFalse(editor.game.sculptCheckpointNames(name).contains("before form"))
+        editor.applySculptForm()
+        XCTAssertNil(editor.game.multires(name))
+        XCTAssertEqual(editor.history.undo.count, count + 1)
+        editor.undo()
+        XCTAssertEqual(editor.game.multires(name)?.key, masked.key)
+        XCTAssertEqual(try editor.game.multires(name)?.sculpt().masks, try masked.sculpt().masks)
+    }
+
     /// The mesh tool row adds a multires entry that reads a multires sculpt made from the shape,
     /// so its detail rides on the shape's stack; with no such sculpt it says how to make one.
     @MainActor func testMeshToolAddsAMultiresEntryForAMatchingSculpt() throws {

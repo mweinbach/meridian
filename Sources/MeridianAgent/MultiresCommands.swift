@@ -220,6 +220,7 @@ extension AgentSession {
     }
 
     func settleSculptTarget(_ name: String, target: SculptTarget, to next: Sculpt, label: String, strokes: Int = 0,
+                            hidden: Set<Int32>? = nil,
                             _ a: Arguments, renderer: AgentRenderer) throws -> SculptReport {
         if let beforeMR = target.multiresBefore, var working = target.multiresWorking, let lvl = target.level {
             try working.commit(next, at: lvl)
@@ -228,6 +229,7 @@ extension AgentSession {
             let notesBefore = game.sculptNotes(name)
             var notes = notesBefore
             notes.strokes += strokes
+            if let hidden { notes.hiddenGroups = hidden }
             let nextActive = try working.sculpt()
             if nextActive.motion(since: beforeSculpt) == nil { notes = notes.moved(from: beforeSculpt, to: nextActive) }
             var report = try sculptReport(name, next, since: target.start, notes: notes, a, renderer: renderer)
@@ -245,7 +247,7 @@ extension AgentSession {
             frame = nil
             return report
         }
-        return try settleSculpt(name, from: target.start, to: next, label: label, strokes: strokes, a, renderer: renderer)
+        return try settleSculpt(name, from: target.start, to: next, label: label, strokes: strokes, hidden: hidden, a, renderer: renderer)
     }
 
     func multiresNamed(_ name: String) throws -> MultiresSculpt {

@@ -28,31 +28,35 @@ public struct SculptNotes: Codable, Sendable, Equatable {
 
     public var landmarks: [String: SculptLandmark]
     public var strokes: Int
+    public var hiddenGroups: Set<Int32> = []
 
     public init(landmarks: [String: SculptLandmark] = [:], strokes: Int = 0) {
         self.landmarks = landmarks
         self.strokes = strokes
     }
 
-    public var isEmpty: Bool { landmarks.isEmpty && strokes == 0 }
+    public var isEmpty: Bool { landmarks.isEmpty && strokes == 0 && hiddenGroups.isEmpty }
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case landmarks, strokes }
+    enum CodingKeys: String, CodingKey, CaseIterable { case landmarks, strokes, hiddenGroups }
 
     public init(from decoder: Decoder) throws {
         try StrictKeys.check(decoder, CodingKeys.allCases.map(\.rawValue), in: "sculpt notes")
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(landmarks: try c.decodeIfPresent([String: SculptLandmark].self, forKey: .landmarks) ?? [:],
                   strokes: try c.decodeIfPresent(Int.self, forKey: .strokes) ?? 0)
+        hiddenGroups = try c.decodeIfPresent(Set<Int32>.self, forKey: .hiddenGroups) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         if !landmarks.isEmpty { try c.encode(landmarks, forKey: .landmarks) }
         if strokes != 0 { try c.encode(strokes, forKey: .strokes) }
+        if !hiddenGroups.isEmpty { try c.encode(hiddenGroups.sorted(), forKey: .hiddenGroups) }
     }
 
     /// Throws unless every landmark lies on `sculpt` and the counts are in range.
     public func validate(on sculpt: Sculpt) throws {
+        guard hiddenGroups.allSatisfy({ $0 >= 0 }) else { throw ModelingError("Hidden face groups must be nonnegative") }
         guard strokes >= 0 else { throw ModelingError("A sculpt's stroke count must be 0 or more") }
         guard landmarks.count <= Self.mostLandmarks else {
             throw ModelingError("A sculpt keeps at most \(Self.mostLandmarks) landmarks; this has \(landmarks.count)")
