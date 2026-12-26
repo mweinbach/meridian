@@ -82,6 +82,41 @@ final class RenderResumeTests: XCTestCase {
         XCTAssertEqual(try run(item, other, root).skipped, 1)
     }
 
+    func testActiveCompositorImageInvalidatesResumeWithoutAnAssetRegistration() throws {
+        let root = try folder(), game = Game(terrain: false)
+        let plate = root.appendingPathComponent("plate.exr")
+        func write(_ color: V3) throws {
+            try HDRFrame(width: 2, height: 2, pixels: Array(repeating: color, count: 4)).writeEXR(to: plate)
+        }
+        let grade = CompositeStack(graph: CompositeGraph(nodes: [
+            .init(id: "plate", kind: .image, path: "plate.exr"),
+            .init(id: "draft", kind: .image, path: "unused.exr")
+        ], output: "plate"))
+        var item = job("look.####.exr")
+        item.grade = grade
+        try write(V3(1, 0, 0))
+        XCTAssertEqual(try run(item, game, root).written, 1)
+        XCTAssertEqual(try run(item, game, root).skipped, 1)
+        try write(V3(0, 1, 0))
+        XCTAssertEqual(try run(item, game, root).written, 1)
+        let result = try Compositor.loadImage("look.0001.exr", root: root)
+        XCTAssertEqual(result.pixels[0], V3(0, 1, 0))
+        XCTAssertEqual(try run(item, game, root).skipped, 1)
+
+        try game.setCutscene(Cutscene(duration: 4, cameras: [CameraKey(tick: 0, position: D3(0, 0, 2))]), named: "take")
+        let top = EditVideoClip(clip: EditClip(sequence: "take", grade: grade), at: 0)
+        try game.setEdit(Edit(clips: [EditClip(sequence: "take")], videoTracks: [top]), named: "cut")
+        item.output = "cut.####.exr"
+        item.grade = nil
+        item.ticks = nil
+        item.edit = "cut"
+        XCTAssertEqual(try run(item, game, root).written, 2)
+        XCTAssertEqual(try run(item, game, root).skipped, 2)
+        try write(V3(0, 0, 1))
+        XCTAssertEqual(try run(item, game, root).written, 2)
+        XCTAssertEqual(try Compositor.loadImage("cut.0001.exr", root: root).pixels[0], V3(0, 0, 1))
+    }
+
     func testGradeLUTContentsAreInputsEvenWhenTheJobDoesNotChange() throws {
         let root = try folder(), game = Game(terrain: false)
         var item = job("look.####.png")

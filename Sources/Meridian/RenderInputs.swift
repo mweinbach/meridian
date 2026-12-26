@@ -42,7 +42,7 @@ extension Game {
     }
 
     /// Scene JSON names files by relative path. Bind the render to their
-    /// content, including glTF sidecars, in-memory edits and external LUTs.
+    /// content, including glTF sidecars, in-memory edits and compositor inputs.
     package func renderAssetKey(_ plan: RenderJobPlan, base: URL) throws -> String {
         let root = Compositor.jobAssetRoot(scene: plan.item.scene, base: base)
         var hash = SHA256Digest()
@@ -94,12 +94,12 @@ extension Game {
         if RenderEdit.handles(plan) {
             let edit = try RenderEdit.edit(for: plan, in: self)
             grades.append(Compositor.activeEditGrade(item: plan.item.grade, edit: edit.grade))
-            for clip in edit.clips {
+            for clip in edit.pictureClips {
                 let sequence = cutscenes[clip.sequence]
                 let shot = clip.shot.flatMap { sequence?.shot(named: $0) }
-                let env = shot?.base(environment, presets: environmentPresets) ?? environment
+                let env = clip.video == nil ? (shot?.base(environment, presets: environmentPresets) ?? environment) : nil
                 grades.append(Compositor.activeClipGrade(item: plan.item.grade, clip: clip.grade,
-                                                         shot: shot?.grade, environment: env.grade))
+                                                         shot: shot?.grade, environment: env?.grade))
                 if clip.shot == nil, clip.grade == nil, plan.item.grade == nil {
                     for take in sequence?.shots ?? [] {
                         grades.append(take.base(environment, presets: environmentPresets)?.grade)
@@ -113,7 +113,16 @@ extension Game {
             let env = shot?.base(environment, presets: environmentPresets) ?? currentEnvironment
             grades.append(plan.grade(for: shot, environment: env))
         }
-        for path in Set(grades.flatMap { $0?.lutPaths() ?? [] }).sorted() {
+        var paths = Set<String>()
+        for case let grade? in grades where grade.isEnabled {
+            paths.formUnion(grade.lutPaths())
+            if let graph = grade.graph {
+                for node in graph.activeNodes where node.kind == .image {
+                    if let path = node.path { paths.insert(path) }
+                }
+            }
+        }
+        for path in paths.sorted() {
             hash.update(path)
             let url = try SceneAsset.resolve(path, root: root)
             hash.update(try RenderDigest.file(url))
@@ -147,7 +156,8 @@ extension RenderJobPlan {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         var hash = SHA256Digest()
-        hash.update("meridian-frame-v1")
+        // Older track renders used source-space masks and retained occluded passes.
+        hash.update(edit?.videoTracks?.isEmpty == false ? "meridian-frame-v2" : "meridian-frame-v1")
         hash.update(try encoder.encode(input))
         hash.update(RenderDigest.of(try game.renderSnapshot()))
         hash.update(try game.renderAssetKey(self, base: base))
