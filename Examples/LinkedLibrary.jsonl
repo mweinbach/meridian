@@ -1,0 +1,32 @@
+# Run once in a new, blank project. Save two empty consumers and a prop library.
+{"op":"save","path":"@scenes/Garden.scene.json"}
+{"op":"put","name":"Planter","mesh":"cube","color":[0.2,0.5,0.2]}
+{"op":"save","path":"@scenes/Props.scene.json"}
+{"op":"load","path":"@scenes/main.scene.json","details":false}
+{"op":"libraryEntities","source":"@scenes/Props.scene.json"}
+{"op":"linkAsset","source":"@scenes/Props.scene.json","entity":"Planter","name":"Door"}
+{"op":"put","name":"Door","position":[4,0,1],"hidden":true}
+{"op":"save"}
+{"op":"load","path":"@scenes/Garden.scene.json","details":false}
+{"op":"linkAsset","source":"@scenes/Props.scene.json","entity":"Planter","name":"Patio"}
+{"op":"put","name":"Patio","position":[-2,0,1],"color":[0.7,0.2,0.1]}
+{"op":"save"}
+# A library edit stays pending until each scene accepts it.
+{"op":"load","path":"@scenes/Props.scene.json","details":false}
+{"op":"put","name":"Planter","mesh":"sphere","color":[0.3,0.4,0.6]}
+{"op":"save"}
+{"op":"load","path":"@scenes/main.scene.json","details":false}
+{"op":"assetLinks","name":"Door"}
+{"op":"refreshAsset","name":"Door"}
+{"op":"assert","path":"/entities/Door/mesh","equals":"sphere"}
+{"op":"assert","path":"/entities/Door/position","equals":[4,0,1]}
+{"op":"assert","path":"/entities/Door/hidden","equals":true}
+{"op":"save"}
+{"op":"load","path":"@scenes/Garden.scene.json","details":false}
+{"op":"assert","path":"/entities/Patio/mesh","equals":"cube"}
+{"op":"refreshAsset","name":"Patio"}
+{"op":"assert","path":"/entities/Patio/mesh","equals":"sphere"}
+{"op":"assert","path":"/entities/Patio/position","equals":[-2,0,1]}
+{"op":"makeAssetUnique","name":"Patio"}
+{"op":"assetLinks"}
+{"op":"save"}

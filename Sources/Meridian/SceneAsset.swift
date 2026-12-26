@@ -83,8 +83,8 @@ struct Assets {
         return shapes[key]?.kind == "hair" ? shapes[key]?.segments : nil
     }
 
-    mutating func clearFiles() {
-        for key in files.keys {
+    mutating func clearFiles(keeping unchanged: [String: SceneAsset] = [:]) {
+        for (key, file) in files where unchanged[key] != file {
             meshes[key] = nil
             grooms[key] = nil
             sculpts[key] = nil
@@ -97,8 +97,8 @@ struct Assets {
             probes[key] = nil
             sounds[key] = nil
             fonts[key] = nil
+            files[key] = nil
         }
-        files.removeAll()
     }
 
     mutating func build(_ recipe: ShapeRecipe, as key: String) throws {

@@ -271,6 +271,7 @@ struct AssetBrowserPanel: View {
                 layoutButton(.grid, "square.grid.2x2", "Thumbnail grid")
                 layoutButton(.list, "list.bullet", "Compact list")
             }.padding(2).well()
+            AssetBrowserLibrary(editor: editor)
             GlyphButton("arrow.clockwise", "Refresh asset index") { refreshNonce &+= 1 }
             GlyphButton("square.and.arrow.down", "Import OBJ or glTF") { editor.importPanel() }
             if fixedHeight == nil {

@@ -97,6 +97,8 @@ From the agent protocol:
 
 ## Asset Browser
 
+Use **Libraries** in the browser toolbar to [link a reusable object](AssetLibraries.md) from a saved Meridian scene or nested project. **Check Source** shows file dependencies and local overrides. **Refresh**, **Relink** and **Make Unique** each create one undo step.
+
 Toggle the resizable **Asset Browser** bottom drawer with **Option-Command-B** (**View → Asset Browser**), the **Assets** button in the bottom status bar, or the grid button in the **Mesh library** header.
 
 The browser indexes live scene assets and project-folder files across **All**, **Models**, **Shapes**, **Materials**, **Texture Graphs**, **Textures**, **Sculpts**, **Grooms**, **Environments**, **Pose Clips**, and **Audio**. Filter by name or kind, sort by **Name**, **Kind**, or **Usage**, and switch between the thumbnail grid and compact list view. Thumbnails and material swatches render lazily in the background and stay cached across toggles.

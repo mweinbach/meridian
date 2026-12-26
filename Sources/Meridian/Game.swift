@@ -198,6 +198,7 @@ public final class Game {
     public var meridianAssets: [String: SceneAsset] { assets.files }
     public var terrainEnabled: Bool { terrain != nil }
     var assets = Assets()
+    public internal(set) var assetLinks: [String: AssetLink] = [:]
     private var remainder = 0.0
     private var levelStart: (state: Snapshot, library: Assets)?
     private var moving = Set<String>()
@@ -1026,6 +1027,7 @@ public final class Game {
             triggers[key] = nil
             slides[key] = nil
             entities[key] = nil
+            assetLinks[key] = nil
             variants[key] = nil
             moving.remove(key)
         }
@@ -1731,16 +1733,16 @@ public final class Game {
         var entities: [Entity]
         let tick: Int
         let remainder: Double
-        let meridianAssets: [String: SceneAsset]
+        var meridianAssets: [String: SceneAsset]
         let physics: WorldPhysics?
-        let physicalMaterials: [String: PhysicalMaterial]?
+        var physicalMaterials: [String: PhysicalMaterial]?
         let footwear: String?
         let usesRecordedAudio: Bool?
         let environment: SceneEnvironment?
         let environmentPresets: [String: SceneEnvironment]?
         let player: CharacterController?
         let avatar: PlayerAvatar?
-        let shapes: [String: ShapeRecipe]?
+        var shapes: [String: ShapeRecipe]?
         let mission: Mission?
         let terrainEdits: [TerrainEdit]?
         let fractures: [FractureEvent]?
@@ -1786,13 +1788,17 @@ public final class Game {
         var sculptMaterials: [String: [SculptPartMaterial]]? = nil
         /// Compact half-float smoke grids populated only by `SimulationCache` (`nil` in `save()`).
         var smokeStates: [String: CachedSmokeGrid]? = nil
+        var assetLinks: [String: AssetLink]? = nil
     }
 
     public func save() throws -> Data { try save(startingWith: playback) }
 
     /// Author a launch sequence without moving the editor camera or playhead.
     public func save(startingWith playback: CutscenePlayback?) throws -> Data {
-        let snapshot = try snapshot(startingWith: playback)
+        try encode(snapshot(startingWith: playback))
+    }
+
+    func encode(_ snapshot: Snapshot) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return try encoder.encode(snapshot)
@@ -1850,7 +1856,8 @@ public final class Game {
                                 bindings: assets.rigging.bindings.isEmpty ? nil : assets.rigging.bindings,
                                 sculpts: assets.sculptKeys(),
                                 sculptNotes: assets.sculptNotes.isEmpty ? nil : assets.sculptNotes,
-                                sculptMaterials: assets.sculptMaterials.isEmpty ? nil : assets.sculptMaterials)
+                                sculptMaterials: assets.sculptMaterials.isEmpty ? nil : assets.sculptMaterials,
+                                assetLinks: assetLinks.isEmpty ? nil : assetLinks)
     }
 
     public func load(_ data: Data, asProgress: Bool = false) throws {
@@ -1914,7 +1921,8 @@ public final class Game {
 
     /// A simulation cache restores decoded state; `sharedShapes` keeps the
     /// built shape library when the snapshot's recipes are the live ones.
-    func restore(_ snapshot: Snapshot, root: URL?, overlay: URL? = nil, sharedShapes: Bool = false) throws {
+    func restore(_ snapshot: Snapshot, root: URL?, overlay: URL? = nil, sharedShapes: Bool = false,
+                 reuseUnchangedFiles: Bool = false) throws {
         func corrupt(_ reason: String) -> SceneError { .invalidSnapshot(reason: "The saved scene is invalid: \(reason)") }
         guard snapshot.version == 1, snapshot.camera.isValid, (0..<Int.max / 2).contains(snapshot.tick),
               snapshot.replay?.isValid != false, snapshot.physics?.isValid != false,
@@ -1948,8 +1956,10 @@ public final class Game {
         let keepShapes = sharedShapes && root == nil && (snapshot.shapes ?? [:]) == library.shapes
         if !keepShapes { library.clearShapes() }
         if let root {
-            library.clearFiles()
-            for (key, asset) in snapshot.meridianAssets {
+            // Library refresh stages changed files under new immutable paths.
+            // Retain other in-memory edits, including unsaved sculpt surfaces.
+            library.clearFiles(keeping: reuseUnchangedFiles ? snapshot.meridianAssets : [:])
+            for (key, asset) in snapshot.meridianAssets where library.files[key] == nil {
                 try Task.checkCancellation()
                 let draft = try overlay.flatMap { dir -> URL? in
                     let path = try SceneAsset.resolve(asset.path, root: dir)
@@ -2002,6 +2012,13 @@ public final class Game {
             guard restored.updateValue(entity, forKey: entity.id) == nil else {
                 throw SceneError.invalidEntity(entity.id, reason: "appears twice in the saved scene")
             }
+        }
+        if let links = snapshot.assetLinks {
+            guard Set(links.values.map(\.id)).count == links.count,
+                  links.allSatisfy({ name, link in
+                      restored[name] != nil && link.base.id == name && !link.original.isEmpty
+                          && link.looks.keys.allSatisfy { $0.hasPrefix(link.prefix) }
+                  }) else { throw corrupt("a library instance is missing or has duplicate or inconsistent identity") }
         }
         for entity in restored.values where entity.resolved(in: restored, models: library.models) == nil {
             throw SceneError.invalidEntity(entity.id, reason: entity.hierarchyFault(in: restored, models: library.models))
@@ -2129,6 +2146,7 @@ public final class Game {
 
     func install(_ snapshot: Snapshot, library: Assets, restored: [String: Entity], prewarmParticles: Bool = true) {
         assets = library
+        assetLinks = snapshot.assetLinks ?? [:]
         entities = restored
         moving = Set(snapshot.entities.lazy.filter(\.moves).map(\.id))
         renderOrder = nil
