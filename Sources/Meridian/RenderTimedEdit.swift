@@ -220,7 +220,7 @@ extension RenderEdit {
         }
     }
 
-    /// Render an edit's EXR or PNG frames at exact times. Complete frames are skipped.
+    /// Render an edit's EXR or PNG frames at exact times, verifying any reused frames.
     public static func runTimed(_ plan: RenderJobPlan, game: Game, base: URL, renderer: FrameRenderer,
                                 item: Int = 0, progress: (RenderProgress) -> Void = { _ in }) throws -> RenderItemReport {
         guard plan.format != .movie else { throw RenderJobError("\(plan.name): movies need meridian-metal") }
@@ -228,19 +228,12 @@ extension RenderEdit {
         let settings = plan.settings, display = plan.format != .exr
         let edit = try TimedEdit(plan, game: game, base: base), count = edit.frames
         let indices = try plan.editFrameRange(totalFrames: count)
-        let files = FileManager.default
-        func url(_ path: String) -> URL { URL(fileURLWithPath: path, relativeTo: base).standardizedFileURL }
-        var skip = Set<Int>()
-        for frame in indices where files.fileExists(atPath: url(plan.path(frame: frame)).path) && !plan.overwrite {
-            guard plan.resume else { throw RenderJobError("\(url(plan.path(frame: frame)).path) exists; set resume or overwrite") }
-            if FrameFile.isComplete(url(plan.path(frame: frame))) { skip.insert(frame) }
-        }
-        try files.createDirectory(at: url(plan.path(frame: indices.lowerBound)).deletingLastPathComponent(), withIntermediateDirectories: true)
+        let store = try RenderFrameStore(plan, game: game, base: base, renderer: renderer, ticks: edit.timeline.duration, edit: edit.edit, frames: indices)
         var written = 0, renders = 0, integrated = 0, renderSeconds = 0.0
         let transform = plan.transform(forEdit: edit.edit, environment: game.currentEnvironment)
         let hasOverlays = edit.edit.overlays?.isEmpty == false
         for frame in indices {
-            if skip.contains(frame) {
+            if store.skipped.contains(frame) {
                 progress(RenderProgress(item: item, name: plan.name, frame: frame, frames: count, written: false, seconds: 0))
                 continue
             }
@@ -248,12 +241,14 @@ extension RenderEdit {
             let made = try edit.frame(frame, renderer: renderer, settings: settings, display: display)
             renders += made.renders
             if made.samples > 1 { integrated += 1 }
-            if hasOverlays || transform != plan.transform {
-                let overlayTick = min(edit.timeline.duration - 1, max(0, Int(plan.sampler.open(frame).rounded(.down))))
-                try writeFrame(made.image, frame: frame, overlayTick: overlayTick, edit: edit.edit,
-                               game: game, plan: plan, url: url, transform: transform)
-            } else {
-                try RenderSequence.write(made.image, passes: nil, frame: frame, plan: plan, url: url)
+            try store.write(frame) { url in
+                if hasOverlays || transform != plan.transform {
+                    let overlayTick = min(edit.timeline.duration - 1, max(0, Int(plan.sampler.open(frame).rounded(.down))))
+                    try writeFrame(made.image, frame: frame, overlayTick: overlayTick, edit: edit.edit,
+                                   game: game, plan: plan, url: url, transform: transform)
+                } else {
+                    try RenderSequence.write(made.image, passes: nil, frame: frame, plan: plan, url: url)
+                }
             }
             written += 1
             let seconds = (clock.now - started).seconds

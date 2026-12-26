@@ -177,23 +177,11 @@ public enum RenderSequence {
         let look = (transform: plan.transform(for: shot, environment: env), settings: try plan.settings(for: shot))
         let startTick = game.playback?.tick
         let schedule = MovieShutter(ticks: ticks, fps: plan.fps, degrees: plan.shutter)
-        let files = FileManager.default
-        func url(_ path: String) -> URL { URL(fileURLWithPath: path, relativeTo: base).standardizedFileURL }
         let passes = Set(plan.passes).union(activeGrade?.requiredPasses ?? [])
-        func outputs(_ frame: Int) -> [URL] {
-            [url(plan.path(frame: frame))] + (plan.passFiles ? plan.passes.map { url(plan.path(frame: frame, pass: $0)) } : [])
-        }
-        var skip = [Bool](repeating: false, count: schedule.frames)
-        for frame in 0..<schedule.frames {
-            let existing = outputs(frame).filter { files.fileExists(atPath: $0.path) }
-            if existing.isEmpty || plan.overwrite { continue }
-            guard plan.resume else { throw RenderJobError("\(existing[0].path) exists; set resume or overwrite") }
-            skip[frame] = outputs(frame).allSatisfy(FrameFile.isComplete)
-        }
-        try files.createDirectory(at: url(plan.path(frame: 0)).deletingLastPathComponent(), withIntermediateDirectories: true)
+        let store = try RenderFrameStore(plan, game: game, base: base, renderer: renderer, ticks: ticks, frames: 0..<schedule.frames)
         // Motion needs the pose one tick before each rendered frame opens.
         let motionTicks = passes.contains(.motion)
-            ? Set((0..<schedule.frames).filter { !skip[$0] }.map { schedule[$0].first - 1 }.filter { $0 >= 0 }) : []
+            ? Set((0..<schedule.frames).filter { !store.skipped.contains($0) }.map { schedule[$0].first - 1 }.filter { $0 >= 0 }) : []
         var priorScenes = [Int: RenderScene]()
         let tracedAOVs = (renderer.renderWithPasses != nil && settings.scale == 1)
             ? passes.intersection(RenderPass.tracedAOVs) : []
@@ -218,7 +206,7 @@ public enum RenderSequence {
             var rendered: HDRFrame?
             var renderedAOV: PassFrame?
             while frame < schedule.frames, schedule[frame].first <= tick {
-                let window = schedule[frame], skipping = skip[frame]
+                let window = schedule[frame], skipping = store.skipped.contains(frame)
                 if previous?.continues(into: game) != false {
                     if !skipping {
                         if exposure.samples == 0 {
@@ -262,7 +250,9 @@ public enum RenderSequence {
                     let graded = try Compositor.applyForJob(activeGrade, to: exposure.image, settings: settings,
                                                             passes: passData, frameIndex: plan.firstFrame + frame, assetRoot: lutRoot)
                     let savedPasses = activeGrade == nil ? passData : passData?.keeping(plan.passes)
-                    try write(graded, passes: savedPasses, frame: frame, plan: plan, url: url, look: look)
+                    try store.write(frame) { url in
+                        try write(graded, passes: savedPasses, frame: frame, plan: plan, url: url, look: look)
+                    }
                     written += 1
                     renderSeconds += (clock.now - started).seconds
                 }

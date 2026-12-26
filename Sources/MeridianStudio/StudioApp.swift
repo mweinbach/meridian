@@ -116,6 +116,10 @@ private func fail(_ error: Error) -> Never {
         self.options = options
         renderer = try AppleRenderer(metalFX: options.metalFX)
         editor = try Editor(url: options.scene, audioEnabled: options.smoke == nil)
+        if options.smoke == nil {
+            let support = URL.applicationSupportDirectory.appendingPathComponent("Meridian Studio/Render Queue", isDirectory: true)
+            editor.renders.restore(from: support)
+        }
         if options.world || (options.physics && options.selection == nil) {
             editor.showingMission = false
             editor.choose(.world)

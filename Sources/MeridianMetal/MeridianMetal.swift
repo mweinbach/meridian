@@ -36,7 +36,7 @@ Movie export uses raster Metal and the 48 kHz game mix on macOS 26 or later. Use
 --mastering records the grading display of a pq or hlg movie, with its black and peak in cd/m²; --light-level
 records MaxCLL and MaxFALL, or measures them from the frames.
 --frames writes an EXR (scene-linear, multi-layer passes) or PNG sequence with the --fps/--duration/--shutter
-clock and resumes by skipping complete frames. --job runs a JSON render job; see Docs/FilmOutput.md.
+clock and reuses verified matching frames. --job runs a JSON render job; see Docs/FilmOutput.md.
 --pass-samples traces that many rays per pixel for the passes, with the beauty's sub-pixel and lens samples.
 --exr-compression none|rle|zip|piz and --exr-type half|float choose how EXR frames are stored (default zip,
 with half colour and float depth and motion).

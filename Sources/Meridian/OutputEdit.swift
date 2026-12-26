@@ -166,7 +166,7 @@ public enum RenderEdit {
     }
 
     /// Render an edit as an EXR or PNG sequence. Like `RenderSequence.run`,
-    /// complete frames are skipped and the shutter never integrates across a cut.
+    /// matching frames are verified and the shutter never integrates across a cut.
     public static func run(_ plan: RenderJobPlan, player: EditPlayer, game: Game, base: URL, renderer: FrameRenderer,
                            item: Int = 0, progress: (RenderProgress) -> Void = { _ in }) throws -> RenderItemReport {
         guard plan.format != .movie else { throw RenderJobError("\(plan.name): movies need meridian-metal") }
@@ -179,16 +179,9 @@ public enum RenderEdit {
         let transform = plan.transform(forEdit: player.edit, environment: game.currentEnvironment)
         let schedule = MovieShutter(ticks: player.duration, fps: plan.fps, degrees: plan.animatic ? 0 : plan.shutter)
         let indices = try plan.editFrameRange(totalFrames: schedule.frames)
-        let files = FileManager.default
-        func url(_ path: String) -> URL { URL(fileURLWithPath: path, relativeTo: base).standardizedFileURL }
-        var skip = [Bool](repeating: false, count: schedule.frames)
-        for frame in indices where files.fileExists(atPath: url(plan.path(frame: frame)).path) && !plan.overwrite {
-            guard plan.resume else { throw RenderJobError("\(url(plan.path(frame: frame)).path) exists; set resume or overwrite") }
-            skip[frame] = FrameFile.isComplete(url(plan.path(frame: frame)))
-        }
-        try files.createDirectory(at: url(plan.path(frame: indices.lowerBound)).deletingLastPathComponent(), withIntermediateDirectories: true)
+        let store = try RenderFrameStore(plan, game: game, base: base, renderer: renderer, ticks: player.duration, edit: player.edit, frames: indices)
         let stills: [HDRFrame]?
-        if plan.animatic {
+        if plan.animatic && store.skipped.count < indices.count {
             do {
                 stills = try self.stills(player, base: game, renderer: renderer, settings: settings,
                                          display: display, grade: plan.item.grade, assetRoot: lutRoot)
@@ -202,7 +195,7 @@ public enum RenderEdit {
             if frame >= indices.upperBound { break }
             var mixed: HDRFrame?
             while frame < indices.upperBound, schedule[frame].first <= player.tick {
-                let window = schedule[frame], inRange = indices.contains(frame), skipping = !inRange || skip[frame]
+                let window = schedule[frame], inRange = indices.contains(frame), skipping = !inRange || store.skipped.contains(frame)
                 if previous?.continues(into: player) != false {
                     if !skipping {
                         if exposure.samples == 0 {
@@ -236,11 +229,13 @@ public enum RenderEdit {
                     let graded = try Compositor.applyForJob(masterGrade, to: exposure.image, settings: settings,
                                                             passes: masterPassData, frameIndex: plan.firstFrame + frame,
                                                             assetRoot: lutRoot)
-                    if player.edit.overlays?.isEmpty == false || transform != plan.transform {
-                        try writeFrame(graded, frame: frame, overlayTick: window.first, edit: player.edit,
-                                       game: game, plan: plan, url: url, transform: transform)
-                    } else {
-                        try RenderSequence.write(graded, passes: nil, frame: frame, plan: plan, url: url)
+                    try store.write(frame) { url in
+                        if player.edit.overlays?.isEmpty == false || transform != plan.transform {
+                            try writeFrame(graded, frame: frame, overlayTick: window.first, edit: player.edit,
+                                           game: game, plan: plan, url: url, transform: transform)
+                        } else {
+                            try RenderSequence.write(graded, passes: nil, frame: frame, plan: plan, url: url)
+                        }
                     }
                     written += 1
                     renderSeconds += (clock.now - started).seconds
