@@ -9,6 +9,8 @@ import UniformTypeIdentifiers
 enum GradeScope: String, CaseIterable, Identifiable {
     case scene = "Scene"
     case shot = "Shot"
+    case clip = "Clip"
+    case master = "Master"
     var id: String { rawValue }
 }
 
@@ -66,14 +68,12 @@ enum GradePreviewMode: String, CaseIterable, Identifiable {
         }
     }
 
-    static func resolvedScope(_ requested: GradeScope, in editor: Editor) -> GradeScope {
-        requested == .shot && editor.activeShot != nil ? .shot : .scene
-    }
-
     static func stack(for scope: GradeScope, in editor: Editor) -> CompositeStack? {
-        switch resolvedScope(scope, in: editor) {
-        case .scene: editor.game.environment.grade
-        case .shot: editor.activeShot?.grade
+        switch scope {
+        case .scene: return editor.game.environment.grade
+        case .shot: return editor.activeShot?.grade
+        case .clip: return editor.selectedGradeClip?.clip.grade
+        case .master: return editor.openEdit?.grade
         }
     }
 
@@ -84,7 +84,7 @@ enum GradePreviewMode: String, CaseIterable, Identifiable {
                 return
             }
         }
-        switch resolvedScope(scope, in: editor) {
+        switch scope {
         case .scene:
             guard editor.game.environment.grade != next else { return }
             editor.edit(label) { game in
@@ -96,6 +96,12 @@ enum GradePreviewMode: String, CaseIterable, Identifiable {
         case .shot:
             guard let shot = editor.activeShot, shot.grade != next else { return }
             editor.updateShot(shot.name, label: label) { $0.grade = next }
+        case .clip:
+            guard let target = editor.selectedGradeClip else { return }
+            editor.setClipGrade(next, on: target.index, label: label)
+        case .master:
+            guard editor.openEdit != nil else { return }
+            editor.setEditGrade(next, label: label)
         }
     }
 
@@ -196,19 +202,19 @@ enum GradePreviewMode: String, CaseIterable, Identifiable {
     /// Render a small before/after preview from the current scene using `Compositor.apply`.
     nonisolated static func renderPreview(scene: RenderScene, names: [String], stack: CompositeStack?,
                                           exposure: Float, assetRoot: URL,
-                                          width: Int = 256, height: Int = 144) throws -> PreviewImages {
+                                          width: Int = 256, height: Int = 144, frameIndex: Int = 0) throws -> PreviewImages {
         let settings = try RenderSettings(width: width, height: height, exposure: 0)
         let raw = SoftwareRenderer().render(scene, settings: settings).resampled(to: settings)
         let passes: PassFrame?
         if let stack, stack.isEnabled, !stack.requiredPasses.isEmpty {
             passes = PassTracer().render(scene, previous: nil, width: width, height: height,
-                                         passes: stack.requiredPasses, matteSamples: 2, names: names)
+                                         passes: stack.requiredPasses, matteSamples: 3, names: names)
         } else {
             passes = nil
         }
         let graded: HDRFrame
         if let stack {
-            graded = try Compositor.apply(stack, to: raw, passes: passes, frameIndex: 0, assetRoot: assetRoot)
+            graded = try Compositor.apply(stack, to: raw, passes: passes, frameIndex: frameIndex, assetRoot: assetRoot)
         } else {
             graded = raw
         }
@@ -221,7 +227,7 @@ enum GradePreviewMode: String, CaseIterable, Identifiable {
                              width: width, height: height)
     }
 
-    nonisolated private static func cgImage(rgb: [UInt8], width: Int, height: Int) -> CGImage {
+    nonisolated static func cgImage(rgb: [UInt8], width: Int, height: Int) -> CGImage {
         let count = width * height
         var rgba = [UInt8](repeating: 255, count: count * 4)
         for i in 0..<count {
@@ -251,11 +257,14 @@ enum GradePreviewMode: String, CaseIterable, Identifiable {
     }
 }
 
-/// Inspector panel for scene and per-shot compositing, color grading and view transforms.
+private enum GradeElement {
+    case layer(Int), node(String)
+}
+
 struct CompositorPanel: View {
     @ObservedObject var editor: Editor
-    @State private var requestedScope: GradeScope = .scene
     @State private var selectedIndex: Int?
+    @State private var selectedNode: String?
     @State private var previewMode: GradePreviewMode = .split
     @State private var split: Double = 0.5
     @State private var preview: CompositorOperations.PreviewImages?
@@ -263,7 +272,7 @@ struct CompositorPanel: View {
     @State private var renderingPreview = false
     @State private var previewTask: Task<Void, Never>?
 
-    private var scope: GradeScope { CompositorOperations.resolvedScope(requestedScope, in: editor) }
+    private var scope: GradeScope { editor.gradeScope }
     private var stack: CompositeStack? { CompositorOperations.stack(for: scope, in: editor) }
     private var layers: [CompositeLayer] { stack?.layers ?? [] }
 
@@ -285,15 +294,29 @@ struct CompositorPanel: View {
                 VStack(alignment: .leading, spacing: 0) {
                     viewportLookSection
                     scopeAndTransformSection
-                    previewSection
-                    layerListSection
-                    if let idx = selectedIndex, layers.indices.contains(idx) {
-                        layerInspector(index: idx, layer: layers[idx])
+                    if scope.title(in: editor) == nil {
+                        Text("Select a \(scope.rawValue.lowercased()) or choose another scope.").padding(12)
+                    } else {
+                        previewSection
+                        graphSection
+                        layerListSection
+                        if let idx = selectedIndex, layers.indices.contains(idx) {
+                            layerInspector(index: .layer(idx), layer: layers[idx])
+                        }
                     }
                 }.padding(.bottom, 14)
             }
         }
         .onDisappear { previewTask?.cancel() }
+        .onChange(of: scope.title(in: editor)) { _, _ in
+            selectedIndex = nil
+            selectedNode = nil
+            discardPreview()
+        }
+        .onChange(of: stack) { _, _ in discardPreview() }
+        .onChange(of: editor.shots.editTick) { _, _ in
+            if scope == .clip || scope == .master { discardPreview() }
+        }
         .onChange(of: layers.count) { _, count in
             if let idx = selectedIndex, idx >= count { selectedIndex = count > 0 ? count - 1 : nil }
         }
@@ -318,40 +341,44 @@ struct CompositorPanel: View {
 
     private var scopeAndTransformSection: some View {
         GroupPanel("Output", "camera.filters") {
-            Picker("Scope", selection: $requestedScope) {
-                Text("Scene").tag(GradeScope.scene)
-                Text(editor.activeShot.map { "Shot · \($0.name)" } ?? "Shot").tag(GradeScope.shot)
-                    .disabled(editor.activeShot == nil)
-            }.pickerStyle(.segmented).labelsHidden()
-                .disabled(editor.activeShot == nil)
-            let enabled = stack?.isEnabled ?? true
-            Toggle("Enabled", isOn: Binding(get: { enabled }, set: { on in
-                CompositorOperations.mutate(for: scope, in: editor, label: on ? "Enable grade" : "Disable grade") {
-                    $0.enabled = on ? nil : false
+            Picker("Scope", selection: $editor.gradeScope) {
+                ForEach(GradeScope.allCases) { option in
+                    Text(option.title(in: editor) ?? option.rawValue).tag(option)
+                        .disabled(option.title(in: editor) == nil)
                 }
-            })).toggleStyle(.checkbox)
-            HStack(spacing: 6) {
-                Text("Transform").foregroundStyle(Ink.muted).frame(width: 68, alignment: .leading)
-                Picker("", selection: Binding<DisplayTransform?>(
-                    get: { stack?.transform },
-                    set: { value in
-                        CompositorOperations.mutate(for: scope, in: editor, label: "Set view transform") {
-                            $0.transform = value
-                        }
-                    }
-                )) {
-                    Text("Default (Filmic)").tag(DisplayTransform?.none)
-                    Divider()
-                    ForEach(DisplayTransform.allCases, id: \.self) { t in
-                        Text(t.title).tag(DisplayTransform?.some(t))
-                    }
-                }.labelsHidden().frame(maxWidth: .infinity)
             }
-            number("Exposure · EV", Double(stack?.exposure ?? 0)) { v in
-                let clamped = Float(min(24, max(-24, v)))
-                CompositorOperations.mutate(for: scope, in: editor, label: "Grade exposure") {
-                    $0.exposure = clamped == 0 ? nil : clamped
+            if scope.title(in: editor) != nil { gradeSettings }
+        }
+    }
+
+    @ViewBuilder private var gradeSettings: some View {
+        let enabled = stack?.isEnabled ?? true
+        Toggle("Enabled", isOn: Binding(get: { enabled }, set: { on in
+            CompositorOperations.mutate(for: scope, in: editor, label: on ? "Enable grade" : "Disable grade") {
+                $0.enabled = on ? nil : false
+            }
+        })).toggleStyle(.checkbox)
+        HStack(spacing: 6) {
+            Text("Transform").foregroundStyle(Ink.muted).frame(width: 68, alignment: .leading)
+            Picker("", selection: Binding<DisplayTransform?>(
+                get: { stack?.transform },
+                set: { value in
+                    CompositorOperations.mutate(for: scope, in: editor, label: "Set view transform") {
+                        $0.transform = value
+                    }
                 }
+            )) {
+                Text("Default (Filmic)").tag(DisplayTransform?.none)
+                Divider()
+                ForEach(DisplayTransform.allCases, id: \.self) { t in
+                    Text(t.title).tag(DisplayTransform?.some(t))
+                }
+            }.labelsHidden().frame(maxWidth: .infinity)
+        }
+        number(stack?.graph == nil ? "Exposure · EV" : "Stack · EV", Double(stack?.exposure ?? 0)) { v in
+            let clamped = Float(min(24, max(-24, v)))
+            CompositorOperations.mutate(for: scope, in: editor, label: "Grade exposure") {
+                $0.exposure = clamped == 0 ? nil : clamped
             }
         }
     }
@@ -392,10 +419,30 @@ struct CompositorPanel: View {
         }
     }
 
+    @ViewBuilder private var graphSection: some View {
+        if let graph = stack?.graph {
+            CompositeGraphEditor(editor: editor, graph: graph, selection: $selectedNode)
+            let node = graph.nodes.first { $0.id == selectedNode } ?? graph.nodes.first { $0.id == graph.output }
+            if let node, let layer = node.layer {
+                layerInspector(index: .node(node.id), layer: layer)
+            } else if let node, let mask = node.mask {
+                maskSection(index: .node(node.id), mask: mask)
+            }
+        } else {
+            GroupPanel("Nodes", "point.3.connected.trianglepath.dotted") {
+                Button("Create graph from stack") {
+                    CompositorOperations.setGraph(CompositeGraph(), scope: scope, in: editor, label: "Create composite graph")
+                    selectedNode = nil
+                }
+            }
+        }
+    }
+
     private var layerListSection: some View {
         GroupPanel("Layers (\(layers.count))", "square.3.layers.3d") {
             HStack {
-                Text("Applied top to bottom").font(.system(size: 10.5)).foregroundStyle(Ink.muted)
+                Text(stack?.graph == nil ? "Applied top to bottom" : "Stack node · top to bottom")
+                    .font(.system(size: 10.5)).foregroundStyle(Ink.muted)
                 Spacer()
                 Menu {
                     ForEach(CompositeLayerKind.Tag.allCases, id: \.self) { tag in
@@ -427,7 +474,7 @@ struct CompositorPanel: View {
         let selected = selectedIndex == index
         return HStack(spacing: 4) {
             Button {
-                updateLayer(index, label: layer.isEnabled ? "Disable layer" : "Enable layer") {
+                updateLayer(.layer(index), label: layer.isEnabled ? "Disable layer" : "Enable layer") {
                     $0.enabled = layer.isEnabled ? false : nil
                 }
             } label: {
@@ -463,7 +510,7 @@ struct CompositorPanel: View {
     }
 
     @ViewBuilder
-    private func layerInspector(index: Int, layer: CompositeLayer) -> some View {
+    private func layerInspector(index: GradeElement, layer: CompositeLayer) -> some View {
         GroupPanel(layer.name ?? CompositorOperations.title(for: layer.kind.tag), CompositorOperations.symbol(for: layer.kind.tag)) {
             HStack(spacing: 6) {
                 Text("Blend").foregroundStyle(Ink.muted).frame(width: 60, alignment: .leading)
@@ -484,7 +531,7 @@ struct CompositorPanel: View {
     }
 
     @ViewBuilder
-    private func layerParameters(index: Int, kind: CompositeLayerKind) -> some View {
+    private func layerParameters(index: GradeElement, kind: CompositeLayerKind) -> some View {
         switch kind {
         case .exposure(let g):
             number("Stops · EV", Double(g.stops ?? 0)) { v in
@@ -616,7 +663,7 @@ struct CompositorPanel: View {
         }
     }
 
-    private func maskSection(index: Int, mask: CompositeMask?) -> some View {
+    private func maskSection(index: GradeElement, mask: CompositeMask?) -> some View {
         let current = mask ?? CompositeMask()
         let entities = editor.game.entities.keys.sorted()
         return GroupPanel("Mask", "theatermask.and.paintbrush", expanded: mask != nil && !current.isEmpty) {
@@ -685,22 +732,37 @@ struct CompositorPanel: View {
         }
     }
 
-    private func updateLayer(_ index: Int, label: String, _ change: (inout CompositeLayer) -> Void) {
+    private func updateLayer(_ index: GradeElement, label: String, _ change: (inout CompositeLayer) -> Void) {
         CompositorOperations.mutate(for: scope, in: editor, label: label) { stack in
-            guard stack.layers.indices.contains(index) else { return }
-            change(&stack.layers[index])
+            switch index {
+            case .layer(let slot):
+                guard stack.layers.indices.contains(slot) else { return }
+                change(&stack.layers[slot])
+            case .node(let id):
+                guard let slot = stack.graph?.nodes.firstIndex(where: { $0.id == id }),
+                      var value = stack.graph?.nodes[slot].layer else { return }
+                change(&value)
+                stack.graph?.nodes[slot].layer = value
+            }
         }
     }
 
-    private func updateKind(_ index: Int, _ kind: CompositeLayerKind, _ label: String) {
+    private func updateKind(_ index: GradeElement, _ kind: CompositeLayerKind, _ label: String) {
         updateLayer(index, label: label) { $0.kind = kind }
     }
 
-    private func updateMask(_ index: Int, _ mask: CompositeMask) {
+    private func updateMask(_ index: GradeElement, _ mask: CompositeMask) {
+        if case .node(let id) = index, stack?.graph?.nodes.first(where: { $0.id == id })?.kind == .mask {
+            CompositorOperations.mutate(for: scope, in: editor, label: "Node mask") { stack in
+                guard let slot = stack.graph?.nodes.firstIndex(where: { $0.id == id }) else { return }
+                stack.graph?.nodes[slot].mask = mask
+            }
+            return
+        }
         updateLayer(index, label: "Layer mask") { $0.mask = mask.isEmpty ? nil : mask }
     }
 
-    private func pickLUT(index: Int, current: LUT3DGrade) {
+    private func pickLUT(index: GradeElement, current: LUT3DGrade) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
@@ -721,24 +783,51 @@ struct CompositorPanel: View {
         }
     }
 
+    private func discardPreview() {
+        previewTask?.cancel()
+        renderingPreview = false
+        preview = nil
+        previewError = nil
+    }
+
     private func refreshPreview() {
         previewTask?.cancel()
         renderingPreview = true
         previewError = nil
-        let scene = editor.game.scene(indirect: true, aspect: 16.0 / 9.0, forRender: true)
-        let names = editor.game.entities.keys.sorted()
+        let target = scope.editPreview(in: editor)
+        let scene = target == nil ? editor.game.scene(indirect: true, aspect: 16.0 / 9.0, forRender: true) : nil
+        let names = target == nil ? editor.game.entities.keys.sorted() : []
         let activeStack = stack
         let exposure = editor.exposure
         let assetRoot = editor.root
+        if (scope == .clip || scope == .master) && target == nil {
+            renderingPreview = false
+            previewError = "Select an available timeline target to preview."
+            return
+        }
+        let base: Game?
+        do { base = target == nil ? nil : try editor.game.fork() }
+        catch { renderingPreview = false; previewError = error.localizedDescription; return }
+        let frameIndex = editor.game.tick
         previewTask = Task.detached(priority: .userInitiated) {
             let result: Result<CompositorOperations.PreviewImages, Error>
             do {
-                result = .success(try CompositorOperations.renderPreview(
-                    scene: scene, names: names, stack: activeStack, exposure: exposure, assetRoot: assetRoot
-                ))
+                if let target, let base {
+                    result = .success(try CompositorOperations.renderEditPreview(
+                        base, edit: target.edit, tick: target.tick, clip: target.clip, exposure: exposure, assetRoot: assetRoot
+                    ))
+                } else if let scene {
+                    result = .success(try CompositorOperations.renderPreview(
+                        scene: scene, names: names, stack: activeStack, exposure: exposure, assetRoot: assetRoot,
+                        frameIndex: frameIndex
+                    ))
+                } else {
+                    throw StudioError.message("Preview source is unavailable.")
+                }
             } catch {
                 result = .failure(error)
             }
+            guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard !Task.isCancelled else { return }
                 renderingPreview = false

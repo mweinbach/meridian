@@ -89,12 +89,17 @@ public enum Compositor {
         passes: PassFrame? = nil,
         frameIndex: Int = 0,
         threads: Int? = nil,
+        imageRoot: URL? = nil,
         resolveLUT: (String) throws -> CubeLUT = { path in
             throw CompositeError("lut3d.path \"\(path)\": no LUT resolver provided")
         }
     ) throws -> HDRFrame {
         try stack.validate()
         guard stack.isEnabled else { return frame }
+        if let graph = stack.graph {
+            return try graph.evaluate(stack: stack, beauty: frame, passes: passes, frameIndex: frameIndex,
+                                      threads: threads, imageRoot: imageRoot, resolveLUT: resolveLUT)
+        }
 
         let width = frame.width
         let height = frame.height
@@ -103,12 +108,13 @@ public enum Compositor {
         for (i, layer) in stack.layers.enumerated() where layer.isEnabled && layer.effectiveOpacity > 0 {
             let needed = layer.requiredPasses
             if needed.contains(.object) {
-                guard let passes, !passes.matte.isEmpty, passes.width == width, passes.height == height else {
+                guard let passes, passes.matte.count == width * height * PassFrame.matteRanks,
+                      passes.width == width, passes.height == height else {
                     throw CompositeError("layer \(layer.label(index: i)) requires the object (Cryptomatte) pass at \(width)x\(height), which is absent")
                 }
             }
             if needed.contains(.depth) {
-                guard let passes, !passes.depth.isEmpty, passes.width == width, passes.height == height else {
+                guard let passes, passes.depth.count == width * height, passes.width == width, passes.height == height else {
                     throw CompositeError("layer \(layer.label(index: i)) requires the depth (Z) pass at \(width)x\(height), which is absent")
                 }
             }
@@ -182,7 +188,7 @@ public enum Compositor {
         threads: Int? = nil,
         assetRoot: URL
     ) throws -> HDRFrame {
-        try apply(stack, to: frame, passes: passes, frameIndex: frameIndex, threads: threads) { path in
+        try apply(stack, to: frame, passes: passes, frameIndex: frameIndex, threads: threads, imageRoot: assetRoot) { path in
             try loadLUT(path, root: assetRoot)
         }
     }
@@ -243,18 +249,43 @@ public enum Compositor {
 }
 
 extension ImageLayers {
-    /// Extract beauty RGB (`R`, `G`, `B`) plus any depth (`Z`) and Cryptomatte
-    /// (`CryptoObject00`/`01.RGBA`) passes stored in an OpenEXR image.
-    public func extractCompositeInputs() throws -> (frame: HDRFrame, passes: PassFrame) {
+    func compositeBeauty() throws -> HDRFrame {
         guard let r = channels["R"], let g = channels["G"], let b = channels["B"] else {
             throw CompositeError("EXR input is missing required R, G, B beauty channels")
         }
         let count = width * height
         var pixels = [V3](repeating: .zero, count: count)
         for i in 0..<count { pixels[i] = V3(r[i], g[i], b[i]) }
-        let frame = HDRFrame(width: width, height: height, pixels: pixels)
+        return HDRFrame(width: width, height: height, pixels: pixels)
+    }
+
+    /// Extract beauty and every complete auxiliary pass, retaining raw HDR values.
+    public func extractCompositeInputs() throws -> (frame: HDRFrame, passes: PassFrame) {
+        let frame = try compositeBeauty()
+        let count = width * height
         var passFrame = PassFrame(width: width, height: height)
         if let z = channels["Z"] { passFrame.depth = z }
+        func rgb(_ pass: RenderPass) -> [V3] {
+            let keys = pass.channels
+            guard let x = channels[keys[0]], let y = channels[keys[1]], let z = channels[keys[2]] else { return [] }
+            return (0..<count).map { V3(x[$0], y[$0], z[$0]) }
+        }
+        func pair(_ pass: RenderPass) -> [V2] {
+            guard let x = channels[pass.channels[0]], let y = channels[pass.channels[1]] else { return [] }
+            return (0..<count).map { V2(x[$0], y[$0]) }
+        }
+        passFrame.normal = rgb(.normal)
+        passFrame.albedo = rgb(.albedo)
+        passFrame.emission = rgb(.emission)
+        passFrame.diffuse = rgb(.diffuse)
+        passFrame.specular = rgb(.specular)
+        passFrame.indirect = rgb(.indirect)
+        passFrame.position = rgb(.position)
+        passFrame.motion = pair(.motion)
+        passFrame.uv = pair(.uv)
+        passFrame.ao = channels["ao"] ?? []
+        passFrame.mist = channels["mist"] ?? []
+        passFrame.shadow = channels["shadow"] ?? []
         let layerNames = ["R", "G", "B", "A"]
         var cryptoPlanes = [[Float]?]()
         for layer in 0..<(PassFrame.matteRanks / 2) {

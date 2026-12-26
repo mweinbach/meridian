@@ -33,7 +33,10 @@ extension MCPServer {
         case "audioTracks" where operation == "editEntry":
             return ["type": .string("array"), "items": .object(object(Catalog.editAudioClip, "editAudioClip")),
                     "maxItems": .integer(EditAudioClip.maximumCount)]
-        case "grade" where operation == "editClip" || operation == "editEntry":
+        case "grade" where operation == "editClip" || operation == "editEntry" || operation == "renderJobItem" || operation == "shotEntry":
+            if case .object(let grade) = Catalog.compositeParameter("grade", "Optional stack and compositor graph", operation: "setGrade") {
+                return grade
+            }
             return ["type": .string("object")]
         case "speed" where operation == "editClip": return number(0.1, 16)
         case "speedCurve" where operation == "editClip":
