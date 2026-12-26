@@ -86,7 +86,7 @@ extension RenderJob {
         "transform": DisplayTransform.allCases.map(\.rawValue), "compression": EXRCompression.allCases.map(\.rawValue),
         "pixelType": EXRPixelType.allCases.map(\.rawValue), "subTick": SubTickMode.allCases.map(\.rawValue),
         "shutterCurve": ShutterCurve.allCases.map(\.rawValue), "masteringPrimaries": MasteringPrimaries.allCases.map(\.rawValue),
-        "passes": RenderPass.allCases.map(\.rawValue)
+        "passes": RenderPass.allCases.map(\.rawValue), "exrLayout": EXRLayout.allCases.map(\.rawValue)
     ]
 }
 
@@ -156,6 +156,8 @@ public struct RenderJobItem: Codable, Sendable, Equatable {
     public var maxCLL, maxFALL: Int?
     public var measureLightLevel: Bool?
     public var compression: EXRCompression?
+    /// Flat EXR frame storage. Omit for one scanline image with all passes.
+    public var exrLayout: EXRLayout?
     /// Store every EXR channel as `half` or `float`. Omit for half colour with float depth and motion.
     public var pixelType: EXRPixelType?
     public var firstFrame: Int?
@@ -293,6 +295,10 @@ public struct RenderJobPlan: Sendable, Equatable {
         try check(item.matteSamples == nil || passes.contains(.object), "matteSamples needs the object pass")
         try Self.checkPassSamples(item)
         try Self.checkPixelType(item)
+        if let layout = item.exrLayout {
+            try check(format == .exr, "exrLayout applies to EXR frames")
+            try check(!layout.isMultipart || !passes.isEmpty, "multipart EXR needs at least one pass beside beauty")
+        }
         try Self.checkHDR(item)
         if let grade = item.grade {
             do { try grade.validate() } catch let error as CompositeError { throw RenderJobError("grade: \(error.message)") }

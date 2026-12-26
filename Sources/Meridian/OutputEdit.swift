@@ -151,7 +151,7 @@ public enum RenderEdit {
             var layers = ImageLayers(width: settings.width, height: settings.height)
             layers.set(rgb: nil, out.pixels)
             layers.store(plan.pixelType)
-            try layers.writeEXR(to: url(plan.path(frame: frame)), compression: plan.compression)
+            try plan.writeEXR(layers, to: url(plan.path(frame: frame)))
         case .png:
             var rgb = transform.rgb8(image, settings: settings)
             if edit.overlays?.isEmpty == false {

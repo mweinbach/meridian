@@ -3,15 +3,16 @@ import Foundation
 import zlib
 #endif
 
-/// Lossless OpenEXR scanline codecs. RLE and PIZ are pure Swift and available
+/// Lossless OpenEXR codecs. RLE and PIZ are pure Swift and available
 /// on every platform; ZIP needs the system zlib, which Apple platforms and Linux provide.
 public enum EXRCompression: String, Codable, CaseIterable, Sendable {
-    case none, rle, zip, piz
+    case none, rle, zip, piz, zips
 
     var code: UInt8 {
         switch self {
         case .none: 0
         case .rle: 1
+        case .zips: 2
         case .zip: 3
         case .piz: 4
         }
@@ -21,6 +22,7 @@ public enum EXRCompression: String, Codable, CaseIterable, Sendable {
         switch code {
         case 0: self = .none
         case 1: self = .rle
+        case 2: self = .zips
         case 3: self = .zip
         case 4: self = .piz
         default: return nil
@@ -29,7 +31,7 @@ public enum EXRCompression: String, Codable, CaseIterable, Sendable {
 
     public var linesPerBlock: Int {
         switch self {
-        case .none, .rle: 1
+        case .none, .rle, .zips: 1
         case .zip: 16
         case .piz: 32
         }
@@ -39,7 +41,7 @@ public enum EXRCompression: String, Codable, CaseIterable, Sendable {
         #if canImport(zlib)
         true
         #else
-        self != .zip
+        self != .zip && self != .zips
         #endif
     }
 
@@ -55,7 +57,7 @@ public enum EXRCompression: String, Codable, CaseIterable, Sendable {
         switch self {
         case .none: packed = nil
         case .rle: packed = Self.rle(Self.predict(Self.interleave(raw)))
-        case .zip: packed = Self.deflate(Self.predict(Self.interleave(raw)))
+        case .zip, .zips: packed = Self.deflate(Self.predict(Self.interleave(raw)))
         case .piz: packed = block.flatMap { EXRPiz.compress(raw, block: $0) }
         }
         guard let packed, packed.count < raw.count else { return nil }
@@ -68,7 +70,7 @@ public enum EXRCompression: String, Codable, CaseIterable, Sendable {
         switch self {
         case .none: return nil
         case .rle: prepared = Self.unrle(data, size: size)
-        case .zip: prepared = Self.inflate(data, size: size)
+        case .zip, .zips: prepared = Self.inflate(data, size: size)
         case .piz:
             guard let block, block.bytes == size else { return nil }
             return EXRPiz.decompress(data, block: block)

@@ -1,0 +1,2 @@
+{"op":"renderJob","job":{"items":[{"output":"Renders/tiles.####.exr","renderer":"software","ticks":2,"width":80,"height":48,"exrLayout":"tiled"},{"output":"Renders/parts.####.exr","renderer":"software","ticks":2,"width":80,"height":48,"passes":["depth","normal","object"],"exrLayout":"tiledMultipart"}]}}
+{"op":"writeDeepEXR","path":"Renders/volume.exr","width":2,"height":1,"sampleCounts":[0,2],"channels":{"Z":[2,7],"A":[0.5,0.25]},"half":["A"],"tiled":true}

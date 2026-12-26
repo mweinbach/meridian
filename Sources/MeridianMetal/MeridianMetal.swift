@@ -13,7 +13,7 @@ Usage: meridian-metal [--scene PATH] [--scale 0.1...4] [--exposure EV] [--edr] [
   [--codec h264|hevc10|prores422HQ|prores4444] [--transform filmic|filmicRec709|agx|agxPunchy|pq|hlg|linear]
   [--mastering rec709|p3D65|rec2020:BLACK:PEAK] [--light-level MAXCLL:MAXFALL|measure]
   [--frames PATH.####.exr|PATH.####.png --passes depth,normal,albedo,emission,motion,object [--pass-samples 1...256]
-   [--exr-compression none|rle|zip|piz] [--exr-type half|float]]
+   [--exr-compression none|rle|zips|zip|piz] [--exr-type half|float] [--exr-layout scanline|tiled|multipart|tiledMultipart]]
   [--job PATH.json] [--benchmark FRAMES | --benchmark-live FRAMES] [--warmup FRAMES]
   [--cache PATH.mcache [--bake-cache]] [--subtick nearest|blend|velocity] [--shutter-samples 1...64]
   [--shutter-curve box|triangle|cosine] [--frame-range FIRST-LAST] [--baked DIR]
@@ -38,7 +38,8 @@ records MaxCLL and MaxFALL, or measures them from the frames.
 --frames writes an EXR (scene-linear, multi-layer passes) or PNG sequence with the --fps/--duration/--shutter
 clock and resumes by skipping complete frames. --job runs a JSON render job; see Docs/FilmOutput.md.
 --pass-samples traces that many rays per pixel for the passes, with the beauty's sub-pixel and lens samples.
---exr-compression none|rle|zip|piz and --exr-type half|float choose how EXR frames are stored (default zip,
+--exr-layout defaults to scanline. Tiled layouts use 64x64 tiles. Multipart layouts require --passes.
+--exr-compression none|rle|zips|zip|piz and --exr-type half|float choose how EXR frames are stored (default zip,
 with half colour and float depth and motion).
 --shutter 0 (default) samples a single pose. For motion integration, use 144...360° at 24 fps,
 150...360° at 25, 180...360° at 30 or 360° at 60. The renderer samples actual 60 Hz poses.
@@ -99,6 +100,7 @@ private struct Options {
     var subTick: SubTickMode?
     var shutterSamples, passSamples: Int?
     var compression: EXRCompression?
+    var exrLayout: EXRLayout?
     var pixelType: EXRPixelType?
     var mastering: (MasteringPrimaries, [Double])?
     var light: (Int, Int)?
@@ -234,6 +236,9 @@ private struct Options {
                 guard let raw = args.next() else { throw UsageError() }
                 let parts = raw.split(separator: ":").compactMap { Int($0) }
                 if raw == "measure" { measureLight = true } else if parts.count == 2 { light = (parts[0], parts[1]) } else { throw UsageError() }
+            case "--exr-layout":
+                guard let raw = args.next(), let layout = EXRLayout(rawValue: raw) else { throw UsageError() }
+                exrLayout = layout
             case "--exr-compression":
                 guard let raw = args.next(), let codec = EXRCompression(rawValue: raw) else { throw UsageError() }
                 compression = codec
@@ -268,7 +273,7 @@ private struct Options {
         if movie == nil && frames == nil && (duration != nil || fps != nil || shutter != nil) { throw UsageError() }
         if movie == nil && (codec != nil || (transform != nil && frames == nil)) { throw UsageError() }
         if (passes != nil && frames == nil) || (passSamples != nil && passes == nil) { throw UsageError() }
-        if frames == nil && (compression != nil || pixelType != nil) { throw UsageError() }
+        if frames == nil && (compression != nil || pixelType != nil || exrLayout != nil) { throw UsageError() }
         if movie == nil && (mastering != nil || light != nil || measureLight) { throw UsageError() }
         if shot != nil || edit != nil || animatic {
             guard movie != nil || frames != nil, ticks == 0, duration == nil, replay == nil, viewMode == nil, preset == nil,
@@ -344,6 +349,7 @@ private struct Options {
             item.passes = passes
             item.passSamples = passSamples
             (item.compression, item.pixelType) = (compression, pixelType)
+            item.exrLayout = exrLayout
         }
         return item
     }

@@ -61,11 +61,11 @@ With `--shutter-samples N`, frames instead open at their exact times (2.5 ticks 
   --size 1920x1080 --fps 24 --duration 2 --shutter 180
 ```
 
-Sequences can be resumed. Running the same command again skips every frame that is already complete on disk: an EXR counts when every scanline block decodes, and a PNG counts when it ends in `IEND`. The simulation still runs through the skipped frames, so a resumed frame matches an uninterrupted render. Each file is written to a hidden `.partial` file and then renamed, so an interrupted write never leaves a half-written frame under the final name.
+Sequences can be resumed. Running the same command again skips every frame that is already complete on disk. An EXR counts when every part and chunk decodes, and a PNG counts when it ends in `IEND`. The simulation still runs through the skipped frames, so a resumed frame matches an uninterrupted render. Each file is written to a hidden `.partial` file and then renamed, so an interrupted write never leaves a half-written frame under the final name.
 
 ### EXR layout
 
-The files are OpenEXR 2 scanline images with HALF and FLOAT channels and `lineOrder` increasing Y. The default compression is ZIP (16 lines per block). PIZ (32 lines per block), RLE and uncompressed files are also available. A block is stored uncompressed when compressing it would not make it smaller, as OpenEXR does. Nuke, Resolve, Blender and `exrinfo` read these files directly. [Pixel types and compression](#pixel-types-and-compression) covers the choices.
+By default the files are OpenEXR 2 scanline images with HALF and FLOAT channels and `lineOrder` increasing Y. The default compression is ZIP (16 lines per block). PIZ (32 lines per block), ZIPS (one line), RLE and uncompressed files are also available. A block is stored uncompressed when compressing it would not make it smaller, as OpenEXR does. Nuke, Resolve, Blender and `exrinfo` read these files directly. [Pixel types and compression](#pixel-types-and-compression) covers the choices.
 
 | Channels | Pass | Meaning |
 | --- | --- | --- |
@@ -128,7 +128,7 @@ Each channel is stored as 16-bit half float or 32-bit float. With nothing set, t
 
 `pixelType` in a job, or `--exr-type`, overrides the rule for every channel except Cryptomatte: `float` stores them all as 32-bit float, which reproduces the files earlier versions wrote byte for byte, and `half` stores them all as half. A value is rounded to the nearest half, ties to even. A value past the largest half is stored as ±65504 instead of infinity, so one hot pixel stays a number a compositor can use; under `half`, that is also what happens to the background depth.
 
-`compression` in a job, or `--exr-compression`, takes `none`, `rle`, `zip` (default) or `piz`. All four are lossless. PIZ is OpenEXR's wavelet and Huffman codec, written here in portable Swift, so it is available on platforms without zlib. It does best on grainy half-float colour and worst on float data. Stormwatch's shot `mane` at 960×540, path traced with 16 samples:
+`compression` in a job, or `--exr-compression`, takes `none`, `rle`, `zips`, `zip` (default) or `piz`. All five are lossless. PIZ is OpenEXR's wavelet and Huffman codec, written here in portable Swift, so it is available on platforms without zlib. It does best on grainy half-float colour and worst on float data. Stormwatch's shot `mane` at 960×540, path traced with 16 samples:
 
 | Frame | `none` | `rle` | `zip` | `piz` |
 | --- | --- | --- | --- | --- |
@@ -146,7 +146,51 @@ Writing the 23-channel frame takes about 0.3 s longer with ZIP or PIZ than uncom
   --size 1920x1080 --fps 24 --duration 2
 ```
 
-The reader used for resuming and for tests reads everything the writer writes: half and float channels under all four codecs. `EXRHalfPizTests` round-trips files through OpenEXR's own library when its `exrmetrics` tool is installed (checked with OpenEXR 3.5.2): the library decodes Meridian's PIZ, ZIP and RLE files to the exact values written, and Meridian decodes the PIZ and ZIP files the library writes. ffmpeg 9.0.2 decodes the ZIP files and the all-half PIZ files, but fails on PIZ files that hold float depth or motion, including OpenEXR's own writes of the same image; use ZIP, or `pixelType` `half`, for frames that go through ffmpeg.
+The reader used for resuming and for tests reads everything the writer writes: half and float channels under all five flat codecs. `EXRHalfPizTests` round-trips files through OpenEXR's own library when its `exrmetrics` tool is installed (checked with OpenEXR 3.5.2): the library decodes Meridian's PIZ, ZIP and RLE files to the exact values written, and Meridian decodes the PIZ and ZIP files the library writes. ffmpeg 9.0.2 decodes the ZIP files and the all-half PIZ files, but fails on PIZ files that hold float depth or motion, including OpenEXR's own writes of the same image; use ZIP, or `pixelType` `half`, for frames that go through ffmpeg.
+
+### Tiled and multipart frames
+
+Choose **EXR layout** in Studio's render form, pass `--exr-layout` to `meridian-metal --frames`, or set `exrLayout` in a render job.
+
+| Layout | Beauty and passes |
+| --- | --- |
+| `scanline` (default) | One image with named channels |
+| `tiled` | One image with 64×64 tiles clipped at the edges |
+| `multipart` | A scanline part named `beauty`, then one named part per requested pass |
+| `tiledMultipart` | The same parts, each stored as 64×64 tiles |
+
+Multipart needs a pass beside beauty. Channels keep their full names. The `object` part carries the Cryptomatte manifest and FLOAT IDs. Additional `passFiles` are single flat images with the same tiling choice. Use a new output pattern or overwrite when changing layout on a completed shot.
+
+```sh
+"$m" call renderJob '{"job":{"items":[{"output":"Renders/layers.####.exr","renderer":"software","ticks":2,"width":80,"height":48,"passes":["depth","normal","object"],"exrLayout":"tiledMultipart"}]}}' --project Examples/Sluice
+```
+
+Run both layouts and a small deep export with `"$m" run Examples/EXRInterchange.jsonl --project Examples/Sluice`.
+
+### Deep samples
+
+The renderers produce one resolved colour and one set of passes per pixel. A depth pass is a flat channel. A deep file holds a separate list of samples at each pixel, so zero samples and multiple samples have distinct representations. For authored data use `writeDeepEXR` from the agent, MCP or CLI. This example leaves the first pixel empty and puts two depth and alpha samples in the second.
+
+```sh
+"$m" call writeDeepEXR '{"path":"Renders/volume.exr","width":2,"height":1,"sampleCounts":[0,2],"channels":{"Z":[2,7],"A":[0.5,0.25]},"half":["A"],"tiled":true}' --project Examples/Sluice
+```
+
+The command writes uncompressed deep scanlines unless `tiled` is true. Supply one nonnegative count per pixel, left to right and then top to bottom. Each plane must contain exactly the sum of those counts, in the same pixel and sample order. Values remain in their supplied order. Include `Z`, `A`, `ZBack`, or layer-prefixed channels as your compositor needs. Use the Swift API for large images and for mixing deep and flat parts.
+
+```swift
+let volume = try EXRPart(width: 2, height: 1, sampleCounts: [0, 2],
+                         channels: ["Z": [2, 7], "A": [0.5, 0.25]], half: ["A"],
+                         name: "volume", compression: .rle)
+var beauty = ImageLayers(width: 2, height: 1)
+beauty.set("Y", [0, 0.25])
+try OpenEXR.write([EXRPart(beauty, name: "beauty", tiles: EXRTileSize()), volume], to: url)
+let parts = try OpenEXR.read(Data(contentsOf: url))
+let flat = try parts[0].imageLayers()
+let counts = parts[1].sampleCounts  // [0, 2]
+let depths = parts[1].channels["Z"]  // [2, 7]
+```
+
+`OpenEXR.read` returns parts in header order, each with its name, tile size, codec, string attributes, HALF names and channel planes. Pass the parts back to `OpenEXR.write` to retain the layout. Deep scanlines and tiles support `none`, `rle` and `zips` (requires zlib). Flat `ImageLayers(exr:)`, texture loading and compositing accept a single flat scanline or tiled part. They reject deep and multipart input. Select a flat part explicitly with `imageLayers()` or composite deep data outside Meridian.
 
 ### PNG with passes
 
@@ -262,7 +306,8 @@ Progress is printed as one JSON line per frame, for example `{"progress":{"item"
 | `passSamples` | pixel centres | Rays per pixel for sampled passes, 1...256; needs `passes`, excludes `matteSamples` |
 | `codec`, `transform` | h264/filmic (movie), linear (EXR), filmic (PNG) | See above |
 | `masteringPrimaries`, `masteringChromaticities`, `masteringLuminance`, `maxCLL`, `maxFALL`, `measureLightLevel` | none | HDR metadata for `pq` and `hlg` movies; see HDR metadata |
-| `compression` | `zip` | EXR `none`, `rle`, `zip` or `piz` |
+| `compression` | `zip` | EXR `none`, `rle`, `zips`, `zip` or `piz` |
+| `exrLayout` | `scanline` | EXR frames only. `tiled`, `multipart` or `tiledMultipart` also available. Multipart requires at least one pass. |
 | `pixelType` | per channel | `half` or `float` for every EXR channel but Cryptomatte. Omitted: half colour and normals, float depth and motion. |
 | `firstFrame`, `resume`, `overwrite` | 1, true, false | `resume: false` fails if any frame exists, unless `overwrite` is set |
 | `audio`, `hud` | true, false | Movies only. `hud` burns in the captions of sequence and edit movies on whole ticks, so it excludes `shutterSamples`, sub-tick `subTick` and, for sequences, `cache`. |
@@ -329,6 +374,6 @@ What is not promised:
 - The six original passes (`depth`, `normal`, `albedo`, `emission`, `motion`, `object`) come from a CPU primary trace, not from the GPU tracer's own buffers, except `emission` when paired with a lighting AOV (`diffuse`, `specular`, or `indirect`) on an unscaled path-traced render. Without `passSamples` they are not anti-aliased, apart from Cryptomatte coverage, and they do not see depth of field or the shutter. With it they follow the beauty's pixel footprint, lens and shutter, but not refraction, transparency or the underwater clip: a pass sample stops at the first surface. Edits and movies carry no passes.
 - Under `noiseThreshold`, the `MetalRayRenderer` viewport denoiser uses the configured target `samples` budget when scaling guide variance; offline EXR captures default to `denoise: false`.
 - `position` and `uv` AOVs record sample 0 (the unjittered pixel center) so compositors receive exact surface points rather than blended coordinates across edges.
-- EXR compression is lossless only: DWA, B44 and PXR24 are neither written nor read, and neither are tiled, deep or multi-part files or integer channels. A single `--capture` to `.exr` is always uncompressed 32-bit float RGB.
+- The EXR reader rejects UINT and subsampled channels, mipmaps, ripmaps and unsupported codecs, including DWA, B44 and PXR24. It supports full-resolution HALF and FLOAT channels, single-level tiles and UTF-8 string metadata. Decoded planes and deep counts share a 4 GiB limit per file. A single `--capture` to `.exr` is always uncompressed 32-bit float RGB.
 - HDR metadata is static. Dynamic metadata (HDR10+, authored Dolby Vision) is not written, and light levels are measured before compression.
 - `frameRange` applies to sequence and shot renders. Animatics and contact sheets hold whole ticks. An edit without `subTick` or `shutterSamples` steps whole ticks and uses caches only to start each clip.

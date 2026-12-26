@@ -8,6 +8,20 @@ extension MCPServer {
         }
         func choices(_ values: [String]) -> [String: JSON] { ["type": .string("string"), "enum": .array(values.map(JSON.string))] }
         let item = operation == "renderJobItem"
+        if operation == "writeDeepEXR" {
+            switch name {
+            case "width", "height": return number(1, 16384, integer: true)
+            case "sampleCounts":
+                return ["type": .string("array"), "items": .object(number(0, Double(Int32.max), integer: true))]
+            case "channels":
+                return ["type": .string("object"), "minProperties": .integer(1), "additionalProperties": .object([
+                    "type": .string("array"), "items": .object(["type": .string("number")])
+                ])]
+            case "half": return ["type": .string("array"), "items": .object(["type": .string("string")])]
+            case "tiled", "overwrite": return ["type": .string("boolean")]
+            default: return nil
+            }
+        }
         switch name {
         case "job" where operation == "renderJob":
             return ["type": .string("object"), "required": .array([.string("items")]), "additionalProperties": .bool(false),
@@ -21,6 +35,7 @@ extension MCPServer {
         case "transform" where item || operation == "renderMovie": return choices(DisplayTransform.allCases.map(\.rawValue))
         case "grade" where item: return ["type": .string("object")]
         case "compression" where item: return choices(EXRCompression.allCases.map(\.rawValue))
+        case "exrLayout" where item: return choices(EXRLayout.allCases.map(\.rawValue))
         case "pixelType" where item: return choices(EXRPixelType.allCases.map(\.rawValue))
         case "passes" where item:
             return ["type": .string("array"), "uniqueItems": .bool(true),
