@@ -77,11 +77,12 @@ extension Editor {
 
     // MARK: Playback
 
-    /// Play or pause the clip being edited in the viewport, looping at its end.
+    /// Replay a one-shot from the beginning after reaching its last frame.
     func togglePosePlayback() {
         guard var mode = posed else { return }
-        if case .clip = mode.target {
+        if case .clip(let name) = mode.target {
             mode.playing.toggle()
+            if mode.playing, let clip = game.poseClips[name], !clip.loops, mode.clipTick >= Int(clip.duration) { mode.clipTick = 0 }
             poseMode = mode
             if mode.playing { runPosePlayback() }
         } else if mode.target == .sequence, sequence != nil {
@@ -98,7 +99,12 @@ extension Editor {
                 guard ticks > 0, var next = self.poseMode, next.playing else { continue }
                 last = last.addingTimeInterval(Double(ticks) / 60)
                 let length = max(1, Int(clip.duration))
-                next.clipTick = (next.clipTick + ticks) % (length + 1)
+                if !clip.loops && next.clipTick + ticks >= length {
+                    next.clipTick = length
+                    next.playing = false
+                } else {
+                    next.clipTick = (next.clipTick + ticks) % (length + 1)
+                }
                 self.poseMode = next
             }
         }

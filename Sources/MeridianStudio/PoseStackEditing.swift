@@ -21,18 +21,27 @@ extension Editor {
     /// A constant, or a key at the owner's tick once the curve is animated,
     /// auto-key is on or the key button asked for one.
     func keyed(_ curve: Curve?, _ value: Double, key: Bool = false) -> Curve {
-        guard var curve, key || timeline.autoKey || curve.keys.count > 1 else { return Curve(keys: [CurveKey(tick: 0, value: value)]) }
+        let insert = key || timeline.autoKey
+        guard var curve else {
+            return insert ? Curve(keys: [CurveKey(tick: stackTick, value: value)]) : Curve(constant: value)
+        }
+        if !insert, curve.keys.count == 1 {
+            curve.keys[0].value = value
+            return curve
+        }
         let i = curve.insertKey(at: stackTick)
         curve.keys[i].value = value
         return curve
     }
+
+    func hasStackKey(_ curve: Curve?) -> Bool { curve?.keys.contains { $0.tick == stackTick } == true }
 
     // MARK: Layers
 
     func addPoseLayer(_ clip: String) {
         editPoseStack("Add layer \(clip)") { stack in
             guard (stack.layers ?? []).count < PoseStack.maximumLayers else { throw KeyEditError("At most \(PoseStack.maximumLayers) layers") }
-            stack.layers = (stack.layers ?? []) + [PoseLayer(clip: clip, start: poseStackTarget == .sequence ? Int(stackTick) : nil, loop: game.poseClips[clip]?.loop)]
+            stack.layers = (stack.layers ?? []) + [newStrip(clip, at: Int(stackTick))]
         }
     }
 

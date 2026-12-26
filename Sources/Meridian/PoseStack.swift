@@ -43,13 +43,21 @@ public struct PoseLayer: Codable, Equatable, Sendable {
     public var mask: PoseMask?
     /// 0...1, default 1.
     public var weight: Curve?
-    /// Owner tick at which the layer's clip time is zero, default 0.
+    /// Time origin for playing the source. Defaults to inTick, otherwise 0.
     public var start: Int?
     public var speed, offset: Float?
     public var loop: Bool?
+    /// Inclusive owner ticks. Without bounds the layer is always active.
+    public var inTick, outTick: Int?
+    /// Source interval in clip ticks. Trimming never changes the clip itself.
+    public var trimFrom, trimTo: Double?
+    /// Linear fades in owner ticks, multiplied by weight.
+    public var blendIn, blendOut: Int?
+    public var muted: Bool?
 
     public init(clip: String, blend: PoseBlend? = nil, mask: PoseMask? = nil, weight: Curve? = nil, start: Int? = nil,
-                speed: Float? = nil, offset: Float? = nil, loop: Bool? = nil) {
+                speed: Float? = nil, offset: Float? = nil, loop: Bool? = nil, inTick: Int? = nil, outTick: Int? = nil,
+                trimFrom: Double? = nil, trimTo: Double? = nil, blendIn: Int? = nil, blendOut: Int? = nil, muted: Bool? = nil) {
         self.clip = clip
         self.blend = blend
         self.mask = mask
@@ -58,6 +66,18 @@ public struct PoseLayer: Codable, Equatable, Sendable {
         self.speed = speed
         self.offset = offset
         self.loop = loop
+        self.inTick = inTick
+        self.outTick = outTick
+        self.trimFrom = trimFrom
+        self.trimTo = trimTo
+        self.blendIn = blendIn
+        self.blendOut = blendOut
+        self.muted = muted
+    }
+
+    public var loops: Bool {
+        get { loop ?? true }
+        set { loop = newValue }
     }
 }
 

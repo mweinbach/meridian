@@ -22,8 +22,13 @@ extension Catalog {
     ])
     static let poseLayer = Operation("A clip blended over the motion below.", required: ["clip"], [
         "clip": "clip name on the actor's model", "blend": "override (default) | additive", "mask": "optional poseMask",
-        "weight": "0...1 curve on the owner's clock", "start": "owner tick where clip time is zero",
-        "speed": "-16...16, default 1", "offset": "seconds added to clip time", "loop": "default true"
+        "weight": "0...1 curve on the owner's clock", "start": "source time origin on the owner clock, default inTick or 0",
+        "speed": "-16...16, default 1", "offset": "seconds added to clip time", "loop": "default true unless disabled on the clip",
+        "inTick": "first active owner tick, paired with outTick; omit both to play at all times",
+        "outTick": "last active owner tick, greater than inTick",
+        "trimFrom": "first source tick, default 0", "trimTo": "last source tick, default clip duration",
+        "blendIn": "fade up from zero over this many owner ticks", "blendOut": "fade down to zero over this many owner ticks",
+        "muted": "skip this layer without removing it"
     ])
     static let poseMask = Operation("Joints a layer affects.", [
         "include": "subtree root joints, default every joint", "exclude": "subtree root joints to leave out",

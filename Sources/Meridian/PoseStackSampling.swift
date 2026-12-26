@@ -2,7 +2,10 @@ import Foundation
 
 /// Evaluated layer: clip time and weight on this tick. Part of the pose key.
 struct LayerSample: Hashable, Sendable {
-    let clip: ClipSample
+    let clip: String
+    let sourceTick: Double
+    let loop: Bool
+    let trimFrom, trimTo: Double?
     let blend: PoseBlend
     let mask: PoseMask?
     let weight: Float
@@ -49,7 +52,25 @@ struct ConstraintSample: Hashable, Sendable {
 }
 
 extension Curve {
-    func weight(at tick: Int) -> Float { Float(min(1, max(0, value(at: Double(tick))))) }
+    func weight(at tick: Double) -> Float { Float(min(1, max(0, value(at: tick)))) }
+}
+
+extension PoseLayer {
+    func sample(at tick: Double) -> LayerSample? {
+        guard muted != true else { return nil }
+        var factor: Float = 1
+        if let first = inTick, let last = outTick {
+            let age = tick - Double(first), remaining = Double(last) - tick
+            guard age >= 0, remaining >= 0 else { return nil }
+            if let rise = blendIn, rise > 0 { factor = min(factor, Float(age / Double(rise))) }
+            if let fall = blendOut, fall > 0 { factor = min(factor, Float(remaining / Double(fall))) }
+        }
+        factor *= weight?.weight(at: tick) ?? 1
+        guard factor > 0 else { return nil }
+        let local = (tick - Double(start ?? inTick ?? 0)) * Double(speed ?? 1) + Double(offset ?? 0) * 60
+        return LayerSample(clip: clip, sourceTick: local, loop: loops, trimFrom: trimFrom, trimTo: trimTo,
+                           blend: blend ?? .override, mask: mask, weight: factor)
+    }
 }
 
 extension Game {
@@ -62,11 +83,11 @@ extension Game {
 
 extension PoseClock {
     /// The entity's own world-clock stack, then the active sequence's.
-    func stacks(for id: String, entity: Entity) -> [(stack: PoseStack, tick: Int, sequence: String?)] {
+    func stacks(for id: String, entity: Entity) -> [(stack: PoseStack, tick: Double, sequence: String?)] {
         guard posing else { return [] }
-        var list: [(PoseStack, Int, String?)] = []
-        if let stack = entity.poseStack { list.append((stack, worldTick, nil)) }
-        if let stack = shot?.poses?[id], let playback { list.append((stack, playback.tick, playback.name)) }
+        var list: [(PoseStack, Double, String?)] = []
+        if let stack = entity.poseStack { list.append((stack, Double(worldTick) + fraction, nil)) }
+        if let stack = shot?.poses?[id], let playback { list.append((stack, Double(playback.tick) + fraction, playback.name)) }
         return list
     }
 
@@ -88,21 +109,16 @@ extension PoseClock {
         var changed = !keys.isEmpty || !driverJoints.isEmpty
         for (stack, tick, sequenceName) in stacks {
             for layer in stack.layers ?? [] {
-                let weight = layer.weight?.weight(at: tick) ?? 1
-                guard weight > 0 else { continue }
-                let seconds = Float(Double(tick - (layer.start ?? 0)) / 60)
-                let time = (layer.offset ?? 0) + seconds * (layer.speed ?? 1)
-                sample.layers.append(LayerSample(clip: ClipSample(clip: layer.clip, time: time, loop: layer.loop ?? true),
-                                                 blend: layer.blend ?? .override, mask: layer.mask, weight: weight))
+                guard let evaluated = layer.sample(at: tick) else { continue }
+                sample.layers.append(evaluated)
                 changed = true
             }
             for track in stack.joints ?? [] {
                 let weight = track.weight?.weight(at: tick) ?? 1
                 guard weight > 0 else { continue }
-                let t = Double(tick)
-                func vector(_ curves: [Curve]?) -> V3? { curves.map { c in V3(c.map { Float($0.value(at: t)) }) } }
+                func vector(_ curves: [Curve]?) -> V3? { curves.map { c in V3(c.map { Float($0.value(at: tick)) }) } }
                 sample.keys.append(JointSample(joint: track.joint, blend: track.blend ?? .override,
-                                               rotation: track.rotation.map { RotationSpline($0).value(at: t).gltf },
+                                               rotation: track.rotation.map { RotationSpline($0).value(at: tick).gltf },
                                                translation: vector(track.translation), scale: vector(track.scale), weight: weight))
                 changed = true
             }
@@ -157,7 +173,7 @@ extension PoseClock {
                 case .followPath:
                     guard let curveName = constraint.curve,
                           let spline = game?.assets.shapes[curveName]?.curve?.splines.first else { continue }
-                    let rawOffset = constraint.offset?.value(at: Double(tick)) ?? 0
+                    let rawOffset = constraint.offset?.value(at: tick) ?? 0
                     let sampled = PoseConstraint.sampleSpline(spline, offset: rawOffset, loop: constraint.loop == true)
                     let localAxis = D3(constraint.axis ?? V3(0, 0, 1))
                     let localUp = D3(constraint.up ?? V3(0, 1, 0))
@@ -384,7 +400,7 @@ extension PoseClock {
                 case .followPath:
                     guard let curveName = c.curve,
                           let spline = game?.assets.shapes[curveName]?.curve?.splines.first else { continue }
-                    let rawOffset = c.offset?.value(at: Double(tick) + fraction) ?? 0
+                    let rawOffset = c.offset?.value(at: tick) ?? 0
                     let sampled = PoseConstraint.sampleSpline(spline, offset: rawOffset, loop: c.loop == true)
                     let goalPos: D3
                     let goalTan: D3

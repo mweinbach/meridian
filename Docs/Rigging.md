@@ -42,12 +42,12 @@ The ring at the elbow is weighted 0.50 to each side, and the blend falls away ov
 ```jsonl
 {"op":"poseClip","name":"Curl","clip":{"model":"arm","duration":60,"loop":false,"joints":[{"joint":"forearm","rotation":[{"keys":[{"tick":0,"value":0,"interpolation":"bezier"},{"tick":60,"value":0}]},{"keys":[{"tick":0,"value":0,"interpolation":"bezier"},{"tick":60,"value":1.5}]},{"keys":[{"tick":0,"value":0,"interpolation":"bezier"},{"tick":60,"value":0}]}]},{"joint":"hand","rotation":[{"keys":[{"tick":0,"value":0,"interpolation":"bezier"},{"tick":60,"value":0}]},{"keys":[{"tick":0,"value":0,"interpolation":"bezier"},{"tick":60,"value":0.6}]},{"keys":[{"tick":0,"value":0,"interpolation":"bezier"},{"tick":60,"value":0}]}]}]}}
 {"op":"cutscene","name":"Flex","timeline":{"duration":120,"cameras":[{"tick":0,"position":[3.2,1.5,2.4],"target":"Arm","aimOffset":[0,0.9,0.3],"fovY":0.6}]}}
-{"op":"poseStack","entity":"Arm","sequence":"Flex","stack":{"layers":[{"clip":"Curl","blend":"override","start":20,"loop":false}]}}
+{"op":"poseStack","entity":"Arm","sequence":"Flex","stack":{"layers":[{"clip":"Curl","blend":"override","inTick":20,"outTick":80,"loop":false}]}}
 {"op":"trackKey","tick":20,"value":0,"interpolation":"bezier","sequence":"Flex","target":"entity:Arm","path":"shapeKey.flex"}
 {"op":"trackKey","tick":80,"value":1,"sequence":"Flex","target":"entity:Arm","path":"shapeKey.flex"}
 ```
 
-`Curl` is a pose clip that bends the forearm by 1.5 rad and the hand by a further 0.6 rad over one second. The `Flex` sequence plays it as a layer from tick 20 and runs `shapeKey.flex` from 0 to 1 over the same span.
+`Curl` bends the forearm by 1.5 rad and the hand by a further 0.6 rad over one second. The `Flex` strip plays from tick 20 through tick 80, alongside the `shapeKey.flex` ramp. With looping off it shows the last key at 80. Outside that range the clip contributes nothing, so any animation below it is visible. The shape key holds its value independently.
 
 ```jsonl
 {"id":"bicep0","op":"weights","binding":"arm","entity":"Arm","sequence":"Flex","tick":0,"select":{"kind":"nearest","element":"vertex","point":[0,0.4,0.13]},"expect":[0,0.4,0.1249],"tolerance":0.0005}

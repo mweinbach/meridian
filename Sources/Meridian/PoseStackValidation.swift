@@ -22,9 +22,28 @@ extension Assets {
             return i
         }
         for (n, layer) in layers.enumerated() {
-            guard model?.animations.contains(layer.clip) == true else { throw fail("layer \(n) clip '\(layer.clip)' is not on \(entity.mesh)") }
-            guard (-16...16).contains(layer.speed ?? 1), abs(layer.offset ?? 0) <= 1e6, abs(layer.start ?? 0) <= 1_000_000_000 else {
+            guard let clip = scene?.clips.first(where: { $0.name == layer.clip }) else { throw fail("layer \(n) clip '\(layer.clip)' is not on \(entity.mesh)") }
+            guard (-16...16).contains(layer.speed ?? 1), abs(layer.offset ?? 0) <= 1e6, (-1_000_000_000...1_000_000_000).contains(layer.start ?? 0) else {
                 throw fail("layer \(n) needs speed in -16...16, |offset| ≤ 1e6 s and |start| ≤ 1e9 ticks")
+            }
+            if layer.inTick != nil || layer.outTick != nil || layer.blendIn != nil || layer.blendOut != nil {
+                guard let first = layer.inTick, let last = layer.outTick,
+                      range.contains(Double(first)), range.contains(Double(last)), first < last else {
+                    throw fail("layer \(n) needs inTick < outTick on the owner's clock")
+                }
+                let rise = layer.blendIn ?? 0, fall = layer.blendOut ?? 0
+                let length = last - first
+                guard (0...length).contains(rise), (0...(length - rise)).contains(fall) else {
+                    throw fail("layer \(n) blendIn and blendOut must be nonnegative and fit between inTick and outTick")
+                }
+            }
+            if layer.trimFrom != nil || layer.trimTo != nil {
+                let duration = clip.authored?.ticks ?? Double(clip.duration) * 60
+                let from = layer.trimFrom ?? 0, to = layer.trimTo ?? duration
+                // Avoid an unrepresentable cycle count when looping a near-zero span.
+                guard from >= 0, to <= duration, to - from >= 1e-6 else {
+                    throw fail("layer \(n) needs 0 ≤ trimFrom < trimTo ≤ \(duration) clip ticks with a span of at least 0.000001 tick")
+                }
             }
             for name in layer.mask?.names ?? [] { _ = try joint(name, "layer \(n) mask") }
             guard layer.mask?.weights?.values.allSatisfy({ (0...1).contains($0) }) != false else { throw fail("layer \(n) mask weights must be 0...1") }

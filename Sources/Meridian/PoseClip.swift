@@ -75,6 +75,10 @@ public struct PoseClip: Codable, Equatable, Sendable {
     }
 
     public var seconds: Double { duration / 60 }
+    public var loops: Bool {
+        get { loop ?? true }
+        set { loop = newValue }
+    }
 
     /// Every key tick in the clip, in order, without repeats.
     public var keyTicks: [Double] {
