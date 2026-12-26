@@ -20,6 +20,8 @@ public final class GLRenderer {
     private var paneDepth: Program?
     private var windowGuide: Target?
     private let white: Image
+    private var graphCode: GLuint = 0
+    private var graphWords = [V4]()
     private var panorama: Image?
     private var empty: GLuint = 0, blockerSampler: GLuint = 0
     private var geometry: [Geometry.Key: Geometry] = [:]
@@ -51,6 +53,7 @@ public final class GLRenderer {
     }
 
     deinit {
+        gl.deleteTextures(1, &graphCode)
         gl.deleteSamplers(1, &blockerSampler)
         gl.deleteVAO(1, &empty)
     }
@@ -125,6 +128,7 @@ public final class GLRenderer {
             bind(m.normalMap, unit: 1)
             bind(m.orm, unit: 2)
         }
+        if program === surface || program === strands { bindGraph(m) }
         let id = Geometry.Key(mesh: ObjectIdentifier(draw.mesh), strand: strandOptics != nil)
         if geometry[id] == nil {
             let key = ObjectIdentifier(draw.mesh.topology)
@@ -133,6 +137,30 @@ public final class GLRenderer {
             geometry[id] = Geometry(draw.mesh, indices: faces, strandColumns: id.strand ? draw.strandColumns : 0, gl: gl)
         }
         geometry[id]!.draw()
+    }
+
+    /// ES 3.0 guarantees 16 fragment samplers. The last slot carries the
+    /// program as a row of floats, leaving the shared frame uniform block alone.
+    private func bindGraph(_ material: Material) {
+        let words = material.shader?.words ?? [.zero]
+        if graphCode == 0 {
+            gl.genTextures(1, &graphCode)
+            gl.activate(GLenum(GL_TEXTURE15))
+            gl.bindTexture(tex2D, graphCode)
+            gl.parameter(tex2D, GLenum(GL_TEXTURE_MIN_FILTER), GL_NEAREST)
+            gl.parameter(tex2D, GLenum(GL_TEXTURE_MAG_FILTER), GL_NEAREST)
+        }
+        if words != graphWords {
+            gl.activate(GLenum(GL_TEXTURE15))
+            gl.bindTexture(tex2D, graphCode)
+            words.withUnsafeBytes {
+                gl.image(tex2D, 0, GL_RGBA32F, GLsizei(words.count), 1, 0, rgba, floatType, $0.baseAddress)
+            }
+            graphWords = words
+        }
+        if material.shader != nil {
+            for i in 0..<ShaderGraph.maxTextures { bind(material.shaderImage(i), unit: GLint(11 + i)) }
+        }
     }
 
     private func worldPhase(_ scene: RenderScene) -> V4 {

@@ -963,7 +963,7 @@ private extension Triangle {
         let position = ray * z
         let coords = uv(weights, z)
         let weather = lighting.surfaceWeather(at: position, kind: material.kind)
-        var surface = SoftwareSurface(material, n, coords, skin: weather.skin,
+        var surface = SoftwareSurface(material, n, coords, facing: dot(n, direction), skin: weather.skin,
                                       factors: box.flatMap { box in material.orm.map(box.sample) }
                                         ?? fork.flatMap { fork in material.orm.map(fork.sample) })
         if material.kind == .terrain {

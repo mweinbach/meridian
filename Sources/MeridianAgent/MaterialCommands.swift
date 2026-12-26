@@ -11,6 +11,8 @@ extension Catalog {
             "emissionMap": "color texture key whose texels scale emission, or null; with no emission color the map glows at its own values",
             "emissionStrength": "multiplier on emitted radiance, 0...65504, or null for 1",
             "metallic": "0...1", "roughness": "0...1",
+            "shaderInputs": "set: patch {nodeID:{input:value,...},...} on the stored live graph without resending it. Use null on an input to disconnect or reset it.",
+            "shaderGraph": "live {nodes:{id:{kind,...inputs}},outputs:{color,roughness,metallic}} or null to clear. Link by node ID. Kinds: \(ShaderGraph.Kind.allCases.map(\.rawValue).joined(separator: ", ")). See Docs/ShaderGraphs.md",
             "texture": "sRGB color texture key or null", "normalMap": "normal key or null", "orm": "ORM key or null",
             "height": "height texture key or null; exported as USD displacement",
             "shading": "standard | foliage | skin | hair | fabric | eye | glass or null",
@@ -65,7 +67,7 @@ extension AgentSession {
                                "transmission", "attenuationColor", "attenuationDistance", "thinWalled",
                                "subsurface", "subsurfaceRadius", "subsurfaceScale", "opacity",
                                "anisotropy", "anisotropyRotation", "energyCompensation",
-                               "clearcoatMap", "sheenMap", "transmissionMap", "opacityMap"]
+                               "clearcoatMap", "sheenMap", "transmissionMap", "opacityMap", "shaderGraph", "shaderInputs"]
         case "rename": allowed = ["name", "to"]
         case "assign": allowed = ["name", "entities", "keepOverrides"]
         case "extract": allowed = ["name", "entity"]
@@ -182,11 +184,45 @@ extension AgentSession {
             m.sheenMap = try a.mapName("sheenMap", keeping: m.sheenMap)
             m.transmissionMap = try a.mapName("transmissionMap", keeping: m.transmissionMap)
             m.opacityMap = try a.mapName("opacityMap", keeping: m.opacityMap)
+            try applyShaderEdit(a, to: &m)
             if let reason = m.validationError { throw Fault(reason) }
             try game.setVisualMaterial(m, named: name)
             return changed(m)
         }
     }
+}
+
+private func applyShaderEdit(_ a: Arguments, to m: inout VisualMaterial) throws {
+    guard a.fields["shaderGraph"] != nil || a.fields["shaderInputs"] != nil else { return }
+    let encoder = JSONEncoder(), decoder = JSONDecoder()
+    do {
+        if let value = a.fields["shaderGraph"] {
+            guard a.fields["shaderInputs"] == nil else { throw Fault("Supply shaderGraph or shaderInputs per edit") }
+            if value == .null { m.shaderGraph = nil; return }
+            guard case .object(let fields) = value, Set(fields.keys) == ["nodes", "outputs"] else {
+                throw Fault("shaderGraph needs exactly nodes and outputs")
+            }
+            m.shaderGraph = try decoder.decode(ShaderGraph.self, from: encoder.encode(value))
+        } else if let delta = a.fields["shaderInputs"] {
+            guard let graph = m.shaderGraph, case .object(let changes) = delta, !changes.isEmpty else {
+                throw Fault("shaderInputs needs a node patch and an existing graph")
+            }
+            var nodes = graph.nodes
+            for (id, change) in changes {
+                guard var node = nodes[id], case .object(let fields) = change else { throw Fault("Invalid node edit at \(id)") }
+                for (port, value) in fields {
+                    guard let kind = ShaderGraph.Kind(rawValue: node.kind),
+                          kind.defaults[port] != nil || kind.ports.contains(where: { $0.name == port }) else {
+                        throw Fault("Unknown shader input \(id).\(port)")
+                    }
+                    node.inputs[port] = value == .null ? nil : try decoder.decode(TextureValue.self, from: encoder.encode(value))
+                }
+                nodes[id] = node
+            }
+            m.shaderGraph = try ShaderGraph(nodes: nodes, outputs: graph.outputs)
+        }
+    } catch let error as TextureGraphError { throw Fault(error.message) }
+    catch is DecodingError { throw Fault("Invalid shader data. Link nodes by ID and use literal parameters.") }
 }
 
 extension MCPServer {
@@ -204,6 +240,21 @@ extension MCPServer {
              "minItems": .integer(3), "maxItems": .integer(3)]
         }
         switch name {
+        case "shaderInputs":
+            return ["type": .string("object"), "additionalProperties": .object(["type": .string("object")])]
+        case "shaderGraph":
+            let kinds = ShaderGraph.Kind.allCases.map { JSON.string($0.rawValue) }
+            let sockets = Dictionary(uniqueKeysWithValues: ShaderGraph.surface.map { ($0.name, JSON.object(["type": .string("string")])) })
+            let node: JSON = .object(["type": .string("object"),
+                "properties": .object(["kind": .object(["enum": .array(kinds)])]),
+                "required": .array([.string("kind")])])
+            return ["type": .array([.string("object"), .string("null")]),
+                    "properties": .object(["nodes": .object(["type": .string("object"),
+                        "maxProperties": .integer(ShaderGraph.maxNodes), "additionalProperties": node]),
+                        "outputs": .object(["type": .string("object"),
+                            "properties": .object(sockets),
+                            "additionalProperties": .bool(false)])]),
+                    "required": .array([.string("nodes"), .string("outputs")]), "additionalProperties": .bool(false)]
         case "action":
             return ["type": .string("string"), "enum": .array(["list", "get", "set", "rename", "remove", "assign", "users", "extract"].map(JSON.string))]
         case "color", "emission":

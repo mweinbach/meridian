@@ -9,6 +9,8 @@ private struct MetalRayObject {
     let vertices, indices: UInt64
     let albedo, normals, orm, emissive: MTLResourceID
     let clearcoatMap, sheenMap, transmissionMap, opacityMap: MTLResourceID
+    let sgCode: UInt64
+    let sgImage0, sgImage1, sgImage2, sgImage3: MTLResourceID
     let triangleCount: UInt32
     let lightFirst: Int32
     let lightDivisions: UInt32
@@ -181,6 +183,7 @@ final class MetalRayWorld {
         var bottom = [any MTLAccelerationStructure]()
         var indices = [ObjectIdentifier: UInt32]()
         var images = [ObjectIdentifier: MTLResourceID]()
+        var graphBuffers = MetalGraphBuffers()
         resources.append(white)
         func texture(_ asset: Texture2D?) throws -> MTLResourceID {
             guard let asset else { return white.gpuResourceID }
@@ -241,12 +244,18 @@ final class MetalRayWorld {
                                             sheenMap: texture(draw.material.sheenMap),
                                             transmissionMap: texture(draw.material.transmissionMap),
                                             opacityMap: texture(draw.material.opacityMap),
+                                            sgCode: graphBuffers.buffer(draw.material.shader, device: device).gpuAddress,
+                                            sgImage0: texture(draw.material.shaderImage(0)),
+                                            sgImage1: texture(draw.material.shaderImage(1)),
+                                            sgImage2: texture(draw.material.shaderImage(2)),
+                                            sgImage3: texture(draw.material.shaderImage(3)),
                                             triangleCount: UInt32(draw.mesh.indexCount / 3),
                                             lightFirst: lights.tables[i].first, lightDivisions: UInt32(lights.tables[i].divisions),
                                             box: BoxUniforms(draw), forked: draw.material.forked ? 1 : 0)
             i += 1
         }
         // Separate encoders establish a dependency on all new primitive builds.
+        for buffer in graphBuffers.buffers.values { resources.append(buffer) }
         encoder?.endEncoding()
         encoder = nil
         let top = MTLInstanceAccelerationStructureDescriptor()

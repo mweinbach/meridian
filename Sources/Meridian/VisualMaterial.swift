@@ -10,6 +10,7 @@ import Foundation
 /// shading model, alpha cutoff, UV mapping or physical binding overrides
 /// when set. Model parts apply the same rules on top of their own materials.
 public struct VisualMaterial: Codable, Sendable, Equatable {
+    public var shaderGraph: ShaderGraph?
     public var color = V3(repeating: 1)
     public var emission = V3.zero
     public var metallic: Float = 0
@@ -138,6 +139,7 @@ public struct VisualMaterial: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init()
+        shaderGraph = try c.decodeIfPresent(ShaderGraph.self, forKey: .shaderGraph)
         color = try c.decodeIfPresent(V3.self, forKey: .color) ?? color
         emission = try c.decodeIfPresent(V3.self, forKey: .emission) ?? emission
         metallic = try c.decodeIfPresent(Float.self, forKey: .metallic) ?? metallic
@@ -230,7 +232,7 @@ public struct VisualMaterial: Codable, Sendable, Equatable {
          (emissionMap, "texture"), (clearcoatMap, "texture"), (sheenMap, "texture"),
          (transmissionMap, "texture"), (opacityMap, "texture")].compactMap { key, kind in
             key.map { ($0, kind) }
-        }
+        } + (shaderGraph?.textureKeys.map { ($0, "texture") } ?? [])
     }
 
     /// Strength is a finite, non-negative multiplier small enough that the
@@ -284,8 +286,8 @@ public struct VisualMaterial: Codable, Sendable, Equatable {
         var e = entity
         e.color = m.color * entity.color
         e.emission = m.emission + entity.emission
-        if entity.metallic == 0 && entity.materialOverrides?.contains("metallic") != true { e.metallic = m.metallic }
-        if entity.roughness == 0.7 && entity.materialOverrides?.contains("roughness") != true { e.roughness = m.roughness }
+        if !entity.overridesMetallic { e.metallic = m.metallic }
+        if !entity.overridesRoughness { e.roughness = m.roughness }
         e.texture = entity.texture ?? m.texture
         e.normalMap = entity.normalMap ?? m.normalMap
         e.orm = entity.orm ?? m.orm
@@ -305,10 +307,12 @@ public struct VisualMaterial: Codable, Sendable, Equatable {
                                    textures: [String: Texture2D] = [:], to material: inout Material) {
         guard let key = entity.visualMaterial, let m = named(key, library: library) else { return }
         material.applyLayers(from: m, textures: textures)
+        material.shader = m.shader(textures: textures, entity: entity)
     }
 
     /// Copy the optional principled BSDF layer fields from `other`.
     public mutating func copyLayers(from other: VisualMaterial) {
+        shaderGraph = other.shaderGraph
         specular = other.specular
         specularTint = other.specularTint
         ior = other.ior
@@ -380,6 +384,11 @@ public struct VisualMaterial: Codable, Sendable, Equatable {
         e.materialOverrides = nil
         return (m, e)
     }
+}
+
+extension Entity {
+    var overridesRoughness: Bool { roughness != 0.7 || materialOverrides?.contains("roughness") == true }
+    var overridesMetallic: Bool { metallic != 0 || materialOverrides?.contains("metallic") == true }
 }
 
 extension Assets {

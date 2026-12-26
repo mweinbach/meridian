@@ -137,7 +137,7 @@ extension SoftwareSurface {
         }
         let weather = lighting.surfaceWeather(at: position, kind: material.kind)
         if material.kind == .standard || material.kind == .foliage {
-            if material.albedo == nil && material.normalMap == nil && material.orm == nil
+            if material.shader == nil && material.albedo == nil && material.normalMap == nil && material.orm == nil
                 && !material.hasPrincipledMaps && (material.anisotropy ?? 0) == 0 {
                 var plain = SoftwareSurface(material, hit.normal, SoftwareUV(uv: hit.uv, dx: .zero, dy: .zero))
                 plain.applyWeather(weather.wetness)
@@ -158,7 +158,7 @@ extension SoftwareSurface {
             let coordinates = lighting.ocean == nil ? uv.uv : (lighting.originXZ + V2(position.x, position.z)) / 16
             uv = SoftwareUV(uv: coordinates + V2(-0.009, 0.004) * lighting.waterTime, dx: uv.dx, dy: uv.dy)
         }
-        var s = SoftwareSurface(material, hit.normal, uv, skin: weather.skin,
+        var s = SoftwareSurface(material, hit.normal, uv, facing: dot(hit.normal, view), skin: weather.skin,
                                 factors: texture.box.flatMap { box in material.orm.map(box.sample) }
                                     ?? texture.fork.flatMap { fork in material.orm.map(fork.sample) })
         if material.kind == .terrain {

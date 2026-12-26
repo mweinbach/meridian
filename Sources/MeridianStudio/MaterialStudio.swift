@@ -20,10 +20,10 @@ import SwiftUI
     func swatch(_ key: String, name: String) -> CGImage? { swatches[key] ?? latest[name] }
 
     /// Render a swatch unless it is cached or already in flight.
-    func prepare(_ key: String, name: String, look: VisualMaterial, albedo: Texture2D?) async {
+    func prepare(_ key: String, name: String, look: VisualMaterial, albedo: Texture2D?, shader: ShaderProgram? = nil) async {
         guard swatches[key] == nil, rendering.insert(key).inserted else { return }
         defer { rendering.remove(key) }
-        let image = await MaterialStudio.render(look, albedo: albedo, size: 96)
+        let image = await MaterialStudio.render(look, albedo: albedo, size: 96, shader: shader)
         guard let image else { return }
         if swatches.count > 512 { swatches.removeAll(keepingCapacity: true) }
         swatches[key] = image
@@ -39,11 +39,10 @@ import SwiftUI
     }
 
     /// A lit sphere: key and fill lights, a sky-to-ground ambient, GGX specular and the albedo map in sphere UVs.
-    @concurrent nonisolated static func render(_ m: VisualMaterial, albedo: Texture2D?, size: Int) async -> CGImage? {
+    @concurrent nonisolated static func render(_ m: VisualMaterial, albedo: Texture2D?, size: Int, shader: ShaderProgram? = nil) async -> CGImage? {
         let level = albedo?.levels.last { $0.width >= 48 && $0.height >= 48 } ?? albedo?.levels.first
         var bytes = [UInt8](repeating: 0, count: size * size * 4)
         let keyLight = normalized(V3(-0.55, 0.7, 0.55)), fill = normalized(V3(0.8, 0.1, 0.4))
-        let r = max(0.045, m.roughness)
         let glass = m.shading == .glass
         for py in 0..<size {
             for px in 0..<size {
@@ -53,8 +52,12 @@ import SwiftUI
                 guard coverage > 0 else { continue }
                 let n = V3(x, y, sqrtf(max(0, 1 - min(1, d2))))
                 var base = m.color
+                let u = atan2f(n.x, n.z) / (2 * .pi) + 0.5, v = acosf(max(-1, min(1, n.y))) / .pi
+                let graph = shader?.sample(uv: V2(u,v), facing: n.z, roughness: m.roughness, metallic: m.metallic)
+                if let graph { base *= graph.tint }
+                let r = max(0.045, graph?.roughness ?? m.roughness)
+                let metal = graph?.metallic ?? m.metallic
                 if let level {
-                    let u = atan2f(n.x, n.z) / (2 * .pi) + 0.5, v = acosf(max(-1, min(1, n.y))) / .pi
                     let tx = min(level.width - 1, Int(u * Float(level.width))), ty = min(level.height - 1, Int(v * Float(level.height)))
                     let t = level[ty * level.width + tx]
                     base *= V3(t.x, t.y, t.z)
@@ -63,12 +66,12 @@ import SwiftUI
                 let iorF0 = ((ior - 1) / (ior + 1)) * ((ior - 1) / (ior + 1)) * (m.specular ?? 1)
                 let specTint = m.specularTint ?? V3(repeating: 1)
                 let dielF0 = V3(min(1, iorF0 * specTint.x), min(1, iorF0 * specTint.y), min(1, iorF0 * specTint.z))
-                let tr = (m.transmission ?? 0) * (1 - m.metallic)
+                let tr = (m.transmission ?? 0) * (1 - metal)
                 let coat = m.clearcoat ?? 0, coatR = max(0.03, m.clearcoatRoughness ?? 0.03)
                 let sheen = m.sheen ?? 0, sheenColor = (m.sheenTint ?? V3(repeating: 1)) * sheen
-                let sss = (m.subsurface ?? 0) * (1 - m.metallic)
-                let diffuse = base * (1 - m.metallic) * (glass ? 0.35 : (1 - tr))
-                let f0 = dielF0 * (1 - m.metallic) + base * m.metallic
+                let sss = (m.subsurface ?? 0) * (1 - metal)
+                let diffuse = base * (1 - metal) * (glass ? 0.35 : (1 - tr))
+                let f0 = dielF0 * (1 - metal) + base * metal
                 let aniso = m.anisotropy ?? 0
                 let anisoRot = m.anisotropyRotation ?? 0
                 let msOn = m.energyCompensation == true
@@ -150,17 +153,19 @@ struct MaterialSwatch: View {
     let name: String
     let look: VisualMaterial
     let albedo: Texture2D?
+    var images = [String: Texture2D]()
     var size: CGFloat = 34
 
     var body: some View {
-        let key = MaterialStudio.key(look, albedo: albedo)
+        let key = MaterialStudio.key(look, albedo: albedo) + images.keys.sorted().compactMap { images[$0] }
+            .map { "#\(ObjectIdentifier($0).hashValue)" }.joined()
         ZStack {
             Circle().fill(Ink.inset).overlay(Circle().strokeBorder(Ink.border))
             if let image = studio.swatch(key, name: name) {
                 Image(decorative: image, scale: 1).resizable().interpolation(.high)
             }
         }.frame(width: size, height: size)
-            .task(id: key) { await studio.prepare(key, name: name, look: look, albedo: albedo) }
+            .task(id: key) { await studio.prepare(key, name: name, look: look, albedo: albedo, shader: look.shader(textures: images)) }
             .accessibilityHidden(true)
     }
 }
@@ -168,7 +173,10 @@ struct MaterialSwatch: View {
 extension Editor {
     func swatch(_ name: String, size: CGFloat = 34) -> MaterialSwatch? {
         guard let look = shownMaterial(name) ?? game.visualMaterial(named: name) else { return nil }
-        return MaterialSwatch(studio: materialStudio, name: name, look: look, albedo: look.texture.flatMap(game.texture), size: size)
+        var images = [String: Texture2D]()
+        for key in look.shaderGraph?.textureKeys ?? [] { images[key] = game.texture(key) }
+        return MaterialSwatch(studio: materialStudio, name: name, look: look, albedo: look.texture.flatMap(game.texture),
+                              images: images, size: size)
     }
 }
 #endif
