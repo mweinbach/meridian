@@ -467,9 +467,16 @@ public final class GLRenderer {
     }
 
     public func present(_ scene: RenderScene, settings: RenderSettings) throws {
+        try present(scene, settings: settings, x: 0, y: 0)
+    }
+
+    /// The editor presents at native scale inside its panels. Scaled resolves
+    /// use framebuffer-relative fragment coordinates and require a zero origin.
+    package func present(_ scene: RenderScene, settings: RenderSettings, x: Int, y: Int) throws {
+        precondition((x == 0 && y == 0) || settings.scale == 1)
         try render(scene, settings)
         gl.bindFBO(framebuffer, 0)
-        gl.viewport(0, 0, GLsizei(settings.width), GLsizei(settings.height))
+        gl.viewport(GLint(x), GLint(y), GLsizei(settings.width), GLsizei(settings.height))
         gl.activate(GLenum(GL_TEXTURE0))
         gl.bindTexture(tex2D, focused?.color ?? target.color)
         fullscreen(display, parameters: V4(exp2f(settings.exposure), Float(settings.renderWidth) / Float(settings.width),
@@ -507,6 +514,7 @@ public final class GLRenderer {
     }
 
     package func drawHUD(_ layout: PortableHUD, logicalSize: RenderSettings) throws {
+        gl.viewport(0, 0, GLsizei(logicalSize.width), GLsizei(logicalSize.height))
         if hud == nil { hud = try MissionHUD(gl) }
         hud?.draw(layout, settings: logicalSize)
         try check()

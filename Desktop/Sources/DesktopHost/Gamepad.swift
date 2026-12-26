@@ -3,13 +3,13 @@ import Meridian
 
 /// Open only the first available standard gamepad. Reacquire on disconnect
 /// or device add. SDL's axes use positive Y down, unlike the engine.
-final class SDLGamepadInput {
+package final class SDLGamepadInput {
     private var pad: OpaquePointer?
     private var controller = GamepadController()
-    var showsPrompts: Bool { controller.showsPrompts }
-    func useKeyboard() { controller.showsPrompts = false }
+    package var showsPrompts: Bool { controller.showsPrompts }
+    package func useKeyboard() { controller.showsPrompts = false }
 
-    init?() {
+    package init?() {
         guard SDL_InitSubSystem(SDL_INIT_GAMEPAD) else { return nil }
         refresh()
     }
@@ -19,7 +19,7 @@ final class SDLGamepadInput {
         SDL_QuitSubSystem(SDL_INIT_GAMEPAD)
     }
 
-    func refresh() {
+    package func refresh() {
         if let pad {
             if SDL_GamepadConnected(pad) { return }
             SDL_CloseGamepad(pad)
@@ -34,7 +34,7 @@ final class SDLGamepadInput {
         }
     }
 
-    func input(_ other: Input, window: OpaquePointer, game: Game) -> Input {
+    package func input(_ other: Input, window: OpaquePointer, game: Game) -> Input {
         guard let pad, SDL_GetKeyboardFocus() == window else { controller.reset(); return other }
         func axis(_ id: SDL_GamepadAxis) -> Float { Float(SDL_GetGamepadAxis(pad, id)) / 32768 }
         var sample = GamepadState(movement: V2(axis(SDL_GAMEPAD_AXIS_LEFTX), -axis(SDL_GAMEPAD_AXIS_LEFTY)),

@@ -1,12 +1,8 @@
+import DesktopHost
 import CSDL3
 import Foundation
 @_spi(MeridianShaders) import Meridian
 import MeridianGL
-
-struct PlayerError: Error, CustomStringConvertible {
-    let description: String
-    init(_ message: String = String(cString: SDL_GetError())) { description = message }
-}
 
 struct Options {
     var scene: URL?
@@ -23,27 +19,27 @@ struct Options {
         var args = CommandLine.arguments.dropFirst().makeIterator()
         while let option = args.next() {
             if option == "--mute" { mute = true; continue }
-            guard let value = args.next() else { throw PlayerError("Missing value for \(option)") }
+            guard let value = args.next() else { throw DesktopError("Missing value for \(option)") }
             switch option {
             case "--scene": scene = URL(fileURLWithPath: value)
             case "--sequence": sequence = value
             case "--replay": replay = URL(fileURLWithPath: value)
             case "--ticks":
-                guard let ticks = Int(value), (0...216000).contains(ticks) else { throw PlayerError("Invalid tick count") }
+                guard let ticks = Int(value), (0...216000).contains(ticks) else { throw DesktopError("Invalid tick count") }
                 self.ticks = ticks
             case "--smoke": smoke = URL(fileURLWithPath: value)
             case "--view":
                 guard let mode = ViewMode(rawValue: value) else {
-                    throw PlayerError("Expected fly, firstPerson or thirdPerson")
+                    throw DesktopError("Expected fly, firstPerson or thirdPerson")
                 }
                 view = mode
             case "--scale":
-                guard let scale = Float(value) else { throw PlayerError("Invalid render scale") }
+                guard let scale = Float(value) else { throw DesktopError("Invalid render scale") }
                 self.scale = scale
             case "--exposure":
-                guard let ev = Float(value) else { throw PlayerError("Invalid exposure") }
+                guard let ev = Float(value) else { throw DesktopError("Invalid exposure") }
                 exposure = ev
-            default: throw PlayerError("Unknown option: \(option)")
+            default: throw DesktopError("Unknown option: \(option)")
             }
         }
     }
@@ -183,7 +179,7 @@ func play(window: OpaquePointer, options: Options) throws {
         }
         if now >= feedbackUntil { feedback = nil }
         var width: Int32 = 0, height: Int32 = 0
-        guard SDL_GetWindowSizeInPixels(window, &width, &height) else { throw PlayerError() }
+        guard SDL_GetWindowSizeInPixels(window, &width, &height) else { throw DesktopError() }
         if width == 0 || height == 0 { SDL_Delay(50); continue }
         if !first && options.scale == nil { resolution.update(frameSeconds: dt) }
         let settings = try RenderSettings(width: Int(width), height: Int(height), scale: options.scale ?? resolution.scale,
@@ -200,26 +196,16 @@ func play(window: OpaquePointer, options: Options) throws {
             return
         }
         // A hidden Cocoa window has no display-link ticks to unblock swap.
-        if options.smoke == nil && !SDL_GL_SwapWindow(window) { throw PlayerError() }
+        if options.smoke == nil && !SDL_GL_SwapWindow(window) { throw DesktopError() }
         first = false
     }
 }
 
 func launch() throws {
     let options = try Options()
-    guard SDL_Init(SDL_INIT_VIDEO) else { throw PlayerError() }
-    defer { SDL_Quit() }
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE)
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3)
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3)
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG)
-    let flags = options.smoke == nil ? MeridianWindowFlags : MeridianSmokeFlags
-    guard let window = SDL_CreateWindow("Meridian", 1152, 648, flags) else { throw PlayerError() }
-    defer { SDL_DestroyWindow(window) }
-    guard let context = SDL_GL_CreateContext(window) else { throw PlayerError() }
-    defer { SDL_GL_DestroyContext(context) }
-    if options.smoke == nil { SDL_GL_SetSwapInterval(1) }
-    try play(window: window, options: options)
+    try withWindow(title: "Meridian", width: 1152, height: 648, hidden: options.smoke != nil) {
+        try play(window: $0, options: options)
+    }
 }
 
 do { try launch() } catch {
