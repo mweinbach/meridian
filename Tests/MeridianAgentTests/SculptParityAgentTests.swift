@@ -104,7 +104,7 @@ final class SculptParityAgentTests: XCTestCase {
         XCTAssertTrue(try message(#"{"op":"sculptSymmetrize","name":"ball","axis":"w"}"#).contains("x, y, z"))
     }
 
-    func testHiddenGroupsProtectFromEditsAndAreSessionOnly() throws {
+    func testHiddenGroupsProtectFromEditsAndAreSaved() throws {
         try ball()
         try send(#"{"op":"sculptMask","name":"ball","mask":{"kind":"normal","direction":[0,1,0],"angle":0.8}}"#)
         try send(#"{"op":"sculptGroups","name":"ball","groups":{"kind":"mask","group":1}}"#)
@@ -133,9 +133,10 @@ final class SculptParityAgentTests: XCTestCase {
         // Preview still succeeds when hiding a group.
         try send(#"{"op":"sculptGroups","name":"ball","showAll":true}"#)
         try send(#"{"op":"sculptGroups","name":"ball","hide":[1],"preview":{"views":["front"],"width":128,"height":128}}"#)
-        // Hidden groups are session-only, not saved in scene JSON.
         let saved = try session.game.save()
-        XCTAssertNil(saved.range(of: Data("hiddenGroups".utf8)))
+        let reopened = try session.game.fork()
+        try reopened.load(saved)
+        XCTAssertEqual(reopened.sculptNotes("ball").hiddenGroups, [1])
         // Missing both groups and visibility fields is refused.
         XCTAssertTrue(try message(#"{"op":"sculptGroups","name":"ball"}"#).contains("hide"))
     }

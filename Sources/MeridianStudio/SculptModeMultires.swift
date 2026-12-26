@@ -17,6 +17,8 @@ enum MultiresAction: Equatable {
 
 /// Panel draft state for multiresolution controls in sculpt mode.
 struct SculptMultiresDraft: Equatable {
+    /// Non-nil only while the user explicitly arms the next topology edit.
+    var topologyCheckpoint: String?
     var reprojectSource: String?
     var includeBase = false
     var bakeHigh: Int?
@@ -221,6 +223,22 @@ struct SculptMultiresPanel: View {
                     .controlSize(.small)
                     .help("Step level with D / ⇧D or Page Up / Page Down")
                 Spacer()
+            }
+            if let name = mode.multires.topologyCheckpoint {
+                TextField("New checkpoint name", text: Binding(get: { name }, set: { value in
+                    editor.changeSculptMode(store: false) { $0.multires.topologyCheckpoint = value }
+                })).textFieldStyle(.roundedBorder).controlSize(.small)
+                Text("The next topology edit will keep all levels in this checkpoint and edit level \(mr.activeLevel) as a plain sculpt. Restore it under Checkpoints.")
+                    .font(.caption).foregroundStyle(Ink.gold).fixedSize(horizontal: false, vertical: true)
+                Button("Cancel conversion") {
+                    editor.changeSculptMode(store: false) { $0.multires.topologyCheckpoint = nil }
+                }.controlSize(.small)
+            } else {
+                Button("Allow topology edit…") {
+                    editor.changeSculptMode(store: false) { $0.multires.topologyCheckpoint = "Before topology edit" }
+                }.controlSize(.small)
+                Text("Enable for remesh, trim, dynamic topology or Form. Saves all levels before conversion.")
+                    .font(.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
             }
             if mr.maxLevel > 0 {
                 Slider(value: Binding(get: { Double(mr.activeLevel) }, set: { editor.setMultiresLevel(Int($0.rounded())) }),

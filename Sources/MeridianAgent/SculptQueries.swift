@@ -128,7 +128,12 @@ extension AgentSession {
             fileBytes: game.sculptFileByteCount(name) ?? sculpt.fileByteCount,
             undoable: history.position, redoable: history.entries.count - history.position,
             checkpoints: history.checkpoints.isEmpty ? nil : history.checkpoints,
-            hiddenGroups: sculptDesk.hidden[name].flatMap { $0.isEmpty ? nil : $0.sorted() })
+            hiddenGroups: notes.hiddenGroups.isEmpty ? nil : notes.hiddenGroups.sorted())
+        for label in game.sculptCheckpointNames(name) where history.checkpoints[label] == nil {
+            // -1 means the state is saved but no longer on the linear undo stack.
+            if report.checkpoints == nil { report.checkpoints = [:] }
+            report.checkpoints?[label] = -1
+        }
         if let preview = a.fields["preview"] {
             report.preview = try sculptPreview(preview, name: name, sculpt: sculpt, before: nil, notes: notes, renderer: renderer)
         }

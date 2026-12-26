@@ -109,9 +109,10 @@ extension AgentSession {
         return try Sculpt.transformFormMeshes(meshes, position: position, yaw: yaw, pitch: pitch, roll: roll, scale: scale)
     }
 
-    /// Face group edits and session-only visibility (`hide`, `show`, `isolate`, `showAll`).
+    /// Face group edits and saved visibility (`hide`, `show`, `isolate`, `showAll`).
     func sculptGroupsCommand(_ a: Arguments, renderer: AgentRenderer) throws -> any Encodable {
-        let name = try a.string("name"), start = try sculptNamed(name)
+        let name = try a.string("name"), target = try prepareSculptTarget(name, a)
+        let start = target.start
         let hasEdit = a.fields["groups"] != nil
         let visibilityKeys = ["hide", "show", "isolate", "showAll"]
         let hasVisibility = visibilityKeys.contains { a.fields[$0] != nil }
@@ -123,9 +124,7 @@ extension AgentSession {
             guard case .object(let fields)? = a.fields["groups"] else { throw Fault("groups must be an object") }
             try next.apply(decodeSculpt(SculptGroups.self, .object(fields), at: "groups"))
         }
-        let previewOnly = try a.bool("previewOnly", default: false)
-        let previousHidden = sculptDesk.hidden[name] ?? []
-        var hidden = previousHidden
+        var hidden = game.sculptNotes(name).hiddenGroups
         if hasVisibility {
             func parseGroups(_ key: String) throws -> [Int32] {
                 try a.array(key).enumerated().map { i, item in
@@ -145,23 +144,9 @@ extension AgentSession {
             if a.fields["hide"] != nil { hidden.formUnion(try parseGroups("hide")) }
             if a.fields["show"] != nil { hidden.subtract(try parseGroups("show")) }
         }
-        // Apply visibility while drawing the preview so `preview` reflects the new state; restore on previewOnly or error.
-        sculptDesk.hidden[name] = hidden.isEmpty ? nil : hidden
-        do {
-            var report: SculptReport
-            if hasEdit {
-                report = try settleSculpt(name, from: start, to: next, label: "sculptGroups", a, renderer: renderer)
-            } else {
-                report = try sculptReport(name, start, since: nil, notes: game.sculptNotes(name), a, renderer: renderer)
-                if previewOnly { report.previewOnly = true }
-            }
-            report.hiddenGroups = hidden.isEmpty ? nil : hidden.sorted()
-            if previewOnly { sculptDesk.hidden[name] = previousHidden.isEmpty ? nil : previousHidden }
-            return report
-        } catch {
-            sculptDesk.hidden[name] = previousHidden.isEmpty ? nil : previousHidden
-            throw error
-        }
+        var report = try settleSculptTarget(name, target: target, to: next, label: "sculptGroups", hidden: hidden, a, renderer: renderer)
+        report.hiddenGroups = hidden.isEmpty ? nil : hidden.sorted()
+        return report
     }
 
     /// Resolve landmark/pixel points and `preview`/`view`/`sheet` on a `SculptMask` request.
@@ -242,9 +227,9 @@ extension AgentSession {
         return (try decodeSculpt(SculptMask.self, .object(placed), at: place), missed)
     }
 
-    /// Visible groups for `name` under its session-only hidden set.
+    /// Visible groups for `name` under its saved hidden set.
     func sculptVisibleGroups(for name: String, on sculpt: Sculpt) -> (groups: [Int32]?, allHidden: Bool) {
-        let hidden = sculptDesk.hidden[name] ?? []
+        let hidden = game.sculptNotes(name).hiddenGroups
         guard let visible = Sculpt.visibleGroups(in: sculpt.faceGroups, hiding: hidden) else { return (nil, false) }
         return (visible, visible.isEmpty)
     }

@@ -256,8 +256,8 @@ extension Editor {
         stroke.holdBorders = settings.holdBorders
         stroke.tiltStrength = settings.tiltStrength
         stroke.groups = sculptVisibleGroups
-        // A sculpt with subdivision levels keeps its faces: no detail, and the simplify brush is refused when pressed.
-        if (mode.detail.enabled || used == .simplify) && !used.isPainting && game.multires(mode.name) == nil {
+        if (mode.detail.enabled || used == .simplify) && !used.isPainting
+            && (game.multires(mode.name) == nil || mode.multires.topologyCheckpoint != nil) {
             stroke.detail = mode.detail.engine(fallbackMeters: mode.detail.meters(radius: mode.radius, pixelsPerMeter: nil))
         }
         return (stroke, method, settings.trail)
@@ -266,9 +266,8 @@ extension Editor {
     private func beginSculptStroke(_ brush: SculptBrush, at p: V2, view: ViewRays, keys: SculptKeys,
                                    pressure: Float?, tilt: V2?, rotation: Float?) {
         guard let mode = sculptMode, let bench = sculptBench, let made = sculptStroke(brush, keys: keys) else { return }
-        if made.stroke.brush == .simplify, game.multires(mode.name) != nil {
-            report(StudioError.message("Sculpt \(mode.name) has subdivision levels, and the simplify brush rebuilds its faces. Export a level first."))
-            return
+        if SculptAction.stroke(made.stroke).rebuildsTopology, game.multires(mode.name) != nil {
+            do { try checkSculptConversion(mode.name) } catch { report(error); return }
         }
         endSculptPreview(apply: false)
         guard let hit = sculptHit(p, view: view) else { return }

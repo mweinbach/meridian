@@ -1782,6 +1782,7 @@ public final class Game {
         var sculpts: [String: String]? = nil
         /// Landmarks and stroke counts of sculpts that have any.
         var sculptNotes: [String: SculptNotes]? = nil
+        var sculptCheckpoints: [String: [String: SavedSculptCheckpoint]]? = nil
         /// Material references inherited by sculpts (and shapes exported from them).
         var sculptMaterials: [String: [SculptPartMaterial]]? = nil
         /// Compact half-float smoke grids populated only by `SimulationCache` (`nil` in `save()`).
@@ -1850,6 +1851,7 @@ public final class Game {
                                 bindings: assets.rigging.bindings.isEmpty ? nil : assets.rigging.bindings,
                                 sculpts: assets.sculptKeys(),
                                 sculptNotes: assets.sculptNotes.isEmpty ? nil : assets.sculptNotes,
+                                sculptCheckpoints: assets.sculptCheckpoints.isEmpty ? nil : assets.sculptCheckpoints,
                                 sculptMaterials: assets.sculptMaterials.isEmpty ? nil : assets.sculptMaterials)
     }
 
@@ -1962,6 +1964,7 @@ public final class Game {
         }
         try library.restoreSculpts(snapshot.sculpts ?? [:], fromFiles: root != nil)
         try library.restoreSculptNotes(snapshot.sculptNotes ?? [:])
+        try library.restoreSculptCheckpoints(snapshot.sculptCheckpoints ?? [:])
         if let sky = snapshot.environment?.skyLight, library.probes[sky.map] == nil { throw SceneError.missingAsset(sky.map) }
         if let presets = snapshot.environmentPresets {
             guard presets.count <= 128 else { throw corrupt("it has \(presets.count) environment presets; at most 128") }

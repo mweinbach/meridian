@@ -90,7 +90,7 @@ All multires operations share the engine types in `MultiresSculpt` and register 
 | `multiresExport` | `name`, `as` | `level` `0...maxLevel` (default `activeLevel`), `kind` (`"mesh"` default or `"shape"`), `path` (`.obj`, only for `"mesh"`, default `@models/<as>.obj`), `overwrite`, `previewOnly` |
 | `multiresInfo` | `name` | `preview` |
 
-Existing sculpt commands `sculptStrokes`, `sculptFilter`, `sculptMask`, `sculptGroups`, and `sculptTransform` accept an optional `level` (`0...maxLevel`) when targeting a multires sculpt and switch the active level to it. Passing `level` to a plain sculpt is refused. `sculptForm` and `sculptRemesh` are refused on multires sculpts because they replace topology; export a level or reproject onto a new cage instead.
+Existing sculpt commands `sculptStrokes`, `sculptFilter`, `sculptMask`, `sculptGroups`, and `sculptTransform` accept an optional `level` (`0...maxLevel`) when targeting a multires sculpt and switch the active level to it. Passing `level` to a plain sculpt is refused. For edits that rebuild faces, choose **Allow topology edit…** in Studio or supply a new `topologyCheckpoint` on the agent operation. This snapshots the entire hierarchy and edits the active level as a plain surface, with one step for undo. Use **Checkpoints** or `sculptRestore` to recover the original hierarchy after saving and reopening. See [Named checkpoints and topology changes](Sculpting.md#named-checkpoints-and-topology-changes) for detail transfer limits and examples.
 
 ## Shape stack and skinning
 

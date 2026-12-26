@@ -64,6 +64,7 @@ struct SculptStep {
         case swap(before: Sculpt, after: Sculpt)
         case notes(before: SculptNotes, after: SculptNotes)
         case multires(before: MultiresSculpt, after: MultiresSculpt)
+        case restore(before: SculptState, after: SculptState)
     }
     let name: String
     let edit: Edit
@@ -78,6 +79,9 @@ struct SculptStep {
         case .change(let change): return change.memoryFootprint
         case .swap(let before, let after): return (before.vertexCount + after.vertexCount) * 48
         case .notes: return 128
+        case .restore(let before, let after):
+            return (before.multires?.fileByteCount ?? before.sculpt.fileByteCount)
+                + (after.multires?.fileByteCount ?? after.sculpt.fileByteCount)
         case .multires(let before, let after): return 128 + after.changedBytes(from: before)
         }
     }
@@ -153,8 +157,9 @@ extension Editor {
         let size = sculpt.bounds.high - sculpt.bounds.low
         var mode = SculptMode(entity: item.id, name: item.mesh, radius: max(1e-4, size.max() * 0.06))
         if let file = SculptModeFile.read(in: root) { mode.take(file) }
+        mode.hidden = game.sculptNotes(item.mesh).hiddenGroups
         let splitParts = !game.sculptMaterials(item.mesh).isEmpty
-        do { sculptBench = try SculptBench(entity: item.id, name: item.mesh, sculpt: sculpt, mask: mode.showMask, groups: mode.showGroups, splitParts: splitParts) } catch {
+        do { sculptBench = try SculptBench(entity: item.id, name: item.mesh, sculpt: sculpt, hidden: mode.hidden, mask: mode.showMask, groups: mode.showGroups, splitParts: splitParts) } catch {
             report(error)
             return
         }
@@ -235,19 +240,24 @@ extension Editor {
         if case .multires(let multiresAction) = action {
             return try applyMultiresAction(name, label: label, multiresAction)
         }
+        // These are committed by their own handlers. They have no in-place
+        // Sculpt.apply implementation and must never trigger a conversion here.
+        switch action {
+        case .form, .notes: return false
+        default: break
+        }
         guard !playing else { throw StudioError.message("Stop the game to edit sculpt \(name)") }
         guard var sculpt = game.sculpt(name) else { throw StudioError.message("No sculpt named \(name)") }
         guard sculptBench?.session == nil || sculptBench?.name != name else { throw StudioError.message("Sculpt \(name) is under a stroke") }
         finishGesture()
         let before = sculpt, notesBefore = game.sculptNotes(name), state = editorState
+        if game.multires(name) != nil, action.rebuildsTopology {
+            try checkSculptConversion(name)
+            if let change = try action.apply(to: &sculpt, alphas: alphas), change.isEmpty { return false }
+            try commitSculptConversion(sculpt, name: name, label: label, action: action, before: state)
+            return true
+        }
         if let beforeMR = game.multires(name) {
-            switch action {
-            case .remesh, .voxelRemesh, .quadRemesh, .subdivide, .form, .enableDynamicTopology, .disableDynamicTopology, .detailFlood, .trim:
-                throw StudioError.message("Sculpt \(name) has subdivision levels, and a remesh, subdivision, form, trim or dynamic topology rebuilds its faces. Export a level or use Reproject instead.")
-            case .stroke(let stroke) where stroke.detail != nil || stroke.brush == .simplify:
-                throw StudioError.message("Sculpt \(name) has subdivision levels, and dynamic topology rebuilds its faces. Export a level first.")
-            default: break
-            }
             if let change = try action.apply(to: &sculpt, alphas: alphas), change.isEmpty { return false }
             var afterMR = beforeMR
             try afterMR.commit(sculpt)
@@ -296,6 +306,10 @@ extension Editor {
         let change = session.finish()
         guard !change.isEmpty else { return }
         do {
+            if game.multires(name) != nil, SculptAction.stroke(session.stroke).rebuildsTopology {
+                try commitSculptConversion(session.sculpt, name: name, label: "Dynamic stroke", action: .stroke(session.stroke), before: state)
+                return
+            }
             let edit: SculptStep.Edit
             if let beforeMR = game.multires(name) {
                 var afterMR = beforeMR
@@ -319,6 +333,8 @@ extension Editor {
     func travelSculpt(_ step: SculptStep, backwards: Bool) throws {
         guard var sculpt = game.sculpt(step.name) else { throw StudioError.message("Sculpt \(step.name) is no longer in the scene") }
         switch step.edit {
+        case .restore(let before, let after):
+            try game.restoreSculpt(backwards ? before : after, named: step.name)
         case .multires(let before, let after):
             try game.setMultires(backwards ? before : after, named: step.name)
         case .change(let change):
@@ -369,7 +385,12 @@ extension Editor {
             }
             return
         }
-        do { try bench.show(sculpt) } catch { report(error) }
+        do {
+            try bench.show(sculpt)
+            let hidden = game.sculptNotes(mode.name).hiddenGroups
+            try bench.hide(hidden)
+            if mode.hidden != hidden { changeSculptMode(store: false) { $0.hidden = hidden } }
+        } catch { report(error) }
     }
 
     // MARK: Masks, groups, filters and the transform
@@ -408,9 +429,10 @@ extension Editor {
     var sculptGroupNumbers: [Int32] { sculptBench?.groupNumbers ?? [] }
 
     func setSculptHidden(_ hidden: Set<Int32>) {
-        guard let bench = sculptBench else { return }
-        do { try bench.hide(hidden) } catch { report(error) }
-        changeSculptMode { $0.hidden = hidden }
+        guard let bench = sculptBench, bench.session == nil else { return }
+        if applySculptNotes("Face group visibility", update: { notes, _ in notes.hiddenGroups = hidden }) {
+            syncSculptBench()
+        }
     }
 
     /// Hide every group but `group`, or show them all when only it shows already.
@@ -456,7 +478,11 @@ extension Editor {
         do {
             _ = try action.apply(to: &surface, alphas: sculptAlphas)
             try bench.show(surface)
-        } catch { report(error) }
+        } catch {
+            bench.preview = nil
+            syncSculptBench()
+            report(error)
+        }
         invalidate()
     }
 
@@ -527,7 +553,10 @@ extension Editor {
         guard let mode = sculptMode, let sculpt = game.sculpt(mode.name) else { return }
         if enabled {
             if game.multires(mode.name) != nil {
-                report(StudioError.message("Sculpt \(mode.name) has subdivision levels, and dynamic topology rebuilds its faces. Export a level first."))
+                do {
+                    try applySculpt(mode.name, label: "Enable dynamic topology", .enableDynamicTopology(mode.symmetry))
+                    changeSculptMode { $0.detail.enabled = true }
+                } catch { report(error) }
                 return
             }
             if !sculpt.isDynamicTopology {

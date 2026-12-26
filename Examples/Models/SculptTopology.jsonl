@@ -1,0 +1,15 @@
+# Two levels of detail, a selector mask, and an explicit conversion on level 1.
+{"op":"reset","terrain":false,"seed":7}
+{"op":"shape","name":"cage","kind":"box","edits":[{"kind":"unwrap"}]}
+{"op":"multiresCreate","name":"clay","shape":"cage","levels":2}
+{"op":"sculptMask","name":"clay","level":2,"mask":{"kind":"select","selector":{"kind":"normal","direction":[0,1,0],"angle":0.9}}}
+{"op":"sculptGroups","name":"clay","groups":{"kind":"mask","group":9}}
+{"op":"sculptGroups","name":"clay","hide":[9]}
+{"op":"multiresLevel","name":"clay","level":1}
+{"op":"sculptRemesh","name":"clay","size":0.08,"topologyCheckpoint":"original levels"}
+# The current surface is plain. Save it separately before trying a restore.
+{"op":"sculptCheckpoint","name":"clay","checkpoint":"remeshed"}
+{"op":"sculptRestore","name":"clay","checkpoint":"original levels","previewOnly":true}
+{"op":"sculptRestore","name":"clay","checkpoint":"original levels"}
+{"op":"multiresLevel","name":"clay","level":2}
+{"op":"sculptInfo","name":"clay"}

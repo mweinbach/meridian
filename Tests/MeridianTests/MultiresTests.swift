@@ -445,6 +445,54 @@ final class MultiresTests: XCTestCase {
 
     // MARK: - Scene, shape stack, skinning and baking
 
+    func testSculptCheckpointPreservesDetailAcrossTopologyChangeAndDiskLoad() throws {
+        let root = try folder(), game = Game(terrain: false)
+        try game.createMultires("head", from: .polygons(SculptFixtures.ball(1)), levels: 2, path: "Models/head.sculpt")
+        try game.editMultires("head") { mr in
+            var fine = try mr.sculpt(at: 2)
+            try fine.apply(draw(at: V3(0, 1, 0), V3(0, 1, 0), radius: 0.5))
+            try fine.apply(SculptMask(.gradient, from: V3(0, -1, 0), to: V3(0, 1, 0)))
+            try fine.apply(SculptGroups(.mask, group: 4))
+            try mr.commit(fine, at: 2)
+            try mr.setLevel(0)
+        }
+        let full = try XCTUnwrap(game.multires("head"))
+        let fine = try full.sculpt(at: 2)
+        XCTAssertTrue(fine.masks.contains { $0 > 0 && $0 < 1 })
+        XCTAssertTrue(fine.faceGroups.contains(4))
+        var notes = game.sculptNotes("head")
+        notes.hiddenGroups = [4]
+        try game.setSculptNotes(notes, for: "head")
+        let active = try XCTUnwrap(game.sculpt("head"))
+        let other = try active.subdivided(levels: 1)
+        XCTAssertThrowsError(try game.setSculpt(other, named: "head"))
+        XCTAssertEqual(game.multires("head")?.key, full.key)
+        try game.saveSculptCheckpoint("existing", for: "head")
+        XCTAssertThrowsError(try game.setTopologyEdit(other, named: "head", checkpoint: "existing"))
+        XCTAssertEqual(game.multires("head")?.key, full.key)
+        try game.setTopologyEdit(other, named: "head", checkpoint: "unmodified")
+        XCTAssertNil(game.multires("head"))
+        try game.setSculptNotes(SculptNotes(), for: "head")
+        _ = try game.writeSculpts(assetRoot: root)
+        let saved = try game.save()
+        let reopened = Game(terrain: false)
+        try reopened.load(saved, assetRoot: root)
+        XCTAssertTrue(reopened.sculptNotes("head").hiddenGroups.isEmpty)
+        XCTAssertEqual(reopened.sculptCheckpointNames("head"), ["existing", "unmodified"])
+        try reopened.restoreSculptCheckpoint("unmodified", for: "head")
+        let restored = try XCTUnwrap(reopened.multires("head"))
+        XCTAssertEqual(restored.key, full.key)
+        XCTAssertEqual(restored.activeLevel, 0)
+        let recovered = try restored.sculpt(at: 2)
+        XCTAssertEqual(recovered.positions, fine.positions)
+        XCTAssertEqual(recovered.masks, fine.masks)
+        XCTAssertEqual(recovered.faceGroups, fine.faceGroups)
+        XCTAssertEqual(reopened.sculptNotes("head"), notes)
+        reopened.removeSculptCheckpoint("existing", for: "head")
+        XCTAssertThrowsError(try reopened.restoreSculptCheckpoint("existing", for: "head"))
+        XCTAssertEqual(reopened.multires("head")?.key, full.key)
+    }
+
     func testGameLibrarySaveLoadAndDirtyWrite() throws {
         let root = try folder()
         let game = Game(terrain: false)

@@ -28,6 +28,78 @@ final class MultiresCommandTests: XCTestCase {
         try XCTUnwrap(value.at(path)?.number, path, file: file, line: line)
     }
 
+    func testTopologyConversionReopensFullHierarchyAndVisibility() throws {
+        try send(#"{"op":"shape","name":"cage","kind":"box","edits":[{"kind":"unwrap"}]}"#)
+        try send(#"{"op":"multiresCreate","name":"clay","shape":"cage","levels":2}"#)
+        try send(#"{"op":"sculptMask","name":"clay","level":2,"mask":{"kind":"select","selector":{"kind":"normal","direction":[0,1,0],"angle":0.9}}}"#)
+        try send(#"{"op":"sculptGroups","name":"clay","groups":{"kind":"mask","group":9}}"#)
+        try send(#"{"op":"sculptGroups","name":"clay","hide":[9],"previewOnly":true}"#)
+        XCTAssertTrue(session.game.sculptNotes("clay").hiddenGroups.isEmpty)
+        try send(#"{"op":"sculptGroups","name":"clay","hide":[9]}"#)
+        try send(#"{"op":"sculptFilter","name":"clay","level":1,"filter":{"kind":"inflate","distance":0.01}}"#)
+        let original = try XCTUnwrap(session.game.multires("clay"))
+        XCTAssertEqual(original.activeLevel, 1)
+        XCTAssertEqual(original.maskLevel, 2)
+        let fine = try original.sculpt(at: 2)
+        XCTAssertTrue(fine.masks.contains { $0 > 0 })
+        XCTAssertTrue(fine.faceGroups.contains(9))
+
+        // Building on a temporary value cannot leak a conversion, even after a successful preview.
+        try send(#"{"op":"sculptDynamicTopology","name":"clay","enabled":true,"topologyCheckpoint":"levels","previewOnly":true}"#)
+        try send(#"{"op":"sculptRemesh","name":"clay","size":-1,"topologyCheckpoint":"levels"}"#, ok: false)
+        XCTAssertTrue(session.game.sculptCheckpointNames("clay").isEmpty)
+        XCTAssertEqual(session.game.multires("clay")?.key, original.key)
+        try send(#"{"op":"sculptDynamicTopology","name":"clay","enabled":true,"topologyCheckpoint":"levels"}"#)
+        XCTAssertNil(session.game.multires("clay"))
+        XCTAssertTrue(try XCTUnwrap(session.game.sculpt("clay")).isDynamicTopology)
+        try send(#"{"op":"sculptUndo","name":"clay"}"#)
+        XCTAssertEqual(session.game.multires("clay")?.key, original.key)
+        try send(#"{"op":"sculptRedo","name":"clay"}"#)
+        XCTAssertNil(session.game.multires("clay"))
+        try send(#"{"op":"sculptDynamicTopology","name":"clay","enabled":false}"#)
+        let live = try XCTUnwrap(session.game.sculpt("clay")).key
+        _ = try session.game.writeSculpts(assetRoot: root)
+        let bytes = try session.game.save()
+        session = try AgentSession(workspace: root)
+        try session.game.load(bytes, assetRoot: root)
+        let info = try send(#"{"op":"sculptInfo","name":"clay"}"#)
+        XCTAssertEqual(try info.at("/hiddenGroups"), .array([.integer(9)]))
+        XCTAssertEqual(try number(info, "/checkpoints/levels"), -1)
+        try send(#"{"op":"sculptRestore","name":"clay","checkpoint":"levels","previewOnly":true}"#)
+        XCTAssertNil(session.game.multires("clay"))
+        try send(#"{"op":"sculptUndo","name":"clay","to":"levels"}"#)
+        XCTAssertEqual(session.game.multires("clay")?.key, original.key)
+        XCTAssertEqual(try session.game.multires("clay")?.sculpt(at: 2).masks, fine.masks)
+        try send(#"{"op":"sculptUndo","name":"clay"}"#)
+        XCTAssertNil(session.game.multires("clay"))
+        XCTAssertEqual(session.game.sculpt("clay")?.key, live)
+        try send(#"{"op":"sculptRedo","name":"clay"}"#)
+        XCTAssertEqual(session.game.multires("clay")?.key, original.key)
+        try send(#"{"op":"sculptForm","name":"clay","topologyCheckpoint":"levels","form":{"kind":"sphere","radius":0.2}}"#, ok: false)
+        XCTAssertEqual(session.game.multires("clay")?.key, original.key)
+    }
+
+    func testTopologyCommandsAtDifferentActiveLevels() throws {
+        try send(#"{"op":"shape","name":"cage","kind":"box","edits":[{"kind":"unwrap"}]}"#)
+        try send(#"{"op":"multiresCreate","name":"clay","shape":"cage","levels":2}"#)
+        try send(#"{"op":"multiresLevel","name":"clay","level":0}"#)
+        let coarse = session.game.multires("clay")?.key
+        try send(#"{"op":"sculptRemesh","name":"clay","topologyCheckpoint":"base","size":0.15}"#)
+        XCTAssertNil(session.game.multires("clay"))
+        try send(#"{"op":"sculptRestore","name":"clay","checkpoint":"base"}"#)
+        XCTAssertEqual(session.game.multires("clay")?.key, coarse)
+        try send(#"{"op":"multiresLevel","name":"clay","level":2}"#)
+        let high = session.game.multires("clay")?.key
+        try send(#"{"op":"sculptForm","name":"clay","topologyCheckpoint":"form","size":0.09,"form":{"kind":"sphere","radius":0.3,"position":[0.4,0,0]}}"#)
+        XCTAssertNil(session.game.multires("clay"))
+        try send(#"{"op":"sculptUndo","name":"clay"}"#)
+        XCTAssertEqual(session.game.multires("clay")?.key, high)
+        try send(#"{"op":"sculptTrim","name":"clay","topologyCheckpoint":"trim","box":[[0,0.7],[1,1]],"view":"front","orthographic":true}"#)
+        XCTAssertNil(session.game.multires("clay"))
+        try send(#"{"op":"sculptUndo","name":"clay"}"#)
+        XCTAssertEqual(session.game.multires("clay")?.key, high)
+    }
+
     func testLifecycleLevelStrokesUndoAndRefusals() throws {
         try send(#"{"op":"shape","name":"cage","kind":"box","edits":[{"kind":"unwrap"}]}"#)
 

@@ -104,7 +104,7 @@ extension Sculpt {
         }
     }
 
-    /// Validate a session checkpoint name: 1...160 characters.
+    /// Validate a checkpoint name: 1...160 characters.
     public static func validateCheckpointName(_ name: String) throws {
         guard !name.isEmpty, name.count <= 160 else {
             throw ModelingError("A checkpoint needs a name of 1...160 characters")

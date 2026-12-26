@@ -17,6 +17,8 @@ struct SculptFormDraft: Equatable {
     var primitive = SculptFormPrimitive.sphere
     /// When non-nil, combines this project asset (shape, sculpt, model or mesh) instead of `primitive`.
     var asset: String?
+    /// Object-local children of a single placement, editable as sculptForm JSON.
+    var tree: String?
     /// True once initialized to a position and scale relative to the sculpt.
     var placed = false
     var position = V3.zero
@@ -41,7 +43,17 @@ struct SculptFormDraft: Equatable {
     var sharpAngle: Float?
 
     /// The `FormNode` matching this primitive's geometry and pose.
-    func node() -> FormNode {
+    func node() -> FormNode { posed(primitiveNode()) }
+
+    func sourceNode() throws -> FormNode {
+        guard let tree else { return node() }
+        let child = try JSONDecoder().decode(FormNode.self, from: Data(tree.utf8))
+        var root = FormNode(kind: "union")
+        root.children = [child]
+        return posed(root)
+    }
+
+    func primitiveNode() -> FormNode {
         var node = FormNode(kind: primitive.rawValue)
         switch primitive {
         case .sphere: node.radius = 0.5
@@ -64,6 +76,11 @@ struct SculptFormDraft: Equatable {
             node.radius = 0.4
             node.tubeRadius = min(0.39, max(0.01, tubeRadius))
         }
+        return node
+    }
+
+    private func posed(_ source: FormNode) -> FormNode {
+        var node = source
         if position != .zero { node.position = position }
         let rad = Float.pi / 180
         if turn != .zero {
@@ -151,28 +168,39 @@ extension Editor {
     }
 
     /// Combine the current Form draft into the sculpt as one undo step.
-    func applySculptForm() {
+    func applySculptForm(preview: Bool = false) {
         guard let mode = sculptMode, let sculpt = game.sculpt(mode.name) else { return }
         let draft = mode.form
         let options = sculptFormOptions(draft, on: sculpt)
         let rad = Float.pi / 180
-        let recipe: FormRecipe? = draft.asset == nil ? FormRecipe(form: draft.node(), detail: options.size) : nil
-        let action = SculptFormAction(
-            mode: draft.mode, options: options, group: draft.group, blend: draft.blend,
-            recipe: recipe, asset: draft.asset, position: draft.position,
-            yaw: draft.turn.y * rad, pitch: draft.turn.x * rad, roll: draft.turn.z * rad, scale: draft.scale
-        )
         let label = draft.mode == .add ? "Add form" : draft.mode == .carve ? "Carve form" : "Intersect form"
         do {
             guard !playing else { throw StudioError.message("Stop the game to edit sculpt \(mode.name)") }
             guard sculptBench?.session == nil else { throw StudioError.message("Sculpt \(mode.name) is under a stroke") }
-            guard game.multires(mode.name) == nil else {
-                throw StudioError.message("Sculpt \(mode.name) has subdivision levels, and a form rebuilds its faces. Export a level or use Reproject instead.")
-            }
+            endSculptPreview(apply: false)
+            if preview, sculptBench == nil { return }
+            if !preview, game.multires(mode.name) != nil { try checkSculptConversion(mode.name) }
+            let recipe = draft.asset == nil ? try FormRecipe(form: draft.sourceNode(), detail: options.size) : nil
+            let action = SculptFormAction(
+                mode: draft.mode, options: options, group: draft.group, blend: draft.blend,
+                recipe: recipe, asset: draft.asset, position: draft.position,
+                yaw: draft.turn.y * rad, pitch: draft.turn.x * rad, roll: draft.turn.z * rad, scale: draft.scale
+            )
             finishGesture()
             let meshes = try sculptFormMeshes(action)
             let before = sculpt, notesBefore = game.sculptNotes(mode.name), state = editorState
             let made = try sculpt.combined(with: meshes, action.mode, action.options, group: action.group, blend: action.blend)
+            if preview {
+                guard let bench = sculptBench else { return }
+                bench.preview = sculpt
+                try bench.show(made.sculpt)
+                invalidate()
+                return
+            }
+            if game.multires(mode.name) != nil {
+                try commitSculptConversion(made.sculpt, name: mode.name, label: label, action: .form(action), before: state)
+                return
+            }
             try game.setSculpt(made.sculpt, named: mode.name)
             let notesAfter = game.sculptNotes(mode.name)
             let step = SculptStep(name: mode.name, edit: .swap(before: before, after: made.sculpt), action: .form(action),
@@ -180,7 +208,10 @@ extension Editor {
                                   notesAfter: notesBefore == notesAfter ? nil : notesAfter)
             record(label, .sculpt(step), before: state)
             syncSculptBench()
-        } catch { report(error) }
+        } catch {
+            endSculptPreview(apply: false)
+            report(error)
+        }
     }
 
     func sculptFormHandles(view: ViewRays) -> (center: V2, axes: [V2])? {
@@ -215,6 +246,8 @@ extension Editor {
 
     /// Cached local-space edges of the current form ghost.
     private func sculptFormGhostEdges(_ draft: SculptFormDraft, bench: SculptBench) -> [(V3, V3)] {
+        // Show a tree using the exact combined preview, never a stand-in primitive.
+        if draft.asset == nil, draft.tree != nil { return [] }
         let key: String
         if let asset = draft.asset { key = "asset:\(asset)" }
         else { key = "prim:\(draft.primitive.rawValue):\(draft.round.bitPattern):\(draft.tubeRadius.bitPattern)" }
@@ -396,12 +429,20 @@ struct SculptFormSection: View {
             Text("Intersect").tag(SculptFormMode.intersect)
         }.pickerStyle(.segmented).controlSize(.small)
         Picker("Source", selection: Binding(get: { draft.asset == nil }, set: { isPrim in
+            editor.endSculptPreview(apply: false)
             editor.changeSculptMode(store: false) { $0.form.asset = isPrim ? nil : editor.sculptFormAssets.first }
         })) {
             Text("Primitive").tag(true)
             Text("Asset").tag(false)
         }.pickerStyle(.segmented).controlSize(.small)
         if draft.asset == nil {
+            Toggle("Solid tree", isOn: Binding(get: { draft.tree != nil }, set: { on in
+                editor.endSculptPreview(apply: false)
+                editor.changeSculptMode(store: false) { $0.form.tree = on ? SculptRecipes.union : nil }
+            })).toggleStyle(.checkbox).controlSize(.small)
+            if let tree = draft.tree {
+                SculptFormTreeSection(editor: editor, draft: draft, tree: tree)
+            }
             Picker("Shape", selection: Binding(get: { draft.primitive }, set: { v in
                 editor.changeSculptMode(store: false) { $0.form.primitive = v }
             })) {
@@ -467,6 +508,12 @@ struct SculptFormSection: View {
                 Button("Show gizmo") { editor.selectSculptTool(.form) }
             }
         }.controlSize(.small)
+        if draft.asset == nil, draft.tree != nil {
+            HStack {
+                Button("Preview tree") { editor.applySculptForm(preview: true) }
+                Button("Cancel") { editor.endSculptPreview(apply: false) }
+            }.controlSize(.small)
+        }
         sculptNote("O shows the form ghost and gizmo. Drag an arrow to move, the ring to turn and the square to size. Calls Sculpt.combined.")
     }
 }
