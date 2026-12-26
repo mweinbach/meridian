@@ -35,25 +35,34 @@ extension Editor {
         var document = open.canvas.document
         do {
             try change(&document)
-            try document.validate()
-            guard document != open.canvas.document else { return }
-            let before = (revision: open.canvas.checkpoint(), bytes: open.bytes)
-            _ = try open.canvas.update(document) { self.readPaintFile(open.folder + "/" + $0, root: open.root) }
-            open.display.update()
-            let bytes = try open.canvas.document.encoded()
-            try writePaintFile(open.folder + "/paint.json", bytes, root: open.root)
-            open.bytes = bytes
-            keepPaintStep(open, before: before, after: bytes, label: label, coalesce: coalesce)
-            changePaint { mode in
-                mode.layer = Self.paintTarget(document, keeping: mode.layer)
-                if case .mask(let layer) = mode.shown, document.layer(layer)?.mask == nil {
-                    mode.shown = nil
-                    open.display.show(nil)
-                }
-                if let layer = mode.layer, document.layer(layer)?.mask == nil { mode.onMask = false }
-            }
-            invalidate()
+            try commitPaintDocument(document, to: open, label: label, coalesce: coalesce)
         } catch { report(error) }
+    }
+
+    func commitPaintDocument(_ document: SurfacePaint, to open: OpenPaint, label: String, coalesce: String? = nil) throws {
+        try document.validate()
+        guard document != open.canvas.document else { return }
+        let before = (revision: open.canvas.checkpoint(), bytes: open.bytes)
+        let bytes = try document.encoded()
+        do {
+            _ = try open.canvas.update(document) { self.readPaintFile(open.folder + "/" + $0, root: open.root) }
+            try writePaintFile(open.folder + "/paint.json", bytes, root: open.root)
+        } catch {
+            _ = try open.canvas.restore(before.revision)
+            throw error
+        }
+        open.display.update()
+        open.bytes = bytes
+        keepPaintStep(open, before: before, after: bytes, label: label, coalesce: coalesce)
+        changePaint { mode in
+            mode.layer = Self.paintTarget(document, keeping: mode.layer)
+            if case .mask(let layer) = mode.shown, document.layer(layer)?.mask == nil {
+                mode.shown = nil
+                open.display.show(nil)
+            }
+            if let layer = mode.layer, document.layer(layer)?.mask == nil { mode.onMask = false }
+        }
+        invalidate()
     }
 
     /// Change one layer's settings; its strokes, pixels, children and painted mask stay.

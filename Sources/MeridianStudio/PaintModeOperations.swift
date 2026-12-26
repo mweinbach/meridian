@@ -87,8 +87,14 @@ extension Editor {
 
     /// Names of every paint document in the project's texture folder.
     func paintDocumentNames() -> [String] {
-        guard let folder = try? SceneAsset.resolve(paintBase, root: root),
-              let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return [] }
+        (try? listedPaintDocuments()) ?? []
+    }
+
+    /// Save As must distinguish an empty texture folder from an unreadable one.
+    func listedPaintDocuments() throws -> [String] {
+        let folder = try SceneAsset.resolve(paintBase, root: root)
+        guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
         return names.filter { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0 + "/paint.json").path) }.sorted()
     }
 
@@ -156,8 +162,12 @@ extension Editor {
     }
 
     /// Write the caches of every open document; saving the scene does this.
-    func savePaintCaches() {
-        for open in paintBook.open where open.stroke == nil { savePaintCache(open) }
+    func savePaintCaches(missingOnly: Bool = false) {
+        for open in paintBook.open where open.stroke == nil {
+            if missingOnly, let file = try? SceneAsset.resolve(open.folder + "/" + SurfacePaintCanvas.cacheFile, root: open.root),
+               FileManager.default.fileExists(atPath: file.path) { continue }
+            savePaintCache(open)
+        }
     }
 
     // MARK: New document
@@ -299,7 +309,7 @@ extension Editor {
     func keepPaintStep(_ open: OpenPaint, before: (revision: PaintRevision, bytes: Data), after bytes: Data, label: String,
                                coalesce: String? = nil) {
         let after = open.canvas.checkpoint()
-        let step = PaintStep(name: open.name, folder: open.folder, root: open.root, before: before.bytes, after: bytes,
+        let step = PaintStep(name: open.name, before: before.bytes, after: bytes,
                              revisions: (before.revision, after), tileBytes: before.revision.bytes(notIn: after))
         record(HistoryRecord(label: label, change: .paint(step), before: editorState, after: editorState, coalesce: coalesce, time: Date()))
     }
@@ -308,7 +318,12 @@ extension Editor {
     /// canvas the step was taken on, else rebuild from the document, then write it.
     func travelPaint(_ step: PaintStep, backwards: Bool) throws {
         let target = backwards ? step.before : step.after, expected = backwards ? step.after : step.before
-        if let open = paintBook.find(step.name, root: step.root) {
+        // History follows Save As, including steps for documents evicted from the paint book.
+        let folder = try paintFolder(step.name), root = root
+        guard readPaintFile(folder + "/paint.json", root: root) == expected else {
+            throw StudioError.message("The layers in \(step.name) changed on disk. Reload them before undoing this edit.")
+        }
+        if let open = paintBook.find(step.name, root: root) {
             if open.stroke != nil, let before = open.before {
                 _ = try? open.canvas.restore(before.revision)
                 open.stroke = nil
@@ -316,7 +331,7 @@ extension Editor {
             }
             let revision = step.revisions.map { backwards ? $0.before : $0.after }
             if open.bytes != expected || revision.map({ (try? open.canvas.restore($0)) == nil }) ?? true {
-                _ = try open.canvas.update(SurfacePaint.decode(target)) { self.readPaintFile(step.folder + "/" + $0, root: step.root) }
+                _ = try open.canvas.update(SurfacePaint.decode(target)) { self.readPaintFile(folder + "/" + $0, root: root) }
             }
             open.bytes = target
             open.display.update()
@@ -326,7 +341,7 @@ extension Editor {
                 paintMode = mode
             }
         }
-        try writePaintFile(step.folder + "/paint.json", target, root: step.root)
+        try writePaintFile(folder + "/paint.json", target, root: root)
         invalidate()
     }
 
