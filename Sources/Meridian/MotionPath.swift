@@ -317,7 +317,7 @@ extension Game {
         func recordStack(_ stack: PoseStack?) {
             guard let stack else { return }
             if let joint {
-                for track in stack.joints ?? [] where track.joint == joint {
+                for track in (stack.joints ?? []) + (stack.bake?.joints ?? []) where track.joint == joint {
                     track.rotation?.forEach(recordCurve)
                     track.translation?.forEach(recordCurve)
                     track.scale?.forEach(recordCurve)

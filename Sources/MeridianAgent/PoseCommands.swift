@@ -18,7 +18,11 @@ extension Catalog {
         "joint": "joint with translation curves", "mode": "inPlace | accumulate"
     ])
     static let poseStack = Operation("Layers, joint keys and constraints, applied in that order after the clip.", [
-        "layers": "array of poseLayer", "joints": "array of jointTrack", "constraints": "array of poseConstraint"
+        "layers": "array of poseLayer", "joints": "array of jointTrack", "constraints": "array of poseConstraint",
+        "bake": "optional editable poseBake"
+    ])
+    static let poseBake = Operation("Solved keys that take over from the joint constraints in a closed range.", required: ["from", "to", "joints"], [
+        "from": "first owner tick", "to": "last owner tick", "joints": "unweighted override joint tracks"
     ])
     static let poseLayer = Operation("A clip blended over the motion below.", required: ["clip"], [
         "clip": "clip name on the actor's model", "blend": "override (default) | additive", "mask": "optional poseMask",
@@ -116,9 +120,10 @@ extension Catalog {
                                  required: ["model", "clip", "name"], [
             "model": "skinned model asset key", "clip": "clip to convert", "name": "new authored clip name", "tolerance": "poseTolerance"
         ]),
-        "bakePose": Operation("Replace an actor's joint constraints with override joint keys over a tick range.", required: ["entity"], owner.merging([
+        "bakePose": Operation("Bake joint constraints to editable keys in an inclusive range. Keeps all original tracks and constraints.", required: ["entity"], owner.merging([
             "from": "first tick, default 0", "to": "last tick, default the sequence end or the current world tick", "tolerance": "poseTolerance"
         ]) { a, _ in a }),
+        "removePoseBake": Operation("Remove the baked keys and resume live constraints throughout the stack.", required: ["entity"], owner),
         "setConstraintInverse": Operation("Compute and store the exact inverse transform on a childOf constraint at a tick so enabling it causes zero pop.",
                                           required: ["entity", "index"], owner.merging([
             "index": "0-based constraint index in the pose stack",
@@ -149,7 +154,7 @@ extension Catalog {
     /// Nested object schemas, for MCP and for checking unknown fields.
     static let poseSchemas: [String: Operation] = [
         "poseClip": poseClip, "jointCurves": jointCurves, "morphCurve": morphCurve, "rootMotion": rootMotion,
-        "poseStack": poseStack, "poseLayer": poseLayer, "poseMask": poseMask, "jointTrack": jointTrack,
+        "poseStack": poseStack, "poseBake": poseBake, "poseLayer": poseLayer, "poseMask": poseMask, "jointTrack": jointTrack,
         "poseConstraint": poseConstraint, "constraintTransform": constraintTransform, "poseTarget": poseTarget,
         "jointLimit": jointLimit, "poseTolerance": poseTolerance
     ]
@@ -168,7 +173,8 @@ extension Catalog {
                 case ("poseClip", "morphs"): try each("morphCurve")
                 case ("poseClip", "rootMotion"): try checkPose(item, "rootMotion", at: nested)
                 case ("poseStack", "layers"): try each("poseLayer")
-                case ("poseStack", "joints"): try each("jointTrack")
+                case ("poseStack", "bake"): try checkPose(item, "poseBake", at: nested)
+                case ("poseStack", "joints"), ("poseBake", "joints"): try each("jointTrack")
                 case ("poseStack", "constraints"): try each("poseConstraint")
                 case ("poseLayer", "mask"): try checkPose(item, "poseMask", at: nested)
                 case ("poseConstraint", "target"), ("poseConstraint", "pole"): try checkPose(item, "poseTarget", at: nested)

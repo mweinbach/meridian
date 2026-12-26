@@ -13,6 +13,17 @@ extension Assets {
         let model = models[entity.mesh], scene = model?.scene, rig = scene?.rig
         if stack.posesJoints && rig == nil { throw fail("layers, joint keys and joint constraints need a skinned model") }
         let range = span ?? -Curve.tickLimit...Curve.tickLimit
+        if let bake = stack.bake {
+            guard bake.from >= 0, bake.from <= bake.to, bake.to <= 1_000_000_000,
+                  bake.to - bake.from <= Int(PoseClip.maximumTicks),
+                  range.contains(Double(bake.from)), range.contains(Double(bake.to)) else {
+                throw fail("invalid bake range \(bake.from)...\(bake.to)")
+            }
+            guard !bake.joints.isEmpty, bake.joints.allSatisfy({ $0.blend != .additive && $0.weight == nil }) else {
+                throw fail("a bake needs unweighted override joint tracks")
+            }
+            try validatePoseStack(PoseStack(joints: bake.joints), on: entity, span: Double(bake.from)...Double(bake.to))
+        }
         func unit(_ curve: Curve?, _ what: String) throws {
             guard let curve else { return }
             try PoseClip.check([curve], what, count: 1, span: range, range: 0...1, fail)

@@ -5,6 +5,9 @@ import SwiftUI
 /// Chain IK, aim, copy-transform and rotation-limit constraints of the edited stack.
 struct PoseConstraintPanel: View {
     @ObservedObject var editor: Editor
+    @State private var showBake = false
+    @State private var first = 0
+    @State private var last = 0
 
     var body: some View {
         let list = editor.editedStack.constraints ?? []
@@ -14,8 +17,37 @@ struct PoseConstraintPanel: View {
                 ForEach(PoseConstraintKind.allCases, id: \.self) { kind in Button(kind.title) { editor.addPoseConstraint(kind) } }
             }.fixedSize().disabled(editor.editedBones.isEmpty).help("Constrain the active bone; rotation limits take every selected bone")
             Spacer()
-            Button("Bake to keys", action: editor.bakePoseConstraints).disabled(list.isEmpty)
-                .help("Replace joint constraints with keys holding their result")
+            if let bake = editor.editedStack.bake {
+                Text("Baked \(bake.from)–\(bake.to)").monospacedDigit()
+                Button("Remove bake", action: editor.removePoseBake)
+                    .help("Discard the baked keys and play the original constraints")
+            } else {
+                Button("Bake to keys…") {
+                    first = 0
+                    last = editor.poseBakeEnd
+                    showBake = true
+                }.disabled(list.isEmpty).popover(isPresented: $showBake) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Bake joint constraints").font(.headline)
+                        HStack {
+                            Text("From")
+                            TextField("First tick", value: $first, format: .number.grouping(.never))
+                            Text("Through")
+                            TextField("Last tick", value: $last, format: .number.grouping(.never))
+                        }
+                        Text("Both ticks are included. The original pose stays live outside this range.")
+                            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        HStack {
+                            Spacer()
+                            Button("Cancel") { showBake = false }
+                            Button("Bake") {
+                                showBake = false
+                                editor.bakePoseConstraints(from: first, through: last)
+                            }.disabled(first < 0 || last < first || (editor.poseStackTarget == .sequence && last > editor.poseBakeEnd))
+                        }
+                    }.frame(width: 260).padding()
+                }
+            }
         }.controlSize(.small)
     }
 

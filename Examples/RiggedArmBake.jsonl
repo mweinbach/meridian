@@ -1,0 +1,8 @@
+{"op":"poseStack","entity":"Arm","sequence":"Flex","stack":{"constraints":[{"kind":"chain","root":"upperarm","joint":"hand","target":{"offset":[0.75,1.18,0.4]}}]}}
+{"op":"capturePose","entity":"Arm","sequence":"Flex","tick":0,"joints":["forearm"]}
+{"op":"capturePose","entity":"Arm","sequence":"Flex","tick":30,"joints":["forearm"]}
+{"op":"capturePose","entity":"Arm","sequence":"Flex","tick":90,"joints":["forearm"]}
+{"op":"bakePose","entity":"Arm","sequence":"Flex","from":10,"to":50}
+{"op":"capturePose","entity":"Arm","sequence":"Flex","tick":0,"joints":["forearm"]}
+{"op":"capturePose","entity":"Arm","sequence":"Flex","tick":30,"joints":["forearm"]}
+{"op":"capturePose","entity":"Arm","sequence":"Flex","tick":90,"joints":["forearm"]}

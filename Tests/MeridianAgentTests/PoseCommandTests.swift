@@ -61,7 +61,9 @@ final class PoseCommandTests: XCTestCase {
         let baked = try send(#"{"op":"bakePose","entity":"hero","from":0,"to":20,"tolerance":{"rotation":0.01}}"#)
         guard case .array(let bakedJoints) = try baked.at("/result/joints") else { return XCTFail("Nothing baked") }
         XCTAssertEqual(bakedJoints.first, .string("mixamorig:Spine1"))
-        XCTAssertNil(try? send(#"{"op":"poseStack","entity":"hero"}"#).at("/result/constraints"))
+        let solved = try send(#"{"op":"poseStack","entity":"hero"}"#)
+        XCTAssertEqual(try solved.at("/result/constraints/0/kind"), .string("chain"))
+        XCTAssertEqual(try solved.at("/result/bake/joints/0/joint"), bakedJoints.first)
 
         let converted = try send(#"{"op":"convertClip","model":"courier","clip":"Wave","name":"WaveEdit","tolerance":{"rotation":0.005}}"#)
         XCTAssertGreaterThan(try XCTUnwrap(converted.at("/result/keys")?.number), 0)
@@ -81,6 +83,55 @@ final class PoseCommandTests: XCTestCase {
         XCTAssertEqual(try send(#"{"op":"poseClip","name":"Short"}"#).at("/result/duration")?.number, 60)
     }
 
+    func testRiggedArmRangeBakeKeepsFlexBeforeAndAfterAndSurvivesReload() throws {
+        let example = Self.courier.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("RiggedArm.jsonl")
+        let lines = try String(contentsOf: example, encoding: .utf8).split(separator: "\n")
+        // Stop before the skinning checks and render. Replace the Curl layer with IK.
+        for line in lines.prefix(16) { try send(String(line)) }
+        let bakeExample = example.deletingLastPathComponent().appendingPathComponent("RiggedArmBake.jsonl")
+        let commands = try String(contentsOf: bakeExample, encoding: .utf8).split(separator: "\n")
+        let setup = try XCTUnwrap(commands.first)
+        try send(String(setup))
+        func pose(_ tick: Int) throws -> JSON {
+            try XCTUnwrap(send(#"{"op":"joints","entity":"Arm","sequence":"Flex","tick":\#(tick)}"#).at("/result"))
+        }
+        let ticks = [0, 9, 10, 30, 50, 51, 90, 120]
+        let before = try ticks.map(pose)
+        let results = try commands.dropFirst().map { try send(String($0)).at("/result") }
+        guard results.count == 7 else { return XCTFail("Expected three captures, a bake and three more captures") }
+        XCTAssertEqual(results[0], results[4])
+        XCTAssertEqual(results[2], results[6])
+        let stack = try send(#"{"op":"poseStack","entity":"Arm","sequence":"Flex"}"#)
+        XCTAssertEqual(try stack.at("/result/bake/from")?.number, 10)
+        XCTAssertEqual(try stack.at("/result/bake/to")?.number, 50)
+        XCTAssertEqual(try stack.at("/result/constraints/0/kind"), .string("chain"))
+
+        func check() throws {
+            for (tick, expected) in zip(ticks, before) {
+                let result = try pose(tick)
+                if !(10...50).contains(tick) { XCTAssertEqual(result, expected, "outside at \(tick)") }
+                for axis in 0..<3 {
+                    let path = "/2/world/translation/\(axis)"
+                    XCTAssertEqual(try XCTUnwrap(result.at(path)?.number), try XCTUnwrap(expected.at(path)?.number),
+                                   accuracy: 0.001, "tip at \(tick)")
+                }
+            }
+        }
+        try check()
+        try send(#"{"op":"save","path":"flex.scene.json"}"#)
+        try send(#"{"op":"reset","terrain":false}"#)
+        try send(#"{"op":"load","path":"flex.scene.json"}"#)
+        try check()
+        try send(#"{"op":"jointKey","entity":"Arm","sequence":"Flex","joint":"forearm","tick":30,"rotation":[0,0,0]}"#)
+        XCTAssertNotEqual(try pose(30), before[3])
+        XCTAssertEqual(try pose(90), before[6])
+        try send(#"{"op":"removePoseBake","entity":"Arm","sequence":"Flex"}"#)
+        XCTAssertEqual(try pose(30), before[3])
+        let live = try send(#"{"op":"poseStack","entity":"Arm","sequence":"Flex"}"#)
+        XCTAssertNil(try? live.at("/result/bake"))
+        XCTAssertNil(try? live.at("/result/joints"))
+    }
+
     func testSchemasDescribeNestedPoseObjects() throws {
         let server = MCPServer(session: session)
         _ = try server.execute(Data(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}"#.utf8))
@@ -95,6 +146,8 @@ final class PoseCommandTests: XCTestCase {
         let clip = try fields("poseClip")
         XCTAssertNotNil(try? clip.at("/clip/properties/joints/items/properties/rotation/items/properties/keys"))
         let stack = try fields("poseStack")
+        XCTAssertEqual(try stack.at("/stack/properties/bake/properties/from/type"), .string("integer"))
+        XCTAssertNotNil(try? stack.at("/stack/properties/bake/properties/joints/items/properties/rotation/items/properties/keys"))
         XCTAssertEqual(try stack.at("/stack/properties/constraints/items/properties/kind/enum"),
                        .array(PoseConstraintKind.allCases.map { .string($0.rawValue) }))
         XCTAssertEqual(try stack.at("/stack/properties/constraints/items/properties/target/properties/offset/type"), .string("array"))
