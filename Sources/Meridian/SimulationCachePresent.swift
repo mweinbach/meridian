@@ -11,7 +11,7 @@ extension SimulationCachePlayer {
 
     /// Independent live checkpoint for stepping past a partial cache. An old
     /// or torn file can still be scrubbed even when it has no exact handoff.
-    public func continuation() throws -> sending Game? {
+    public func continuation() throws -> Game? {
         guard lossless, exact else { return nil }
         let copy = try game.fork()
         guard try restoreFrame(frames - 1, into: copy) else { return nil }
