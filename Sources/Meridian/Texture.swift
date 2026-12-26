@@ -11,7 +11,7 @@ public enum TextureError: Error, Equatable, Sendable, LocalizedError {
         case .invalidPPM: "Malformed PPM header or raster."
         case .invalidPNG: "Invalid PNG structure, checksum or pixel data."
         case .invalidCompressedData: "Invalid PNG compressed stream or unexpected decompressed size."
-        case .invalidEXR: "Expected a single-part scanline OpenEXR with R, G and B (or Y) channels stored as HALF or FLOAT."
+        case .invalidEXR: "Expected one flat OpenEXR part with R, G and B (or Y) stored as HALF or FLOAT."
         }
     }
 }

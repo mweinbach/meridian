@@ -34,6 +34,13 @@ extension Catalog {
             "background": "linear RGB, omit for transparency", "layers": "ordered vector paint layers",
             "path": "output .png, default @textures/<name>.png", "overwrite": "replace a differing generated file"
         ]),
+        "writeDeepEXR": Operation("Write authored OpenEXR samples without flattening. Counts run left to right, then top to bottom. Each channel contains the sum of the counts in that same order.", required: ["path", "width", "height", "sampleCounts", "channels"], [
+            "path": "output .exr", "width": "image width", "height": "image height",
+            "sampleCounts": "nonnegative integer per pixel, including empty pixels",
+            "channels": "object mapping channel names (e.g. Z, A, smoke.R) to arrays of sample values",
+            "half": "channel names to store as HALF. All others are FLOAT",
+            "tiled": "use 64x64 deep tiles instead of deep scanlines", "overwrite": "replace an existing file"
+        ]),
         "writeGroom": Operation("Write an authored hair groom from local-space guide curves. Use put with texture from generateHairAtlas, alphaCutoff around 0.34 and optional hair settings.", required: ["name", "guides"], [
             "name": "groom mesh key", "path": "default @models/<name>.groom.json", "origin": "scalp center for radial normals",
             "guides": "one or more root-to-tip curves", "overwrite": "replace a differing groom file"

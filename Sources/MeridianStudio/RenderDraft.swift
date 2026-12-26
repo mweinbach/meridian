@@ -29,6 +29,7 @@ struct RenderDraft: Equatable {
     var codec = MovieCodec.h264
     var transform = DisplayTransform.filmic
     var compression = EXRCompression.zip
+    var exrLayout = EXRLayout.scanline
     var folder: URL
     var name = "Shot"
     var overwrite = false
@@ -80,6 +81,7 @@ struct RenderDraft: Equatable {
             item.hud = hud ? true : nil
         } else if output == .exr {
             item.compression = compression
+            if exrLayout != .scanline && !(cut.contactSheet && cut.whole) { item.exrLayout = exrLayout }
         }
         item.overwrite = overwrite ? true : nil
         cut.apply(to: &item, rate: rate)

@@ -130,6 +130,14 @@ struct RenderForm: View {
                     Toggle("Show the game HUD", isOn: $draft.hud)
                 } else {
                     if draft.output == .exr {
+                        row("EXR layout") {
+                            Picker("", selection: $draft.exrLayout) {
+                                Text("Scanlines").tag(EXRLayout.scanline)
+                                Text("Tiles").tag(EXRLayout.tiled)
+                                Text("Multipart").tag(EXRLayout.multipart)
+                                Text("Tiled multipart").tag(EXRLayout.tiledMultipart)
+                            }.labelsHidden().frame(width: 150)
+                        }
                         row("Compression") {
                             Picker("", selection: $draft.compression) {
                                 ForEach(EXRCompression.allCases, id: \.self) { Text($0.rawValue.uppercased()).tag($0) }

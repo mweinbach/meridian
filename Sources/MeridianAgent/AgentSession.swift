@@ -343,6 +343,7 @@ public final class AgentSession {
         case "renderMovie": return try renderMovie(a)
         case "movieReport": return try movieReport(a)
         case "renderJob": return try renderJob(a)
+        case "writeDeepEXR": return try writeDeepEXR(a)
         case "generateMaterial": return try generateMaterial(a)
         case "generateTexture": return try generateTexture(a)
         case "bakeDetail": return try bakeDetail(a)
