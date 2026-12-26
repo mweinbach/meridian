@@ -12,7 +12,7 @@ Usage: meridian-metal [--scene PATH] [--scale 0.1...4] [--exposure EV] [--edr] [
   [--sequence NAME [--shot NAME|*] | --edit NAME [--animatic]] [--preset NAME] [--replay PATH.json] [--movie PATH.mp4|PATH.mov --fps 24|25|30|60 --duration SECONDS --shutter DEGREES]
   [--codec h264|hevc10|prores422HQ|prores4444] [--transform filmic|filmicRec709|agx|agxPunchy|pq|hlg|linear]
   [--mastering rec709|p3D65|rec2020:BLACK:PEAK] [--light-level MAXCLL:MAXFALL|measure]
-  [--frames PATH.####.exr|PATH.####.png --passes depth,normal,albedo,emission,motion,object [--pass-samples 1...256]
+  [--frames PATH.####.exr|PATH.####.png --passes depth,normal,albedo,emission,motion,object [--pass-samples 1...256] [--pass-policy surface|visible]
    [--exr-compression none|rle|zip|piz] [--exr-type half|float]]
   [--job PATH.json] [--benchmark FRAMES | --benchmark-live FRAMES] [--warmup FRAMES]
   [--cache PATH.mcache [--bake-cache]] [--subtick nearest|blend|velocity] [--shutter-samples 1...64]
@@ -38,6 +38,7 @@ records MaxCLL and MaxFALL, or measures them from the frames.
 --frames writes an EXR (scene-linear, multi-layer passes) or PNG sequence with the --fps/--duration/--shutter
 clock and resumes by skipping complete frames. --job runs a JSON render job; see Docs/FilmOutput.md.
 --pass-samples traces that many rays per pixel for the passes, with the beauty's sub-pixel and lens samples.
+--pass-policy surface (default) stops at the first interface. visible follows opacity and refraction (9 rays by default).
 --exr-compression none|rle|zip|piz and --exr-type half|float choose how EXR frames are stored (default zip,
 with half colour and float depth and motion).
 --shutter 0 (default) samples a single pose. For motion integration, use 144...360° at 24 fps,
@@ -98,6 +99,7 @@ private struct Options {
     var bakeCache = false
     var subTick: SubTickMode?
     var shutterSamples, passSamples: Int?
+    var passPolicy: PassPolicy?
     var compression: EXRCompression?
     var pixelType: EXRPixelType?
     var mastering: (MasteringPrimaries, [Double])?
@@ -223,6 +225,9 @@ private struct Options {
             case "--shutter-samples":
                 guard let raw = args.next(), let n = Int(raw), (1...64).contains(n) else { throw UsageError() }
                 shutterSamples = n
+            case "--pass-policy":
+                guard let raw = args.next(), let policy = PassPolicy(rawValue: raw) else { throw UsageError() }
+                passPolicy = policy
             case "--pass-samples":
                 guard let raw = args.next(), let n = Int(raw) else { throw UsageError() }
                 passSamples = n
@@ -267,7 +272,7 @@ private struct Options {
         if frames != nil && (capture != nil || smoke || edr || hud || codec != nil) { throw UsageError() }
         if movie == nil && frames == nil && (duration != nil || fps != nil || shutter != nil) { throw UsageError() }
         if movie == nil && (codec != nil || (transform != nil && frames == nil)) { throw UsageError() }
-        if (passes != nil && frames == nil) || (passSamples != nil && passes == nil) { throw UsageError() }
+        if (passes != nil && frames == nil) || ((passSamples != nil || passPolicy != nil) && passes == nil) { throw UsageError() }
         if frames == nil && (compression != nil || pixelType != nil) { throw UsageError() }
         if movie == nil && (mastering != nil || light != nil || measureLight) { throw UsageError() }
         if shot != nil || edit != nil || animatic {
@@ -343,6 +348,7 @@ private struct Options {
         } else {
             item.passes = passes
             item.passSamples = passSamples
+            item.passPolicy = passPolicy
             (item.compression, item.pixelType) = (compression, pixelType)
         }
         return item

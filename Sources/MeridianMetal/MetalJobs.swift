@@ -32,12 +32,15 @@ import Meridian
                                   minSamples: AdaptiveSampling.clampedMinSamples(minSamples, for: count))
             }
         }
-        frames.renderWithPasses = { scene, settings, seed, passes in
+        let trace = { (scene: RenderScene, settings: RenderSettings, seed: UInt32, count: Int, passes: Set<RenderPass>) in
             try autoreleasepool {
-                try tracer.renderWithPasses(scene, settings: settings, samples: samples, bounces: bounces, denoise: denoise,
-                                            seed: seed, noiseThreshold: noiseThreshold, minSamples: minSamples, passes: passes)
+                try tracer.renderWithPasses(scene, settings: settings, samples: count, bounces: bounces, denoise: denoise,
+                                            seed: seed, noiseThreshold: noiseThreshold,
+                                            minSamples: AdaptiveSampling.clampedMinSamples(minSamples, for: count), passes: passes)
             }
         }
+        frames.tracedWithPasses = trace
+        frames.renderWithPasses = { try trace($0, $1, $2, samples, $3) }
         return frames
     case .software, .cpuPath:
         return try FrameRenderer.portable(kind, samples: samples, bounces: bounces, clamp: clamp,

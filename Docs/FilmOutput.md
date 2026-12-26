@@ -76,8 +76,8 @@ The files are OpenEXR 2 scanline images with HALF and FLOAT channels and `lineOr
 | `emission.R` `.G` `.B` | `emission` | Emitted radiance: the emission colour times its map and strength |
 | `motion.u` `motion.v` | `motion` | Screen-space motion in output pixels, defined below |
 | `CryptoObject00.RGBA`, `CryptoObject01.RGBA` | `object` | Cryptomatte object IDs with coverage, four ranks |
-| `P.X` `P.Y` `P.Z` | `position` | World-space primary hit position in metres (sample 0). Background is 0. |
-| `UV.u` `UV.v` | `uv` | Primary hit texture coordinates (sample 0). Background is 0. |
+| `P.X` `P.Y` `P.Z` | `position` | World-space primary hit position in metres (nearest for sampled passes, otherwise centre or traced sample 0). Background is 0. |
+| `UV.u` `UV.v` | `uv` | Primary hit texture coordinates (nearest for sampled passes, otherwise centre or traced sample 0). Background is 0. |
 | `ao` | `ao` | Cosine-weighted ambient occlusion visibility in `0...1` (radius 1.0 m). Sky is 1. |
 | `mist` | `mist` | Distance mist factor in `0...1`: `1 - exp(-fogDensity * dist)` when fog is active, else `(z - near) / max(1e-4, far - near)`. Sky is 1. |
 | `shadow` | `shadow` | Direct-light visibility ratio `shadowedLuma / unshadowedLuma` in `0...1`. Sky and unlit surfaces are 1. |
@@ -85,20 +85,20 @@ The files are OpenEXR 2 scanline images with HALF and FLOAT channels and `lineOr
 | `specular.R` `.G` `.B` | `specular` | Primary-hit direct specular scene-linear radiance (`direct - diffuse`) |
 | `indirect.R` `.G` `.B` | `indirect` | Remaining scene-linear radiance (`max(0, beauty - diffuse - specular - emission)`), including bounced light and sky |
 
-Unrequested passes allocate no buffers and incur zero shader work (on Metal, expanded AOVs are gated behind `function_constant(3)`). When rendering a `cpuPath` or `metalPath` sequence at `scale: 1`, the eight expanded passes are evaluated directly inside the path tracer alongside beauty (using an independent RNG stream for `ao` so beauty sampling is unaffected); on unclamped opaque scenes, `diffuse + specular + indirect + emission` equals `beauty` to floating-point precision (including when `emission` is paired with any lighting AOV). For raster renderers, scaled renders, or timed `PassSamples` sequences, `PassTracer` evaluates the eight passes on the CPU primary hit (8 deterministic cosine rays per pixel for `ao`, `RayLights` direct split for `shadow`/`diffuse`/`specular`, and ambient sky irradiance for `indirect`).
+At `scale: 1`, `cpuPath` and `metalPath` evaluate lighting alongside beauty at every exposed pose, including timed and cached shots. They use the same seed, time weighting and sample budget as beauty. With all four components requested, their sum reconstructs the ungraded, unfiltered beauty on opaque, unclamped scenes to floating-point precision. This lighting includes the camera-side response of glass even when a matte selects through glass. Raster and scaled output use CPU estimates of direct lighting, visibility and ambient irradiance. Their components need not sum to beauty.
 
-The passes come from a CPU primary-visibility trace of the same scene the beauty pass renders, at the output resolution. They therefore match every renderer, including raster.
+Geometry and object channels use a portable CPU visibility trace at output resolution. Unrequested channels allocate no buffers.
 
 - **Motion** is the current position minus the previous position, in pixels. `u` points right and `v` points up. It is measured from the previous 60 Hz pose to the current one, not across the shutter, so multiply by the number of ticks in your shutter if your vector blur tool expects whole-frame motion. Items rendered at exact times (`cache`, `subTick`, `shutterSamples` or `frameRange`) measure it over one exact frame interval instead, from the frame before to this frame's opening time. A surface point is followed on its own object, matched by entity and draw, so animated objects carry their own motion. A point on an object that did not exist on the previous tick uses the camera motion alone. Sky pixels move with camera rotation only. `v` points up, the opposite of the image's row order, so negate it for tools that expect y-down vectors.
 - **Cryptomatte** follows the 1.2 specification. Each entity name is hashed with MurmurHash3 (x86, 32-bit, seed 0), and the exponent is clamped so the ID is a normal float. Coverage is supersampled `matteSamples²` times per pixel (default 3, giving 9 samples). The header carries `cryptomatte/3ae39a5/name` = `CryptoObject`, the `hash`, the `conversion` and a JSON `manifest` that maps every entity name to its hex ID. The Cryptomatte gizmo in Nuke, Fusion or Blender lists the entities by name.
 
 ### Sampled passes
 
-By default each pass pixel is one ray through the pixel's centre and a pinhole, so passes have hard edges and no depth of field or motion blur, whatever the beauty shows. `--pass-samples N` (job field `passSamples`, 1...256) samples the passes the way the beauty is sampled:
+The default `passPolicy` is `surface`. Data passes use one centre pinhole ray at shutter open, and the object matte uses a 3×3 grid. Both skip alpha-test holes, respect near/far and the camera's below-water clip, and assign glass to the front interface. Set `--pass-samples N` (job field `passSamples`, 1...256) to sample the pixel footprint, thin lens and shutter while keeping that ownership.
 
 ```sh
 "$mm" --scene Examples/stormwatch.scene.json --raytrace --samples 16 \
-  --frames /tmp/storm/beauty.####.exr --passes depth,normal,albedo,motion,object --pass-samples 16 \
+  --frames /tmp/storm/beauty.####.exr --passes depth,normal,albedo,motion,object --pass-policy visible --pass-samples 16 \
   --size 1920x1080 --fps 24 --duration 2 --shutter 180
 ```
 
@@ -109,12 +109,24 @@ By default each pass pixel is one ray through the pixel's centre and a pinhole, 
 | Pass | Filter |
 | --- | --- |
 | `albedo`, `emission` | Average of all samples. A sample that misses everything adds zero, so an edge against the sky is premultiplied by coverage. |
-| `depth`, `normal`, `motion` | The value at the one sample nearest the camera, over all poses. Each is a real surface point, never a blend of two surfaces, and the three agree with one another. A pixel no sample hits keeps the background values. |
+| `depth`, `normal`, `motion`, `position`, `uv` | The value at the one sample nearest the camera, over all poses. Each is a real surface point, never a blend of two surfaces, and the five agree with one another. A pixel no sample hits keeps the background values. |
 | `object` | Cryptomatte coverage is the weighted share of samples that hit each entity. `matteSamples` does not apply. Up to eight entities are tracked per pixel before ranking. |
 
 - **Motion** is still the motion of one interval: one 60 Hz tick for stepped frames, one frame interval for timed frames. A sample later in the shutter is measured from the same earlier pose and scaled to that interval. It is the difference of the point's pinhole projections, so defocus does not add to it.
 
-Without `passSamples` the passes are unchanged, byte for byte. Sampled passes cost `N` primary rays per pixel and pose: on Stormwatch at 960×540 with six passes and four time samples, 16 pass samples add 1.3 s to a 2.1 s Metal path-traced frame.
+### Selecting a subject through glass
+
+Use `"passPolicy":"visible"` for the subject behind glass, mapped opacity or a smooth transmitting surface. The default is **9 rays**. Use `passSamples` to change the budget. Fractional opacity and transmission select an owner per ray. Glass uses the thin-pane renderer's 6 mm displacement. Water and solid transmission bend the ray using the oriented surface normal and index of refraction. Thin-walled transmission continues straight. Total internal reflection selects the interface. These are ownership rules. They do not reconstruct reflections, frosted or nested media, absorption, or scattered volumes. A ray that skips more than 32 interfaces resolves to background.
+
+The closest selected point supplies axial depth, normal, world position, UV and motion together. Motion follows that object's pinhole projection. Moving optics alone do not generate refractive optical flow. Colours and primary light estimates average the sampled hits. The path tracer's own lighting and paired emission still describe the actual beauty.
+
+```json
+{"items":[{"output":"frames/shot.####.exr","renderer":"cpuPath","width":64,"height":48,"ticks":3,"fps":30,"shutter":180,"shutterSamples":2,"samples":8,"passPolicy":"visible","passSamples":8,"passes":["object","depth","normal","position","motion","diffuse","specular","indirect","emission"]}]}
+```
+
+Job fields override the corresponding grade defaults. A grade may specify `passPolicy` and `passSamples` for object/depth masks without exporting channels. Omit `matteSamples` when using sampled guides. A stepped pose uses the full requested budget. A timed exposure with `k` actual strata uses `max(1, floor(N/k))` rays at each time. Five requested rays over two strata produce four. The report lists the resolved policy and requested budget.
+
+Frame EXR string attributes under `meridian/` record `passPolicy`, `passFilter`, `passTiming`, `passShutter`, `passShutterCurve`, `passPoses` and the actual total `passSamples` for sampled guides or `matteGrid` for grid mattes. `tracedPasses` identifies integrator channels. `lighting` distinguishes `beauty` from `primary-estimate`. Integrator channels use beauty's time and pixel samples. Adaptive beauty can stop early per pixel independently of the guide budget.
 
 ### Pixel types and compression
 
@@ -259,7 +271,8 @@ Progress is printed as one JSON line per frame, for example `{"progress":{"item"
 | `noiseThreshold` | none | Path renderers only. Finite float in `0.0001...1.0` enabling deterministic adaptive sampling. |
 | `minSamples` | `min(samples, 16)` | Path renderers only, requires `noiseThreshold`. Integer in `1...samples`. |
 | `passes`, `passFiles`, `matteSamples` | none, false, 3 | Sequences only |
-| `passSamples` | pixel centres | Rays per pixel for sampled passes, 1...256; needs `passes`, excludes `matteSamples` |
+| `passPolicy` | `surface` | First alpha-tested interface, or `visible` through opacity and smooth refraction. A grade can supply the default. |
+| `passSamples` | pinhole for `surface`, 9 for `visible` | 1...256 rays for pass or mask sampling. Mutually exclusive with `matteSamples`. |
 | `codec`, `transform` | h264/filmic (movie), linear (EXR), filmic (PNG) | See above |
 | `masteringPrimaries`, `masteringChromaticities`, `masteringLuminance`, `maxCLL`, `maxFALL`, `measureLightLevel` | none | HDR metadata for `pq` and `hlg` movies; see HDR metadata |
 | `compression` | `zip` | EXR `none`, `rle`, `zip` or `piz` |
@@ -326,9 +339,9 @@ What is not promised:
 
 ## Limits
 
-- The six original passes (`depth`, `normal`, `albedo`, `emission`, `motion`, `object`) come from a CPU primary trace, not from the GPU tracer's own buffers, except `emission` when paired with a lighting AOV (`diffuse`, `specular`, or `indirect`) on an unscaled path-traced render. Without `passSamples` they are not anti-aliased, apart from Cryptomatte coverage, and they do not see depth of field or the shutter. With it they follow the beauty's pixel footprint, lens and shutter, but not refraction, transparency or the underwater clip: a pass sample stops at the first surface. Edits and movies carry no passes.
+- The live mask shows the current pose. Sequence masks can integrate the whole shutter. Edits and movies do not export these channels.
 - Under `noiseThreshold`, the `MetalRayRenderer` viewport denoiser uses the configured target `samples` budget when scaling guide variance; offline EXR captures default to `denoise: false`.
-- `position` and `uv` AOVs record sample 0 (the unjittered pixel center) so compositors receive exact surface points rather than blended coordinates across edges.
+- Without sampled geometry, unscaled path-traced `position` and `uv` use sample zero. With sampled geometry they use the nearest point alongside `depth` and `normal`.
 - EXR compression is lossless only: DWA, B44 and PXR24 are neither written nor read, and neither are tiled, deep or multi-part files or integer channels. A single `--capture` to `.exr` is always uncompressed 32-bit float RGB.
 - HDR metadata is static. Dynamic metadata (HDR10+, authored Dolby Vision) is not written, and light levels are measured before compression.
 - `frameRange` applies to sequence and shot renders. Animatics and contact sheets hold whole ticks. An edit without `subTick` or `shutterSamples` steps whole ticks and uses caches only to start each clip.

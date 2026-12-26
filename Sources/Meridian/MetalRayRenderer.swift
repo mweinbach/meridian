@@ -175,7 +175,7 @@ public final class MetalRayRenderer {
         self.queue = queue
         let options = MTLCompileOptions()
         options.languageVersion = .version3_1
-        let library = try device.makeLibrary(source: meridianMetalSource + meridianVolumeCommonSource + meridianRaySource + meridianRayDenoiseSource,
+        let library = try device.makeLibrary(source: meridianMetalSource + meridianVolumeCommonSource + meridianRaySource + meridianRayDenoiseSource + meridianRayPrimaryGuidesSource,
                                              options: options)
         self.library = library
         _ = try Self.makeSkyPipeline(device: device, library: library, cache: &skyPipelines,
@@ -561,20 +561,18 @@ public final class MetalRayRenderer {
         return result
     }
 
-    private func encodeRayPrimaryGuides(_ scene: RenderScene, world: MetalRayWorld, width: Int, height: Int,
+    private func encodeRayPrimaryGuides(_ scene: RenderScene, world: MetalRayWorld, width: Int, height: Int, grid: Int,
                                         in command: any MTLCommandBuffer) throws {
         if rayGuidesPipeline == nil || rayClearGuidesPipeline == nil {
-            let options = MTLCompileOptions()
-            options.languageVersion = .version3_1
-            let lib = try device.makeLibrary(source: meridianRayPrimaryGuidesSource, options: options)
-            guard let traceFn = lib.makeFunction(name: "compRayPrimaryGuides"),
-                  let clearFn = lib.makeFunction(name: "compRayClearGuides") else {
+            guard let traceFn = library.makeFunction(name: "compRayPrimaryGuides"),
+                  let clearFn = library.makeFunction(name: "compRayClearGuides") else {
                 throw MetalFailure("Missing Metal ray primary-guide kernels")
             }
             rayGuidesPipeline = try device.makeComputePipelineState(function: traceFn)
             rayClearGuidesPipeline = try device.makeComputePipelineState(function: clearFn)
         }
-        func makeTex(_ format: MTLPixelFormat) throws -> any MTLTexture {
+        let wID = width * grid, hID = height * grid
+        func makeTex(_ format: MTLPixelFormat, _ width: Int, _ height: Int) throws -> any MTLTexture {
             let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
             desc.storageMode = .private
             desc.usage = [.shaderRead, .shaderWrite]
@@ -583,9 +581,9 @@ public final class MetalRayRenderer {
             }
             return tex
         }
-        if rayObjectIDTex?.width != width || rayObjectIDTex?.height != height {
-            rayObjectIDTex = try makeTex(.r32Uint)
-            rayDepthTex = try makeTex(.r32Float)
+        if rayObjectIDTex?.width != wID || rayObjectIDTex?.height != hID || rayDepthTex?.width != width || rayDepthTex?.height != height {
+            rayObjectIDTex = try makeTex(.r32Uint, wID, hID)
+            rayDepthTex = try makeTex(.r32Float, width, height)
         }
         guard let encoder = command.makeComputeCommandEncoder() else {
             throw MetalFailure("Cannot encode Metal ray primary guides")
@@ -598,7 +596,7 @@ public final class MetalRayRenderer {
             encoder.setTexture(rayDepthTex!, index: 1)
             let w = pso.threadExecutionWidth
             let h = min(4, pso.maxTotalThreadsPerThreadgroup / w)
-            encoder.dispatchThreads(MTLSize(width: width, height: height, depth: 1),
+            encoder.dispatchThreads(MTLSize(width: wID, height: hID, depth: 1),
                                     threadsPerThreadgroup: MTLSize(width: w, height: h, depth: 1))
             encoder.endEncoding()
             return
@@ -619,7 +617,7 @@ public final class MetalRayRenderer {
         encoder.setTexture(rayDepthTex!, index: 1)
         let w = pso.threadExecutionWidth
         let h = min(4, pso.maxTotalThreadsPerThreadgroup / w)
-        encoder.dispatchThreads(MTLSize(width: width, height: height, depth: 1),
+        encoder.dispatchThreads(MTLSize(width: wID, height: hID, depth: 1),
                                 threadsPerThreadgroup: MTLSize(width: w, height: h, depth: 1))
         encoder.endEncoding()
     }
@@ -740,12 +738,15 @@ public final class MetalRayRenderer {
             let req = activeGrade.requiredPasses
             let needsObject = req.contains(.object)
             let needsDepth = req.contains(.depth)
+            let reference = try activeGrade.referenceGuides(scene, width: width, height: height, device: device)
+            let grid = needsObject ? metalMaskGrid(width, height) : 1
             let drawObjects = needsObject ? scene.allDraws.compactMap { $0.mesh.indexCount > 0 ? $0.object : nil } : []
-            if needsObject || (needsDepth && !useDenoise) {
-                let sizeChanged = rayObjectIDTex?.width != width || rayObjectIDTex?.height != height
+            if reference == nil && (needsObject || needsDepth) {
+                let sizeChanged = rayObjectIDTex?.width != width * grid || rayObjectIDTex?.height != height * grid
+                    || rayDepthTex?.width != width || rayDepthTex?.height != height
                 let idsChanged = needsObject && drawObjects != previousDrawObjects
                 if !rayGuidesValid || sizeChanged || idsChanged {
-                    try encodeRayPrimaryGuides(scene, world: world, width: width, height: height, in: command)
+                    try encodeRayPrimaryGuides(scene, world: world, width: width, height: height, grid: grid, in: command)
                     rayGuidesValid = true
                     previousDrawObjects = drawObjects
                 }
@@ -755,17 +756,11 @@ public final class MetalRayRenderer {
                 rayGuidesValid = false
                 previousDrawObjects = []
             }
-            let depthInput: MetalCompositeDepth?
-            if needsDepth {
-                if let rayDepthTex { depthInput = .linear(rayDepthTex) }
-                else if let filter = liveFilter { depthInput = .rayGuide(filter.geometry) }
-                else { depthInput = nil }
-            } else {
-                depthInput = nil
-            }
+            let depthInput: MetalCompositeDepth? = needsDepth ? (reference?.depth ?? rayDepthTex.map { .linear($0) }) : nil
             if compositeEngine == nil { compositeEngine = try MetalComposite.make(device: device) }
             displaySource = try compositeEngine!.apply(
-                activeGrade, to: displaySource, depth: depthInput, objectID: rayObjectIDTex,
+                activeGrade, to: displaySource, depth: depthInput, objectID: reference?.objects ?? rayObjectIDTex,
+                maskGrid: reference == nil ? grid : 0,
                 frameIndex: frameIndex, assetRoot: assetRoot
             ) { pass in
                 let desc = MTLRenderPassDescriptor()

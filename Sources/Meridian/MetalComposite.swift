@@ -422,7 +422,7 @@ final class MetalComposite {
 
     /// Apply `stack` to `source` in scene-linear HDR and return the graded texture.
     func apply(_ stack: CompositeStack, to source: any MTLTexture,
-               depth: MetalCompositeDepth?, objectID: (any MTLTexture)?,
+               depth: MetalCompositeDepth?, objectID: (any MTLTexture)?, maskGrid: Int = 1,
                frameIndex: Int, assetRoot: URL?,
                draw: (Pass) throws -> Void) throws -> any MTLTexture {
         lastError = nil
@@ -504,7 +504,7 @@ final class MetalComposite {
                 usedMask = true
                 var mu = Uniforms()
                 mu.i0 = SIMD4<UInt32>(UInt32(inc.count), UInt32(exc.count), hasDepth ? 1 : 0, mask.invert == true ? 1 : 0)
-                mu.i1 = SIMD4<UInt32>(UInt32(width), UInt32(height), 0, 0)
+                mu.i1 = SIMD4<UInt32>(UInt32(width), UInt32(height), UInt32(maskGrid), 0)
                 if let dm = mask.depth { mu.u0 = V4(dm.near, dm.far, 0, 0) }
                 let packed = packMaskIDs(include: inc, exclude: exc)
                 try draw(Pass(pipeline: try pipeline("compBuildMask", format: .r32Float),

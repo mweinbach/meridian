@@ -104,6 +104,9 @@ public enum AppleMovie {
         var previous: MoviePose?
         var overlay: MissionOverlay.Snapshot?
         var passData: PassFrame?
+        let policy = activeGrade?.passPolicy ?? .surface
+        let rays = activeGrade?.passSamples ?? (policy == .visible ? PassPolicy.defaultVisibleSamples : nil)
+        var guides: PassSamples?
         let end = CMTime(value: Int64(ticks), timescale: 60)
         do {
             try writer.start()
@@ -129,7 +132,7 @@ public enum AppleMovie {
                     if previous?.continues(into: game) != false {
                         if exposure.samples == 0 {
                             if hud { overlay = MissionOverlay.Snapshot(game) }
-                            if let passTracer {
+                            if let passTracer, rays == nil {
                                 passData = passTracer.render(currentScene(), previous: nil, width: w, height: h,
                                                              passes: neededPasses, matteSamples: 3, names: entityNames)
                             }
@@ -143,7 +146,13 @@ public enum AppleMovie {
                             rendered = image
                             renders += 1
                         }
-                        exposure.add(image, weight: window.weight(at: tick))
+                        let weight = window.weight(at: tick)
+                        exposure.add(image, weight: weight)
+                        if let passTracer, let rays {
+                            if guides == nil { guides = PassSamples(width: w, height: h, passes: neededPasses, policy: policy) }
+                            guides?.add(passTracer, scene: currentScene(), previous: nil, samples: rays,
+                                        seed: FrameRenderer.seed(tick: tick), weight: weight)
+                        }
                         if tick < window.last {
                             previous = MoviePose(game)
                             break
@@ -155,7 +164,7 @@ public enum AppleMovie {
                     if let activeGrade {
                         image = try autoreleasepool {
                             try Compositor.applyIfActive(activeGrade, to: exposure.image, settings: settings,
-                                                         passes: passData, frameIndex: frame, assetRoot: assetRoot)
+                                                         passes: guides?.frame(names: entityNames) ?? passData, frameIndex: frame, assetRoot: assetRoot)
                         }
                     } else {
                         image = exposure.image
@@ -176,6 +185,7 @@ public enum AppleMovie {
                     exposure = MovieExposure()
                     previous = nil
                     passData = nil
+                    guides = nil
                     frame += 1
                 }
                 if let sound {

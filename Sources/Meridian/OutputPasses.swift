@@ -68,10 +68,13 @@ public struct PassFrame: Sendable {
     /// Indirect / bounced / background scene-linear radiance (`indirect.R/G/B`).
     public var indirect = [V3]()
     public var names = [String]()
+    /// Actual primary-data sampling, distinct from lighting accumulated alongside beauty.
+    public var sampling = [String: String]()
 
     /// Add channels and Cryptomatte metadata to a multi-layer image.
     public func write(into image: inout ImageLayers) {
         precondition(image.width == width && image.height == height)
+        image.attributes.merge(sampling) { _, value in value }
         if !depth.isEmpty { image.set("Z", depth) }
         if !normal.isEmpty {
             image.set("N.X", normal.map(\.x))
@@ -137,12 +140,23 @@ public final class PassTracer {
 
     /// Traces pixel centers for data passes and an n×n stratified grid for matte
     /// coverage. `previous` is the scene one 60 Hz tick earlier, for motion.
+    /// Pass `samples` for lens sampling. The visible policy opts in automatically.
     public func render(_ scene: RenderScene, previous: RenderScene?, width: Int, height: Int,
-                       passes: Set<RenderPass>, matteSamples: Int = 3, names: [String] = []) -> PassFrame {
+                       passes: Set<RenderPass>, matteSamples: Int = 3, names: [String] = [],
+                       policy: PassPolicy = .surface, samples: Int? = nil, seed: UInt32 = 0) -> PassFrame {
         precondition(RenderSettings.validSize(width, height) && (1...8).contains(matteSamples))
+        if samples != nil || policy == .visible {
+            precondition(samples.map { (1...256).contains($0) } ?? true)
+            let filter = PassSamples(width: width, height: height, passes: passes, policy: policy)
+            filter.add(self, scene: scene, previous: previous, samples: samples ?? PassPolicy.defaultVisibleSamples, seed: seed)
+            return filter.frame(names: names)
+        }
         var frame = PassFrame(width: width, height: height)
         frame.names = names
         guard !passes.isEmpty else { return frame }
+        frame.sampling["meridian/passPolicy"] = PassPolicy.surface.rawValue
+        frame.sampling["meridian/passFilter"] = "pinhole"
+        if passes.contains(.object) { frame.sampling["meridian/matteGrid"] = String(matteSamples) }
         let world = cache.world(scene.allDraws)
         let trace = PassTrace(scene, previous: previous, world: world, width: width, height: height)
         let count = width * height
@@ -286,6 +300,7 @@ public final class PassTracer {
 struct PassTrace: Sendable {
     let forward, right, up: V3
     let pixelSize, near, far: Float
+    let waterClip: Float?
     let center: V2
     let previous: (camera: Camera, shift: V3, pixelSize: Float, draws: [Draw], match: [Int: Int])?
 
@@ -298,6 +313,7 @@ struct PassTrace: Sendable {
         pixelSize = tanf(camera.fovY * 0.5) / center.y
         near = camera.near
         far = camera.far
+        waterClip = scene.clipBelowWater ? scene.waterLevel.map { Float($0 - camera.position.y) } : nil
         guard let previous else {
             self.previous = nil
             return
@@ -326,7 +342,10 @@ struct PassTrace: Sendable {
         let p = (pixel - center) * pixelSize
         let ray = forward + right * p.x - up * p.y
         let distance = length(ray)
-        return (ray / distance, near * distance, far * distance)
+        let direction = ray / distance
+        var minimum = near * distance, maximum = far * distance
+        clip(origin: .zero, direction: direction, minimum: &minimum, maximum: &maximum)
+        return (direction, minimum, maximum)
     }
 
     /// Where the surface point at `position` was in the previous scene, in the previous camera's frame.

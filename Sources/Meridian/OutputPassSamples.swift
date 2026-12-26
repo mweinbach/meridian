@@ -14,10 +14,12 @@ import Dispatch
 /// the camera, so they describe a real surface point and never a blend of
 /// two. Object coverage is the share of samples that hit each entity.
 public final class PassSamples {
-    /// Entities tracked per pixel before ranking. A pixel that sees more keeps the first it meets.
+    /// A crowded pose is ranked first, then merged into this bounded per-pixel table.
     static let slots = 8
     public let width, height: Int
+    public let policy: PassPolicy
     private var total: Float = 0
+    private var sampleCount = 0, poses = 0
     private let albedo, emission, normal: UnsafeMutableBufferPointer<V3>
     private let depth, nearest: UnsafeMutableBufferPointer<Float>
     private let motion: UnsafeMutableBufferPointer<V2>
@@ -26,8 +28,9 @@ public final class PassSamples {
     private let uv: UnsafeMutableBufferPointer<V2>
     private let ao, mist, shadow: UnsafeMutableBufferPointer<Float>
 
-    public init(width: Int, height: Int, passes: Set<RenderPass>) {
+    public init(width: Int, height: Int, passes: Set<RenderPass>, policy: PassPolicy = .surface) {
         precondition(RenderSettings.validSize(width, height))
+        self.policy = policy
         self.width = width
         self.height = height
         let count = width * height
@@ -92,8 +95,9 @@ public final class PassSamples {
                 for s in 0..<samples {
                     var rng = RaySampler(pixel: i, sample: s, seed: seed)
                     let offset = RaySampler.offset(pixel: i, sample: s, samples: samples, seed: seed)
-                    let ray = trace.ray(x, y, offset: offset, optics: optics, rng: &rng)
-                    let hit = world.hit(origin: ray.origin, direction: ray.direction, minimum: ray.minimum, maximum: ray.maximum)
+                    let primary = trace.ray(x, y, offset: offset, optics: optics, rng: &rng)
+                    let ray = trace.resolve(primary, world: world, policy: out.policy, rng: &rng)
+                    let hit = ray.hit
                     var z = PassFrame.background, n = V3.zero, id: UInt32 = 0
                     var hitPos = V3.zero, hitUV = V2.zero
                     if let hit {
@@ -102,15 +106,18 @@ public final class PassSamples {
                         id = draw.object
                         hitPos = V3(eye + D3(position))
                         hitUV = hit.uv
-                        light += draw.material.tracedEmission(hit, draw: draw, direction: ray.direction,
-                                                              footprint: hit.distance * footprint, primary: true)
+                        let distance = length(position - primary.origin)
+                        if !out.emission.isEmpty {
+                            light += draw.material.tracedEmission(hit, draw: draw, direction: ray.direction,
+                                                                  footprint: distance * footprint, primary: true)
+                        }
                         if !out.mist.isEmpty {
-                            mistSum += computeMist(distance: hit.distance, axialDepth: z,
+                            mistSum += computeMist(distance: distance, axialDepth: z,
                                                    near: trace.near, far: trace.far, fogDensity: fog)
                         }
                         if let lighting {
                             let surface = SoftwareSurface.traced(hit, draw: draw, view: -ray.direction, position: position,
-                                                                 footprint: hit.distance * footprint, lighting: lighting)
+                                                                 footprint: distance * footprint, lighting: lighting)
                             colour += surface.base
                             n = normalized(surface.normal)
                             if !out.ao.isEmpty {
@@ -146,7 +153,7 @@ public final class PassSamples {
                         facing = n
                         nearPos = hitPos
                         nearUV = hitUV
-                        closest = (ray.origin, ray.direction, hit)
+                        closest = (hit == nil ? primary.origin : ray.origin, hit == nil ? primary.direction : ray.direction, hit)
                     }
                     if out.matte.isEmpty { continue }
                     if let k = seen.firstIndex(where: { $0.id == id }) { seen[k].coverage += share }
@@ -170,6 +177,9 @@ public final class PassSamples {
                         out.motion[i] = trace.motion(origin: closest.origin, ray: closest.direction, hit: closest.hit, world: world) * motionScale
                     }
                 }
+                if seen.count > Self.slots {
+                    seen.sort { $0.coverage != $1.coverage ? $0.coverage > $1.coverage : $0.id < $1.id }
+                }
                 for entry in seen {
                     let slots = (i * Self.slots)..<((i + 1) * Self.slots)
                     guard let k = slots.first(where: { out.matte[$0].coverage == 0 || out.matte[$0].id == entry.id }) else { continue }
@@ -183,12 +193,18 @@ public final class PassSamples {
         for y in 0..<height { row(y) }
         #endif
         total += weight
+        sampleCount += samples
+        poses += 1
     }
 
     /// The filtered passes of every pose added so far.
     public func frame(names: [String] = []) -> PassFrame {
         var frame = PassFrame(width: width, height: height)
         frame.names = names
+        frame.sampling["meridian/passPolicy"] = policy.rawValue
+        frame.sampling["meridian/passFilter"] = "lens-nearest"
+        frame.sampling["meridian/passSamples"] = String(sampleCount)
+        frame.sampling["meridian/passPoses"] = String(poses)
         let scale = total > 0 ? 1 / total : 0
         frame.depth = Array(depth)
         frame.normal = Array(normal)
@@ -216,15 +232,41 @@ public final class PassSamples {
 
 extension RenderJobPlan {
     static func checkPassSamples(_ item: RenderJobItem) throws {
-        guard let n = item.passSamples else { return }
+        let configured = item.passSamples != nil || item.passPolicy != nil
+        guard configured || item.matteSamples != nil else { return }
         func check(_ condition: Bool, _ message: String) throws { if !condition { throw RenderJobError(message) } }
-        try check((1...256).contains(n), "passSamples must be 1...256")
-        try check(item.passes?.isEmpty == false, "passSamples needs passes")
-        try check(item.matteSamples == nil, "passSamples takes object coverage from its own samples; omit matteSamples")
+        if configured {
+            try check(item.passes?.isEmpty == false || item.grade?.requiredPasses.isEmpty == false,
+                      "passSamples or passPolicy needs passes or a masked grade")
+        }
+        if let n = item.passSamples { try check((1...256).contains(n), "passSamples must be 1...256") }
+        let lens = item.passSamples != nil || item.grade?.passSamples != nil
+        let visible = (item.passPolicy ?? item.grade?.passPolicy) == .visible
+        try check(item.matteSamples == nil || !(lens || visible),
+                  "sampled passes take object coverage from their own samples; omit matteSamples")
     }
 
     /// Rays per pixel for passes sampled like the beauty; nil traces pixel centres.
-    public var passSamples: Int? { item.passSamples }
+    public var passSamples: Int? { passSampling(grade: item.grade).samples }
+    public var passPolicy: PassPolicy { passSampling(grade: item.grade).policy }
+
+    func passSampling(grade: CompositeStack?) -> (policy: PassPolicy, samples: Int?) {
+        let active = grade?.requiredPasses.isEmpty == false ? grade : nil
+        let policy = item.passPolicy ?? active?.passPolicy ?? .surface
+        let samples = item.passSamples ?? (item.matteSamples == nil ? active?.passSamples : nil)
+        return (policy, samples ?? (policy == .visible ? PassPolicy.defaultVisibleSamples : nil))
+    }
+
+    /// Sampled coordinates must belong to the same nearest hit as Z, N and motion.
+    /// Lighting always comes from the beauty integrator when its buffers fit.
+    func tracedPasses(_ requested: Set<RenderPass>, renderer: FrameRenderer, sampled: Bool) -> Set<RenderPass> {
+        let available = timed ? renderer.tracedWithPasses != nil : renderer.renderWithPasses != nil
+        guard settings.scale == 1, available else { return [] }
+        var result = requested.intersection(RenderPass.tracedAOVs)
+        if sampled { result.formIntersection(RenderPass.lightingAOVs) }
+        if !result.isDisjoint(with: RenderPass.lightingAOVs), requested.contains(.emission) { result.insert(.emission) }
+        return result
+    }
 }
 
 extension PassTrace {
@@ -240,7 +282,10 @@ extension PassTrace {
             ray -= origin / optics.y
         }
         let distance = length(ray)
-        return (origin, ray / distance, near * distance, far * distance)
+        let direction = ray / distance
+        var minimum = near * distance, maximum = far * distance
+        clip(origin: origin, direction: direction, minimum: &minimum, maximum: &maximum)
+        return (origin, direction, minimum, maximum)
     }
 
     /// Motion of a lens sample in pinhole pixels: where its surface point

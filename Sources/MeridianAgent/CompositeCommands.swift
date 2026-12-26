@@ -4,7 +4,7 @@ import Meridian
 extension Catalog {
     static let compositeCommands: [String: Operation] = [
         "setGrade": Operation("Set or replace the scene's compositing and color grading stack, or a named shot's override when sequence and shot are given. Validates every field and referenced .cube LUT before mutating the scene. See Docs/Compositing.md.", required: ["grade"], [
-            "grade": "compositeStack object {enabled?, transform?, exposure?, layers: [{id?, name?, enabled?, opacity?, blend?, mask?, kind, ...}]} (up to \(CompositeStack.maximumLayers) layers)",
+            "grade": "compositeStack object {enabled?, transform?, exposure?, passPolicy?, passSamples?, layers: [{id?, name?, enabled?, opacity?, blend?, mask?, kind, ...}]} (up to \(CompositeStack.maximumLayers) layers)",
             "sequence": "optional cutscene name when setting a shot's override (requires shot)",
             "shot": "optional shot name inside sequence whose grade override to replace (requires sequence)"
         ]),
@@ -58,6 +58,8 @@ extension Catalog {
                 "enabled": .object(["type": .string("boolean")]),
                 "transform": .object(choices(DisplayTransform.allCases.map(\.rawValue))),
                 "exposure": .object(number(-24, 24)),
+                "passPolicy": .object(choices(PassPolicy.allCases.map(\.rawValue))),
+                "passSamples": .object(number(1, 256, integer: true)),
                 "layers": .object([
                     "type": .string("array"), "maxItems": .integer(CompositeStack.maximumLayers),
                     "items": .object([
@@ -452,7 +454,8 @@ extension AgentSession {
                 sourcePasses = nil
             } else {
                 sourcePasses = PassTracer().render(scene, previous: nil, width: settings.width, height: settings.height,
-                                                   passes: needed, matteSamples: matteSamples, names: view.entities.keys.sorted())
+                                                   passes: needed, matteSamples: matteSamples, names: view.entities.keys.sorted(),
+                                                   policy: chosenGrade?.passPolicy ?? .surface, samples: chosenGrade?.passSamples)
             }
             sourceLayers = nil
             frameIndex = a.fields["frameIndex"] == nil ? view.tick : try a.integer("frameIndex", default: 0)
@@ -533,7 +536,8 @@ extension AgentSession {
         let needed = grade.requiredPasses
         let passes = needed.isEmpty ? nil : PassTracer().render(
             scene, previous: nil, width: settings.width, height: settings.height,
-            passes: needed, matteSamples: 3, names: game.entities.keys.sorted()
+            passes: needed, matteSamples: 3, names: game.entities.keys.sorted(),
+            policy: grade.passPolicy ?? .surface, samples: grade.passSamples
         )
         let graded: HDRFrame
         do {

@@ -29,11 +29,16 @@ struct ThinGlass {
         return nv > 0 && 2 * nv * dot(n, geometric) > dot(geometric, view)
     }
 
+    static func displacement(normal: V3, view: V3) -> V3 {
+        let c = saturate(dot(view, normal)), t = Self.internalCosine(c)
+        let inside = normal * (c / Self.index - t) - view / Self.index
+        return inside * (0.006 / t)
+    }
+
     init(_ surface: SoftwareSurface, view: V3) {
         let c = saturate(dot(view, surface.normal)), t = Self.internalCosine(c)
         reflection = Self.reflectance(c)
-        let inside = surface.normal * (c / Self.index - t) - view / Self.index
-        displacement = inside * (0.006 / t)
+        displacement = Self.displacement(normal: surface.normal, view: view)
         let base = surface.base
         tint = V3(powf(saturate(base.x), 1 / t), powf(saturate(base.y), 1 / t), powf(saturate(base.z), 1 / t))
         spread = 0.105 * surface.roughness * surface.roughness

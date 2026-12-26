@@ -202,7 +202,8 @@ enum GradePreviewMode: String, CaseIterable, Identifiable {
         let passes: PassFrame?
         if let stack, stack.isEnabled, !stack.requiredPasses.isEmpty {
             passes = PassTracer().render(scene, previous: nil, width: width, height: height,
-                                         passes: stack.requiredPasses, matteSamples: 2, names: names)
+                                         passes: stack.requiredPasses, names: names,
+                                         policy: stack.passPolicy ?? .surface, samples: stack.passSamples)
         } else {
             passes = nil
         }
@@ -346,6 +347,19 @@ struct CompositorPanel: View {
                         Text(t.title).tag(DisplayTransform?.some(t))
                     }
                 }.labelsHidden().frame(maxWidth: .infinity)
+            }
+            if stack?.requiredPasses.isEmpty == false {
+                Picker("Mask rays", selection: Binding<PassPolicy>(
+                    get: { stack?.passPolicy ?? .surface },
+                    set: { policy in
+                        CompositorOperations.mutate(for: scope, in: editor, label: "Mask visibility") {
+                            $0.passPolicy = policy == .surface ? nil : policy
+                        }
+                    }
+                )) {
+                    Text("First surface").tag(PassPolicy.surface)
+                    Text("Through glass").tag(PassPolicy.visible)
+                }
             }
             number("Exposure · EV", Double(stack?.exposure ?? 0)) { v in
                 let clamped = Float(min(24, max(-24, v)))
