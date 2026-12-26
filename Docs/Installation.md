@@ -23,11 +23,12 @@ The download form needs a release on GitHub. Without one it stops and says so.
 | Option | Effect |
 | --- | --- |
 | `--version X.Y.Z` | Install a release other than the latest |
-| `--archive FILE` | Install a package you already have |
-| `--app-dir DIR` | Put the app somewhere else |
+| `--archive FILE` | Install a local package. Keep the matching `FILE.sha256` beside it with both original filenames |
+| `--app-dir DIR` | Install, update or remove only the copy in this directory |
 | `--uninstall` | Disconnect the agents and remove the app and the command |
+| `--uninstall --keep-agents` | Remove the app and its command without changing agent configuration |
 
-Projects are never touched, including by `--uninstall`.
+Quit Studio before updating or removing it. If the installer cannot link the command, it restores the previous app. Removing a copy leaves projects and commands pointing to other copies alone. Agent connections are removed only when the command points to the copy being removed.
 
 ## Connect agents
 
@@ -75,12 +76,13 @@ It checks the engine, Metal, the player, the bundled skills and guides and the l
 
 ## What an agent gets
 
-**Six skills.** Each is short and points to more detail, so an agent reads only what the job needs.
+**Seven skills.** Each is short and points to more detail, so an agent reads only what the job needs.
 
 | Skill | Covers |
 | --- | --- |
 | `meridian` | Projects, units, the render and check loop, finding operations |
 | `meridian-modeling` | Polygon edits, forms, growth, scatter, textures, materials, skies |
+| `meridian-sculpting` | Sculpting brushes, remeshing, retopology, UV editing, detail baking, surface painting |
 | `meridian-animation` | Keys and curves, rigs, generated motion, IK, routes, ragdoll bakes |
 | `meridian-physics` | Bodies, joints, cloth, rope, soft bodies, fracture, water, contact sound |
 | `meridian-film` | Cameras, shots, edits, captions, render jobs, USD, GLB, EDL and OTIO |
@@ -103,7 +105,23 @@ script/check-skills.sh --keep meridian-film # keep the projects and look at the 
 
 `script/package.sh` builds the app and writes `dist/Meridian-<version>-macos-arm64.tar.gz` with its checksum. It runs the recipes first and stops if one fails. The version comes from `EngineVersion.current`, and both plugin manifests must match it.
 
-The package is signed ad hoc by default. That is enough for `install.sh`, because `curl` does not mark its downloads as quarantined. An app downloaded in a browser is blocked by macOS unless it is signed with a Developer ID and notarized:
+### Check the package locally
+
+On an Apple silicon Mac with Xcode, run this from the checkout:
+
+```sh
+script/check-package.sh
+```
+
+This builds the three release products with up to three jobs, signs ad hoc and writes a temporary archive and SHA-256 file. It skips the render recipes and ignores signing and notary settings. To check an existing archive against this checkout, pass its path instead:
+
+```sh
+script/check-package.sh dist/Meridian-2.1.0-macos-arm64.tar.gz
+```
+
+The check uses a temporary home, applications folder and workspace. It verifies the checksum, signature, bundle versions and CLI link. It starts the Studio and Metal executables with `--help` without opening windows, saves and reloads a tiny scene, reads an installed guide and checks the agent resources. It also starts the bundled MCP server and requests its tool list. A local file mirror exercises the versioned download path, checksum rejection and update. The check tests rollback and removal with `--keep-agents`, then deletes the temporary files. It never connects an agent.
+
+Use the ad hoc package for local testing. A public release needs a Developer ID signature and Apple notarization:
 
 ```sh
 MERIDIAN_SIGN_IDENTITY="Developer ID Application: NAME (TEAM)" MERIDIAN_NOTARY_PROFILE=PROFILE script/package.sh
@@ -111,7 +129,11 @@ MERIDIAN_SIGN_IDENTITY="Developer ID Application: NAME (TEAM)" MERIDIAN_NOTARY_P
 
 ### Release on GitHub
 
-Run the [release workflow](../.github/workflows/release.yml) by hand from `main`, with **Start a draft release of this version** ticked. It builds the package, signs it with the Developer ID, has Apple notarize it, installs it once on the runner and attaches it to a draft release of `EngineVersion.current`. Publish the draft to make it the one `install.sh` downloads; GitHub creates the tag, such as `v2.1.0`, at that moment. Leave the box unticked to get a signed package without a release.
+Before the first binary release, confirm that the `xcode-27` runner is an Apple silicon Mac with Xcode 27 and that the version tag is unused. Run the skill recipes on a Mac with Metal ray tracing. The release job skips them.
+
+Run the [release workflow](../.github/workflows/release.yml) by hand from `main`. Leave **Start a draft release of this version** unticked for a signed artifact only. The job signs, notarizes and staples the app, then runs the same preflight on the final archive with `--release`. It also checks the Developer ID signature, stapled ticket and Gatekeeper assessment. A failed check stops the release.
+
+Tick the box to attach the verified archive and checksum to a draft. Check both assets before publishing it as the latest release. The tag, such as `v2.1.0`, must correspond to the same commit and version. The installer looks for `Meridian-2.1.0-macos-arm64.tar.gz` and `Meridian-2.1.0-macos-arm64.tar.gz.sha256` under that release.
 
 ```sh
 gh workflow run release.yml --ref main -f draft=true
