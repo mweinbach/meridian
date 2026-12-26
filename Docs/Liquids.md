@@ -105,6 +105,27 @@ Existing files that specify a gravity vector keep their original acceleration.
 {"op":"put","name":"Trough","liquid":{"gravity":null,"density":null}}
 ```
 
+### Openings and curved contacts
+
+With `collisions` enabled, use the entity's [rigid collider](Colliders.md).
+Capsules and cylinders follow `colliderAxis`. A `hull` fills concavities.
+Choose `decomposed` for a movable concave object or `mesh` for a kinematic
+triangle surface. Each convex part or triangle uses the rigid shape built
+at the entity's scale. A one-sided sheet stops water approaching its front.
+Set `twoSided:true` on a thin screen that must hold water from either side.
+Fluid contacts use the triangle tree, including the empty space between
+triangles. Leave room for a sphere of diameter `spacing` through an opening.
+Check the collider after decomposition, since reducing the number of convex
+parts can bridge a narrow passage. Mesh contact treats faces as a surface,
+so start the fill on the intended side.
+
+Relative sweeps include translation. Orientation stays at the supplied
+pose during a tick. For rapid rotation, check the result at a higher
+simulation rate. A hull uses the rigid particle query's most restrictive
+face plane. This is conservative around sharp edges. Dynamic contacts
+use the owner's mass centre, principal axes and inertia, including for an
+off-centre hull or several convex pieces welded to the same body.
+
 ## Physical viscosity
 
 Set `liquid.dynamicViscosity` in Pa·s. The
@@ -223,6 +244,7 @@ the cost of large domains. Static GLB exports retain texture coordinates.
 | --- | --- |
 | `size` | Full local width, height and depth in metres. Positive Y is up. |
 | `spacing` | Rest centre spacing in metres, from 0.002 to 4. A particle centre stays half a spacing from each wall. |
+| `budget` | Per-tank allocation limits, `realTime` (default) or `offline`. The setting alone preserves the current fill. |
 | `fillMin`, `fillMax` | Fractions of each axis from the negative corner. Each axis must fit at least one particle. |
 | `initialVelocity`, `gravity` | Local m/s and m/s², each with magnitude at most 100. Gravity follows the world unless a vector is supplied. |
 | `density` | Mass density in kg/m³ from 1 to 20,000. Follows the world by default, initially 1,000. |
@@ -254,16 +276,50 @@ tank. The body's potential energy uses world Y = 0. At a stationary tank
 the difference in the two energy origins is a constant.
 The `stirLiquid` command accepts a world-space point and velocity change.
 
-The solver allows up to 4,096 particles per volume, 96 spacings per axis
-and a total domain volume of 32,768 spacing cubes. Halving spacing in
-three dimensions costs roughly eight times the particles. Start with the
-coarsest spacing that resolves the narrowest channel and the pump. Use
+### Choosing a particle budget
+
+| Authored budget | Particles per tank | Longest axis in spacings | Domain volume in spacing cubes |
+| --- | ---: | ---: | ---: |
+| `realTime` | 8,192 | 128 | 131,072 |
+| `offline` | 98,304 | 256 | 1,048,576 |
+
+The particle limit applies to the fill. The other limits apply to the
+whole tank, including air. They bound the neighbour grid and the optical
+flow lattice even for a nearly empty tank. The surface extractor can fall
+back to one grid interval per spacing for widely spread particles with at
+most 2,097,152 samples. Fine isolated drops may lose detail at this scale.
+
+Choose **Simulation quality → Particle budget** in Studio, or set
+`liquid.budget` in `put`. Old scenes use `realTime`. Neither mode thins
+the authored fill on playback. For a large bake, select `offline` before
+reducing spacing, then use a [simulation cache](SimulationCache.md) for
+review. Bake quality can increase temporal resolution and pressure passes
+independently. `liquidReport` includes `particles`, `particleLimit` and
+`budget`. To switch back, fit the lower limits first. Invalid edits are
+rejected before seeding.
+
+Run [LiquidGate.jsonl](../Examples/LiquidGate.jsonl) in a fresh session
+for a 14,336-particle offline sheet falling onto a ring of triangles. The
+two ticks exercise the centre opening and the raised rim.
+
+Halving spacing in three dimensions costs roughly eight times the
+particles. Start with the coarsest spacing that resolves the narrowest
+channel and the pump. Use
 more substeps for a fast jet and more pressure passes for a deep column.
 For stability, travel from velocity is limited to 0.48 spacings per substep,
 up to 100 m/s. The example's velocity ceiling is about 6.91 m/s.
 
 ## CPU cost
 
+For a short local comparison on macOS, the focused
+`LiquidResolutionTests.testBoundedTickCosts` fixture times one warm-up and
+three measured ticks for 800, 6,144 and 12,288 particles. It prints wall and
+CPU milliseconds per tick and the test process peak RSS, which includes the
+test runner. Use a release build to compare machines. The particle limit
+alone does not guarantee a 60 Hz frame, especially with multiple tanks,
+mesh contacts or extra pressure passes.
+
+The following measurements predate the larger budgets and new grid.
 On an Apple M5 Ultra, a Swift release build measured the following wall times
 for `LiquidState.step` alone on December 8, 2026. After 12 warm-up ticks,
 the timer sampled 240 ticks per case, or 80 for the largest stress case.
@@ -307,11 +363,16 @@ Standalone `LiquidState` uses 9.80665 m/s² downward when gravity is omitted.
 Set `settings.gravityOverride = nil` and `settings.density = nil` to inherit
 both world properties on a scene entity.
 
-The solver predicts motion under gravity and pump acceleration, indexes
-nearby particles in a uniform grid, then projects compression constraints
+The solver predicts motion under gravity and pump acceleration, counts
+particles into contiguous grid bins, then projects compression constraints
 using a compact Wendland C2 kernel. Equal and opposite velocity corrections
 smooth neighbouring motion. The free surface can split and rejoin because
 pressure acts only under compression. Particle count and order stay fixed.
+The grid caches pairs out to 2.2 spacings for a two-spacing kernel. Stable
+index order fixes accumulation order across rebuilds. For extreme
+compression, each parcel scans at most 96 earlier entries in each
+neighbouring bin and stores at most 96 pairs with earlier parcels. The cap
+can reduce accuracy in a crushed fill. Solver scratch is local to one tick.
 
 Save the settings and `LiquidState` together. Validate decoded standalone
 state with `valid(for:)`. Game snapshots do this on load. Positions,
