@@ -439,6 +439,12 @@ public final class DirectMetalRenderer {
         // The opaque surface's variant: 0 plain, 1 a blended box projection, 2 forked.
         var layer = MetalLayer.opaque, variant = 0
         var shadowHasCustomAlbedo = false
+        var graphBuffers = MetalGraphBuffers()
+        var graphBound = false
+        if target != nil {
+            table.setAddress(frame.emptyGraph, index: 7)
+            for i in 0..<ShaderGraph.maxTextures { table.setTexture(white.gpuResourceID, index: 27 + i) }
+        }
         if target == nil && !exitOnly { table.setTexture(white.gpuResourceID, index: 0) }
         for draw in draws where draw.mesh.indexCount > 0 {
             if target != nil && layer != draw.metalLayer {
@@ -503,6 +509,17 @@ public final class DirectMetalRenderer {
                 table.setTexture(try texture(material.normalMap, frame: frame), index: 1)
                 table.setTexture(try texture(material.orm, frame: frame), index: 2)
                 table.setTexture(try texture(material.emissionMap, frame: frame), index: 11)
+                if material.shader != nil || graphBound {
+                    if let shader = material.shader {
+                        let code = try graphBuffers.buffer(shader, device: device)
+                        frame.use(code)
+                        table.setAddress(code.gpuAddress, index: 7)
+                    } else { table.setAddress(frame.emptyGraph, index: 7) }
+                    for i in 0..<ShaderGraph.maxTextures {
+                        table.setTexture(try texture(material.shaderImage(i), frame: frame), index: 27 + i)
+                    }
+                    graphBound = material.shader != nil
+                }
                 table.setTexture(try texture(draw.irradiance?.texture, frame: frame), index: 5)
                 if variant == 4 {
                     table.setTexture(try texture(material.clearcoatMap, frame: frame), index: 15)

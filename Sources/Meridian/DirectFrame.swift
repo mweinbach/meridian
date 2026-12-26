@@ -22,6 +22,7 @@ final class DirectFrame {
     private var allocations = [any MTLAllocation]()
     private var uniforms: (any MTLBuffer)?
     private var offset = 0
+    private(set) var emptyGraph: MTLGPUAddress = 0
     var scaler: (any MTL4FXSpatialScaler)?
 
     init(device: any MTLDevice) throws {
@@ -31,7 +32,7 @@ final class DirectFrame {
         residency = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
         let descriptor = MTL4ArgumentTableDescriptor()
         descriptor.maxBufferBindCount = 8
-        descriptor.maxTextureBindCount = 27
+        descriptor.maxTextureBindCount = 27 + ShaderGraph.maxTextures
         descriptor.initializeBindings = true
         table = try device.makeArgumentTable(descriptor: descriptor)
     }
@@ -84,6 +85,7 @@ final class DirectFrame {
         let params = outputUniforms + optics + ao + (plan.grade == nil ? 0 : 1)
         let views = 1 + (plan.reflection == nil ? 0 : 1) + (plan.distantCasters == nil ? 0 : 1) + (extraObjectDraws > 0 ? 1 : 0)
         let bytes = Self.stride(FrameUniforms.self) * views + Self.stride(EmitterUniforms.self) * 2
+            + Self.stride(V4.self)
             + Self.stride(AreaLightUniforms.self) * 2
             + Self.stride(EmitterFace.self) * plan.emitters.views.count
             + Self.stride(LocalShadowSlot.self) * plan.areaLights.views.count
@@ -105,6 +107,7 @@ final class DirectFrame {
         scaler = nil
         offset = 0
         use(uniforms!)
+        emptyGraph = store(V4.zero)
         allocator.reset()
         command.beginCommandBuffer(allocator: allocator)
         defer {

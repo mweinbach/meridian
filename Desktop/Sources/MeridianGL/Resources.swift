@@ -71,6 +71,11 @@ final class Program {
         gl.uniformInt(gl.location(program, "panorama"), 8)
         gl.uniformInt(gl.location(program, "blockers"), 9)
         gl.uniformInt(gl.location(program, "shoreline"), 10)
+        gl.uniformInt(gl.location(program, "sgImage0"), 11)
+        gl.uniformInt(gl.location(program, "sgImage1"), 12)
+        gl.uniformInt(gl.location(program, "sgImage2"), 13)
+        gl.uniformInt(gl.location(program, "sgImage3"), 14)
+        gl.uniformInt(gl.location(program, "sgCode"), 15)
         frame = gl.location(program, "frame[0]")
         object = gl.location(program, "object[0]")
         id = program

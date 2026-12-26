@@ -137,7 +137,7 @@ private struct DeleteMaterialForm: View {
             Text("\(users) object\(users == 1 ? " uses" : "s use") it. Their tracks for this material are removed too.")
                 .font(.system(size: 11)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
             Picker("Users", selection: $fate) {
-                Text("Keep their current look").tag(0)
+                Text("Keep their current look").tag(0).disabled(editor.game.visualMaterials[name]?.shaderGraph != nil)
                 Text("Use another material").tag(1)
                 Text("Show their own surface").tag(2)
             }.pickerStyle(.radioGroup).labelsHidden()
@@ -155,6 +155,7 @@ private struct DeleteMaterialForm: View {
                 }.keyboardShortcut(.defaultAction)
             }
         }.padding(14).frame(width: 290)
+            .onAppear { if editor.game.visualMaterials[name]?.shaderGraph != nil { fate = 1 } }
     }
 }
 #endif

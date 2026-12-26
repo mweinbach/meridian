@@ -258,6 +258,7 @@ public enum ShadingModel: String, Codable, Sendable, CaseIterable {
 }
 
 public struct Material: Sendable {
+    public var shader: ShaderProgram?
     public var color: V3
     public var metallic, roughness: Float
     public var emission: V3
@@ -398,7 +399,7 @@ public struct Material: Sendable {
 
     /// Compare all principled BSDF layer fields for cache invalidation.
     func samePrincipled(as other: Material) -> Bool {
-        specular == other.specular && specularTint == other.specularTint && ior == other.ior
+        shader == other.shader && specular == other.specular && specularTint == other.specularTint && ior == other.ior
             && clearcoat == other.clearcoat && clearcoatRoughness == other.clearcoatRoughness
             && sheen == other.sheen && sheenRoughness == other.sheenRoughness && sheenTint == other.sheenTint
             && transmission == other.transmission && attenuationColor == other.attenuationColor

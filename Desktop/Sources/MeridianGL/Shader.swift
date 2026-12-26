@@ -458,7 +458,7 @@ enum Shader {
     }
     """
 
-    static let material = lighting + """
+    static let material = lighting + ShaderGraph.glsl + """
 
     uniform sampler2D irradiance;
     vec3 tracedAmbient(vec3 ambient, vec3 normal) {
@@ -564,8 +564,9 @@ enum Shader {
         vec4 texel = texture(albedo,uv);
         vec4 factors = texture(orm,uv);
         #endif
-        vec3 base = texel.rgb;
-        float metal = sat(object[2].a*factors.b), rough = object[3].a*factors.g;
+        GraphSurface graph = evaluateGraph(uv, dot(geometric,V), object[3].a, object[2].a);
+        vec3 base = texel.rgb * graph.tint;
+        float metal = sat(graph.metal*factors.b), rough = graph.rough*factors.g;
         if (object[4].x == 1.0) terrain(base,N,rough);
         else if (object[4].z > .5) {
             vec3 m = texture(normalMap,uv).rgb*2.0-1.0;
@@ -595,7 +596,7 @@ enum Shader {
             }
         }
         if (object[4].x == 4.0 && frame[180].w > 0.0 && factors.a > 0.0) {
-            float raw = clamp(object[3].a*factors.g,.05,1.0);
+            float raw = clamp(graph.rough*factors.g,.05,1.0);
             profile = makeSkinFilm(vec3(frame[180].xy,wet), factors.b, raw, geometric.y);
             metal *= 1.0 - sat(factors.a);
             film *= 1.0 - sat(factors.a);

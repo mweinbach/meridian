@@ -406,6 +406,12 @@ public final class MetalRenderer {
         // The opaque surface's variant: 0 plain, 1 a blended box projection, 2 forked.
         var layer = MetalLayer.opaque, variant = 0
         var shadowHasCustomAlbedo = false
+        var graphBound = false
+        var disabled = V4.zero
+        if !shadowsOnly && !exitsOnly {
+            encoder.setFragmentBytes(&disabled, length: MemoryLayout<V4>.stride, index: 7)
+            for i in 0..<ShaderGraph.maxTextures { encoder.setFragmentTexture(white, index: 27 + i) }
+        }
         if shadowsOnly { encoder.setFragmentTexture(white, index: 0) }
         for draw in draws where draw.mesh.indexCount > 0 {
             if !shadowsOnly && !exitsOnly && layer != draw.metalLayer {
@@ -469,6 +475,14 @@ public final class MetalRenderer {
                 encoder.setFragmentTexture(try texture(material.normalMap), index: 1)
                 encoder.setFragmentTexture(try texture(material.orm), index: 2)
                 encoder.setFragmentTexture(try texture(material.emissionMap), index: 11)
+                if material.shader != nil || graphBound {
+                    let words = material.shader?.words ?? [.zero]
+                    words.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 7) }
+                    for i in 0..<ShaderGraph.maxTextures {
+                        encoder.setFragmentTexture(try texture(material.shaderImage(i)), index: 27 + i)
+                    }
+                    graphBound = material.shader != nil
+                }
                 encoder.setFragmentTexture(try texture(draw.irradiance?.texture), index: 5)
                 if variant == 4 {
                     encoder.setFragmentTexture(try texture(material.clearcoatMap), index: 15)

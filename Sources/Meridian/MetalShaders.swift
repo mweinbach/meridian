@@ -7,6 +7,7 @@ let meridianMetalSource = meridianMetalHead
 let meridianMetalHead = """
 #include <metal_stdlib>
 using namespace metal;
+\(ShaderGraph.shaderSource(metal: true))
 
 struct LocalLight {
     float4 position, power, cone;
@@ -945,6 +946,7 @@ func meridianSurfaceShader(emitters: Bool, boxed: Bool = false, forked: Bool = f
 """ : ""));
 
 fragment float4 \(emitters ? "surfaceLit" : "surface")\(variant)(\(forked ? "ForkSurface fork" : "Surface in") [[stage_in]], constant Frame &f [[buffer(1)]], constant Object &o [[buffer(2)]],
+                        \(ShaderGraph.fragmentBindings),
                         \(emitters ? """
 constant Emitters &e [[buffer(3)]], depth2d<float> emitterShadows [[texture(12)]],
                         texture2d_array<float> emitterTiles [[texture(13)]],
@@ -988,8 +990,9 @@ constant VolumeBatch &volumeBatch [[buffer(6)]], array<texture3d<float>, 8> volu
         texel = mix(texel, albedo.sample(tiled, other), cycle.z);
         if (o.material.z > 0) factors = mix(factors, orm.sample(tiled, other), cycle.z);
     }
-    float metalness = saturate(o.color.w * factors.b);
-    Finish s = {o.color.xyz * texel.rgb, n, float3(0.04f), o.emission.w * factors.g, saturate(factors.r),
+    GraphSurface graph = evaluateGraph(sgCode, sgImage0, sgImage1, sgImage2, sgImage3, in.uv, dot(n,v), o.emission.w, o.color.w);
+    float metalness = saturate(graph.metal * factors.b);
+    Finish s = {o.color.xyz * graph.tint * texel.rgb, n, float3(0.04f), graph.rough * factors.g, saturate(factors.r),
                 o.material.x, saturate(factors.a), float3(0)};
     float visibility = sunlight(in.relative, n, f, shadowMap, wideShadow,
                                 s.kind == skinKind ? s.mask : 0.0f, s.kind == eyeKind);

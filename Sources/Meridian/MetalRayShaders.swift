@@ -18,6 +18,8 @@ struct PathObject {
     device const uint *indices;
     texture2d<float> albedo, normals, orm, emissive;
     texture2d<float> clearcoatMap, sheenMap, transmissionMap, opacityMap;
+    device const float4 *sgCode;
+    texture2d<float> sgImage0, sgImage1, sgImage2, sgImage3;
     uint triangleCount;
     // First density of this draw in the emitter list, negative when it emits
     // nothing, and how finely each of its triangles is divided.
@@ -290,9 +292,11 @@ Finish pathMaterial(device const PathObject &d, PathTriangle t, PathHit hit, flo
         if (d.object.material.z > 0) orm = mix(orm, pathTexel(d.orm,other,footprint), blend);
         base = mix(base, pathTexel(d.albedo,other,footprint).rgb, blend);
     }
-    float metalness = saturate(d.object.color.w * orm.b);
-    base *= d.object.color.rgb;
-    float roughness = d.object.emission.w * orm.g;
+    GraphSurface graph = evaluateGraph(d.sgCode, d.sgImage0, d.sgImage1, d.sgImage2, d.sgImage3, t.uv,
+                                       dot(n, v), d.object.emission.w, d.object.color.w);
+    float metalness = saturate(graph.metal * orm.b);
+    base *= d.object.color.rgb * graph.tint;
+    float roughness = graph.rough * orm.g;
     bool mapped = d.object.inverseScale.w > 0;
     if (d.object.material.x == waterKind) {
         if (f.sea.x > 0) base = d.object.color.rgb;
@@ -426,7 +430,7 @@ Finish pathMaterial(device const PathObject &d, PathTriangle t, PathHit hit, flo
         base *= 1.0f-localFilm.x*(1.0f-0.54f*metalness);
         roughness = mix(roughness,min(roughness,0.13f),localFilm.y);
     }
-    rawPBR = float4(base, saturate(d.object.emission.w * orm.g));
+    rawPBR = float4(base, saturate(graph.rough * orm.g));
     rawMetal = metalness;
     return {base * (1 - metalness), n, mix(float3(cornea ? 0.021f : 0.04f), base, metalness), clamp(roughness, 0.05f, 1.0f),
             saturate(orm.r), d.object.material.x, saturate(orm.a), profile};

@@ -6,6 +6,8 @@ Scenes saved before material libraries existed load and render exactly as before
 
 ## What a material holds
 
+In Studio, **Materials → Surface → Add Live Shader Graph** opens the [live shader editor](ShaderGraphs.md). Wire textures, procedural patterns and view-dependent inputs into color, roughness and metallic. Changes reach every assigned object on the next draw. The library serializes the graph in the scene, and the agent can change individual parameters with `shaderInputs`.
+
 | Field | Range | Meaning |
 | --- | --- | --- |
 | `color` | linear RGB radiance, ≥ 0 | Base colour; multiplies `texture` |

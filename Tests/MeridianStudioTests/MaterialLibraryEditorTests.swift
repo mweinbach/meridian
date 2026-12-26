@@ -5,6 +5,39 @@ import XCTest
 @testable import MeridianStudio
 
 final class MaterialLibraryEditorTests: XCTestCase {
+    @MainActor func testShaderGraphLiveRewireDeleteUndoRedoAndReload() throws {
+        let editor = try stage()
+        let key = try XCTUnwrap(editor.createMaterial())
+        editor.assignMaterial(key, to: ["Bow", "Stern"])
+        editor.editShader(key) { $0 = .example }
+        let before = try XCTUnwrap(editor.game.visualMaterials[key]?.shaderGraph)
+        let saved = try editor.game.save()
+        let count = editor.history.undo.count
+        editor.editShader(key) { $0.link("paint", to: "paint", port: "a") }
+        XCTAssertNotNil(editor.message)
+        XCTAssertEqual(editor.history.undo.count, count)
+        XCTAssertEqual(editor.game.visualMaterials[key]?.shaderGraph, before)
+        for x in [4, 5, 7] {
+            editor.editShader(key, field: "tiles.frequency") { $0.nodes["tiles"]?.inputs["frequency"] = .number(Double(x)) }
+        }
+        XCTAssertEqual(editor.history.undo.count, count + 1)
+        editor.undo()
+        XCTAssertEqual(editor.game.visualMaterials[key]?.shaderGraph, before)
+        editor.redo()
+        XCTAssertEqual(editor.game.visualMaterials[key]?.shaderGraph?.nodes["tiles"]?.inputs["frequency"], .number(7))
+        editor.editShader(key) { $0.link("blue", to: nil, port: "color") }
+        XCTAssertEqual(editor.game.visualMaterials[key]?.shaderGraph?.outputs["color"], "blue")
+        editor.editShader(key) { $0.remove("blue") }
+        let next = try XCTUnwrap(editor.game.visualMaterials[key]?.shaderGraph)
+        XCTAssertNil(next.outputs["color"])
+        XCTAssertNil(next.nodes["paint"]?.inputs["a"])
+        editor.undo()
+        XCTAssertEqual(editor.game.visualMaterials[key]?.shaderGraph?.outputs["color"], "blue")
+        try editor.game.load(saved)
+        XCTAssertEqual(editor.game.visualMaterials[key]?.shaderGraph, before)
+        XCTAssertEqual(editor.game.visualMaterialUsers(key), ["Bow", "Stern"])
+    }
+
     @MainActor private func stage() throws -> Editor {
         let editor = try Editor(url: nil, audioEnabled: false)
         try editor.newScene(.blank)
