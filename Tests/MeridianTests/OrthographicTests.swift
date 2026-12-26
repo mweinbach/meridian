@@ -23,7 +23,7 @@ final class OrthographicTests: XCTestCase {
                     if height != nil { XCTAssertEqual(ray.direction, camera.forward) }
                     else { XCTAssertEqual(ray.origin, .zero) }
                     for depth: Float in [0.25, 24] {
-                        let d = depth / dot(ray.direction, camera.forward)
+                        let d = depth / Meridian.dot(ray.direction, camera.forward)
                         let p = camera.position + D3(ray.origin + ray.direction * d)
                         let screen = try XCTUnwrap(camera.project(p, aspect: aspect))
                         XCTAssertEqual(screen.depth, depth, accuracy: 1e-5)
