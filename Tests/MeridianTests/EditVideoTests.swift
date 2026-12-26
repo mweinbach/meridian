@@ -207,7 +207,7 @@ final class EditVideoTests: XCTestCase {
         XCTAssertEqual(linear.image.pixels, blend.pixels)
         let sheet = try RenderSequence.render(plan, base: root, live: reopened, renderer: unexpected)
         XCTAssertEqual(sheet.written, 10)
-        let pngs = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("frames").path)
+        let pngs = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("frames").path).filter { $0 != ".meridian-resume" }
         XCTAssertEqual(pngs.count, 10)
 
         // Reopen the encoded result and verify the mixed audio survives offline export.

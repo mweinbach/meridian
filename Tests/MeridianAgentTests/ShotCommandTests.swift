@@ -203,7 +203,7 @@ final class ShotCommandTests: XCTestCase {
         XCTAssertEqual(try job.at("/items/3/renderedPoses"), .integer(2))
         XCTAssertEqual(try job.at("/items/4/width"), .integer(88))
         let renders = root.appendingPathComponent("Film/Renders")
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: renders.appendingPathComponent("close").path).count, 33)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: renders.appendingPathComponent("close").path).filter { $0 != ".meridian-resume" }.count, 33)
         XCTAssertTrue(FileManager.default.fileExists(atPath: renders.appendingPathComponent("sheet.png").path))
         try send(#"{"op":"renderJob","job":{"items":[{"sequence":"scene","shot":"*","output":"Renders/all.####.png",\#(item)}]}}"#, ok: false)
     }

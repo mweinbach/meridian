@@ -56,7 +56,7 @@ final class EditV25AgentTests: XCTestCase {
 
         // Render edit frameRange via agent renderJob.
         try send(#"{"op":"renderJob","job":{"items":[{"edit":"v25","output":"Renders/e.####.png","renderer":"software","width":32,"height":18,"fps":30,"frameRange":[2,4]}]}}"#)
-        let files = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Studio/Renders").path).sorted()
+        let files = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Studio/Renders").path).filter { $0 != ".meridian-resume" }.sorted()
         XCTAssertEqual(files, ["e.0002.png", "e.0003.png", "e.0004.png"])
 
         // Out-of-bounds edit frameRange refused.

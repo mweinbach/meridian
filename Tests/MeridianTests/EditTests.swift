@@ -205,7 +205,7 @@ final class EditTests: XCTestCase {
         let renderer = try FrameRenderer.portable(.software, samples: 1, bounces: 1)
         let report = try RenderSequence.render(RenderJobPlan(edit), base: root, live: game, renderer: renderer)
         XCTAssertEqual(report.frames, 55)
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("edit").path).count, 55)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("edit").path).filter { $0 != ".meridian-resume" }.count, 55)
         let contact = try RenderSequence.render(RenderJobPlan(sheet), base: root, live: game, renderer: renderer)
         XCTAssertEqual([contact.width, contact.height, contact.renderedPoses], [2 * 32 + 3 * 8, 18 + 2 * 8, 2])
         XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("sheet.png").path))
