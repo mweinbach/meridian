@@ -19,7 +19,7 @@ extension Catalog {
             "replace": "discard a stale or damaged cache and bake again, default false"
         ]) { _, new in new }),
         "cacheStatus": Operation("Check a simulation cache against a scene: missing, stale (with every reason, such as an edited entity or solver setting), damaged, or ready with its frame count. Also returns the cache's source, quality, size and bake time.", required: ["path"], Catalog.cacheSource),
-        "bakedPlayback": Operation("Play sequences in the live session from baked caches: a sequence named X uses folder/X.mcache when its first tick matches the cache's first frame exactly, presenting each cached tick instead of simulating it, and simulates on live where the cache ends. Missing, stale, lossy or offline-quality caches play live; fallback says why. Not saved with the scene.", [
+        "bakedPlayback": Operation("Play a sequence X from folder/X.mcache when frame zero matches. Tick hooks and simulation sounds stay active. Script edits, missing gameplay events, stale, lossy or offline-quality caches fall back to live play. Check presented and fallback. Re-bake legacy files with replace enabled. This session setting is never saved.", [
             "folder": "project-relative folder of {sequence}.mcache files; null stops baked playback"
         ]),
         "cacheSample": Operation("Read the cached simulation at a time without stepping or changing the live session: the state at that tick, or blended between ticks for a fractional time, as a timeline scrubs. Returns the sequence tick and each requested entity's position, rotation and velocity. The cache must have been baked from the live session.", required: ["path", "time"], [

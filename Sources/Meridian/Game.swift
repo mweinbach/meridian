@@ -1051,11 +1051,15 @@ public final class Game {
         precondition(ticks >= 0)
         for _ in 0..<ticks {
             if playback?.paused == true { return }
-            if bakedPlayback != nil, advanceBaked() { continue }
+            if let playback, playback.tick == 0 { bakedPlayback?.begin(self, sequence: playback.name) }
             FluidSoundSource.retain(self)
             let submitted = replay == nil ? input : nextReplayInput()
             let input = playback == nil ? submitted : Input()
-            onTick?(self, input)
+            if let hook = onTick {
+                if let bakedPlayback, bakedPlayback.playing != nil { bakedPlayback.run(hook, in: self, input: input) }
+                else { hook(self, input) }
+            }
+            if bakedPlayback?.advance(self) == true { continue }
             if input.look != .zero {
                 camera.yaw = (camera.yaw + input.look.x / 60).remainder(dividingBy: 2 * .pi)
                 camera.pitch = min(.pi / 2, max(-.pi / 2, camera.pitch + input.look.y / 60))
@@ -1146,9 +1150,7 @@ public final class Game {
             tick += 1
             recordContactSounds()
             discardFinishedSounds()
-            if let oldest = recentFootfalls.first, tick - oldest.tick >= 15 {
-                recentFootfalls.removeAll { tick - $0.tick >= 15 }
-            }
+            discardOldFootfalls()
             if directing { advanceCutscene(); stagedFootstep() }
             else { advanceTriggers() }
             advanceWeather()
@@ -1730,7 +1732,7 @@ public final class Game {
         let camera: Camera
         var entities: [Entity]
         let tick: Int
-        let remainder: Double
+        var remainder: Double
         let meridianAssets: [String: SceneAsset]
         let physics: WorldPhysics?
         let physicalMaterials: [String: PhysicalMaterial]?
@@ -1786,6 +1788,8 @@ public final class Game {
         var sculptMaterials: [String: [SculptPartMaterial]]? = nil
         /// Compact half-float smoke grids populated only by `SimulationCache` (`nil` in `save()`).
         var smokeStates: [String: CachedSmokeGrid]? = nil
+        /// Per-tick events for sequential gameplay only. Never part of a scene save.
+        var gameplay: BakedTick? = nil
     }
 
     public func save() throws -> Data { try save(startingWith: playback) }
@@ -1914,7 +1918,8 @@ public final class Game {
 
     /// A simulation cache restores decoded state; `sharedShapes` keeps the
     /// built shape library when the snapshot's recipes are the live ones.
-    func restore(_ snapshot: Snapshot, root: URL?, overlay: URL? = nil, sharedShapes: Bool = false) throws {
+    func restore(_ snapshot: Snapshot, root: URL?, overlay: URL? = nil, sharedShapes: Bool = false,
+                 continuing sequence: BakedTick? = nil) throws {
         func corrupt(_ reason: String) -> SceneError { .invalidSnapshot(reason: "The saved scene is invalid: \(reason)") }
         guard snapshot.version == 1, snapshot.camera.isValid, (0..<Int.max / 2).contains(snapshot.tick),
               snapshot.replay?.isValid != false, snapshot.physics?.isValid != false,
@@ -2124,10 +2129,11 @@ public final class Game {
         // Only commit after decoding, loading every file and checking all references.
         var canonical = snapshot
         canonical.collections = validatedCollections
-        install(canonical, library: library, restored: restored)
+        install(canonical, library: library, restored: restored, continuing: sequence)
     }
 
-    func install(_ snapshot: Snapshot, library: Assets, restored: [String: Entity], prewarmParticles: Bool = true) {
+    func install(_ snapshot: Snapshot, library: Assets, restored: [String: Entity], prewarmParticles: Bool = true,
+                 continuing sequence: BakedTick? = nil) {
         assets = library
         entities = restored
         moving = Set(snapshot.entities.lazy.filter(\.moves).map(\.id))
@@ -2139,11 +2145,14 @@ public final class Game {
         spatialIndex = nil
         emitterIDs = nil
         roomIDs = nil
-        soundGeneration = UUID()
-        lastFootfall = nil
-        recentFootfalls.removeAll()
-        recentContactSounds.removeAll()
-        fluidSoundHistory = nil
+        if sequence == nil {
+            soundGeneration = UUID()
+            soundRevision &+= 1
+            lastFootfall = nil
+            recentFootfalls.removeAll()
+            recentContactSounds.removeAll()
+            fluidSoundHistory = nil
+        }
         dragWork = snapshot.waterDragWork ?? [:]
         footstepSounds = snapshot.footstepSounds ?? [:]
         physicalMaterials = snapshot.physicalMaterials ?? [:]
@@ -2152,7 +2161,6 @@ public final class Game {
         soundEvents = snapshot.soundEvents ?? []
         rainPhase = snapshot.rainPhase ?? .zero
         rainField = nil
-        physicsSleeping = false
         colliderMaterials = nil
         variants.removeAll()
         maskCache = MaskedTextures()
@@ -2179,9 +2187,9 @@ public final class Game {
         basinStates = snapshot.basinStates ?? [:]
         basinMeshes.removeAll()
         smokeVolumeCount = snapshot.entities.lazy.filter { $0.smokeVolume != nil }.count
-        smokeStates.removeAll()
+        if sequence == nil { smokeStates.removeAll() }
         particleSystemCount = snapshot.entities.lazy.filter { $0.particles != nil }.count
-        particleStates.removeAll()
+        if sequence == nil { particleStates.removeAll() }
         deformables = DeformableRuntime(states: snapshot.deformableStates ?? [:])
         clothIDs = nil
         clothMeshes.removeAll()
@@ -2199,14 +2207,11 @@ public final class Game {
         routes = snapshot.routes ?? [:]
         triggers = snapshot.triggers ?? [:]
         slides = snapshot.slides ?? [:]
-        soundRevision &+= 1
-        contacts.removeAll()
         joints = snapshot.joints ?? [:]
         mechanisms = Mechanisms(joints: snapshot.bodyJoints ?? [:], couplings: snapshot.couplings ?? [:],
                                 ragdolls: snapshot.ragdolls ?? [:])
         ragdolls = snapshot.ragdolls ?? [:]
         jointMeshes.removeAll()
-        brokenJoints.removeAll()
         player = snapshot.player
         avatar = snapshot.avatar
         physics = snapshot.physics ?? WorldPhysics()
@@ -2215,6 +2220,7 @@ public final class Game {
         oceanSpray = snapshot.oceanSpray ?? []
         environmentPresets = (snapshot.environmentPresets ?? [:]).mapValues(physics.binding)
         physicsRest = snapshot.physicsRest ?? PhysicsRest()
+        restoreSolverOutputs(sequence)
         let corrections = physicsWorld.changes
         physicsWorld = PhysicsWorld()
         physicsWorld.changes = corrections
@@ -2226,13 +2232,22 @@ public final class Game {
         cloudPhase = snapshot.cloudPhase ?? SIMD2(0.012, 0.004) * (Double(tick) * Game.timeStep)
         rebuildDriverPlan()
         recordMissionStart()
-        remainder = snapshot.remainder
+        if sequence == nil { remainder = snapshot.remainder }
         if seed != snapshot.seed || snapshot.terrain != (terrain != nil) {
             seed = snapshot.seed
             terrain = snapshot.terrain ? TerrainStream(seed: seed) : nil
         }
         let edits = snapshot.terrainEdits ?? []
         if let terrain, terrain.edits != edits { terrain.replaceEdits(edits) }
-        if prewarmParticles && particleSystemCount > 0 { prewarmParticleSystems() }
+        if let sequence { sequence.apply(to: self) }
+        else if prewarmParticles && particleSystemCount > 0 { prewarmParticleSystems() }
+    }
+
+    // A sleeping solver keeps its final contacts while it skips integration.
+    // Resuming a bake needs those too, without publishing the old tick's sound.
+    func restoreSolverOutputs(_ frame: BakedTick?) {
+        contacts = frame?.contacts ?? []
+        brokenJoints = frame?.brokenJoints ?? []
+        physicsSleeping = frame?.sleeping ?? false
     }
 }

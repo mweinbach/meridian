@@ -18,9 +18,11 @@ public struct SimulationCacheSource: Codable, Equatable, Hashable, Sendable {
 
 extension Game {
     /// Everything `save()` would write, as columns, plus compact half-float smoke grids when active.
-    func simulationColumns() throws -> SimulationColumns {
+    func simulationColumns(gameplay: Bool = false, hostRemainder: Double? = nil) throws -> SimulationColumns {
         var snap = try snapshot(startingWith: playback)
+        if let hostRemainder { snap.remainder = hostRemainder }
         if smokeVolumeCount > 0 { snap.smokeStates = encodedSmokeStates() }
+        if gameplay { snap.gameplay = BakedTick(self) }
         return try SimulationColumns.encode(snap)
     }
 
@@ -30,7 +32,7 @@ extension Game {
     /// turned or slerped on their own, so the angles renderers read are
     /// mirrored from them again rather than taken from the lerped values.
     @discardableResult
-    func restoreSimulation(_ columns: SimulationColumns, blended: Bool = false) throws -> Set<String> {
+    func restoreSimulation(_ columns: SimulationColumns, blended: Bool = false, resumingBake: Bool = false) throws -> Set<String> {
         var snapshot: Snapshot
         do { snapshot = try columns.decode(Snapshot.self) }
         catch { throw SimulationCacheError.corrupt("a cached frame does not decode as scene state: \(error)") }
@@ -42,6 +44,7 @@ extension Game {
         }
         do { try restore(snapshot, root: nil, sharedShapes: true) }
         catch { throw SimulationCacheError.corrupt("a cached frame does not fit this scene: \(error)") }
+        if resumingBake, let state = snapshot.gameplay { restoreSolverOutputs(state) }
         if let cachedSmoke { restoreCachedSmokeStates(cachedSmoke) }
         return cachedSmoke.map { Set($0.keys) } ?? []
     }

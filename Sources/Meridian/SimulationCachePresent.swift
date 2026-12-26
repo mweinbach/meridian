@@ -6,8 +6,29 @@ extension SimulationCachePlayer {
     /// each tick in place this way: one decode and one restore, where
     /// `adoptSimulation(from: seek(n))` costs a second restore and an encode.
     public func restore(_ n: Int, into game: Game) throws {
-        try game.restoreSimulation(columns(at: n))
+        try restoreFrame(n, into: game)
+    }
+
+    /// Independent live checkpoint for stepping past a partial cache. An old
+    /// or torn file can still be scrubbed even when it has no exact handoff.
+    public func continuation() throws -> sending Game? {
+        guard lossless, exact else { return nil }
+        let copy = try game.fork()
+        guard try restoreFrame(frames - 1, into: copy) else { return nil }
+        return copy
+    }
+
+    /// Scrubbing is silent. Only a matching checkpoint can promote the
+    /// compact picture grids to simulation state without stepping from zero.
+    @discardableResult private func restoreFrame(_ n: Int, into game: Game) throws -> Bool {
+        let active = try game.restoreSimulation(columns(at: n))
         game.presentationFraction = 0
+        guard !active.isEmpty else { return true }
+        guard lossless, exact, n == frames - 1,
+              let checkpoint = reader.readSmokeCheckpoint(for: n, matching: game),
+              Set(checkpoint.keys) == active else { return false }
+        game.smokeStates = checkpoint
+        return true
     }
 
     /// Present fractional tick `t` straight into `game`, blending cached states

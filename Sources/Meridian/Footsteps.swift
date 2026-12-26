@@ -105,9 +105,7 @@ extension Game {
         if water?.entity != nil {
             applyFluidImpulse(at: probe, momentum: hit.waterImpulse, radius: Float(hit.effectiveRadius))
         }
-        if contact.actor == nil { lastFootfall = contact }
-        if recentFootfalls.count == 64 { recentFootfalls.removeFirst() }
-        recentFootfalls.append(contact)
+        rememberFootfall(contact)
         if let key = contact.sound {
             // Schedule at the end of the motion tick. The first snapshot then
             // reads sample zero, and long tails can overlap the next step.
@@ -116,6 +114,20 @@ extension Game {
             let lifted = contact.point + D3(0, 0.035, 0)
             enqueueSound(source, at: lifted.inWorld ? lifted : contact.point)
         }
+    }
+
+    func discardOldFootfalls() {
+        if let oldest = recentFootfalls.first, tick - oldest.tick >= 15 {
+            recentFootfalls.removeAll { tick - $0.tick >= 15 }
+        }
+    }
+
+    /// A baked step already carries the water reaction and scheduled sample.
+    /// Publish its cue without applying either side effect a second time.
+    func rememberFootfall(_ contact: Footfall) {
+        if contact.actor == nil { lastFootfall = contact }
+        if recentFootfalls.count == 64 { recentFootfalls.removeFirst() }
+        recentFootfalls.append(contact)
     }
 
     /// The character is kinematic, so estimate the shoe's effective mass

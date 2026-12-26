@@ -1,0 +1,16 @@
+{"op":"createProject","path":"BakedPlayback","remember":false}
+{"op":"physics","usesRecordedAudio":false}
+{"op":"put","name":"Deck","position":[0,99.875,0],"scale":[6,0.25,4],"solid":true,"surface":"metal"}
+{"op":"put","name":"Left","mesh":"sphere","position":[-1,100.106,0],"scale":[0.2,0.2,0.2],"velocity":[0,-2,0],"body":"dynamic","collider":"sphere","mass":2,"surface":"wood"}
+{"op":"put","name":"Right","mesh":"sphere","position":[1,100.147,0],"scale":[0.2,0.2,0.2],"velocity":[0,-2,0],"body":"dynamic","collider":"sphere","mass":2,"surface":"wood"}
+{"op":"cutscene","name":"Drop","timeline":{"duration":8,"cameras":[{"tick":0,"position":[0,101,3],"yaw":0,"pitch":-0.3}]}}
+{"op":"bakeCache","sequence":"Drop","path":"Caches/Drop.mcache","frames":3,"keyInterval":2}
+{"op":"bakedPlayback","folder":"Caches"}
+{"op":"director","action":"play","name":"Drop"}
+{"op":"step","ticks":2}
+{"op":"bakedPlayback"}
+{"op":"acoustics"}
+{"op":"step","ticks":1}
+{"op":"bakedPlayback"}
+{"op":"acoustics"}
+{"op":"assert","path":"/tick","equals":3}

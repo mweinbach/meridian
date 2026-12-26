@@ -14,6 +14,8 @@ public struct SimulationCacheManifest: Codable, Equatable, Sendable {
     public var keyInterval: Int
     /// Digests of each part of the start state, used to name what went stale.
     public var sections: [String: String]
+    /// Absent on presentation-only and pre-event caches.
+    var gameplayStart: String?
 }
 
 /// The file. A 24-byte header and the manifest come first; then one chunk
