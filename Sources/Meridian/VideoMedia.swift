@@ -117,8 +117,11 @@ private final class VideoDecoder {
             context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         }
         let linear = Self.linear
-        let pixels = stride(from: 0, to: bytes.count, by: 4).map { i in
-            V3(linear[Int(bytes[i])], linear[Int(bytes[i+1])], linear[Int(bytes[i+2])])
+        let pixels: [V3] = stride(from: 0, to: bytes.count, by: 4).map { i in
+            let r = linear[Int(bytes[i])]
+            let g = linear[Int(bytes[i + 1])]
+            let b = linear[Int(bytes[i + 2])]
+            return V3(r, g, b)
         }
         return HDRFrame(width: width, height: height, pixels: pixels)
     }

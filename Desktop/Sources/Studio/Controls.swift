@@ -191,7 +191,8 @@ final class StudioControls {
         func down(_ key: SDL_Scancode) -> Bool { keys[Int(key.rawValue)] }
         let control = down(SDL_SCANCODE_LCTRL) || down(SDL_SCANCODE_RCTRL) || down(SDL_SCANCODE_LGUI) || down(SDL_SCANCODE_RGUI)
         let shift = down(SDL_SCANCODE_LSHIFT) || down(SDL_SCANCODE_RSHIFT)
-        switch event.type {
+        // SDL_Event.type is UInt32 even where the C enum imports as Int32.
+        switch SDL_EventType.RawValue(truncatingIfNeeded: event.type) {
         case SDL_EVENT_QUIT.rawValue, SDL_EVENT_WINDOW_CLOSE_REQUESTED.rawValue:
             editor.doc.stop()
             editor.cancel()
