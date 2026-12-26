@@ -124,7 +124,7 @@ public struct PaintFill: Codable, Sendable, Equatable {
                       size: try c.decodeIfPresent(Int.self, forKey: .size), seed: try c.decodeIfPresent(UInt32.self, forKey: .seed))
         }
 
-        var textureGraph: TextureGraph {
+        package var textureGraph: TextureGraph {
             let side = size ?? 512
             return TextureGraph(nodes: nodes, outputs: outputs, width: side, height: side, seed: seed ?? 1)
         }

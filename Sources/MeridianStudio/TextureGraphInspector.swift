@@ -222,15 +222,21 @@ struct TextureGraphInspector: View {
                 }
                 .padding(.horizontal, 8).frame(height: 25).well()
             }
+            .disabled(state.isPaintFill)
 
             HStack(spacing: 6) {
                 Text("Size").foregroundStyle(Ink.muted).frame(width: 64, alignment: .leading)
                 sizeMenu(label: "Width", value: state.graph.width) { w in
-                    state.updateGraphSettings { $0.width = w }
+                    state.updateGraphSettings {
+                        $0.width = w
+                        if state.isPaintFill { $0.height = w }
+                    }
                 }
-                Text("×").foregroundStyle(Ink.muted)
-                sizeMenu(label: "Height", value: state.graph.height) { h in
-                    state.updateGraphSettings { $0.height = h }
+                if !state.isPaintFill {
+                    Text("×").foregroundStyle(Ink.muted)
+                    sizeMenu(label: "Height", value: state.graph.height) { h in
+                        state.updateGraphSettings { $0.height = h }
+                    }
                 }
             }
 
@@ -247,6 +253,15 @@ struct TextureGraphInspector: View {
                 }
             }
 
+            if !state.isPaintFill { mapSettings }
+        }
+
+        outputSettings
+        if !state.isPaintFill { bakeSettings }
+    }
+
+    @ViewBuilder private var mapSettings: some View {
+        Group {
             let strength = Double(state.graph.normalStrength ?? 1)
             scalarSlider(label: "Normals", value: strength, range: 0...64, sliderRange: 0...8,
                          note: "Normal strength derived from height (default 1)") { next in
@@ -273,7 +288,9 @@ struct TextureGraphInspector: View {
                 state.updateGraphSettings { $0.physicalMaterial = picked }
             }
         }
+    }
 
+    @ViewBuilder private var outputSettings: some View {
         if let error = state.validationError {
             banner(error, symbol: "exclamationmark.triangle.fill", color: Color(red: 0.96, green: 0.36, blue: 0.36))
         }
@@ -288,7 +305,9 @@ struct TextureGraphInspector: View {
                 outputRow(map)
             }
         }
+    }
 
+    @ViewBuilder private var bakeSettings: some View {
         Divider()
         VStack(alignment: .leading, spacing: 6) {
             Toggle("Create / update material on bake", isOn: $state.createMaterialOnBake)
@@ -348,7 +367,7 @@ struct TextureGraphInspector: View {
 
     private func sizeMenu(label: String, value: Int, set: @escaping (Int) -> Void) -> some View {
         Menu {
-            ForEach(Self.sizePresets, id: \.self) { preset in
+            ForEach(Self.sizePresets.filter { !state.isPaintFill || $0 <= 4096 }, id: \.self) { preset in
                 Button("\(String(preset)) px") { set(preset) }
             }
         } label: {

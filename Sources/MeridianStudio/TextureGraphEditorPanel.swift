@@ -6,6 +6,7 @@ import SwiftUI
 /// Full visual node graph editor panel for authoring, previewing, saving and baking `TextureGraph` assets.
 struct TextureGraphEditorPanel: View {
     @ObservedObject var state: TextureGraphEditorState
+    @Environment(\.dismiss) private var dismiss
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -48,33 +49,10 @@ struct TextureGraphEditorPanel: View {
                 Circle().fill(Ink.gold).frame(width: 6, height: 6).help("Unsaved texture graph changes")
             }
 
-            Divider().frame(height: 16).padding(.horizontal, 4)
-
-            Menu {
-                ForEach(TextureGraphPreset.allCases) { preset in
-                    Button(preset.rawValue) { state.newGraph(preset: preset) }
-                }
-            } label: {
-                Label("New", systemImage: "doc.badge.plus").font(.system(size: 11, weight: .medium))
+            if !state.isPaintFill {
+                Divider().frame(height: 16).padding(.horizontal, 4)
+                libraryMenus
             }
-            .menuStyle(.borderlessButton).fixedSize()
-            .help("Create a new texture graph from a starter preset")
-
-            Menu {
-                if !state.availableGraphs.isEmpty {
-                    Section("Project Graphs") {
-                        ForEach(state.availableGraphs, id: \.self) { graphName in
-                            Button(graphName) { state.openGraph(named: graphName) }
-                        }
-                    }
-                    Divider()
-                }
-                Button("Open JSON File…") { state.openGraphPanel() }
-            } label: {
-                Label("Open", systemImage: "folder").font(.system(size: 11, weight: .medium))
-            }
-            .menuStyle(.borderlessButton).fixedSize()
-            .help("Open an existing texture graph from this project or disk")
 
             Divider().frame(height: 16).padding(.horizontal, 4)
 
@@ -110,37 +88,79 @@ struct TextureGraphEditorPanel: View {
 
             Spacer(minLength: 8)
 
-            Button { state.saveGraph() } label: {
-                Label("Save", systemImage: "square.and.arrow.down")
-                    .font(.system(size: 11, weight: .medium))
-                    .padding(.horizontal, 10).frame(height: 26)
-                    .background(Ink.surface, in: RoundedRectangle(cornerRadius: 5))
-                    .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Ink.border))
-            }
-            .buttonStyle(.plain)
-            .help("Save material.json to the project")
-
-            Button { state.bakeMaps() } label: {
-                HStack(spacing: 5) {
-                    if state.isBaking {
-                        ProgressView().controlSize(.mini).scaleEffect(0.75)
-                    } else {
-                        Image(systemName: "hammer.fill").font(.system(size: 10.5))
-                    }
-                    Text(state.isBaking ? "Baking…" : "Bake Maps")
-                        .font(.system(size: 11.5, weight: .semibold))
+            if state.isPaintFill {
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Apply to Fill") {
+                    do { try state.applyToFill(); dismiss() }
+                    catch { state.setStatus(error.localizedDescription, error: true) }
                 }
-                .padding(.horizontal, 12).frame(height: 26)
-                .foregroundStyle(Ink.inset)
-                .background(state.validationError != nil ? Ink.muted : Ink.mint, in: RoundedRectangle(cornerRadius: 5))
+                .keyboardShortcut("s", modifiers: .command)
+                .disabled(state.validationError != nil)
+            } else {
+                libraryActions
             }
-            .buttonStyle(.plain)
-            .disabled(state.isBaking || state.validationError != nil)
-            .help("Render full-resolution maps to @textures and register them in the scene")
         }
         .padding(.horizontal, 12)
         .frame(height: 44)
         .background(Ink.raised)
+    }
+
+    @ViewBuilder private var libraryMenus: some View {
+        Menu {
+            ForEach(TextureGraphPreset.allCases) { preset in
+                Button(preset.rawValue) { state.newGraph(preset: preset) }
+            }
+        } label: {
+            Label("New", systemImage: "doc.badge.plus").font(.system(size: 11, weight: .medium))
+        }
+        .menuStyle(.borderlessButton).fixedSize()
+        .help("Create a new texture graph from a starter preset")
+
+        Menu {
+            if !state.availableGraphs.isEmpty {
+                Section("Project Graphs") {
+                    ForEach(state.availableGraphs, id: \.self) { graphName in
+                        Button(graphName) { state.openGraph(named: graphName) }
+                    }
+                }
+                Divider()
+            }
+            Button("Open JSON File…") { state.openGraphPanel() }
+        } label: {
+            Label("Open", systemImage: "folder").font(.system(size: 11, weight: .medium))
+        }
+        .menuStyle(.borderlessButton).fixedSize()
+        .help("Open an existing texture graph from this project or disk")
+    }
+
+    @ViewBuilder private var libraryActions: some View {
+        Button { state.saveGraph() } label: {
+            Label("Save", systemImage: "square.and.arrow.down")
+                .font(.system(size: 11, weight: .medium))
+                .padding(.horizontal, 10).frame(height: 26)
+                .background(Ink.surface, in: RoundedRectangle(cornerRadius: 5))
+                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Ink.border))
+        }
+        .buttonStyle(.plain)
+        .help("Save material.json to the project")
+
+        Button { state.bakeMaps() } label: {
+            HStack(spacing: 5) {
+                if state.isBaking {
+                    ProgressView().controlSize(.mini).scaleEffect(0.75)
+                } else {
+                    Image(systemName: "hammer.fill").font(.system(size: 10.5))
+                }
+                Text(state.isBaking ? "Baking…" : "Bake Maps")
+                    .font(.system(size: 11.5, weight: .semibold))
+            }
+            .padding(.horizontal, 12).frame(height: 26)
+            .foregroundStyle(Ink.inset)
+            .background(state.validationError != nil ? Ink.muted : Ink.mint, in: RoundedRectangle(cornerRadius: 5))
+        }
+        .buttonStyle(.plain)
+        .disabled(state.isBaking || state.validationError != nil)
+        .help("Render full-resolution maps to @textures and register them in the scene")
     }
 
     // MARK: - Canvas & Overlays

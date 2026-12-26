@@ -16,7 +16,7 @@ struct EditorState: Equatable {
 struct Checkpoint {
     let data: Data
     let files: [String: SceneAsset]
-    let root: URL
+    var root: URL
     var state: EditorState
     /// The sculpts the scene image names by key, held so that they outlive the engine's own short memory of them.
     var sculpts: [String: Sculpt] = [:]
@@ -66,6 +66,7 @@ struct HistoryRecord {
         case entities([EntityDelta], residual: UInt64)
         /// The scene to load when this record is applied next.
         case scene(Checkpoint)
+        case bake(Checkpoint, TextureBakeFiles)
         /// A paint document's change, kept apart from the scene.
         case paint(PaintStep)
         /// A groom stroke, kept apart from the scene; see GroomMode.swift.
@@ -85,6 +86,7 @@ struct HistoryRecord {
     var footprint: Int {
         switch change {
         case .scene(let image): return image.data.count
+        case .bake(let image, let files): return image.data.count + files.footprint
         case .paint(let step): return step.before.count + step.after.count + step.tileBytes
         case .groom(let step): return step.before.count + step.after.count
         case .sculpt(let step): return step.footprint
@@ -121,6 +123,35 @@ struct History {
     private(set) var checkpoints: [String: [String: Int]] = [:]
 
     var isEmpty: Bool { undo.isEmpty && redo.isEmpty }
+
+    /// Never restore the source root or swap files in the source project after
+    /// Save As. Keep history up to the first step needing files outside the copy.
+    mutating func followCopy(to root: URL, assets: [String: SceneAsset]) {
+        func portable(_ records: inout [HistoryRecord]) -> Int {
+            for index in records.indices.reversed() {
+                switch records[index].change {
+                case .scene(var image):
+                    guard image.files.allSatisfy({ assets[$0.key] == $0.value }) else { return index + 1 }
+                    image.root = root
+                    records[index].change = .scene(image)
+                case .bake:
+                    // Old recipes and superseded maps are outside the scene's dependencies.
+                    return index + 1
+                default: continue
+                }
+            }
+            return 0
+        }
+        let count = portable(&undo)
+        _ = dropOldest(count)
+        let future = portable(&redo)
+        redo.removeFirst(future)
+        let limit = undo.count + redo.count
+        checkpoints = checkpoints.compactMapValues { marks in
+            let remaining = marks.filter { $0.value <= limit }
+            return remaining.isEmpty ? nil : remaining
+        }
+    }
 
     mutating func clear() {
         undo.removeAll()
@@ -183,7 +214,7 @@ struct History {
            record.time.timeIntervalSince(last.time) < Self.coalesceWindow,
            case .paint(let old) = last.change, case .paint(let new) = record.change, old.name == new.name {
             var merged = last
-            merged.change = .paint(PaintStep(name: new.name, folder: new.folder, root: new.root, before: old.before, after: new.after,
+            merged.change = .paint(PaintStep(name: new.name, before: old.before, after: new.after,
                                              revisions: old.revisions.flatMap { a in new.revisions.map { (a.before, $0.after) } },
                                              tileBytes: old.tileBytes + new.tileBytes))
             merged.after = record.after
@@ -217,6 +248,7 @@ struct History {
         for (i, record) in undo.enumerated().reversed() {
             switch record.change {
             case .scene(let image): bytes += image.data.count
+            case .bake: bytes += record.footprint
             case .paint(let step): bytes += step.tileBytes
             case .groom(let step): bytes += step.before.count + step.after.count
             case .sculpt(let step): sculpt += step.footprint

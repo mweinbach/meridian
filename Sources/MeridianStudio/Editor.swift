@@ -447,12 +447,12 @@ enum StudioError: LocalizedError {
     }
 
     /// Load a full scene image. The free camera is a view, not document state, so it stays.
-    func restore(_ image: Checkpoint, keepingCamera: Bool = true) throws {
+    func restore(_ image: Checkpoint, keepingCamera: Bool = true, reloadFiles: Bool = false) throws {
         let camera = game.camera
         // Reuse decoded models and textures. Only crossing an import boundary needs disk I/O.
         Game.keep(sculpts: image.sculpts)
         Game.keep(multires: image.multires)
-        if image.files == game.meridianAssets { try game.load(image.data) }
+        if !reloadFiles && image.files == game.meridianAssets { try game.load(image.data) }
         else {
             let unsaved = try unsavedSculpts(of: image)
             defer { if let unsaved { try? FileManager.default.removeItem(at: unsaved) } }
@@ -518,6 +518,13 @@ enum StudioError: LocalizedError {
                 try restore(image)
                 if backwards { apply(record.before) } else { apply(record.after) }
                 record.change = .scene(current)
+            case .bake(let image, let files):
+                let current = try checkpoint()
+                try files.apply(at: image.root, backwards ? .undo : .redo) {
+                    try restore(image, reloadFiles: true)
+                }
+                apply(backwards ? record.before : record.after)
+                record.change = .bake(current, files)
             case .paint(let step):
                 try travelPaint(step, backwards: backwards)
             case .groom(let step):
