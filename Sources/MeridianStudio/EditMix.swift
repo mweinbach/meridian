@@ -37,8 +37,11 @@ extension Editor {
     required init?(coder: NSCoder) { nil }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    func show(_ mix: (frame: HDRFrame, settings: RenderSettings)?) {
-        let image = mix.flatMap { Editor.image($0.frame.rgba8(settings: $0.settings), width: $0.settings.width, height: $0.settings.height) }
+    func show(_ mix: (frame: HDRFrame, settings: RenderSettings)?, transform: DisplayTransform = .filmic) {
+        let image = mix.map { picture in
+            let rgb = (transform.isSDR ? transform : .filmic).rgb8(picture.frame, settings: picture.settings)
+            return CompositorOperations.cgImage(rgb: rgb, width: picture.settings.width, height: picture.settings.height)
+        }
         layer?.contents = image
         isHidden = image == nil
     }

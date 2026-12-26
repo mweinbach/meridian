@@ -870,7 +870,7 @@ enum CompositeOps {
         return out
     }
 
-    private static func blurRGBFast(_ src: [V3], width: Int, height: Int, radius: Float,
+    static func blurRGBFast(_ src: [V3], width: Int, height: Int, radius: Float,
                                     threads: Int?) -> [V3] {
         var cur = src
         var cw = width, ch = height

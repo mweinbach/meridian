@@ -224,13 +224,16 @@ private final class Guides: NSView {
             }
             quadOverlay.clear()
             let scene = editor.presentedScene(aspect: settings.renderAspect)
+            let look = editor.viewportRender.resolvedPresentation(shot: editor.activeShot, environment: editor.game.environment)
             let mixed = try editor.editMix(renderer, settings: settings)
-            mix.show(mixed)
+                ?? editor.graphPreview(renderer, scene: scene, settings: settings, stack: look.grade)
+            let mixedLook = editor.previewedEdit == nil ? look.transform
+                : CompositorOperations.editTransform(master: editor.openEdit?.grade, scene: editor.game.environment.grade)
+            mix.show(mixed, transform: mixedLook)
             let decision = ViewportPathTraceDecision.decide(
                 settings: editor.viewportRender, playing: editor.playing, hasEditMix: mixed != nil,
                 interacting: isInteracting, wasTracing: wasPathTracing, hasRenderer: rayRenderer != nil
             )
-            let look = editor.viewportRender.resolvedPresentation(shot: editor.activeShot, environment: editor.game.environment)
             let frameIndex = editor.game.tick
             let assetRoot = editor.root
             var compositeError: String? = nil

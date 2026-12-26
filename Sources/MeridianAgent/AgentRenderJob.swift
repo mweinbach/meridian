@@ -75,12 +75,7 @@ extension AgentSession {
             if let scene = job.items[i].scene { job.items[i].scene = try project.resolve(expanded(scene)).path }
             if let cache = job.items[i].cache { job.items[i].cache = try project.resolve(expanded(cache)).path }
             if var grade = job.items[i].grade {
-                for l in grade.layers.indices {
-                    if case .lut3d(var lut) = grade.layers[l].kind, lut.path.hasPrefix("@") {
-                        lut.path = try expanded(lut.path)
-                        grade.layers[l].kind = .lut3d(lut)
-                    }
-                }
+                try expandGradeAssets(&grade)
                 job.items[i].grade = grade
             }
         }

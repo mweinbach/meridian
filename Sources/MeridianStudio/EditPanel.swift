@@ -486,6 +486,7 @@ private struct EditInspector: View {
             Divider()
             gradeControls(
                 title: "Clip Grade",
+                scope: .clip,
                 stack: clip.grade,
                 onToggle: { editor.toggleClipGradeEnabled(on: idx) },
                 onCopyScene: { editor.copySceneGradeToClip(idx) },
@@ -501,6 +502,7 @@ private struct EditInspector: View {
     private var gradeSection: some View {
         gradeControls(
             title: "Master Edit Grade",
+            scope: .master,
             stack: edit.grade,
             onToggle: editor.toggleEditGradeEnabled,
             onCopyScene: editor.copySceneGradeToEdit,
@@ -509,7 +511,7 @@ private struct EditInspector: View {
         )
     }
 
-    private func gradeControls(title: String, stack: CompositeStack?,
+    private func gradeControls(title: String, scope: GradeScope, stack: CompositeStack?,
                                onToggle: @escaping () -> Void,
                                onCopyScene: @escaping () -> Void,
                                onPreset: @escaping (CompositeStack) -> Void,
@@ -519,7 +521,9 @@ private struct EditInspector: View {
                 Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.text)
                 Spacer()
                 if let stack {
-                    Text(stack.isEnabled ? "\(stack.layers.count) layer\(stack.layers.count == 1 ? "" : "s")" : "Disabled")
+                    let summary = stack.graph.map { "\($0.nodes.count) nodes" }
+                        ?? "\(stack.layers.count) layer\(stack.layers.count == 1 ? "" : "s")"
+                    Text(stack.isEnabled ? summary : "Disabled")
                         .font(.system(size: 9, weight: .medium))
                         .foregroundStyle(stack.isEnabled ? Ink.mint : Ink.muted)
                         .padding(.horizontal, 5).padding(.vertical, 2)
@@ -553,7 +557,7 @@ private struct EditInspector: View {
                     Button("Clear", role: .destructive, action: onClear)
                 }
             }.controlSize(.small)
-            Button("Edit in Look & Grade") { editor.showingCompositor = true }.controlSize(.small)
+            Button("Edit in Look & Grade") { editor.openGrade(scope) }.controlSize(.small)
         }
     }
 

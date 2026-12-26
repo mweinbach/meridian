@@ -51,6 +51,7 @@ A `CompositeStack` is a JSON object with unknown fields rejected:
 | `transform` | `DisplayTransform` | none | Optional view transform override |
 | `exposure` | `float`, `-24...24` | `0` | Scene-linear exposure in EV applied before layers |
 | `layers` | array of `0...64` layers | `[]` | Applied in order from index 0 |
+| `graph` | {nodes, output} | absent | Optional HDR node graph. The stack node reads exposure and these layers. |
 
 Each `CompositeLayer` is a flat JSON object discriminated by `kind`:
 
@@ -87,6 +88,41 @@ Pixels with effective weight `0` are kept bit-identical to the layer input. When
 7. **`glare`**: `mode` (`bloom`, `fogGlow`, `streaks`, default `bloom`), `threshold` (`0...1000`, default `1`), `softKnee` (`0...1`, default `0.5`), `mix` (`0...2`, default `0.25`), `radius` (`1...128` px, default `16`), `streaks` (`2...16`, default `4`), `angle` (`-360...360` degrees, default `0`). Uses a quadratic soft-knee bright pass; `bloom` uses a downsampled separable Gaussian pyramid above radius 10, `fogGlow` sums four pyramid scales, and `streaks` accumulates exponentially decaying radial taps.
 8. **`mist`**: `start` (`0...1e9` m, default `0`), `depth` (`0.001...1e9` m, default `100`), `falloff` (`linear`, `quadratic`, `inverseQuadratic`, default `quadratic`), `color` (`[r,g,b]`, `0...65504`, default `[1,1,1]`), `intensity` (`0...1`, default `1`). Requires the `depth` pass.
 9. **`lens`**: `vignette` (`0...1`, default `0`), `vignetteRoundness` (`0.2...2`, default `1`), `chromaticAberration` (`0...16` px radial at corners, default `0`), `sharpen` (`0...2`, default `0`), `grain` (`0...1`, default `0`), `grainSize` (`0.5...8` px, default `1`), `grainSeed` (`UInt32`, default `0`). Grain combines `grainSeed` and `frameIndex` with a deterministic 64-bit hash so grain does not freeze across animation frames while remaining identical across runs and thread counts.
+
+## Node graphs
+
+An enabled grade with a graph evaluates the node named by **output**. IDs are unique strings. Each input names another node, so the same source can feed several branches. Array order has no bearing on evaluation. The engine checks all 1...64 nodes before rendering, including disconnected drafts. A missing output, duplicate or blank ID, dangling socket, cycle, unknown field, wrong socket or invalid parameter rejects the change. Only branches reachable from the output request passes and render.
+
+The **stack** node runs the original exposure and ordered layers on the beauty input. Creating a graph from an existing stack initially makes that node the output, preserving the original pixels. **Beauty** reads the raw rendered image. Leaving the stack disconnected bypasses its exposure and layers. The grade's enabled switch bypasses the entire graph. The output display transform runs once after compositing.
+
+| Kind | Fields | Result |
+| --- | --- | --- |
+| `beauty`, `stack` | none | Original beauty or the exposed and graded layer stack |
+| `image` | path | Workspace-relative OpenEXR with scene-linear R/G/B, resampled to frame size |
+| `pass` | pass | A render pass such as albedo, emission, normal, depth, AO or direct diffuse. Scalars replicate to RGB. Vector pairs use R/G with B at zero. |
+| `mask` | mask | A grayscale matte using the same object coverage, depth, invert and feather controls as a layer. Use this for object IDs. |
+| `layer` | input, layer | Apply one existing CompositeLayer object, including its optional blend and mask, to any branch |
+| `transform` | input, x?, y?, scale?, angle? | Bilinear translate in pixels (right and down), scale about center (0.01...100), clockwise rotation in degrees (-360...360). Outside is black. |
+| `blur` | input, radius? | Gaussian filter in pixels, 0...128, default 4 |
+| `blend` | input, foreground, factor?, blend?, opacity? | Blend foreground over input. Opacity (default 1) is multiplied by the connected factor's luminance clamped to 0...1. Modes are normal, add, multiply, screen and overlay. |
+
+An existing EXR can supply the beauty and complete auxiliary channels to compositeFrame. A missing requested pass reports the node that needs it. Graphs request their passes through the same grade as layers. Job output includes only the passes explicitly selected for export.
+
+### Example of a branching grade
+
+The first branch preserves the original look. The second softens emission and adds it through the hero matte. The next command renders the selected output, then reuses that EXR as an external image input.
+
+```jsonl
+{"op":"reset","terrain":false,"seed":7}
+{"op":"put","name":"hero","mesh":"sphere","position":[0,1,-4],"color":[0.5,0.4,0.2],"emission":[1,0.5,0.125]}
+{"op":"setGrade","grade":{"layers":[{"kind":"exposure","stops":0.5}],"graph":{"nodes":[{"id":"look","kind":"stack"},{"id":"light","kind":"pass","pass":"emission"},{"id":"soft","kind":"blur","input":"light","radius":2},{"id":"hero","kind":"mask","mask":{"objects":["hero"],"feather":1}},{"id":"glow","kind":"blend","input":"look","foreground":"soft","factor":"hero","blend":"add","opacity":0.6}],"output":"glow"}}}
+{"op":"gradeReport"}
+{"op":"compositeFrame","width":48,"height":28,"png":"graph.png","exr":"graph.exr"}
+{"op":"compositeFrame","input":"graph.exr","grade":{"graph":{"nodes":[{"id":"plate","kind":"image","path":"graph.exr"},{"id":"offset","kind":"transform","input":"plate","x":2},{"id":"raw","kind":"beauty"},{"id":"mix","kind":"blend","input":"raw","foreground":"offset","opacity":0.25}],"output":"mix"}},"png":"offset.png"}
+{"op":"clearGrade"}
+```
+
+For setGrade, clearGrade and gradeReport, omit all scope fields for the scene, supply sequence and shot together for a shot, or use an edit name. For example, `{"op":"gradeReport","edit":"cut","clip":0}` selects the first clip (zero-based). Omit clip to address that edit's master. Setting or clearing one target preserves the other grades. A clip report describes the override before blending. The master report describes the grade after blending. Invalid combinations fail before writing. Inline grades in compositeFrame, edit and renderJob use the same graph format.
 
 ## Agent operations
 
@@ -125,6 +161,12 @@ Pixels with effective weight `0` are kept bit-identical to the layer input. When
 - **Zero-cost fast path:** when `transform == .filmic` and no active enabled `CompositeStack` modifies pixels, zero composite, LUT, glare, mask or object-ID textures are allocated and the exact `display` / `composite` shader path runs untouched.
 
 ## Studio panel
+
+The clip and master **Edit in Look & Grade** buttons select the clip and edit directly. The scope menu identifies the open edit and selected clip or master. Missing targets cannot write to another grade. **Refresh Preview** compares the timeline with and without the selected override, using the playhead or the selected clip's midpoint when the playhead is elsewhere. The master preview includes active clip grades. Exposure and grades are applied by the edit player in export order.
+
+Choose **Create graph from stack**, click a node, then use **Add** to branch from it. Select **Blend** and choose the base, foreground and optional factor from the socket pickers. **Output** selects the final result. The graph draws its connections and disables choices that would introduce a cycle. Disconnect consumers and change output before deleting a source. Removing the graph keeps the original stack and supports undo.
+
+Studio's single-view scene and shot graph preview uses a raster beauty at up to 1024 pixels on the long edge and the portable compositor. This caps the size of interactive HDR buffers. The edit viewport uses the edit player. The sequential Metal layer encoder remains the path for grades without graphs. Use the inspector comparison or a render job for path-traced output checks. Quad View and direct Metal presentation do not evaluate arbitrary graph branches.
 
 In Meridian Studio, click the **Look & Grade** button (filters icon) in the top toolbar next to the Shots, Edit and Render buttons. Every edit routes through `Editor.edit` with full undo/redo:
 

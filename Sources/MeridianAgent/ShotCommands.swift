@@ -178,18 +178,10 @@ extension AgentSession {
             let name = try a.string("name")
             var edit: Edit? = try a.patch("edit", nil, schema: Catalog.sceneEdit)
             if var parsed = edit {
-                func expandLUTs(_ stack: inout CompositeStack) throws {
-                    for i in stack.layers.indices {
-                        if case .lut3d(var lut) = stack.layers[i].kind, lut.path.hasPrefix("@") {
-                            lut.path = try expanded(lut.path)
-                            stack.layers[i].kind = .lut3d(lut)
-                        }
-                    }
-                }
-                if var master = parsed.grade { try expandLUTs(&master); parsed.grade = master }
+                if var master = parsed.grade { try expandGradeAssets(&master); parsed.grade = master }
                 for i in parsed.clips.indices where parsed.clips[i].grade != nil {
                     var clipGrade = parsed.clips[i].grade!
-                    try expandLUTs(&clipGrade)
+                    try expandGradeAssets(&clipGrade)
                     parsed.clips[i].grade = clipGrade
                 }
                 edit = parsed
