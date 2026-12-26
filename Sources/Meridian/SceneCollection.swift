@@ -426,7 +426,12 @@ extension Game {
     /// skip locked or solo-filtered entities and pass through to objects behind.
     public func pick(uv: V2, aspect: Float, soloCollection: String? = nil,
                      where include: (String) -> Bool) -> String? {
-        let camera = viewCamera
+        pick(uv: uv, aspect: aspect, from: viewCamera, soloCollection: soloCollection, where: include)
+    }
+
+    /// An editor can inspect a posed shot from a free camera without changing playback.
+    public func pick(uv: V2, aspect: Float, from camera: Camera, soloCollection: String? = nil,
+                     where include: (String) -> Bool) -> String? {
         guard camera.isValid, aspect.isFinite, aspect > 0, (0...1).contains(uv.x), (0...1).contains(uv.y) else { return nil }
         let direction = camera.ray(through: uv, aspect: aspect)
         let depth = dot(direction, camera.forward)

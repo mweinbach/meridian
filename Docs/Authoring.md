@@ -1,5 +1,7 @@
 # Authoring with Meridian
 
+On Linux and Windows, [desktop Studio](PortableStudio.md) edits the same projects and scenes through SDL3 and OpenGL. Its guide covers building, opening a scene, viewport controls, inspector values, keyframes and isolated play. The native menus and shortcuts below apply to macOS Studio.
+
 ## A first scene
 
 Studio works on the live engine model. Choose **File → New** or load a `.scene.json` project. Use the hierarchy to select an object, then edit its transform, material, animation or collision in the inspector. Select **Environment** to edit lighting, weather, audio levels and camera settings. A saved scene can include an opening sequence, mission progress, running animation, rigid bodies, damaged walls and a replay in progress.

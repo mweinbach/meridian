@@ -4,7 +4,7 @@ import Meridian
 
 /// SDL requests native-rate stereo frames independently of the display loop. The
 /// stream lock serializes the callback with updates; only the main thread sees Game.
-final class Playback {
+package final class Playback {
     private final class Mixer {
         var sound = GameSound()
         var scratch = [Float](repeating: 0, count: 2048)
@@ -14,7 +14,7 @@ final class Playback {
     private let mixer = Mixer()
     private var stream: OpaquePointer?
 
-    init?(_ game: Game) {
+    package init?(_ game: Game) {
         guard SDL_InitSubSystem(SDL_INIT_AUDIO) else {
             Self.warn(String(cString: SDL_GetError()))
             return nil
@@ -45,7 +45,7 @@ final class Playback {
         }
     }
 
-    func update(_ game: Game) {
+    package func update(_ game: Game) {
         guard let stream else { return }
         let scene = SoundScene(game)
         guard SDL_LockAudioStream(stream) else { return }

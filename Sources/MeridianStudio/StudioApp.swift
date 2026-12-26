@@ -485,7 +485,7 @@ private func fail(_ error: Error) -> Never {
 #else
 @main private struct StudioApp {
     static func main() {
-        FileHandle.standardError.write(Data("meridian-studio requires macOS\n".utf8))
+        FileHandle.standardError.write(Data("For SDL3 Studio on Linux or Windows, run swift run --package-path Desktop meridian-studio-desktop from the repository root.\n".utf8))
         exit(EXIT_FAILURE)
     }
 }

@@ -25,6 +25,9 @@ jobs:
         Invoke-WebRequest https://github.com/libsdl-org/SDL/releases/download/release-3.4.18/SDL3-devel-3.4.18-VC.zip -OutFile SDL.zip
         Expand-Archive SDL.zip -DestinationPath .
         Invoke-Program swift build --package-path Desktop -Xcc "-I$pwd/SDL3-3.4.18/include" -Xlinker "/LIBPATH:$pwd/SDL3-3.4.18/lib/x64"
+        $env:Path = "$pwd/SDL3-3.4.18/lib/x64;$env:Path"
+        Invoke-Program swift test --package-path Desktop -Xcc "-I$pwd/SDL3-3.4.18/include" -Xlinker "/LIBPATH:$pwd/SDL3-3.4.18/lib/x64" --filter PortableStudioTests
+        Invoke-Program swift run --package-path Desktop --skip-build meridian-studio-desktop --verify
         Invoke-Program swift test -c release
         Invoke-Program swift run -c release --skip-build meridian run Examples/smoke.jsonl
         Invoke-Program swift run -c release --skip-build meridian run Examples/foundry.jsonl
@@ -39,6 +42,7 @@ jobs:
       - run: .build/release/meridian run Examples/foundry.jsonl
       - run: brew install sdl3 pkgconf
       - run: swift build --package-path Desktop
+      - run: swift test --package-path Desktop --filter PortableStudioTests
   apple-older-swift:
     # Everything must still compile with the Swift in Xcode 26.
     runs-on: macos-26
@@ -57,7 +61,10 @@ jobs:
       - run: swift --version
       - run: sudo apt-get update && sudo apt-get install -y libsdl3-dev pkg-config libegl-mesa0 libgl1-mesa-dri
       - run: swift build --package-path Desktop
+      - run: swift test --package-path Desktop --filter PortableStudioTests
+      - run: Desktop/.build/debug/meridian-studio-desktop --verify
       - run: swift run meridian run Examples/foundry.jsonl
+      - run: Desktop/.build/debug/meridian-studio-desktop --scene Examples/foundry.scene.json --smoke /tmp/studio.png
       - run: Desktop/.build/debug/meridian-play --scale 0.5 --smoke /tmp/scene.ppm
       - run: Desktop/.build/debug/meridian-play --scene Examples/foundry.scene.json --scale 0.5 --smoke /tmp/foundry.ppm
       - run: Desktop/.build/debug/meridian-play --scene Examples/stormwatch.scene.json --ticks 220 --scale 0.5 --smoke /tmp/stormwatch.png

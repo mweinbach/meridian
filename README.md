@@ -1,6 +1,6 @@
 # Meridian
 
-Meridian is a Swift game engine with a fixed 60 Hz simulation, a macOS scene editor, native Metal and OpenGL players, an Android NativeActivity, a portable software renderer and CPU and Metal path tracers.
+Meridian is a Swift game engine with a fixed 60 Hz simulation, native macOS Studio, a [desktop editor for Linux and Windows](Docs/PortableStudio.md), native Metal and OpenGL players, an Android NativeActivity, a portable software renderer and CPU and Metal path tracers.
 
 **Make something with an agent.** `./install.sh --build --agents all` installs Meridian Studio and the `meridian` command, then connects Claude Code, Codex and OpenCode. Open one of them in an empty folder and ask for a model, a shot or a level. [Installation](Docs/Installation.md) covers downloads, updates, the bundled skills and removal.
 
