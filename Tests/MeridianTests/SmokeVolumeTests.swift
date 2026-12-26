@@ -85,9 +85,9 @@ final class SmokeVolumeTests: XCTestCase {
         }
 
         expectRefused(SmokeVolume(resolution: [4, 16, 16]))
-        expectRefused(SmokeVolume(resolution: [129, 16, 16]))
+        expectRefused(SmokeVolume(resolution: [257, 16, 16]))
         expectRefused(SmokeVolume(resolution: [16, 16]))
-        expectRefused(SmokeVolume(resolution: [128, 128, 128])) // 2,097,152 > 1,048,576
+        expectRefused(SmokeVolume(resolution: [256, 128, 129]))
         expectRefused(SmokeVolume(dissolve: -0.1))
         expectRefused(SmokeVolume(cooling: -1))
         expectRefused(SmokeVolume(anisotropy: 0.95))
@@ -110,7 +110,7 @@ final class SmokeVolumeTests: XCTestCase {
         expectEmitterRefused(SmokeEmitter(noise: 2.0))
         expectEmitterRefused(SmokeEmitter(rate: 100))
 
-        // Valid max-budget domain succeeds.
+        // Valid legacy maximum still succeeds.
         var ok = Entity(id: "ok", mesh: "cube", position: .zero, scale: V3(4, 4, 2))
         ok.smokeVolume = SmokeVolume(resolution: [128, 128, 64]) // exactly 1,048,576
         XCTAssertNoThrow(try game.upsert(ok))

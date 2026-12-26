@@ -11,6 +11,17 @@ When a scene has zero active smoke volumes, simulation does not allocate grids a
 - **Static local fog**: Setting `ambientDensity` on a `smokeVolume` adds instant heterogeneous fog at tick 0 with no emitters or grid allocation. Combine `ambientDensity` with `noiseAmount` and `noiseScale` for 3D fBM breakup.
 - **Obstacles and force fields**: Solid colliders (`box`, `sphere`, `cylinder`, `capsule`, excluding triggers and the domain itself) and active terrain are voxelized into a solid mask each tick so smoke flows around them. Active `ForceField` components (wind, point, vortex, turbulence, drag) accelerate the velocity grid directly via `ForceField.netForce`.
 
+## Choosing a resolution
+
+Use the default `32x32x32` for layout and timing. For an offline bake, put extra cells along the direction where the plume needs more detail. The solver uses the exact dimensions you enter. It allocates a grid only when a live field exists or an emitter overlaps the domain. Static fog can render from a single empty texel.
+
+- Each axis accepts 8 through 256 cells. A domain can contain up to 4,194,304 cells. Both `128x128x128` and `256x128x128` fit. A `256x256x256` cube does not.
+- A domain with an axis above 128 or more than 1,048,576 cells puts the scene under an 8,388,608-cell budget. This counts every configured domain, including disabled domains that can retain live state. Scenes entirely within the original limits retain their behavior.
+- The projection budget is 134,217,728 cell updates per domain per tick. Multiply the cell count by `pressureIterations`. The full-size grid allows 32 iterations, and `128x128x128` allows 64. Over-budget edits fail before allocation. The solver never silently reduces the grid or iteration count.
+- The Studio inspector shows the estimated solver memory and maximum iteration count before playback. The dense CPU arrays use about 1.7 MiB at `32x32x32` and 213 MiB at `256x128x128`. Each packed render snapshot and each GPU texture add 4 bytes per cell. Cache encoding, resume checkpoints, export and independent forks require additional memory.
+
+Use a simulation bake for long shots. The solver reuses the previous velocity planes after advection for vorticity and force fields. Above 1,048,576 cells the pressure solve skips cells beyond the reach of its current red-black iteration. This saves work on localized plumes. A fully active domain can still require a full sweep each iteration. Ordinary grids keep their original pressure sweeps.
+
 ## Solver Pipeline
 
 Each 60 Hz tick runs deterministically on a MAC staggered grid (`u`, `v`, `w` faces; cell-centered `density`, `temperature`, `fuel`, `pressure`, `divergence`, `solid`). Parallel sweeps split across fixed Z-slice blocks with no race conditions, yielding identical bytes on 1 and N threads.
@@ -57,7 +68,7 @@ Optional fields are omitted from saved JSON when `nil`.
 
 | Field | Type | Range / Values | Default | Notes |
 | --- | --- | --- | --- | --- |
-| `resolution` | `[Int]` | 3 ints in `8...128`, product `<= 1_048_576` | `[32, 32, 32]` | `[nx, ny, nz]` grid cells |
+| `resolution` | `[Int]` | 3 ints in `8...256`, product `<= 4_194_304` | `[32, 32, 32]` | `[nx, ny, nz]` grid cells. See the scene and projection budgets above. |
 | `kind` | `String` | `smoke`, `fire`, `fireAndSmoke` | `smoke` | Combustion mode |
 | `buoyancy` | `Float` | `-50...50` | `2.5` | Lift per unit temperature along local `+Y` |
 | `smokeWeight` | `Float` | `-50...50` | `0.15` | Downward weight per unit density |
@@ -69,7 +80,7 @@ Optional fields are omitted from saved JSON when `nil`.
 | `sootYield` | `Float` | `0...10` | `1.2` | Density added per unit burned fuel (`fireAndSmoke`) |
 | `viscosity` | `Float` | `0...5` | `0.0` | Velocity viscosity |
 | `diffusion` | `Float` | `0...5` | `0.0` | Density diffusion |
-| `pressureIterations` | `Int` | `8...120` | `32` | Red-Black Gauss-Seidel SOR iterations |
+| `pressureIterations` | `Int` | `8...120`, cells x iterations `<= 134_217_728` | `32` | Red-Black Gauss-Seidel SOR iterations |
 | `openBounds` | `Bool` | `true` / `false` | `true` | Zero-pressure outflow vs closed walls |
 | `closedFloor` | `Bool?` | `true` / `false` / `null` | `false` | Keeps `-Y` closed when `openBounds` is `true` |
 | `color` | `[Float]` | 3 floats in `0...1` | `[0.75, 0.75, 0.78]` | Linear RGB scattering albedo |
@@ -78,7 +89,7 @@ Optional fields are omitted from saved JSON when `nil`.
 | `emissionStrength` | `Float` | `0...500` | `12.0` | Blackbody fire brightness multiplier |
 | `blackbodyTint` | `[Float]?` | 3 floats in `0...10` / `null` | `[1, 1, 1]` | Linear RGB tint on fire emission |
 | `temperatureRange` | `[Float]?` | `[minK, maxK]` in `100...20000`, `maxK > minK` | `[800, 3200]` | Maps normalized temperature `0...1` to Kelvin |
-| `stepSize` | `Float?` | `0.25...4.0` / `null` | `0.75` | Raymarch step in voxels (capped at 256 steps) |
+| `stepSize` | `Float?` | `0.25...4.0` / `null` | `0.75` | Raymarch step in voxels. Up to 256 steps for legacy grids and 512 for high-resolution grids. |
 | `ambientDensity` | `Float?` | `0...10` / `null` | `0.0` | Static local fog density |
 | `noiseAmount` | `Float?` | `0...1` / `null` | `0.0` | 3D fBM breakup fraction for `ambientDensity` |
 | `noiseScale` | `Float?` | `0.05...64` / `null` | `3.0` | Spatial frequency of fog noise (cycles per domain) |
@@ -100,9 +111,11 @@ Optional fields are omitted from saved JSON when `nil`.
 
 ## Agent Operations
 
+For `smokeReport` and `smokeSample` previews, the sum of cells x pressure iterations across enabled high-resolution domains, multiplied by preview ticks, must fit 134,217,728 updates. A preview advances all domains on a fork even if you query just one. Omit `ticks` for live data, or use a simulation bake for longer runs. Explicit `step` and bake commands have no extra preview limit.
+
 - `setSmokeVolume` / `clearSmokeVolume`: attach, update, or remove `smokeVolume` on an entity. Allowed in `WorkDraft` authoring batches.
 - `setSmokeEmitter` / `clearSmokeEmitter`: attach, update, or remove `smokeEmitter` on an entity. Allowed in `WorkDraft` authoring batches.
-- `smokeReport`: read-only summary (`resolution`, `totalDensity`, `totalMass`, `totalFuel`, `maxDensity`, `maxTemperature`, `maxSpeed`, `activeCellCount`, `solidCellCount`, `stepTick`, `preProjectionRMSDivergence`, `postProjectionRMSDivergence`). Accepts optional `ticks` to preview on a fork.
+- `smokeReport`: read-only summary of resolution, mass, fuel, peak values, active and solid cell counts, step tick and divergence. High-resolution domains also return `estimatedSolverBytes` and `maximumPressureIterations`. Omit `ticks` to inspect these budgets without running a preview. With `ticks`, the agent advances a fork.
 - `smokeSample`: read-only trilinear query returning `(density, temperature, fuel, velocity)` for `1...1024` world points. Accepts optional `name` (single domain) and optional `ticks` (preview on a fork).
 - `exportSmokeVDB`: atomically writes a `smokeVolume` entity's grids to an OpenVDB v224 `.vdb` file (`name` entity ID, `path` workspace-relative or `@folder` `.vdb` path). Returns `path`, `entity`, `resolution`, `grids`, `activeVoxels`, `leafNodes`, and `bytes`. Not allowed inside `editScene` batches.
 
@@ -165,6 +178,10 @@ Optional fields are omitted from saved JSON when `nil`.
 {"op":"step","ticks":12}
 {"op":"exportSmokeVDB","name":"jet","path":"jet.vdb"}
 ```
+
+### 5. High-resolution fire in a long domain
+
+[Examples/HighResolutionFire.jsonl](../Examples/HighResolutionFire.jsonl) simulates one tick on a `192x80x69` grid (1,059,840 cells), samples the source and exports three fields to `plume.vdb`. The example uses eight pressure iterations to keep the check short. Increase this toward the default 32 for longer shots and check the divergence in `smokeReport`. To try it in a temporary workspace, use the repository's built CLI with `meridian run Examples/HighResolutionFire.jsonl --workspace <directory>`.
 
 ## Measured Performance (Release)
 

@@ -96,9 +96,8 @@ extension Game {
                 emitters.append(eval)
             }
 
-            let existing = smokeStates[id]
             // Skip allocating a grid if there are no emitters and no existing live state.
-            if existing == nil && emitters.isEmpty { continue }
+            if emitters.isEmpty && smokeStates[id] == nil { continue }
 
             var obstacles: [SmokeObstacle] = []
             for item in allObstacles where item.id != id {
@@ -111,12 +110,12 @@ extension Game {
                 obstacles.append(o)
             }
 
-            var state = existing ?? SmokeGridState(nx: settings.nx, ny: settings.ny, nz: settings.nz)
+            // Move the grid out before mutating it. Retaining a second reference
+            // here forces Swift to copy every touched array on each debug tick.
+            var state = smokeStates.removeValue(forKey: id) ?? SmokeGridState(nx: settings.nx, ny: settings.ny, nz: settings.nz)
             if state.nx != settings.nx || state.ny != settings.ny || state.nz != settings.nz {
                 state = SmokeGridState(nx: settings.nx, ny: settings.ny, nz: settings.nz)
             }
-            // Clear from dictionary while mutating to guarantee unique CoW ownership (zero buffer copies).
-            smokeStates[id] = nil
             state.step(
                 settings: settings,
                 domainPosition: world.position,

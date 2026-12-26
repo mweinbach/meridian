@@ -20,6 +20,27 @@ final class SmokeAgentTests: XCTestCase {
         return (reply.ok, decoded)
     }
 
+    func testExtendedSmokeResolutionAndBudgetRefusals() throws {
+        let session = try AgentSession(workspace: workspace)
+        XCTAssertTrue(try run(session, #"{"op":"reset","terrain":false}"#).ok)
+        XCTAssertTrue(try run(session, #"{"op":"put","name":"dom","mesh":"cube","position":[0,0,0]}"#).ok)
+        XCTAssertTrue(try run(session, #"{"op":"setSmokeVolume","name":"dom","resolution":[256,128,128],"kind":"fireAndSmoke"}"#).ok)
+        XCTAssertFalse(try run(session, #"{"op":"setSmokeVolume","name":"dom","pressureIterations":33}"#).ok)
+        XCTAssertFalse(try run(session, #"{"op":"setSmokeVolume","name":"dom","resolution":[257,8,8]}"#).ok)
+        XCTAssertFalse(try run(session, #"{"op":"setSmokeVolume","name":"dom","resolution":[256,256,65]}"#).ok)
+        XCTAssertEqual(session.game.entities["dom"]?.smokeVolume?.resolution, [256, 128, 128])
+        let report = try run(session, #"{"op":"smokeReport","name":"dom"}"#)
+        XCTAssertTrue(report.ok)
+        XCTAssertEqual(try report.body.at("/result/resolution/0"), .integer(256))
+        XCTAssertEqual(try report.body.at("/result/maximumPressureIterations"), .integer(32))
+        XCTAssertEqual(try report.body.at("/result/estimatedSolverBytes"),
+                       .integer(SmokeVolume(resolution: [256, 128, 128]).solverBytes))
+        XCTAssertEqual(try report.body.at("/result/stepTick"), .integer(0))
+        XCTAssertFalse(try run(session, #"{"op":"smokeReport","name":"dom","ticks":2}"#).ok)
+        XCTAssertFalse(try run(session, #"{"op":"smokeSample","points":[[0,0,0]],"ticks":2}"#).ok)
+        XCTAssertEqual(session.game.tick, 0)
+    }
+
     func testSmokeCommandsAndQueries() throws {
         let session = try AgentSession(workspace: workspace)
         XCTAssertTrue(try run(session, #"{"op":"reset","terrain":false}"#).ok)
@@ -94,6 +115,9 @@ final class SmokeAgentTests: XCTestCase {
         for name in ["setSmokeVolume", "clearSmokeVolume", "setSmokeEmitter", "clearSmokeEmitter", "smokeReport", "smokeSample", "exportSmokeVDB"] {
             let tool = try XCTUnwrap(tools.first { try $0.at("/name") == .string(name) }, "Missing MCP tool \(name)")
             let ro = (name == "smokeReport" || name == "smokeSample")
+            if name == "setSmokeVolume" {
+                XCTAssertEqual(try tool.at("/inputSchema/properties/resolution/items/maximum"), .integer(256))
+            }
             XCTAssertEqual(try tool.at("/annotations/readOnlyHint"), .bool(ro))
         }
         XCTAssertFalse(ToolIndex.readOnly.contains("exportSmokeVDB"))
