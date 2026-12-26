@@ -83,8 +83,6 @@ struct GLTFPrimitive: Sendable {
         guard let position = attributes["POSITION"] else { throw GLTFError("Primitive has no POSITION") }
         let count = try source.accessor(position).count
         guard (1...8_388_608).contains(count) else { throw GLTFError("Invalid vertex count") }
-        let surface = try materials.surface(primitive.material)
-        materialName = primitive.material.flatMap { source.document.materials?[$0].name }
         // Stream each column into the final layout. A four-million-vertex
         // surface would otherwise keep another 160 MB of decoded arrays.
         var packed: [Vertex] = []
@@ -97,10 +95,6 @@ struct GLTFPrimitive: Sendable {
             if i == packed.count { packed.append(Vertex(position: p, normal: .zero, uv: .zero)) }
             else { packed[i].position = p }
         }
-        func vectors(_ id: Int?) throws -> [V3]? {
-            guard let id else { return nil }
-            return try source.values(id, "VEC3", count: count, zero: V3.zero) { try $0.vector() }
-        }
         flat = attributes["NORMAL"] == nil
         if let normal = attributes["NORMAL"] {
             // An identity node can then share these vertices with the baked
@@ -111,7 +105,12 @@ struct GLTFPrimitive: Sendable {
                 packed[i].normal = unit ? normalized(n) : n
             }
         }
-        if let index = attributes["TEXCOORD_\(surface.mapping?.set ?? 0)"] {
+        let original = try Self.triangles(primitive, count: count, source: source)
+        let surface = try materials.surface(primitive.material, attributes: attributes, vertices: packed, indices: original)
+        materialName = primitive.material.flatMap { source.document.materials?[$0].name }
+        if let atlas = surface.atlas {
+            packed = atlas.mesh.vertices
+        } else if let index = attributes["TEXCOORD_\(surface.mapping?.set ?? 0)"] {
             try source.readValues(index, "VEC2", count: count, as: V2.self) { i, e in
                 let value = try V2(e.scalar(), e.scalar(1))
                 let mapped = surface.mapping?.apply(value) ?? value
@@ -122,7 +121,7 @@ struct GLTFPrimitive: Sendable {
             guard surface.mapping == nil else { throw GLTFError("Missing texture coordinates for material") }
         }
         var material = surface.material
-        if let fork = attributes["_FORK"], surface.mapping?.isIdentity ?? true, attributes["TEXCOORD_0"] != nil {
+        if let fork = attributes["_FORK"], surface.atlas == nil, surface.mapping?.isIdentity ?? true, attributes["TEXCOORD_0"] != nil {
             // Forked bark's second set; see `Vertex.Fork`.
             guard try source.accessor(fork).componentType == 5122 else { throw GLTFError("_FORK must hold shorts") }
             try source.readValues(fork, "VEC4", count: count, as: SIMD4<Int16>.self) { i, e in
@@ -133,17 +132,27 @@ struct GLTFPrimitive: Sendable {
         }
         self.material = material
         vertices = packed
-        let topology = try Self.triangles(primitive, count: count, source: source)
+        let topology = surface.atlas?.mesh.indices ?? original
         indices = topology
         polygonEdges = primitive.extras?.polygonEdges.flatMap { $0.count * 3 == topology.count && $0.allSatisfy { $0 < 8 } ? $0 : nil }
-        vertexCount = flat ? topology.count : count
+        vertexCount = flat ? topology.count : packed.count
         indexCount = topology.count
-        if !flat, attributes["JOINTS_0"] != nil, let controls = primitive.extras?.controlVertices {
+        if !flat, surface.atlas == nil, attributes["JOINTS_0"] != nil, let controls = primitive.extras?.controlVertices {
             refinement = try RigRefinement(recovering: topology, controls: controls, vertices: count)
         } else {
             refinement = nil
         }
 
+        // An atlas can split a vertex at a seam. Every copy still follows
+        // exactly the same joint influences and morph deltas.
+        func remap<T>(_ values: [T]) -> [T] {
+            guard let atlas = surface.atlas else { return values }
+            return atlas.origins.map { values[$0] }
+        }
+        func vectors(_ id: Int?) throws -> [V3]? {
+            guard let id else { return nil }
+            return try remap(source.values(id, "VEC3", count: count, zero: V3.zero) { try $0.vector() })
+        }
         let morphs = primitive.targets ?? []
         guard morphs.count == morphCount else { throw GLTFError("Inconsistent morph target count") }
         targets = try morphs.map { target in
@@ -165,7 +174,7 @@ struct GLTFPrimitive: Sendable {
                 SIMD4(UInt16(e.unsigned()), UInt16(e.unsigned(1)), UInt16(e.unsigned(2)), UInt16(e.unsigned(3)))
             }
             let weights = try source.values(w, "VEC4", count: count, zero: V4.zero) { try $0.vector4() }
-            groups.append(Influence(joints: joints, weights: weights))
+            groups.append(Influence(joints: remap(joints), weights: remap(weights)))
         }
         var ordered = groups.count == 1
         var used = Set<UInt16>(), largest: UInt16 = 0

@@ -34,10 +34,9 @@ public struct Model: Sendable {
     /// directory for external resources. PNG works everywhere; JPEG needs ImageIO.
     /// The default scene is baked into right-handed, Y-up model coordinates.
     ///
-    /// Meridian uses one UV mapping with repeat sampling per material and
-    /// reconstructs tangent frames from the surface. Vertex colors are not used.
-    /// An emissive map on the shared mapping lights texel by texel; one with
-    /// its own mapping contributes its linear mean. BLEND uses a 50% cutout.
+    /// Maps with different UV sets or transforms are baked into a shared
+    /// layout using each map's own repeat coordinates. Tangent frames are
+    /// reconstructed from the surface. Vertex colors are not used. BLEND uses a 50% cutout.
     /// MASK materials retain their specified alpha test.
     /// Skins opt in to dual-quaternion blending with
     /// `extras.meridianSkinning = "dualQuaternion"`. The default is linear

@@ -27,7 +27,11 @@ enum USDImportMesh {
         for p in points { text += "v \(format(bake.apply(p)))\n" }
         let uv = st.map { lookup($0, counts: counts, indices: indices, points: points.count) }
         if let st {
-            for v in st.values { let n = v.numbers; text += "vt \(n.count == 2 ? "\(n[0]) \(n[1])" : "0 0")\n" }
+            let scale = source.uvScale(prim)
+            for v in st.values {
+                let n = v.numbers
+                text += "vt \(n.count == 2 ? "\(n[0] * scale.x) \(n[1] * scale.y)" : "0 0")\n"
+            }
         }
         let normal = normals.map { lookup($0, counts: counts, indices: indices, points: points.count) }
         if let normals {
