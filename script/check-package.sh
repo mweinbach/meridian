@@ -60,6 +60,7 @@ JSON
 "$launcher" docs Installation | cmp - "$root/Docs/Installation.md"
 resources="$contents/Resources"
 cmp "$root/LICENSE" "$resources/LICENSE"
+cmp "$root/Sources/CUFBX/LICENSE" "$resources/ufbx-LICENSE"
 for folder in .claude-plugin .agents plugins; do
     diff -rq -x .DS_Store "$root/$folder" "$resources/Agents/$folder"
 done

@@ -66,6 +66,7 @@ strip -x "$contents/MacOS/$name" "$contents/Helpers/"*
 cp -R .claude-plugin .agents plugins "$contents/Resources/Agents/"
 cp Docs/*.md "$contents/Resources/Docs/"
 cp LICENSE "$contents/Resources/"
+cp Sources/CUFBX/LICENSE "$contents/Resources/ufbx-LICENSE"
 find "$contents/Resources" -name .DS_Store -delete
 cat >"$contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
