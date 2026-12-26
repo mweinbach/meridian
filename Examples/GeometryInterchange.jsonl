@@ -1,0 +1,11 @@
+{"op":"createProject","path":"Stage","remember":false}
+{"op":"put","name":"Buoy","mesh":"sphere","position":[4,5,1],"scale":[0.4,0.4,0.4],"color":[0.9,0.25,0.1],"body":"dynamic"}
+{"op":"exportFBX","path":"@builds/pose.fbx","root":"Buoy"}
+{"op":"exportAlembic","path":"@builds/fall.abc","root":"Buoy","ticks":30,"stride":3}
+{"op":"save"}
+{"op":"createProject","path":"Review","remember":false}
+{"op":"importFBX","source":"Stage/Builds/pose.fbx","name":"Rest"}
+{"op":"importAlembic","source":"Stage/Builds/fall.abc","name":"Falling"}
+{"op":"assert","path":"/entities/Falling/clips/0/clip","equals":"Alembic"}
+{"op":"assert","path":"/entities/Falling/clips/0/loop","equals":false}
+{"op":"save"}

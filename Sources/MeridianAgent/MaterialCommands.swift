@@ -226,7 +226,7 @@ private func applyShaderEdit(_ a: Arguments, to m: inout VisualMaterial) throws 
 }
 
 extension MCPServer {
-    static let interchangeOperations: Set<String> = ["material", "exportUSD", "importUSD"]
+    static let interchangeOperations: Set<String> = ["material", "exportUSD", "importUSD", "importFBX", "exportFBX", "importAlembic", "exportAlembic"]
 
     func interchangeShape(_ name: String, operation: String) -> [String: JSON] {
         func number(_ low: Double, _ high: Double, integer: Bool = false, nullable: Bool = false) -> [String: JSON] {
@@ -279,6 +279,7 @@ extension MCPServer {
                     "enum": .array(ShadingModel.allCases.map { JSON.string($0.rawValue) } + [.null])]
         case "entities": return ["type": .string("array"), "items": .object(["type": .string("string")])]
         case "keepOverrides", "deforming", "camera", "lights": return ["type": .string("boolean")]
+        case "ticks" where operation == "exportAlembic": return number(0, 216000, integer: true)
         case "ticks": return number(0, Double(USDExportOptions.maximumTicks), integer: true)
         case "stride": return number(1, 600, integer: true)
         case "aspect": return number(0.1, 10)

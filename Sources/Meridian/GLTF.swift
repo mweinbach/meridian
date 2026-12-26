@@ -20,8 +20,9 @@ public struct Model: Sendable {
     public let parts: [Part]
     let control: ControlPose?
     let scene: GLTFScene?
-    package var hasAnimationData: Bool { scene != nil }
-    public var animations: [String] { scene?.clips.map(\.name) ?? [] }
+    package var hasAnimationData: Bool { scene != nil || alembic != nil }
+    var alembic: AlembicCache?
+    public var animations: [String] { scene?.clips.map(\.name) ?? ((alembic?.duration ?? 0) > 0 ? [AlembicCache.clip] : []) }
     /// Indices into `parts` that have a joint skin and can drive attachments.
     public var skinnedPartIndices: [Int] { scene?.skinnedPartIndices ?? [] }
 
@@ -56,6 +57,14 @@ public struct Model: Sendable {
     /// `extras.meridianSkinning = "dualQuaternion"`. The default is linear
     /// blending, also used for any pose whose palette includes scale or shear.
     public init(data: Data, baseURL: URL) throws {
+        if data.starts(with: "Ogawa".utf8) {
+            let cache = try AlembicCache(data)
+            parts = cache.sample(0, loop: false)
+            scene = nil
+            control = nil
+            alembic = cache
+            return
+        }
         let loaded = try GLTFScene(GLTFSource(data, root: baseURL))
         let baked = try loaded.bake()
         let isStatic = loaded.clips.isEmpty && loaded.rig == nil && loaded.poses.allSatisfy { $0.weights.isEmpty }
@@ -67,6 +76,7 @@ public struct Model: Sendable {
     /// Sample a looping clip in seconds. Unknown clips and non-finite sample
     /// times return the rest pose. Static parts retain their original meshes.
     public func parts(animation: String, time: Float) -> [Part] {
+        if let alembic, time.isFinite, animation == AlembicCache.clip { return alembic.sample(time, loop: true) }
         guard time.isFinite, let scene, let clip = scene.clips.first(where: { $0.name == animation })
         else { return parts }
         // A degenerate interpolated quaternion or overflow in an animated

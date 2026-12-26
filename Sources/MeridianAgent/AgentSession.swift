@@ -266,6 +266,7 @@ public final class AgentSession {
         case "material": return try material(a)
         case "exportUSD": return try exportUSD(a)
         case "importUSD": return try importUSD(a)
+        case "importFBX", "exportFBX", "importAlembic", "exportAlembic": return try geometryInterchange(op, a)
         case "acoustics":
             return try MechanicalReport(previewGame(a), filter: a.optionalString("name"))
         case "vibrationReport":
