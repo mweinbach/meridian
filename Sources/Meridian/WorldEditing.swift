@@ -65,22 +65,12 @@ extension Game {
         return true
     }
 
-    // Intersect clip planes rather than spheres about the camera, including off-axis clicks.
-    private func screenRay(_ uv: V2, _ aspect: Float) -> (direction: V3, near: Float, far: Float)? {
-        let camera = viewCamera
-        guard camera.isValid, aspect.isFinite, aspect > 0, (0...1).contains(uv.x), (0...1).contains(uv.y) else { return nil }
-        let ray = camera.ray(through: uv, aspect: aspect)
-        let depth = dot(ray, camera.forward)
-        guard depth > 0, (camera.far / depth).isFinite else { return nil }
-        return (ray, camera.near / depth, camera.far / depth)
-    }
-
     /// Intersect the rendered terrain itself, even under water or an authored object.
     public func terrainPoint(uv: V2, aspect: Float) -> D3? {
         let camera = viewCamera
-        guard let terrain, let ray = screenRay(uv, aspect) else { return nil }
+        guard let terrain, let ray = viewCamera.clippedRay(uv, aspect) else { return nil }
         let direction = D3(ray.direction)
-        return terrain.surfacePoint(origin: camera.position + direction * Double(ray.near),
+        return terrain.surfacePoint(origin: camera.position + D3(ray.origin) + direction * Double(ray.near),
                                     direction: direction, maximum: Double(ray.far - ray.near))
     }
 
@@ -88,24 +78,24 @@ extension Game {
     /// As with normal rendering, only camera-relative values are narrowed to Float.
     public func surfaceHit(uv: V2, aspect: Float) -> SurfaceHit? {
         let camera = viewCamera
-        guard let ray = screenRay(uv, aspect) else { return nil }
+        guard let ray = viewCamera.clippedRay(uv, aspect) else { return nil }
         var candidates: [Draw] = []
         var owners: [(id: String, part: Int)] = []
         for id in orderedIDs {
             guard let entity = presentedEntity(id), entity.hidden != true else { continue }
             for (part, draw) in draws(for: entity, eye: camera.position).enumerated() {
-                let along = dot(draw.offset, ray.direction), radius = draw.radius
+                let along = dot(draw.offset - ray.origin, ray.direction), radius = draw.radius
                 guard along + radius >= ray.near, along - radius <= ray.far else { continue }
-                let delta = draw.offset - ray.direction * along
+                let delta = draw.offset - ray.origin - ray.direction * along
                 guard dot(delta, delta) <= radius * radius else { continue }
                 candidates.append(draw)
                 owners.append((id, part))
             }
         }
         guard !candidates.isEmpty,
-              let hit = queryCache.world(candidates).hit(origin: .zero, direction: ray.direction,
+              let hit = queryCache.world(candidates).hit(origin: ray.origin, direction: ray.direction,
                                                           minimum: ray.near, maximum: ray.far) else { return nil }
-        let point = camera.position + D3(ray.direction) * Double(hit.distance)
+        let point = camera.position + D3(ray.origin) + D3(ray.direction) * Double(hit.distance)
         let owner = owners[hit.draw], material = candidates[hit.draw].material
         let surface = entities[owner.id].flatMap { entity in
             material.kind == .standard ? surfaceMaterial(of: entity, part: material) : surfaceTag(of: entity)
@@ -118,8 +108,8 @@ extension Game {
     /// Use the displaced sea for inspection and the stable mean level
     /// when placing a breaker that must stay fixed through the tide.
     public func oceanTarget(uv: V2, aspect: Float, displaced: Bool = true) -> OceanTarget? {
-        guard let sea = environment.ocean, let ray = screenRay(uv,aspect) else { return nil }
-        let eye = viewCamera.position, direction = D3(ray.direction)
+        guard let sea = environment.ocean, let ray = viewCamera.clippedRay(uv,aspect) else { return nil }
+        let eye = viewCamera.position + D3(ray.origin), direction = D3(ray.direction)
         let mesh = surfaceHit(uv:uv,aspect:aspect)
         var limit = mesh?.distance ?? ray.far
         var target = mesh.map { OceanTarget(kind:.entity,point:$0.point,mesh:$0) }
@@ -133,7 +123,7 @@ extension Game {
         let distance: Float?
         if displaced {
             _ = scene(indirect:false,aspect:aspect)
-            distance = oceanSurface?.distance(along:ray.direction,minimum:ray.near,maximum:limit)
+            distance = oceanSurface?.distance(from:ray.origin,along:ray.direction,minimum:ray.near,maximum:limit)
         } else if direction.y != 0 {
             distance = Float((sea.level-eye.y)/direction.y)
         } else {
@@ -148,7 +138,7 @@ extension Game {
     /// Unlike a radial damage event, the interaction cannot pass through an intervening object.
     @discardableResult public func impact(uv: V2, aspect: Float, radius: Double = 1, energy: Float = 2) throws -> DamageReport {
         let camera = viewCamera
-        guard DamageReport.valid(radius: radius, energy: energy), let ray = screenRay(uv, aspect) else {
+        guard DamageReport.valid(radius: radius, energy: energy), let ray = viewCamera.clippedRay(uv, aspect) else {
             throw WorldEditError.invalidImpact
         }
         guard hasFractures, let hit = surfaceHit(uv: uv, aspect: aspect), entities[hit.id]?.fracture != nil else {
@@ -156,7 +146,7 @@ extension Game {
         }
         if let terrain {
             let direction = D3(ray.direction)
-            if terrain.surfacePoint(origin: camera.position + direction * Double(ray.near), direction: direction,
+            if terrain.surfacePoint(origin: camera.position + D3(ray.origin) + direction * Double(ray.near), direction: direction,
                                     maximum: Double(hit.distance - ray.near)) != nil { return DamageReport() }
         }
         return try damage(at: hit.point, radius: radius, energy: energy)

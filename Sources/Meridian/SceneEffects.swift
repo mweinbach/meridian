@@ -132,7 +132,7 @@ public struct SceneEffects: Codable, Equatable, Sendable {
     func cameraParameters(_ camera: Camera, height: Int) -> V4? {
         let occ: Float = ambientOcclusion?.enabled == true ? 0 : occlusion
         guard occ > 0 || vignette > 0 || saturation != 1 else { return nil }
-        let focal = 0.5 * Float(height) / tanf(camera.fovY * 0.5)
+        let focal = 0.5 * Float(height) / camera.verticalExtent
         return V4(focal, occ, vignette, saturation)
     }
 }

@@ -36,6 +36,7 @@ private final class Guides: NSView {
     private var reportTime: CFTimeInterval = 0
     private var frames = 0
     private var drag: Drag?
+    private var quadGizmo: (view: ViewRays, origin: V2, start: V2)?
     private var quadDrag: (pane: QuadViewPane, start: V2, startPivot: D3, startCamera: Camera, kind: Drag.Kind, paneSize: CGSize)?
     private var look = V2.zero
     private var lastError: String?
@@ -174,6 +175,7 @@ private final class Guides: NSView {
             drag = nil
             if editor.transform != nil { editor.confirmTransform() } else { editor.finishGesture() }
         }
+        if quadGizmo != nil { quadGizmo = nil; editor.cancelTransform() }
         quadDrag = nil
         resumePathTraceIfNeeded()
     }
@@ -649,15 +651,9 @@ private final class Guides: NSView {
     }
 
     private var aspect: Float { Float(bounds.width / max(1, bounds.height)) }
-    private var focal: Float { 0.5 * Float(bounds.height) / tanf(editor.game.camera.fovY * 0.5) }
     private func project(_ point: D3) -> V2? {
         let camera = editor.testingPhysics ? editor.game.viewCamera : editor.game.camera
-        let focal = 0.5 * Float(bounds.height) / tanf(camera.fovY * 0.5)
-        let relative = V3(point - camera.position)
-        let z = Meridian.dot(relative, camera.forward)
-        guard z >= camera.near, z <= camera.far else { return nil }
-        let center = V2(Float(bounds.midX), Float(bounds.midY))
-        return center + V2(Meridian.dot(relative, camera.right), -Meridian.dot(relative, camera.up)) * (focal / z)
+        return camera.project(point, aspect: aspect).map { $0.uv * size }
     }
 
     private func pixel(_ event: NSEvent) -> V2 {
@@ -748,16 +744,17 @@ private final class Guides: NSView {
         let d = p - q
         return (d.x * d.x + d.y * d.y).squareRoot()
     }
-    private func projectedAxis(_ index: Int) -> V2 {
-        let camera = editor.game.camera, axis = V3(editor.transformFrame[index])
+    private func projectedAxis(_ index: Int, camera: Camera) -> V2 {
+        let axis = V3(editor.transformFrame[index])
         return V2(Meridian.dot(camera.right, axis), -Meridian.dot(camera.up, axis))
     }
-    private func axisHit(_ p: V2) -> Int? {
+    private func axisHit(_ p: V2, view: ViewRays) -> Int? {
         guard editor.tool == .move || editor.tool == .scale,
-              let point = editor.transformPivot, let start = project(point) else { return nil }
+              let point = editor.transformPivot, let start = view.project(point) else { return nil }
         for index in 0..<3 {
-            let dir = projectedAxis(index)
+            let dir = projectedAxis(index, camera: view.camera)
             let t = ((p.x - start.x) * dir.x + (p.y - start.y) * dir.y) / max(0.001, dir.x * dir.x + dir.y * dir.y)
+            guard (dir * dir).sum() >= 1 / 36.0 else { continue }
             if t >= 8 && t <= 80 && distance(start + dir * t, p) < 8 { return index }
         }
         return nil
@@ -776,6 +773,12 @@ private final class Guides: NSView {
         func ring(_ center: V2, _ r: CGFloat, _ color: NSColor, _ width: CGFloat) {
             let rect = CGRect(x: CGFloat(center.x) - r, y: CGFloat(center.y) - r, width: r * 2, height: r * 2)
             stroke(NSBezierPath(ovalIn: rect), color, width)
+        }
+        func drawGizmo(view: ViewRays) {
+            guard editor.canTransform || editor.selection != .world,
+                  let world = editor.transformPivot, let p = view.project(world) else { return }
+            let tint = NSColor(srgbRed: 0.27, green: 0.93, blue: 0.81, alpha: 1)
+            drawTransform(at: p, view: view, tint: tint, ring: ring, stroke: stroke, point: point)
         }
         func badge(_ message: String, tint: NSColor) {
             let label = NSAttributedString(string: message, attributes: [
@@ -819,6 +822,17 @@ private final class Guides: NSView {
         }
         if waterAim { ring(size * 0.5, 5, .systemTeal, 1.5) }
         if editor.quadView && !editor.playing {
+            for (pane, rect) in QuadViewLayout.rects(in: bounds.size) where rect.height > 0 && rect.width > 0 {
+                let camera = editor.quadViewCamera(for: pane, aspect: Float(rect.width / rect.height))
+                let local = ViewRays(camera: camera, size: V2(Float(rect.width), Float(rect.height)))
+                NSGraphicsContext.saveGraphicsState()
+                NSBezierPath(rect: rect).addClip()
+                let transform = NSAffineTransform()
+                transform.translateX(by: rect.minX, yBy: rect.minY)
+                transform.concat()
+                drawGizmo(view: local)
+                NSGraphicsContext.restoreGraphicsState()
+            }
             QuadViewOverlay.drawChrome(in: bounds.size, active: editor.activeQuadPane)
             return
         }
@@ -983,7 +997,15 @@ private final class Guides: NSView {
             label.draw(at: CGPoint(x: CGFloat(p.x) + 10, y: CGFloat(p.y) - 16))
         }
         if let session = editor.transform, feedback == nil { badge(session.summary, .white) }
-        guard editor.canTransform || editor.selection != .world, let world = editor.transformPivot, let p = project(world) else { return }
+        if editor.canTransform || editor.selection != .world,
+           let world = editor.transformPivot, let p = rays.project(world) {
+            drawTransform(at: p, view: rays, tint: tint, ring: ring, stroke: stroke, point: point)
+        }
+    }
+
+    private func drawTransform(at p: V2, view: ViewRays, tint: NSColor,
+                               ring: (V2, CGFloat, NSColor, CGFloat) -> Void,
+                               stroke: (NSBezierPath, NSColor, CGFloat) -> Void, point: (V2) -> CGPoint) {
         if editor.tool == .select || !editor.canTransform {
             let path = NSBezierPath()
             for x in [Float(-1), 1] {
@@ -997,7 +1019,7 @@ private final class Guides: NSView {
         } else if editor.tool == .rotate { ring(p, 50, tint, 2.4) }
         else {
             for i in 0..<3 {
-                let dir = projectedAxis(i)
+                let dir = projectedAxis(i, camera: view.camera)
                 let end = p + dir * 72
                 guard distance(p, end) >= 12 else { continue }
                 let path = NSBezierPath()
@@ -1066,11 +1088,24 @@ private final class Guides: NSView {
                 let paneAspect = Float(rect.width / rect.height)
                 let uv = QuadViewLayout.localUV(for: pt, in: rect)
                 let cam = editor.quadViewCamera(for: pane, aspect: paneAspect)
+                let local = ViewRays(camera: cam, size: V2(Float(rect.width), Float(rect.height)))
+                let origin = V2(Float(rect.minX), Float(rect.minY))
+                let mode = SelectMode(shift: event.modifierFlags.contains(.shift), command: event.modifierFlags.contains(.command))
+                if mode == .replace, editor.canTransform, let kind = toolKind,
+                   let centre = editor.transformPivot.flatMap(local.project) {
+                    let axis = axisHit(p - origin, view: local)
+                    let radius = distance(centre, p - origin)
+                    if axis != nil || radius <= 8 || (editor.tool == .rotate && abs(radius - 50) < 8),
+                       editor.beginTransform(kind, constraint: axis.map(Constraint.axis) ?? .free) {
+                        quadGizmo = (local, origin, p)
+                        refreshGuides()
+                        return
+                    }
+                }
                 let saved = editor.game.camera
                 editor.game.camera = cam
                 let hit = editor.game.pick(uv: uv, aspect: paneAspect, soloCollection: editor.soloCollection, where: editor.pickable)
                 editor.game.camera = saved
-                let mode = SelectMode(shift: event.modifierFlags.contains(.shift), command: event.modifierFlags.contains(.command))
                 if let hit {
                     editor.select(.entity(hit), mode: mode)
                 } else if mode == .replace {
@@ -1106,7 +1141,7 @@ private final class Guides: NSView {
             return
         }
         let mode = SelectMode(shift: event.modifierFlags.contains(.shift), command: event.modifierFlags.contains(.command))
-        let axis = mode == .replace ? axisHit(p) : nil
+        let axis = mode == .replace ? axisHit(p, view: rays) : nil
         let offset = editor.transformPivot.flatMap(project).map { distance($0, p) } ?? .infinity
         let grab = mode == .replace && editor.canTransform &&
             (axis != nil || offset <= 8 || (editor.tool == .rotate && abs(offset - 50) < 8))
@@ -1219,11 +1254,22 @@ private final class Guides: NSView {
         if meshInput.scroll(event) { refreshGuides(); return }
         var camera = editor.game.camera
         let amount = event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 0.045 : 1.3)
-        camera.position += D3(camera.forward) * Double(amount)
+        if let height = camera.orthographicHeight {
+            let next = height * Float(exp(-Double(amount) * 0.1))
+            camera.orthographicHeight = min(Camera.heightRange.upperBound, max(Camera.heightRange.lowerBound, next))
+        } else {
+            camera.position += D3(camera.forward) * Double(amount)
+        }
         editor.navigate(camera)
     }
     override func mouseUp(with event: NSEvent) {
         defer { resumePathTraceIfNeeded() }
+        if let gizmo = quadGizmo {
+            quadGizmo = nil
+            if distance(gizmo.start, pixel(event)) >= 3 { editor.confirmTransform() } else { editor.cancelTransform() }
+            refreshGuides()
+            return
+        }
         if quadDrag != nil {
             quadDrag = nil
             return
@@ -1283,6 +1329,13 @@ private final class Guides: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         if editor.playing { rightMouseDragged(with: event); return }
+        if let gizmo = quadGizmo {
+            guard editor.transform != nil else { quadGizmo = nil; return }
+            editor.drive(from: gizmo.start - gizmo.origin, to: pixel(event) - gizmo.origin, view: gizmo.view,
+                         invertIncrements: event.modifierFlags.contains(.shift), gizmo: true)
+            refreshGuides()
+            return
+        }
         if editor.quadView, let qd = quadDrag {
             let p = pixel(event)
             let delta = p - qd.start
@@ -1293,13 +1346,12 @@ private final class Guides: NSView {
                 editor.invalidate()
             } else {
                 var camera = qd.startCamera
-                let paneFocal = 0.5 * Float(max(1, qd.paneSize.height)) / tanf(camera.fovY * 0.5)
                 let relative = V3(qd.startPivot - camera.position)
                 if qd.kind == .orbit {
                     turn(&camera, by: V2(-delta.x, delta.y) * 0.005)
                     camera.position = qd.startPivot - D3(camera.forward * Meridian.length(relative))
                 } else {
-                    let step = max(0.1, Meridian.dot(relative, camera.forward)) / max(1, paneFocal)
+                    let step = camera.frameHeight(at: max(0.1, Meridian.dot(relative, camera.forward))) / Float(max(1, qd.paneSize.height))
                     let offset = (camera.right * delta.x - camera.up * delta.y) * step
                     camera.position -= D3(offset)
                 }
@@ -1327,7 +1379,7 @@ private final class Guides: NSView {
         let delta = p - drag.start
         var camera = drag.camera
         let relative = V3(drag.pivot - camera.position)
-        let step = max(0.1, Meridian.dot(relative, camera.forward)) / max(1, focal)
+        let step = camera.frameHeight(at: max(0.1, Meridian.dot(relative, camera.forward))) / max(1, size.y)
         let offset = (camera.right * delta.x - camera.up * delta.y) * step
         switch drag.kind {
         case .sculpt:

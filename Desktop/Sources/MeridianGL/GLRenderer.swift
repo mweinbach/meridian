@@ -231,7 +231,9 @@ public final class GLRenderer {
     private func opaque(_ scene: RenderScene, draws: [Draw], aspect: Float, output: Target,
                         width: Int, height: Int, eyeDelta: Float = 0, mirrored: Bool = false) throws {
         let camera = scene.camera
-        let slope = tanf(camera.fovY * 0.5)
+        let slope = camera.verticalExtent
+        // Same projection flag in the last unused diffuse alpha as Metal.
+        frame[194].w = camera.isOrthographic ? 1 : 0
         frame[0] = V4(camera.right, slope * aspect)
         frame[1] = V4(camera.up, slope)
         frame[2] = V4(camera.forward, camera.near)

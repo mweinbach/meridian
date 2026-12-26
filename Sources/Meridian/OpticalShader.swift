@@ -6,7 +6,7 @@
 float4 center = LENS_READ(pixel);
 float z = max(0.0001f, abs(center.a));
 float blur = min(22.0f, optics.x * abs(1.0f - optics.y / z));
-float diffusion = center.a < 0.0f ? min(12.0f, optics.w / z) : 0.0f;
+float diffusion = center.a < 0.0f ? min(12.0f, optics.w < 0 ? -optics.w : optics.w / z) : 0.0f;
 float radius = max(blur, diffusion);
 float3 result = center.rgb;
 if (radius >= 0.65f) {

@@ -12,12 +12,21 @@ m="$PWD/.build/release/meridian"
 
 Everything here is deterministic. A shot or clip is a function of its sequence and tick, so the same shot renders the same pixels on its own, as part of any edit, and after a resumed render. [FilmOutput.md](FilmOutput.md#repeatability) lists exactly what repeats.
 
+## Orthographic views
+
+Choose **Orthographic** in Studio’s world camera inspector or on a camera entity. **Vertical span** is the frame height in metres, from 0.00001 to 1e9. The width is the height times the output aspect. A height of 6 at 16:9 shows 10⅔ metres horizontally. Objects keep the same scale when you move them closer or farther away. Scroll to zoom, pan to translate, and use Frame to centre a subject and fit the span. Moving along the view axis changes which depths are visible. Near and far still measure metres along that axis.
+
+[Orthographic.jsonl](../Examples/Orthographic.jsonl) places two cubes at different depths and captures a front view. The fly camera command accepts `orthographicHeight` as a patch. Omit it to leave the projection unchanged, or send `{"op":"camera","orthographicHeight":null}` to return to perspective. An independent render `viewpoint` accepts the same height. Omission on a new camera or a camera key gives the original perspective view. A camera rig uses height in place of `fovY`, `focalLength` or `fStop`. Orthographic rays have no perspective lens blur.
+
+Camera keys interpolate the span between two orthographic keys. A change between projections cuts at the destination key. Animate a rig's `camera.orthographicHeight` to zoom during a shot. In Swift, use `viewRay(through:aspect:)` to obtain both the camera-relative origin and the unit direction. For example, a ray through the top right corner of that six-metre gate starts three metres above the central ray.
+
 ## Camera entities
 
 Any entity becomes a camera when it carries a `camera` component. Its transform places the camera: the view looks down the entity's local −Z with +Y up, so `yaw`, `pitch` and `roll` match the view's. Roll turns the view about its axis, counter-clockwise as the camera sees it. A camera can be parented, duplicated and animated like any entity. Camera entities are never drawn and never collide.
 
 | Field | Meaning |
 | --- | --- |
+| `orthographicHeight` | Full vertical span in metres for parallel projection. Omit for perspective. |
 | `fovY` | Vertical field of view in radians, 0.01...3.13. Default 1.05. |
 | `focalLength` | Focal length in mm, 1...5000. Use instead of `fovY`. |
 | `sensorHeightMM` | Vertical gate in mm, 1...70. Default 24 (full frame). |

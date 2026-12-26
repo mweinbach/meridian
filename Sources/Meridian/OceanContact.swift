@@ -193,7 +193,7 @@ struct ShoreProjection: Sendable, Equatable {
     let eyeHeight: Float
 
     init?(camera: Camera, aspect: Float?, level: Double) {
-        guard let aspect, aspect > 0 && aspect.isFinite else { return nil }
+        guard !camera.isOrthographic, let aspect, aspect > 0 && aspect.isFinite else { return nil }
         let up = camera.up, right = camera.right
         let y = camera.forward * tanf(camera.fovY*0.5), x = y*aspect
         planes = [normalized(x+right),normalized(x-right),normalized(y+up),normalized(y-up)]

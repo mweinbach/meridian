@@ -42,7 +42,7 @@ import Meridian
     private func surface(_ p: V2, in session: MeshEdit, view: ViewRays) -> V3? {
         guard let pose = editor.meshPose else { return nil }
         let inverse = pose.rotation.transposed
-        let origin = inverse(view.camera.position - pose.position) / pose.scale, direction = inverse(view.ray(p)) / pose.scale
+        let origin = inverse(view.origin(p) - pose.position) / pose.scale, direction = inverse(view.ray(p)) / pose.scale
         return session.mesh.pick(from: V3(origin), along: V3(direction), in: session.geometry.triangles)?.point
     }
 

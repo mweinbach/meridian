@@ -87,23 +87,20 @@ enum QuadViewLayout {
     }
 }
 
-/// Pure camera builder for Quad-View panes.
-///
-/// `Meridian.Camera` does not currently carry a native orthographic projection matrix,
-/// so the `top`, `front`, and `right` panes use a narrow-FOV telecentric fallback
-/// (`orthographicFOV = 0.02` rad, ~1.15 deg) centered on `pivot` with tightened clip
-/// planes around the standoff distance to preserve depth precision.
+/// The three axial views share a pivot and vertical span in metres.
 enum QuadViewCamera {
-    static let orthographicFOV: Float = 0.02
-    /// Slight pitch offset from exact `-pi/2` so `cos(pitch)` remains strictly positive.
-    static let topPitch: Float = -(.pi / 2) + 1e-4
-
     static func camera(for pane: QuadViewPane, around pivot: D3, distance: Double,
-                       aspect: Float, perspective: Camera? = nil) -> Camera {
+                       aspect _: Float, perspective: Camera? = nil) -> Camera {
         let clampedDist = min(QuadViewState.distanceRange.upperBound,
                               max(QuadViewState.distanceRange.lowerBound, distance.isFinite ? distance : 14.0))
         if pane == .perspective {
-            if let perspective, perspective.isValid { return perspective }
+            if var perspective, perspective.isValid {
+                if let height = perspective.orthographicHeight {
+                    perspective.position = pivot - D3(perspective.forward) * Double(height / (2 * tanf(perspective.fovY / 2)))
+                }
+                perspective.orthographicHeight = nil
+                return perspective
+            }
             var fallback = Camera(position: pivot + D3(clampedDist * 0.65, clampedDist * 0.45, clampedDist * 0.8),
                                   yaw: 0, pitch: 0)
             fallback = CameraGuides.aiming(fallback, at: pivot)
@@ -115,7 +112,7 @@ enum QuadViewCamera {
         switch pane {
         case .top:
             yaw = 0
-            pitch = topPitch
+            pitch = -.pi / 2
         case .front:
             yaw = 0
             pitch = 0
@@ -127,15 +124,10 @@ enum QuadViewCamera {
             pitch = 0
         }
 
-        let halfHeight = max(0.25, clampedDist * 0.5)
-        let _ = aspect // Vertical framing is matched across panes; renderer applies aspect horizontally.
-        let standoff = halfHeight / Double(tanf(orthographicFOV * 0.5))
-        let halfSpan = max(clampedDist * 8.0, 400.0)
-        let near = Float(max(0.1, min(standoff * 0.25, standoff - halfSpan)))
-        let far = Float(min(1e8, max(Double(near) + 10.0, standoff + halfSpan)))
-
+        // Reserve at least 512 m either side of the pivot at every zoom level.
+        let standoff = 512.0
         var cam = Camera(position: pivot, yaw: yaw, pitch: pitch,
-                         fovY: orthographicFOV, near: near, far: far)
+                         near: 0.1, far: Float(2 * standoff), orthographicHeight: Float(clampedDist))
         cam.position = pivot - D3(cam.forward) * standoff
         return cam
     }
@@ -144,7 +136,7 @@ enum QuadViewCamera {
     static func panOffset(for pane: QuadViewPane, delta: V2, paneHeight: CGFloat, distance: Double) -> D3 {
         guard pane.isOrthographic, paneHeight > 0 else { return .zero }
         let cam = camera(for: pane, around: .zero, distance: distance, aspect: 1)
-        let worldPerPoint = max(0.25, distance) / Double(paneHeight)
+        let worldPerPoint = Double(cam.frameHeight(at: 1)) / Double(paneHeight)
         return (D3(cam.right) * Double(-delta.x) + D3(cam.up) * Double(delta.y)) * worldPerPoint
     }
 }
@@ -163,16 +155,15 @@ extension Editor {
         let cam = game.camera
         if let target = transformPivot ?? worldPosition {
             quadViewState.pivot = target
-            let offset = target - cam.position
-            let dist = (offset.x * offset.x + offset.y * offset.y + offset.z * offset.z).squareRoot()
-            if dist.isFinite, dist > 0.5 {
-                let halfH = dist * Double(tanf(cam.fovY * 0.5))
-                quadViewState.distance = min(QuadViewState.distanceRange.upperBound,
-                                             max(QuadViewState.distanceRange.lowerBound, halfH * 2.0))
+            let depth = dot(V3(target - cam.position), cam.forward)
+            if cam.isOrthographic || (depth.isFinite && depth > 0.5) {
+                quadViewState.distance = Double(cam.frameHeight(at: depth))
+                quadViewState.zoom(by: 1)
             }
         } else {
             quadViewState.pivot = cam.position + D3(cam.forward) * 10.0
-            quadViewState.distance = 14.0
+            quadViewState.distance = Double(cam.orthographicHeight ?? 14)
+            quadViewState.zoom(by: 1)
         }
     }
 

@@ -263,7 +263,7 @@ extension Editor {
     func paintHit(_ p: V2, view: ViewRays) -> PaintHit? {
         guard let mode = painting, let open = openPaint, let pose = Pose.world(mode.entity, in: game.entities) else { return nil }
         let inverse = pose.rotation.transposed
-        let origin = V3(inverse(view.camera.position - pose.position) / pose.scale), direction = V3(inverse(view.ray(p)) / pose.scale)
+        let origin = V3(inverse(view.origin(p) - pose.position) / pose.scale), direction = V3(inverse(view.ray(p)) / pose.scale)
         guard let hit = open.canvas.surfaceTree.raycast(from: origin, direction: direction) else { return nil }
         return PaintHit(point: hit.position, normal: dot(hit.normal, direction) > 0 ? -hit.normal : hit.normal)
     }

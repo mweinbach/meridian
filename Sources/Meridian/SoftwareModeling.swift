@@ -17,6 +17,7 @@ struct SoftwareModeling: @unchecked Sendable {
     /// By draw; nil where the draw has no modeling view.
     let sources: [Source?]
     let gain, rowStep, line: Float
+    let orthographic: Bool
     let width, height: Int
     let right, up, forward: V3
     let radii: (Int, Int)
@@ -25,7 +26,7 @@ struct SoftwareModeling: @unchecked Sendable {
     /// 1 where there is a surface. The frame owns the storage.
     var guide: UnsafeMutablePointer<V4>?
 
-    init?(_ draws: [Draw], exposure: Float, right: V3, up: V3, forward: V3, rowStep: Float, width: Int, height: Int) {
+    init?(_ draws: [Draw], exposure: Float, right: V3, up: V3, forward: V3, rowStep: Float, width: Int, height: Int, orthographic: Bool = false) {
         guard draws.contains(where: { $0.display != nil }) else { return nil }
         let sources = draws.map { draw -> Source? in
             guard let look = ModelingLook(draw) else { return nil }
@@ -37,6 +38,7 @@ struct SoftwareModeling: @unchecked Sendable {
         self.sources = sources
         gain = exp2f(exposure)
         self.rowStep = rowStep
+        self.orthographic = orthographic
         self.width = width
         self.height = height
         self.right = right
@@ -74,7 +76,7 @@ struct SoftwareModeling: @unchecked Sendable {
         guard here.w > 0 else { return 0 }
         func bend(_ r: Int) -> Float {
             // A neighbour much nearer or farther is another surface.
-            let limit = 8 * Float(r) * here.z * rowStep
+            let limit = 8 * Float(r) * (orthographic ? 1 : here.z) * rowStep
             func facing(_ dx: Int, _ dy: Int) -> V4 {
                 let px = x + dx, py = y + dy
                 guard px >= 0, py >= 0, px < width, py < height else { return here }
@@ -154,7 +156,7 @@ struct SoftwareModeling: @unchecked Sendable {
 
         // Read by index: a pixel takes no hold of the arrays every tile shares.
         if !source.look.rings.isEmpty || !source.look.planes.isEmpty {
-            let pixel = depth * rowStep
+            let pixel = (orthographic ? 1 : depth) * rowStep
             func band(_ d: Float, _ wide: Float) -> Float { 1 - softwareSmooth(0.75 * wide * pixel, 1.75 * wide * pixel, d) }
             let rb0 = source.look.ringBasisX, rb1 = source.look.ringBasisY, rb2 = source.look.ringBasisZ
             let rbDet = dot(rb0, cross(rb1, rb2))
@@ -221,9 +223,9 @@ struct SoftwareModeling: @unchecked Sendable {
     /// How much of the pixel centred on `center` the sides of a triangle
     /// cover as lines. Bit k of `sides` draws the side that leaves corner k.
     private func wire(_ a: V3, _ b: V3, _ c: V3, sides: UInt8, at center: V2, depth: Float) -> Float {
-        let floor = 0.05 * depth
+        let floor: Float = orthographic ? -.infinity : 0.05 * depth
         func place(_ q: V3) -> V2 {
-            let z = dot(q, forward)
+            let z: Float = orthographic ? 1 : dot(q, forward)
             return V2(Float(width) * 0.5 + dot(q, right) / (z * rowStep), Float(height) * 0.5 - dot(q, up) / (z * rowStep))
         }
         let za = dot(a, forward), zb = dot(b, forward), zc = dot(c, forward)

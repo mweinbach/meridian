@@ -113,8 +113,8 @@ extension Editor {
             var r: CGFloat = 8
             if let hit = weightHit(cursor, view: view), hit.depth > view.camera.near,
                let item = presented.game.worldEntity(mode.entity) {
-                let focal = 0.5 * view.size.y / tanf(view.camera.fovY * 0.5)
-                r = CGFloat(mode.radius * abs(item.scale.x) * focal / hit.depth)
+                let focal = view.size.y / view.camera.frameHeight(at: Float(hit.depth))
+                r = CGFloat(mode.radius * abs(item.scale.x) * focal)
             }
             stroke(NSBezierPath(ovalIn: CGRect(x: CGFloat(cursor.x) - r, y: CGFloat(cursor.y) - r, width: r * 2, height: r * 2)), .white, 1.2)
         }

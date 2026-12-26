@@ -1,0 +1,6 @@
+{"op":"reset","terrain":false}
+{"op":"put","name":"Near","position":[-1,0,-2],"color":[0.8,0.17,0.06]}
+{"op":"put","name":"Far","position":[1,0,-20],"color":[0.02,0.28,0.8]}
+{"op":"camera","position":[0,0,0],"yaw":0,"pitch":0,"orthographicHeight":4,"near":0.1,"far":32}
+{"op":"put","name":"Elevation","position":[0,0,0],"camera":{"orthographicHeight":4,"near":0.1,"far":32}}
+{"op":"render","width":160,"height":100,"backend":"software","png":"orthographic.png"}

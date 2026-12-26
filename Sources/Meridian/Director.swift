@@ -205,6 +205,9 @@ extension Game {
         eye.yaw = interpolateAngle(eye.yaw, end.yaw, t)
         eye.pitch += (end.pitch - eye.pitch) * t
         eye.fovY += (end.fovY - eye.fovY) * t
+        if let height = eye.orthographicHeight, let next = end.orthographicHeight {
+            eye.orthographicHeight = height + (next - height) * t
+        }
         if var lens = eye.lens, let other = end.lens {
             // Rack focus in diopters. Linear distance would spend most of
             // the shot near infinity and snap through the foreground.

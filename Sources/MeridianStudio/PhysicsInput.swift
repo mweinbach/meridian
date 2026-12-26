@@ -99,7 +99,7 @@ import Meridian
         }
         guard !editor.playing, let (name, _, handles) = handles, let grip = grip(at: p, view: view) else { return false }
         editor.beginGesture()
-        let eye = view.camera.position
+        let eye = view.origin(p)
         func distance(_ p: D3) -> Double { ((p - eye) * (p - eye)).sum().squareRoot() }
         drag = (grip, name, handles.anchor, distance(handles.tip) < distance(handles.anchor))
         return true
@@ -108,7 +108,7 @@ import Meridian
     func mouseDragged(_ p: V2, view: ViewRays) -> Bool {
         if deformables.mouseDragged(p, view: view) { return true }
         guard let drag else { return false }
-        let eye = view.camera.position, ray = view.ray(p)
+        let eye = view.origin(p), ray = view.ray(p)
         switch drag.grip {
         case .anchor:
             // The anchor moves in the plane through where it was grabbed, facing the camera.

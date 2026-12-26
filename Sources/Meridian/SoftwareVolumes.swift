@@ -491,7 +491,7 @@ struct SoftwareVolumes: Sendable {
         into pixels: inout [V3], opaqueInvZ: UnsafePointer<Float>,
         width: Int, height: Int,
         forward: V3, right: V3, up: V3,
-        extent: V2, near: Float, far: Float
+        extent: V2, near: Float, far: Float, orthographic: Bool = false
     ) {
         guard !volumes.isEmpty && width > 0 && height > 0 else { return }
         let wf = Float(width), hf = Float(height)
@@ -506,20 +506,20 @@ struct SoftwareVolumes: Sendable {
                 let y1 = min(height, y0 + rowBlock)
                 for y in y0..<y1 {
                     let sy = (1.0 - (2.0 * Float(y) + 1.0) / hf) * extent.y
-                    let row = forward + up * sy
+                    let row = orthographic ? up * sy : forward + up * sy
                     let rowBase = y * width
                     for x in 0..<width {
                         let sx = ((2.0 * Float(x) + 1.0) / wf - 1.0) * extent.x
                         let ray = row + right * sx
-                        let rayLen = length(ray)
-                        let dir = ray / rayLen
+                        let rayLen: Float = orthographic ? 1 : length(ray)
+                        let dir = orthographic ? forward : ray / rayLen
                         let idx = rowBase + x
                         let invZ = zPtr[idx]
                         let tMin = near * rayLen
                         let tMax = invZ > 0 ? (rayLen / invZ) : (far * rayLen)
                         let jitter = Self.interleavedGradientNoise(x, y)
                         let (scatter, trans) = selfCopy.integrate(
-                            origin: .zero, direction: dir, tMin: tMin, tMax: tMax, jitter: jitter
+                            origin: orthographic ? ray : .zero, direction: dir, tMin: tMin, tMax: tMax, jitter: jitter
                         )
                         if trans < 1.0 || scatter != .zero {
                             out[idx] = out[idx] * trans + scatter

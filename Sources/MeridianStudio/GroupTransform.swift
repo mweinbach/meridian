@@ -166,24 +166,24 @@ struct ViewRays {
 
     func ray(_ p: V2) -> D3 { D3(camera.ray(through: p / size, aspect: aspect)) }
 
+    func origin(_ p: V2) -> D3 { camera.rayOrigin(through: p / size, aspect: aspect) }
+
     func project(_ point: D3) -> V2? {
-        let focal = 0.5 * size.y / tanf(camera.fovY * 0.5)
-        let relative = V3(point - camera.position)
-        let z = dot(relative, camera.forward)
-        guard z >= camera.near, z <= camera.far else { return nil }
-        return size / 2 + V2(dot(relative, camera.right), -dot(relative, camera.up)) * (focal / z)
+        camera.project(point, aspect: aspect).map { $0.uv * size }
     }
 
     private func hit(_ p: V2, plane point: D3, normal n: D3) -> D3? {
         let d = ray(p), denominator = (d * n).sum()
         guard abs(denominator) > 0.02 else { return nil }
-        let t = ((point - camera.position) * n).sum() / denominator
-        return t > 0 ? camera.position + d * t : nil
+        let eye = origin(p)
+        let t = ((point - eye) * n).sum() / denominator
+        let z = Float(t) * dot(V3(d), camera.forward)
+        return z >= camera.near && z <= camera.far ? eye + d * t : nil
     }
 
     /// Parameter along the line through `origin` closest to the pixel's ray.
     private func along(_ p: V2, origin: D3, axis a: D3) -> Double? {
-        let d = ray(p), w = camera.position - origin
+        let d = ray(p), w = self.origin(p) - origin
         let b = (a * d).sum(), denominator = 1 - b * b
         guard denominator > 1e-5 else { return nil }
         return ((a * w).sum() - b * (d * w).sum()) / denominator

@@ -30,17 +30,21 @@ extension D3 {
 public struct Camera: Codable, Sendable, Equatable {
     public var position: D3
     public var yaw, pitch, fovY, near, far: Float
+    /// Vertical span in world metres. Nil keeps the perspective projection.
+    public var orthographicHeight: Float?
     public var lens: CameraLens?
     /// Turn about the view axis in radians, counter-clockwise as seen by the
     /// camera. Nil is level; camera entities and imported views set it.
     public var roll: Float?
 
     public init(position: D3 = .zero, yaw: Float = 0, pitch: Float = 0,
-                fovY: Float = 1.05, near: Float = 0.1, far: Float = 50_000, lens: CameraLens? = nil) {
+                fovY: Float = 1.05, near: Float = 0.1, far: Float = 50_000, lens: CameraLens? = nil,
+                orthographicHeight: Float? = nil) {
         self.position = position
         self.yaw = yaw
         self.pitch = pitch
         self.fovY = fovY
+        self.orthographicHeight = orthographicHeight
         self.near = near
         self.far = far
         self.lens = lens
@@ -48,24 +52,24 @@ public struct Camera: Codable, Sendable, Equatable {
 
     public var isValid: Bool {
         position.inWorld && yaw.isFinite && abs(pitch) <= .pi / 2 && (0.01...3.13).contains(fovY)
+            && Self.heightRange.contains(orthographicHeight ?? 1)
             && near >= 0.0001 && near < far && far <= 1e9 && lens?.isValid != false && (roll ?? 0).isFinite
     }
 
-    public var forward: V3 { V3(sinf(yaw) * cosf(pitch), sinf(pitch), -cosf(yaw) * cosf(pitch)) }
+    public var forward: V3 {
+        // Eliminate trig residue for exact plan and elevation views.
+        if isOrthographic {
+            if abs(pitch) == .pi / 2 { return V3(0, pitch > 0 ? 1 : -1, 0) }
+            if abs(yaw) == .pi / 2 { return V3(sinf(yaw) * cosf(pitch), sinf(pitch), 0) }
+        }
+        return V3(sinf(yaw) * cosf(pitch), sinf(pitch), -cosf(yaw) * cosf(pitch))
+    }
     public var right: V3 {
-        let level = V3(cosf(yaw), 0, sinf(yaw))
+        let level = isOrthographic && abs(yaw) == .pi / 2 ? V3(0, 0, sinf(yaw)) : V3(cosf(yaw), 0, sinf(yaw))
         guard let roll, roll != 0 else { return level }
         return level * cosf(roll) + cross(level, forward) * sinf(roll)
     }
     public var up: V3 { cross(right, forward) }
-
-    /// Direction through a point in normalized top-left-origin window coordinates.
-    public func ray(through uv: V2, aspect: Float) -> V3 {
-        let extent = tanf(fovY * 0.5)
-        let x = (2 * uv.x - 1) * extent * aspect
-        let y = (1 - 2 * uv.y) * extent
-        return normalized(forward + right * x + up * y)
-    }
 }
 
 public struct Vertex: Sendable {
@@ -630,12 +634,12 @@ public struct RenderScene: Sendable {
         self.sunColor = sunColor
         self.fogDensity = fogDensity
         let forward = camera.forward, up = camera.up
-        let slope = tanf(camera.fovY / 2)
-        let normalLength = (1 + slope * slope).squareRoot()
+        let slope = camera.verticalExtent
+        let normalLength: Float = camera.isOrthographic ? 1 : (1 + slope * slope).squareRoot()
         self.draws = draws.filter { draw in
             let z = dot(draw.offset, forward), r = draw.radius
             return z + r >= camera.near && z - r <= camera.far
-                && abs(dot(draw.offset, up)) <= z * slope + r * normalLength
+                && abs(dot(draw.offset, up)) <= (camera.isOrthographic ? slope : z * slope) + r * normalLength
         }
     }
 
@@ -687,13 +691,13 @@ public struct RenderScene: Sendable {
     /// by the rasterizers. Omit it for the full-resolution source draws.
     public func visibleDraws(aspect: Float, height: Int? = nil) -> [Draw] {
         let forward = camera.forward, right = camera.right
-        let halfY = tanf(camera.fovY / 2), slope = halfY * aspect
-        let normalLength = (1 + slope * slope).squareRoot()
+        let halfY = camera.verticalExtent, slope = halfY * aspect
+        let normalLength: Float = camera.isOrthographic ? 1 : (1 + slope * slope).squareRoot()
         let pixels = height ?? 0
         let pixelSlope = pixels > 0 ? 2 * halfY * geometryError / Float(pixels) : 0
         var result: [Draw] = []
         result.reserveCapacity(draws.count)
-        for draw in draws where abs(dot(draw.offset, right)) <= dot(draw.offset, forward) * slope + draw.radius * normalLength {
+        for draw in draws where abs(dot(draw.offset, right)) <= (camera.isOrthographic ? slope : dot(draw.offset, forward) * slope) + draw.radius * normalLength {
             if pixels > 0 && draw.mesh.rasterPartition != nil {
                 if let visible = draw.rasterDetail(camera: camera, slopes: V2(slope, halfY), pixelSlope: pixelSlope) {
                     result.append(visible.windowed(camera: camera, slopes: V2(slope, halfY)).modelingReady)

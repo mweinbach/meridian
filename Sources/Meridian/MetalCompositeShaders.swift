@@ -75,7 +75,8 @@ fragment float compLinearizeRasterDepth(CompScreen in [[stage_in]],
     uint2 p = uint2(in.clip.xy);
     float d = depth.read(p);
     if (d <= 0.0f) return 1e10f;
-    return 1.0f / fma(d, u.u0.x, u.u0.y);
+    float value = fma(d, u.u0.x, u.u0.y);
+    return u.u0.x < 0.0f ? value : 1.0f / value;
 }
 
 fragment float compLinearizeRayGuideDepth(CompScreen in [[stage_in]],
@@ -699,18 +700,20 @@ kernel void compRayPrimaryGuides(constant Frame &f [[buffer(0)]],
     if (pixel.x >= outObjectID.get_width() || pixel.y >= outObjectID.get_height()) return;
     uint grid = outObjectID.get_width() / outDepth.get_width();
     float2 xy = ((float2(pixel) + 0.5f) / float(grid)) * f.viewport.xy * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f);
-    float3 direction = unit(f.forward.xyz + xy.x * f.right.w * f.right.xyz + xy.y * f.up.w * f.up.xyz);
+    float3 offset = pixelOffset(xy, f);
+    float3 origin = parallelView(f) ? offset : float3(0.0f);
+    float3 direction = viewDirection(f.forward.xyz + offset, f);
     float cosView = dot(direction, f.forward.xyz);
     float lo = f.forward.w / cosView, hi = f.sun.w / cosView;
     if (f.effects.y > 0.0f) {
-        if (direction.y > 0.0f) lo = max(lo, -f.effects.x / direction.y);
-        else if (direction.y < 0.0f) hi = min(hi, -f.effects.x / direction.y);
-        else if (f.effects.x < 0.0f) hi = 0.0f;
+        if (direction.y > 0.0f) lo = max(lo, -(f.effects.x + origin.y) / direction.y);
+        else if (direction.y < 0.0f) hi = min(hi, -(f.effects.x + origin.y) / direction.y);
+        else if (f.effects.x + origin.y < 0.0f) hi = 0.0f;
     }
     uint oid = 0u;
     float z = 1e10f;
     if (lo < hi) {
-        PathHit hit = pathQuery(ray(float3(0.0f), direction, lo, hi), world, objects, false);
+        PathHit hit = pathQuery(ray(origin, direction, lo, hi), world, objects, false);
         if (hit.distance >= 0.0f) {
             oid = objectIDs[hit.instance];
             z = hit.distance * cosView;

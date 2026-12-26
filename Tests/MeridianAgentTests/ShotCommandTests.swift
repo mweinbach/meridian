@@ -27,6 +27,19 @@ final class ShotCommandTests: XCTestCase {
         return value
     }
 
+    func testOrthographicCameraCommands() throws {
+        try send(#"{"op":"reset","terrain":false}"#)
+        let plan = try send(#"{"op":"camera","position":[0,0,4],"orthographicHeight":6}"#)
+        XCTAssertEqual(try plan.at("/orthographicHeight")?.number, 6)
+        try send(#"{"op":"camera","orthographicHeight":0}"#, ok: false)
+        try send(#"{"op":"put","name":"Plan","position":[0,0,0],"camera":{"orthographicHeight":4,"near":0.1,"far":80}}"#)
+        XCTAssertEqual(session.game.cameraView("Plan")?.orthographicHeight, 4)
+        try send(#"{"op":"put","name":"Bad","camera":{"orthographicHeight":8,"fovY":1}}"#, ok: false)
+        try send(#"{"op":"camera","orthographicHeight":null}"#)
+        XCTAssertFalse(session.game.camera.isOrthographic)
+        XCTAssertEqual(session.game.cameraView("Plan")?.orthographicHeight, 4)
+    }
+
     private func stage() throws {
         try send(#"{"op":"put","name":"hero","position":[0,1,-5],"velocity":[1,0,0]}"#)
         try send(#"{"op":"put","name":"prop","position":[3,1,-8]}"#)

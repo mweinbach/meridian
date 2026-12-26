@@ -291,7 +291,7 @@ extension Editor {
         game.camera = saved
         let action = AssetDropHandler.resolveViewportDrop(
             payload, in: game, hitEntity: hit?.id, hitPoint: hit?.point ?? terrain,
-            rayOrigin: camera.position, rayDirection: rayDir
+            rayOrigin: camera.rayOrigin(through: uv, aspect: aspect), rayDirection: rayDir
         )
         return AssetDropHandler.apply(action, in: self)
     }

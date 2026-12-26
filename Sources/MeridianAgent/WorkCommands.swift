@@ -24,7 +24,7 @@ extension Catalog {
             "note": "handoff notes and validation evidence"
         ]),
         "reviewWork": Operation("Compare a draft to the current saved scene. Preview the proposed combination and inspect conflicting records without modifying the level.", required: ["task"], [
-            "viewpoint": "private inspection camera with position, lookAt, fovY and optional lens",
+            "viewpoint": "private inspection camera with position, lookAt, orthographicHeight or fovY and optional lens",
             "task": "task ID", "details": "include before, current and after values", "offset": "first change to list", "limit": "page size 1...500",
             "preview": "render a private merged preview, default false", "backend": "software or metal",
             "width": "preview pixels", "height": "preview pixels", "scale": "internal scale 0.1...4", "exposure": "exposure in stops",

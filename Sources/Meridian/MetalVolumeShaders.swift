@@ -638,16 +638,18 @@ fragment float4 smokeVolumeFragment(Screen in [[stage_in]],
                                     depth2d<float> depthTex [[texture(0)]],
                                     array<texture3d<float>, 8> textures [[texture(1)]]) {
     float2 xy = in.uv * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f);
-    float3 dir = unit(f.forward.xyz + xy.x * f.right.w * f.right.xyz + xy.y * f.up.w * f.up.xyz);
+    float3 offset = pixelOffset(xy,f);
+    float3 dir = viewDirection(f.forward.xyz + offset,f);
     float cosView = max(1e-5f, dot(dir, f.forward.xyz));
     uint2 coord = uint2(floor(in.clip.xy));
     coord = min(coord, uint2(depthTex.get_width() - 1u, depthTex.get_height() - 1u));
     float d = depthTex.read(coord);
     float z = d > 0.0f ? (f.forward.w * f.sun.w) / (f.forward.w + d * (f.sun.w - f.forward.w)) : f.sun.w;
+    if (parallelView(f)) z = mix(f.sun.w, f.forward.w, d);
     float tMin = f.forward.w / cosView;
     float tMax = z / cosView;
     float jitter = volInterleavedNoise(floor(in.clip.xy));
-    float4 r = integrateVolumes(float3(0.0f), dir, tMin, tMax, jitter, f, batch, textures);
+    float4 r = integrateVolumes(parallelView(f) ? offset : float3(0), dir, tMin, tMax, jitter, f, batch, textures);
     return float4(r.rgb, 1.0f - r.a);
 }
 """

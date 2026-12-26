@@ -304,13 +304,19 @@ struct USDStageWriter {
         let aperture: Float = 24
         out.samples("float2 clippingRange", camera.map { ($0.0, "(\(USDNumber.text($0.1.near)), \(USDNumber.text($0.1.far)))") })
         out.samples("float focalLength", camera.map { ($0.0, USDNumber.text(aperture * 0.5 / tanf($0.1.fovY * 0.5))) })
-        out.line("float horizontalAperture = \(USDNumber.text(aperture * options.aspect))")
-        out.line("float verticalAperture = \(USDNumber.text(aperture))")
+        let orthographic = camera.first?.1.isOrthographic == true
+        if orthographic {
+            out.samples("float horizontalAperture", camera.map { ($0.0, USDNumber.text(10 * $0.1.frameHeight(at: 1) * options.aspect)) })
+            out.samples("float verticalAperture", camera.map { ($0.0, USDNumber.text(10 * $0.1.frameHeight(at: 1))) })
+        } else {
+            out.line("float horizontalAperture = \(USDNumber.text(aperture * options.aspect))")
+            out.line("float verticalAperture = \(USDNumber.text(aperture))")
+        }
         if camera.contains(where: { $0.1.lens != nil }) {
             out.samples("float fStop", camera.map { ($0.0, USDNumber.text($0.1.lens?.fStop ?? 0)) })
             out.samples("float focusDistance", camera.map { ($0.0, USDNumber.text($0.1.lens?.focusDistance ?? 0)) })
         }
-        out.line("token projection = \"perspective\"")
+        out.line(orthographic ? "token projection = \"orthographic\"" : "token projection = \"perspective\"")
         out.samples("matrix4d xformOp:transform", camera.map { time, eye in
             let f = D3(eye.forward), r = D3(eye.right), u = D3(eye.up)
             return (time, USDAffine(x: r, y: u, z: -f, t: eye.position).text)

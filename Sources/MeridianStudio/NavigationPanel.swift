@@ -5,7 +5,7 @@ import SwiftUI
 extension Editor {
     func pickDestination(at uv: V2, aspect: Float) {
         guard pickingDestination, !playing, entity != nil else { return }
-        let eye = game.camera.position
+        let eye = game.camera.rayOrigin(through: uv, aspect: aspect)
         let direction = D3(game.camera.ray(through: uv, aspect: aspect))
         let collider = game.castSegment(from: eye, to: eye + direction * 512)
         var hit = collider?.point

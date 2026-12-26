@@ -432,28 +432,24 @@ extension Game {
     /// An editor can inspect a posed shot from a free camera without changing playback.
     public func pick(uv: V2, aspect: Float, from camera: Camera, soloCollection: String? = nil,
                      where include: (String) -> Bool) -> String? {
-        guard camera.isValid, aspect.isFinite, aspect > 0, (0...1).contains(uv.x), (0...1).contains(uv.y) else { return nil }
-        let direction = camera.ray(through: uv, aspect: aspect)
-        let depth = dot(direction, camera.forward)
-        guard depth > 0, (camera.far / depth).isFinite else { return nil }
-        let near = camera.near / depth
-        let far = camera.far / depth
+        guard let ray = camera.clippedRay(uv, aspect) else { return nil }
+        let direction = ray.direction, near = ray.near, far = ray.far
         let mask = collectionVisibilityFilter(forRender: false, soloCollection: soloCollection)
         var candidates: [Draw] = []
         var owners: [String] = []
         for id in orderedIDs where include(id) && mask?.isHidden(id) != true {
             guard let entity = presentedEntity(id), entity.hidden != true else { continue }
             for draw in draws(for: entity, eye: camera.position) {
-                let along = dot(draw.offset, direction), radius = draw.radius
+                let along = dot(draw.offset - ray.origin, direction), radius = draw.radius
                 guard along + radius >= near, along - radius <= far else { continue }
-                let delta = draw.offset - direction * along
+                let delta = draw.offset - ray.origin - direction * along
                 guard dot(delta, delta) <= radius * radius else { continue }
                 candidates.append(draw)
                 owners.append(id)
             }
         }
         guard !candidates.isEmpty,
-              let hit = queryCache.world(candidates).hit(origin: .zero, direction: direction,
+              let hit = queryCache.world(candidates).hit(origin: ray.origin, direction: direction,
                                                           minimum: near, maximum: far) else { return nil }
         return owners[hit.draw]
     }

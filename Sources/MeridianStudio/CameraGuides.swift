@@ -121,17 +121,16 @@ enum CameraGuides {
 
     /// Frame corners at a distance along the view: top left, top right, bottom right, bottom left.
     static func frustum(_ eye: Camera, aspect: Double, distance: Double) -> [D3] {
-        let h = tan(Double(eye.fovY) / 2) * distance, w = h * aspect
+        let h = eye.orthographicHeight.map { Double($0) / 2 } ?? (tan(Double(eye.fovY) / 2) * distance), w = h * aspect
         let f = D3(eye.forward) * distance, r = D3(eye.right), u = D3(eye.up)
         return [(-w, h), (w, h), (w, -h), (-w, -h)].map { eye.position + f + r * $0.0 + u * $0.1 }
     }
 
-    /// A world point seen through `eye` in a view of `size`, or nil behind the near plane.
+    /// A point in view coordinates, or nil outside the depth interval.
     static func project(_ point: D3, eye: Camera, size: CGSize) -> CGPoint? {
-        let d = point - eye.position, z = (d * D3(eye.forward)).sum()
-        guard z >= Double(eye.near), size.height > 0 else { return nil }
-        let focal = 0.5 * Double(size.height) / tan(Double(eye.fovY) / 2)
-        return CGPoint(x: size.width / 2 + (d * D3(eye.right)).sum() * focal / z, y: size.height / 2 - (d * D3(eye.up)).sum() * focal / z)
+        guard size.height > 0, size.width > 0,
+              let p = eye.project(point, aspect: Float(size.width / size.height)) else { return nil }
+        return CGPoint(x: size.width * CGFloat(p.uv.x), y: size.height * CGFloat(p.uv.y))
     }
 
     /// How far the gizmo's frame sits in front of a camera: about 1.5 m, scaled with the entity.

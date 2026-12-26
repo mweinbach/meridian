@@ -430,9 +430,13 @@ public final class AgentSession {
             camera.yaw = try a.float("yaw", default: camera.yaw)
             camera.pitch = try a.float("pitch", default: camera.pitch)
             camera.fovY = try a.float("fovY", default: camera.fovY)
+            if let height = a.fields["orthographicHeight"] {
+                if height == .null { camera.orthographicHeight = nil }
+                else { camera.orthographicHeight = try a.float("orthographicHeight", default: 1) }
+            }
             camera.near = try a.float("near", default: camera.near)
             camera.far = try a.float("far", default: camera.far)
-            guard camera.isValid else { throw Fault("Invalid camera position, angles or clipping planes") }
+            guard camera.isValid else { throw Fault("Invalid camera position, projection, angles or clipping planes") }
             game.camera = camera
             return changed(camera)
         case "environment":

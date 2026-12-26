@@ -112,9 +112,7 @@ extension Editor {
         // Draw local-axis triad (X red, Y green, Z blue) for the active bone to show roll clearly.
         if mode.showAxes, let activeName = mode.active, let activeNode = rig[activeName],
            let origin = view.project(activeNode.head) {
-            let depth = max(0.05, Double(dot(V3(activeNode.head - view.camera.position), view.camera.forward)))
-            let focal = 0.5 * Double(view.size.y) / Double(tanf(view.camera.fovY * 0.5))
-            let armWorld = 46.0 * depth / max(1, focal)
+            let armWorld = 46.0 * view.metres(at: activeNode.head)
             let axisColors: [NSColor] = [
                 NSColor(srgbRed: 1, green: 0.34, blue: 0.32, alpha: 1),
                 NSColor(srgbRed: 0.28, green: 0.92, blue: 0.48, alpha: 1),
@@ -148,7 +146,7 @@ extension Editor {
         if let session = mode.session, case .axis(let axisIndex) = session.constraint {
             let dir = session.entityPose.rotation[axisIndex]
             let depth = max(0.25, Double(dot(V3(session.pivot - view.camera.position), view.camera.forward)))
-            let span = min(50.0, depth * 0.9)
+            let span = view.camera.isOrthographic ? view.metres(at: session.pivot) * Double(view.size.max()) : min(50.0, depth * 0.9)
             let aWorld = session.pivot - dir * span
             let bWorld = session.pivot + dir * span
             if let a = view.project(aWorld), let b = view.project(bWorld) {

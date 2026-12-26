@@ -57,7 +57,7 @@ struct TextureDemand {
     }
 
     mutating func include(_ draws: [Draw], camera: Camera, height: Int) {
-        let focal = 0.5 * Float(height) / tanf(camera.fovY * 0.5)
+        let focal = 0.5 * Float(height) / camera.verticalExtent
         let forward = camera.forward
         for draw in draws where draw.mesh.indexCount > 0 {
             pin(draw.irradiance?.texture)
@@ -77,7 +77,7 @@ struct TextureDemand {
                 let size = (b.high - b.low) * draw.scale
                 let span = size * draw.unrotate(forward)
                 let near = dot(center, forward) - 0.5 * pointwiseMax(span, -span).sum()
-                pixels = 2 * focal * length(size) / max(camera.near, near)
+                pixels = 2 * focal * length(size) / (camera.isOrthographic ? 1 : max(camera.near, near))
             }
             request(m.albedo, pixels: m.alphaCutoff > 0 ? .infinity : pixels)
             request(m.normalMap, pixels: pixels)
@@ -161,8 +161,8 @@ extension RenderScene {
         var result = [Texture2D]()
         var seen = Set<ObjectIdentifier>()
         func gather(_ view: Camera) {
-            let y = tanf(view.fovY / 2), x = y * aspect
-            let nx = sqrtf(1+x*x), ny = sqrtf(1+y*y)
+            let y = view.verticalExtent, x = y * aspect
+            let nx = view.isOrthographic ? 1 : sqrtf(1+x*x), ny = view.isOrthographic ? 1 : sqrtf(1+y*y)
             let delta = V3(camera.position - view.position)
             let forward = view.forward, right = view.right, up = view.up
             for draw in allDraws {
@@ -170,7 +170,7 @@ extension RenderScene {
                 guard m.albedo != nil || m.normalMap != nil || m.orm != nil || m.emissionMap != nil || m.hasPrincipledMaps else { continue }
                 let p = draw.offset + delta, r = draw.radius, z = dot(p,forward)
                 guard z + r >= view.near, z - r <= view.far,
-                      abs(dot(p,right)) <= x*z + r*nx, abs(dot(p,up)) <= y*z + r*ny else { continue }
+                      abs(dot(p,right)) <= x*(view.isOrthographic ? 1 : z) + r*nx, abs(dot(p,up)) <= y*(view.isOrthographic ? 1 : z) + r*ny else { continue }
                 for map in [m.albedo, m.normalMap, m.orm, m.emissionMap,
                             m.clearcoatMap, m.sheenMap, m.transmissionMap, m.opacityMap] {
                     if let map, seen.insert(ObjectIdentifier(map)).inserted { result.append(map) }

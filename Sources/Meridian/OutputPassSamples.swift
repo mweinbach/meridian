@@ -275,8 +275,10 @@ extension PassTrace {
     func ray(_ x: Int, _ y: Int, offset: V2, optics: V4,
              rng: inout RaySampler) -> (origin: V3, direction: V3, minimum: Float, maximum: Float) {
         let p = (V2(Float(x), Float(y)) - center + offset) * pixelSize
-        var ray = forward + right * p.x - up * p.y, origin = V3.zero
-        if optics.z > 0 {
+        let offset = right * p.x - up * p.y
+        var ray = orthographic ? forward : forward + offset
+        var origin = orthographic ? offset : V3.zero
+        if !orthographic && optics.z > 0 {
             let radius = optics.z * rng.next().squareRoot(), angle = 2 * Float.pi * rng.next()
             origin = (right * cosf(angle) + up * sinf(angle)) * radius
             ray -= origin / optics.y
@@ -292,18 +294,20 @@ extension PassTrace {
     /// projects now, minus where that point projected in the previous scene.
     func motion(origin: V3, ray: V3, hit: RayHit?, world: RayWorld) -> V2 {
         guard let previous else { return .zero }
+        if hit == nil && (orthographic || previous.camera.isOrthographic) { return .zero }
         // A sky ray is a direction at infinity and moves only with camera rotation.
         let now = hit.map { origin + ray * $0.distance } ?? ray
         let before = hit.map { prior(now, hit: $0, world: world) } ?? ray
-        func pixel(_ point: V3, _ forward: V3, _ right: V3, _ up: V3, _ size: Float, _ minimum: Float) -> V2? {
+        func pixel(_ point: V3, _ forward: V3, _ right: V3, _ up: V3, _ size: Float, _ minimum: Float, _ parallel: Bool) -> V2? {
             let z = dot(point, forward)
             guard z > minimum else { return nil }
-            return V2(center.x + dot(point, right) / (z * size), center.y - dot(point, up) / (z * size))
+            let divisor = parallel ? size : z * size
+            return V2(center.x + dot(point, right) / divisor, center.y - dot(point, up) / divisor)
         }
         let camera = previous.camera
-        guard let a = pixel(now, forward, right, up, pixelSize, 1e-6),
+        guard let a = pixel(now, forward, right, up, pixelSize, 1e-6, orthographic),
               let b = pixel(before, camera.forward, camera.right, camera.up, previous.pixelSize,
-                            hit == nil ? 1e-6 : camera.near * 0.5) else { return .zero }
+                            hit == nil ? 1e-6 : camera.near * 0.5, camera.isOrthographic) else { return .zero }
         let delta = V2(a.x - b.x, b.y - a.y)
         return delta.x.isFinite && delta.y.isFinite ? delta : .zero
     }

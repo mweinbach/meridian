@@ -677,7 +677,7 @@ extension AgentSession {
                 return sculpt.raycast(from: ray.origin, direction: ray.direction, frontOnly: true, hiding: hidden).map { dot($0.position - ray.origin, camera.forward) }
             }.first
             guard let depth else { throw Fault("\(place): the path does not meet the surface") }
-            radius = Float(share) * 2 * tanf(camera.fovY * 0.5) * depth
+            radius = Float(share) * camera.frameHeight(at: depth)
             geometry["radius"] = .real(1)
         }
         guard geometry["radius"] != nil else { throw Fault("\(place).stroke: give radius in metres, or pictureRadius as a fraction of the picture's height") }

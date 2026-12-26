@@ -156,6 +156,7 @@ struct RayPass: Sendable {
     let seed: UInt32
     let center: V2
     let pixelSize, spread, near, far, fog: Float
+    let orthographic: Bool
     let optics: V4
     let clip: Float?
     let softContact: Bool
@@ -179,8 +180,9 @@ struct RayPass: Sendable {
             && scene.allDraws.contains { $0.material.kind == .water }
         optics = camera.opticalParameters(height: height)
         center = V2(Float(width), Float(height)) * 0.5
-        pixelSize = tanf(camera.fovY * 0.5) / center.y
-        spread = pixelSize / Float(samples).squareRoot()
+        orthographic = camera.isOrthographic
+        pixelSize = camera.verticalExtent / center.y
+        spread = orthographic ? 0 : pixelSize / Float(samples).squareRoot()
         near = camera.near
         far = camera.far
         fog = max(0, scene.fogDensity)
@@ -204,8 +206,9 @@ struct RayPass: Sendable {
         for s in 0..<samples {
             var rng = RaySampler(pixel: index, sample: s, seed: seed)
             let p = (corner + RaySampler.offset(pixel: index, sample: s, samples: samples, seed: seed)) * pixelSize
-            var ray = lighting.forward + lighting.right * p.x - lighting.up * p.y
-            var aperture = V3.zero
+            let offset = lighting.right * p.x - lighting.up * p.y
+            var ray = orthographic ? lighting.forward : lighting.forward + offset
+            var aperture = orthographic ? offset : V3.zero
             if optics.z > 0 {
                 let radius = optics.z * rng.next().squareRoot(), angle = 2 * Float.pi * rng.next()
                 aperture = (lighting.right * cosf(angle) + lighting.up * sinf(angle)) * radius
@@ -216,6 +219,7 @@ struct RayPass: Sendable {
             // Near/far are camera planes, not distances along the unit ray.
             var minimum = near * distance, maximum = far * distance
             if let clip {
+                let clip = orthographic ? clip - aperture.y : clip
                 if direction.y > 0 { minimum = max(minimum, clip / direction.y) }
                 else if direction.y < 0 { maximum = min(maximum, clip / direction.y) }
                 else if clip > 0 { maximum = 0 }
@@ -251,8 +255,9 @@ struct RayPass: Sendable {
         for s in 0..<samples {
             var rng = RaySampler(pixel: index, sample: s, seed: seed)
             let p = (corner + RaySampler.offset(pixel: index, sample: s, samples: samples, seed: seed)) * pixelSize
-            var ray = lighting.forward + lighting.right * p.x - lighting.up * p.y
-            var aperture = V3.zero
+            let offset = lighting.right * p.x - lighting.up * p.y
+            var ray = orthographic ? lighting.forward : lighting.forward + offset
+            var aperture = orthographic ? offset : V3.zero
             if optics.z > 0 {
                 let radius = optics.z * rng.next().squareRoot(), angle = 2 * Float.pi * rng.next()
                 aperture = (lighting.right * cosf(angle) + lighting.up * sinf(angle)) * radius
@@ -262,6 +267,7 @@ struct RayPass: Sendable {
             let direction = ray / distance
             var minimum = near * distance, maximum = far * distance
             if let clip {
+                let clip = orthographic ? clip - aperture.y : clip
                 if direction.y > 0 { minimum = max(minimum, clip / direction.y) }
                 else if direction.y < 0 { maximum = min(maximum, clip / direction.y) }
                 else if clip > 0 { maximum = 0 }
@@ -339,7 +345,7 @@ struct RayPass: Sendable {
                              mask: RayAOVMask, firstSample: Bool, aoRng: inout RaySampler, aov: inout RayAOVSample) -> V3 {
         var radiance = V3.zero, throughput = V3(repeating: 1)
         var origin = aperture, direction = initial
-        var width = reflected?.width ?? 0, divergence = cone, previousPDF = reflected?.pdf ?? 0
+        var width = reflected?.width ?? (orthographic ? pixelSize : 0), divergence = cone, previousPDF = reflected?.pdf ?? 0
         var water: V3?
         let freshwater = V3(0.89, 0.41, 0.34)
         var extinction = freshwater
