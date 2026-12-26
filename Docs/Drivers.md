@@ -2,7 +2,7 @@
 
 A property driver computes one presented scalar channel of an animatable property, one shape-key weight, or one local rig joint channel from live scene variables using a deterministic math expression and/or an existing Meridian [curve](AnimationCurves.md).
 
-Drivers live in `Game.drivers` (saved as an optional top-level `drivers` array, omitted when empty). Like property tracks and pose stacks, drivers only affect what is presented: `worldEntity`, authored rest transforms, physics colliders and saved entity fields are never mutated by driver evaluation.
+Drivers live in `Game.drivers` (saved as an optional top-level `drivers` array, omitted when empty). Drivers only affect the presentation. A driver leaves authored transforms, colliders and saved entity fields intact. To transfer control to and from rigid simulation, use [physics.kinematic keys](AnimationCurves.md#keyframed-colliders) on a sequence or loop.
 
 ## Example: wheel roll, distance lamp and angle dial
 

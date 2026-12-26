@@ -97,7 +97,6 @@ extension Game {
     /// the pose the clip takes at the end of the tick, and bring the actor
     /// along under a body that has fallen.
     func driveRagdolls() {
-        mechanisms.prescribed.removeAll(keepingCapacity: true)
         let clock = ragdollClock(ahead: 1), dt = Game.timeStep
         for actor in ragdolls.keys.sorted() {
             let ragdoll = ragdolls[actor]!

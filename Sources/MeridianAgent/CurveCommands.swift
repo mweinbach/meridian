@@ -16,7 +16,7 @@ extension Catalog {
     ])
     static let propertyTrack = Operation("Animate one property. List paths with animatable.", required: ["target", "path", "channels"], [
         "target": "entity:<id> | light:<index> | material:<name> | environment | camera (sequences only)",
-        "path": "property path such as position, rotation, light.intensity or lens.fStop",
+        "path": "property path such as position, rotation or physics.kinematic (constant 1 to drive colliders, 0 to release)",
         "channels": "one curve per channel: 1 for scalar, angle and toggle; 3 for vector, color and rotation"
     ])
     static let sceneLoop = Operation("Tracks repeating on the world clock outside sequences.", required: ["duration", "tracks"], [
@@ -25,13 +25,14 @@ extension Catalog {
     ])
     private static let place: [String: String] = [
         "sequence": "cutscene holding the track", "loop": "scene loop holding the track",
-        "target": "entity:<id> | light:<index> | material:<name> | environment | camera", "path": "property path"
+        "target": "entity:<id> | light:<index> | material:<name> | environment | camera",
+        "path": "property path; key physics.kinematic before moving a collider or carrier (whole ticks, 1 to drive, 0 to release)"
     ]
     static let curveCommands: [String: Operation] = [
         "animatable": Operation("List a target's animatable properties with kind, range and current value.", required: ["target"], [
             "target": "entity:<id> | light:<index> | material:<name> | environment | camera"
         ]),
-        "sceneLoop": Operation("Set named world-clock property loops, or remove them with null. Visual only.", required: ["name", "loop"], [
+        "sceneLoop": Operation("Set world-clock loops, or remove with null. To move colliders, key physics.kinematic on each moving transform.", required: ["name", "loop"], [
             "name": "unique loop name", "loop": "sceneLoop object or null"
         ]),
         "track": Operation("Set, replace or remove one property track in a sequence or loop. Returns the track.",
@@ -206,7 +207,7 @@ extension AgentSession {
             guard case .string(let text) = value, let parsed = T(rawValue: text) else { throw Fault("Unknown \(key)") }
             return parsed
         }
-        let interpolation: CurveInterpolation? = try option("interpolation")
+        let interpolation: CurveInterpolation? = try option("interpolation") ?? (property.kind == .toggle ? .constant : nil)
         let easing: CurveEasing? = try option("easing"), mode: HandleMode? = try option("handleMode")
         guard let raw = a.fields["value"] else {
             guard var edited = track else { throw Fault("Give a value to start the track \(target).\(path)") }

@@ -19,6 +19,26 @@ final class TimelineEditorTests: XCTestCase {
         return editor
     }
 
+    @MainActor func testKeyPhysicsControlAndEditColliderTransform() throws {
+        let editor = try animatingEditor()
+        var item = try XCTUnwrap(editor.game.entities["Box"])
+        item.body = Body(gravity: 0)
+        try editor.game.upsert(item)
+        XCTAssertTrue(editor.carriesCollider("Box"))
+        editor.keyColliderControl("Box", driven: true)
+        editor.insertKeys(.location)
+        editor.setPlayhead(30)
+        editor.modify { $0.position.x = 2 }
+        editor.keyColliderControl("Box", driven: false)
+        let gate = try XCTUnwrap(editor.sequence?.track(box, "physics.kinematic"))
+        XCTAssertEqual(gate.sample(at: 29), [1])
+        XCTAssertEqual(gate.sample(at: 30), [0])
+        XCTAssertEqual(editor.sequence?.track(box, "position")?.sample(at: 30), [2, 1, 0])
+        XCTAssertEqual(editor.game.entities["Box"]?.body, item.body)
+        editor.undo()
+        XCTAssertEqual(editor.sequence?.track(box, "physics.kinematic")?.sample(at: 30), [1])
+    }
+
     @MainActor func testAnimatedPropertiesKeyWhileStoredValuesStay() throws {
         let editor = try animatingEditor()
         let steps = editor.history.undo.count

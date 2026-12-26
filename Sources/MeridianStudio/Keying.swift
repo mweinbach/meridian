@@ -6,8 +6,8 @@ enum KeyState: Equatable { case none, animated, keyed }
 
 /// Keying writes what the author sees at the playhead. A property that
 /// already has a track keys on every edit, as in a compositor; auto-key also
-/// starts tracks for properties that have none. The stored scene value of a
-/// keyed property never changes, so gameplay outside the sequence is unchanged.
+/// starts tracks for properties that have none. A physics.kinematic control
+/// gives the transform to the solver during playback.
 extension Editor {
     var keyingActive: Bool { showingTimeline && !playing && timelineDocument != nil }
     var keyTick: Double { Double(playhead) }
@@ -24,7 +24,10 @@ extension Editor {
     }
 
     func currentValue(_ target: AnimationTarget, _ path: String) -> [Double]? {
-        switch target {
+        if path == AnimationRegistry.kinematic.path, case .entity = target {
+            return timelineDocument?.track(target, path)?.sample(at: keyTick) ?? [1]
+        }
+        return switch target {
         case .entity(let id): game.entities[id].flatMap { AnimationRegistry.value(path, of: shown($0)) }
         case .light(let i): shownEnvironment.lights.indices.contains(i) ? AnimationRegistry.value(path, of: shownEnvironment.lights[i]) : nil
         case .environment: AnimationRegistry.value(path, of: shownEnvironment)
@@ -96,6 +99,7 @@ extension Editor {
                 ? (doc.tracks ?? []).filter { $0.target == target }.map(\.path)
                 : chosen.paths.map { keyedPath(target, $0, in: doc) }
             for path in Set(paths).sorted() {
+                if path == "scale", doc.track(target, AnimationRegistry.kinematic.path) != nil { continue }
                 if path == "yaw" && chosen != .available {
                     for angle in ["yaw", "pitch", "roll"] {
                         if let v = currentValue(target, angle) { values.append((target, angle, v)) }
@@ -126,7 +130,8 @@ extension Editor {
         let target = AnimationTarget.entity(id)
         let euler = ["yaw", "pitch", "roll"].contains { doc.track(target, $0) != nil }
         var stored = result, keys = [(target: AnimationTarget, path: String, value: [Double])]()
-        let transformable = canAnimateTransform(id)
+        let driven = doc.track(target, AnimationRegistry.kinematic.path) != nil
+        let transformable = driven || !carriesCollider(id)
         for property in AnimationRegistry.properties(for: target) + AnimationRegistry.shapeKeyProperties(of: base) {
             let path = property.path
             if paths.map({ !$0.contains(path) }) == true { continue }
@@ -135,7 +140,7 @@ extension Editor {
                   let rest = AnimationRegistry.value(path, of: base) else { continue }
             let animated = doc.track(target, path) != nil
                 || (path == "hidden" || ["position", "rotation", "yaw", "pitch", "roll"].contains(path)) && doc.actors?[id] != nil
-            let movable = !AnimationRegistry.transformPathSet.contains(path) || transformable
+            let movable = !AnimationRegistry.transformPathSet.contains(path) || (transformable && !(driven && path == "scale"))
             if from != to, animated || timeline.autoKey, movable {
                 keys.append((target, path, to))
                 AnimationRegistry.set(rest, path, on: &stored)
@@ -146,9 +151,9 @@ extension Editor {
         return (stored, keys)
     }
 
-    /// Transform tracks can't move a collider or anything carrying one.
-    func canAnimateTransform(_ id: String) -> Bool {
-        !game.entities.values.contains { item in
+    /// A visual parent can drive one or many solid fixtures.
+    func carriesCollider(_ id: String) -> Bool {
+        game.entities.values.contains { item in
             guard item.solid == true || item.body != nil else { return false }
             var key: String? = item.id
             while let current = key {
@@ -156,6 +161,19 @@ extension Editor {
                 key = game.entities[current]?.parent
             }
             return false
+        }
+    }
+
+    func keyColliderControl(_ id: String, driven: Bool) {
+        let target = AnimationTarget.entity(id), path = AnimationRegistry.kinematic.path, time = keyTick
+        editTimeline(driven ? "Drive colliders" : "Release to physics") { doc in
+            var next = doc
+            // A curve holds its first key backwards. Keep earlier frames live
+            // when the first capture is in the middle of the sequence.
+            if driven, time > 0, doc.track(target, path) == nil {
+                next = try next.keying(target, path, [0], at: 0)
+            }
+            return try next.keying(target, path, [driven ? 1 : 0], at: time)
         }
     }
 

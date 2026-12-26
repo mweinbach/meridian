@@ -562,6 +562,9 @@ struct DriverPlan: Sendable {
                 throw TrackError("\(context): no library material named '\(name)'")
             }
         }
+        guard path != AnimationRegistry.kinematic.path else {
+            throw TrackError("\(context): \(path) needs a timeline toggle, not a property driver")
+        }
         guard let property = AnimationRegistry.property(path, on: target) else {
             let known = AnimationRegistry.properties(for: target).map(\.path).joined(separator: ", ")
             throw TrackError("\(context): unknown property '\(path)' on \(target). Animatable: \(known)")

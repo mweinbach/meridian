@@ -240,12 +240,16 @@ extension Game {
     /// body. Independent movers and sensors cannot take a rigid impulse.
     public func dynamicOwner(of id: String) -> String? {
         guard let shape = entities[id], shape.collides, shape.body?.kind != .trigger else { return nil }
-        return Physics.dynamicOwner(shape, in: entities)
+        guard let owner = Physics.dynamicOwner(shape, in: entities), !isKeyframed(owner) else { return nil }
+        return owner
     }
 
     /// Why `applyImpulse` has no dynamic body to push, in words.
     private func impulseFault(_ id: String) -> String {
         guard let shape = entities[id] else { return "does not exist, so no impulse can reach it" }
+        if let owner = Physics.dynamicOwner(shape, in: entities), isKeyframed(owner) {
+            return "follows physics.kinematic on \(owner). Key 0 there to release it before applying an impulse"
+        }
         let advice = "impulse pushes a dynamic body or a collider fixed to one"
         guard shape.collides else { return "has no body. \(advice); give it body dynamic first" }
         if shape.body?.kind == .trigger { return "is a trigger, which senses contacts and takes no impulse" }
@@ -321,10 +325,10 @@ struct RigidBody {
 
     /// `geometry` is the collider of a hull, a mesh or a decomposition.
     /// Without it such a body falls back to its box.
-    init(_ entity: Entity, prescribed: RigidMotion? = nil, shape geometry: ColliderShape? = nil) {
+    init(_ entity: Entity, prescribed: RigidMotion? = nil, shape geometry: ColliderShape? = nil, driven: Bool = false) {
         id = entity.id
         material = entity.body ?? Body(kind: .kinematic)
-        inverseMass = material.kind == .dynamic ? 1 / Double(material.mass) : 0
+        inverseMass = material.kind == .dynamic && !driven ? 1 / Double(material.mass) : 0
         let shape = geometry ?? ColliderShape(primitive: entity)
         self.shape = shape
         half = shape?.half ?? D3(entity.scale) * 0.5

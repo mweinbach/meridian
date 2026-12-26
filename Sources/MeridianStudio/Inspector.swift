@@ -340,6 +340,16 @@ struct Inspector: View {
         }
         if item.camera != nil { CameraPanel(editor: editor, item: item) }
         GroupPanel("Transform", "move.3d") {
+            if editor.keyingActive, editor.poseTimelineClip == nil, editor.carriesCollider(item.id) {
+                let path = AnimationRegistry.kinematic.path
+                let held = editor.timelineDocument?.track(.entity(item.id), path)?.sample(at: editor.keyTick) == [1]
+                Button(held ? "Release to physics" : "Drive colliders") {
+                    editor.keyColliderControl(item.id, driven: !held)
+                }
+                .controlSize(.small)
+                .help("Key rigid motion for this object and its fixtures. Dynamic bodies keep the final linear and angular velocity when released.")
+                .keyable(editor, .entity(item.id), path)
+            }
             vector("Position · m", item.position) { axis, value in editor.modify { $0.position[axis] = value } }
                 .keyable(editor, .entity(item.id), "position")
             if item.fracture != nil || item.isFluid {

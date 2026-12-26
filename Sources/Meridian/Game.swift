@@ -292,13 +292,16 @@ public final class Game {
     private var poseTick = -1
     private var poses: [PoseKey: BakedPose] = [:]
     public internal(set) var mission: Mission?
-    public internal(set) var cutscenes: [String: Cutscene] = [:] { didSet { presentedShot = nil } }
+    public internal(set) var cutscenes: [String: Cutscene] = [:] {
+        didSet { presentedShot = nil; colliderAnimation = nil }
+    }
     /// The playing sequence with its current shot's visibility tracks.
     var presentedShot: (name: String, shot: Int?, sequence: Cutscene)?
     /// Named edits of sequences and shots, with transitions.
     public internal(set) var edits: [String: Edit] = [:]
-    /// Visual property loops on the world clock, keyed by name.
-    public internal(set) var animations: [String: SceneLoop] = [:]
+    /// Property loops on the world clock, keyed by name.
+    public internal(set) var animations: [String: SceneLoop] = [:] { didSet { colliderAnimation = nil } }
+    var colliderAnimation: ColliderAnimation?
     /// Property drivers evaluated in topological order during presentation; nil when empty.
     public internal(set) var drivers: [PropertyDriver]?
     /// Named entity collections for visibility and locking; nil when empty.
@@ -311,6 +314,7 @@ public final class Game {
     public internal(set) var replay: ReplayState?
     public internal(set) var playback: CutscenePlayback? {
         didSet {
+            if playback?.name != oldValue?.name { colliderAnimation = nil }
             // A paused scrub can change local animation time repeatedly
             // without advancing the simulation or expiring the tick cache.
             if poseTick == tick && playback != oldValue { poses.removeAll(keepingCapacity: true) }
@@ -881,8 +885,17 @@ public final class Game {
             for (name, joint) in joints { try joint.validate(name, in: entities) }
         }
         if let old, !mechanisms.joints.isEmpty { try validateMechanisms(entity, replacing: old) }
-        if (!cutscenes.isEmpty || !routes.isEmpty || !animations.isEmpty) && (entity.collides || old?.parent != entity.parent) {
-            let affected = old?.parent == entity.parent ? [entity.id] : subtree(entity.id)
+        if !cutscenes.isEmpty || !animations.isEmpty || !routes.isEmpty {
+            let hierarchyChanged = old?.parent != entity.parent || old?.body?.kind != entity.body?.kind
+            let affected = hierarchyChanged ? subtree(entity.id) : [entity.id]
+            let lists = cutscenes.values.compactMap(\.tracks) + animations.values.map(\.tracks)
+            let motion = lists.compactMap { list -> ColliderTracks? in
+                list.contains { $0.movesEntity != nil || $0.path == AnimationRegistry.kinematic.path } ? ColliderTracks(list) : nil
+            }
+            for plan in motion {
+                do { try plan.validateTarget(entity) }
+                catch { throw SceneError.invalidEntity(entity.id, reason: String(describing: error)) }
+            }
             for id in affected {
                 guard let child = entities[id], child.collides else { continue }
                 if !routes.isEmpty && child.hasNavigatingParent(in: entities, routes: routes) {
@@ -893,8 +906,9 @@ public final class Game {
                         throw SceneError.invalidEntity(id, reason: Self.carriedCollider("an ancestor staged as an actor in cutscene \(name)"))
                     }
                 }
-                if child.carriedByTracks(cutscenes.values.map(\.tracks) + animations.values.map(\.tracks), in: entities) {
-                    throw SceneError.invalidEntity(id, reason: Self.carriedCollider("an ancestor moved by an animation track"))
+                for plan in motion {
+                    do { try plan.validate(child, in: entities) }
+                    catch { throw SceneError.invalidEntity(id, reason: String(describing: error)) }
                 }
             }
         }
@@ -1077,6 +1091,7 @@ public final class Game {
                 if next.inWorld { camera.position = next }
             }
             let carrier = player?.supportID.flatMap { worldEntity($0) }
+            let targets = beginColliderAnimation()
             for id in moving {
                 var body = entities[id]!
                 if body.body?.kind != .dynamic {
@@ -1099,7 +1114,9 @@ public final class Game {
                 slides[id] = move.tick == move.slide.duration ? nil : move
                 physicsSleeping = false
             }
+            if !mechanisms.prescribed.isEmpty { mechanisms.prescribed.removeAll(keepingCapacity: true) }
             if !ragdolls.isEmpty { driveRagdolls() }
+            if let targets { driveColliders(targets) }
             let ids = colliders
             var entries = [OceanEntry]()
             dragWork = [:]
@@ -1146,6 +1163,7 @@ public final class Game {
                 entities[id]?.velocity = .zero
                 if slides[id] == nil { refreshRestingShore(id) }
             }
+            if let targets { captureColliders(targets) }
             let directing = playback != nil
             let previousPlayer = directing ? nil : player
             advanceRoutes()
@@ -2135,13 +2153,17 @@ public final class Game {
             }
         }
         guard shots.count <= 256 else { throw corrupt("it has more than 256 cutscenes") }
-        for (name, shot) in shots { try shot.validate(name: name, entities: restored, assets: library) }
+        for (name, shot) in shots {
+            try shot.validate(name: name, entities: restored, assets: library)
+            try Self.validateColliderControls(shot.tracks ?? [], ragdolls: snapshot.ragdolls ?? [:])
+        }
         guard (snapshot.animations?.count ?? 0) <= SceneLoop.maximumCount else {
             throw corrupt("it has more than \(SceneLoop.maximumCount) animation loops")
         }
         for (name, loop) in snapshot.animations ?? [:] {
             try loop.validate(name: name, entities: restored, lights: snapshot.environment?.lights.count ?? 0,
                               materials: library.materials)
+            try Self.validateColliderControls(loop.tracks, ragdolls: snapshot.ragdolls ?? [:])
         }
         if let savedDrivers = snapshot.drivers, !savedDrivers.isEmpty {
             _ = try validateDrivers(savedDrivers, entities: restored, assets: library,

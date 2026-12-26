@@ -1,8 +1,8 @@
 import Foundation
 
 /// Property tracks that repeat on the world clock outside any sequence, such
-/// as a pulsing lamp or a turning sign. Like director staging they are visual:
-/// physics, gameplay queries and saved entity data never see them.
+/// as a pulsing lamp or a turning sign. Only transforms explicitly opted
+/// into physics.kinematic change the simulated scene.
 public struct SceneLoop: Codable, Equatable, Sendable {
     public static let maximumCount = 256
     /// Ticks per repeat. Keys lie in 0...duration and the loop restarts at
@@ -57,9 +57,12 @@ extension Game {
                 throw TrackError("At most \(SceneLoop.maximumCount) loops")
             }
             try loop.validate(name: name, entities: entities, lights: environment.lights.count, materials: assets.materials)
+            try Self.validateColliderControls(loop.tracks, ragdolls: ragdolls)
         }
         if animations[name]?.tracks.movedEntities != loop?.tracks.movedEntities { invalidateOcean() }
+        let prior = animations[name]?.tracks ?? []
         animations[name] = loop
+        placeKeyedColliders(affecting: prior + (loop?.tracks ?? []))
     }
 
     /// Rename an entity in every loop. Sequences rename with renamingActor.
@@ -102,7 +105,10 @@ extension Game {
             table.map { AnimatableValue(property: $0.property, value: $0.read(subject)) }
         }
         switch target {
-        case .entity(let id): return entities[id].map { values(AnimationRegistry.entity + AnimationRegistry.shapeKeys(of: $0), $0) }
+        case .entity(let id): return entities[id].map {
+            values(AnimationRegistry.entity, $0) + [AnimatableValue(property: AnimationRegistry.kinematic,
+                value: [isKeyframed(id) ? 1 : 0])] + values(AnimationRegistry.shapeKeys(of: $0), $0)
+        }
         case .light(let i):
             return environment.lights.indices.contains(i) ? values(AnimationRegistry.light, environment.lights[i]) : nil
         case .environment: return values(AnimationRegistry.environment, environment)

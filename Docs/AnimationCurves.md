@@ -5,7 +5,7 @@ A property track animates one property of an entity, a scene light, the environm
 - **Sequence tracks** live in `Cutscene.tracks` and play on the sequence clock.
 - **Scene loops** live in `Game.animations` and repeat on the world clock outside any sequence.
 
-Tracks only change what is presented. Physics, `worldEntity`, the gameplay clock and `fork()` never see them.
+Ordinary entity tracks change only the presentation. A rigid transform can explicitly drive simulation with `physics.kinematic`. See [Keyframed colliders](#keyframed-colliders).
 
 ## A rising beacon
 
@@ -134,7 +134,25 @@ A track list rejects:
 
 - a path that appears twice;
 - overlapping paths on the same target (`rotation` with `yaw`, `pitch` or `roll`; camera `aim` with `yaw` or `pitch`);
-- transform tracks (`position`, `rotation`, `yaw`, `pitch`, `roll`, `scale`) on an entity that carries a collider, or on any ancestor of one. Animate a visual child instead.
+- transform tracks on a collider or its ancestors without explicit physics control on each animated transform;
+- scale animation on a physics-controlled transform. Use a fixed-size collider and animate a visual child for squash and stretch.
+
+## Keyframed colliders
+
+In Studio, open a sequence or loop, select the collider or its carrier and choose **Transform → Drive colliders**. Key position and rotation as usual. At the launch frame choose **Release to physics**. Both actions insert ordinary constant keys on the `physics.kinematic` channel. Use its diamond to add or remove a key and the timeline to move it. Preview with simulation to see the free flight. Staging an individual frame can sample keys but cannot reconstruct the intervening contacts.
+
+With the agent, set the toggle first so each edit passes validation, or send all the tracks in one timeline. [Launch and release](../Examples/KeyedColliders.jsonl) moves a live body for 12 ticks and checks its first free step.
+
+| Constant key | What happens on the next fixed step |
+| --- | --- |
+| 1 | The rigid solver follows the position and orientation curves as a kinematic target. The body can carry, push and trip sensors. Other bodies cannot deflect it. |
+| 0 | Transform keys in this timeline stop writing. A dynamic body keeps its mass, shape, material, joints and final world-space linear and angular velocities. A fixed collider stays at its last pose. Color and other visual properties keep playing. |
+
+Toggle keys use whole 60 Hz ticks. A 0 at tick 12 means the last keyed sweep reaches the pose at 12, then live integration starts from 12. A new 1 recaptures the pose at that tick. Recapture, play and seek are cuts, so a jump to a different key does not fling nearby bodies. Stopping or ending a sequence also returns control. Seeking straight into a free interval leaves the current simulated pose in place. To reproduce a prior throw, replay from a saved state before release. The simulation and its incoming velocity survive a save, load or fork.
+
+Key the **local** position and rotation of the object that moves. A visual hinge or lift can carry solids, kinematic bodies and triggers, including through nested parents. The simulation resolves their world positions and orientations at each physics substep, including the rotation of an offset fixture. The handoff velocity measures the last such interval, so a held last pose releases at rest. A dynamic body must remain a root. Key that root to move its fixed fixtures. Only a dynamic body will fly free when released. Clear spin or an independent prescribed velocity on a keyed mover first. Actor staging, transform drivers, animated scale and joint attachments still cannot bypass collider validation.
+
+World loops use their normal offset, duration and alphabetical order. Match the first and last poses to close the loop. A discontinuous restart is a cut after the final sweep. Use a zero key at the start if the body should be free before later keys take over.
 
 ## Evaluation order
 

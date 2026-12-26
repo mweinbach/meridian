@@ -20,7 +20,8 @@ public struct MotionBake: Sendable {
     public var tolerance: PoseTolerance
     /// Take the bodies out of the simulation so the keys can drive them and
     /// the take replays exactly. A baked ragdoll is removed and its clip keyed
-    /// on the actor at `at`.
+    /// on the actor at `at`. With false, retain the bodies and key a finite
+    /// kinematic interval ending in a handoff to live dynamics.
     public var release: Bool
 
     public init(place: TrackPlace, at: Int = 0, ticks: Int, bodies: [String]? = nil, ragdoll: String? = nil,
@@ -80,9 +81,6 @@ extension Game {
             }
         }
         guard !ids.isEmpty || request.ragdoll != nil else { throw RecipeError("Nothing to bake: no dynamic bodies and no ragdoll") }
-        if !ids.isEmpty && !request.release {
-            throw RecipeError("Transform tracks cannot drive a simulated body; bake bodies with release: true")
-        }
         if request.ragdoll != nil, request.release, case .loop = request.place {
             throw RecipeError("A released ragdoll's clip is keyed in a sequence; give sequence")
         }
@@ -130,7 +128,8 @@ extension Game {
             shot = found
             list = found.tracks ?? []
         case .loop(let name, let duration):
-            loop = animations[name] ?? SceneLoop(duration: duration ?? (request.at + request.ticks), tracks: [])
+            let tail = !request.release && !ids.isEmpty ? 1 : 0
+            loop = animations[name] ?? SceneLoop(duration: duration ?? (request.at + request.ticks + tail), tracks: [])
             guard request.at + request.ticks <= loop!.duration else { throw RecipeError("The take runs past loop \(name)'s duration") }
             list = loop!.tracks
         }
@@ -156,6 +155,23 @@ extension Game {
         for id in ids {
             try write(id, "position", rows[id]!.position, kind: .vector)
             try write(id, "rotation", rows[id]!.rotation, kind: .rotation)
+            if !request.release {
+                // The last sample sets the release pose and incoming twist.
+                // Before the take the gate must be off, even under hold.
+                let target = AnimationTarget.entity(id), path = AnimationRegistry.kinematic.path
+                let start = Double(request.at), end = Double(request.at + request.ticks)
+                var gate = list.first { $0.target == target && $0.path == path }?.channels[0] ?? Curve(keys: [])
+                gate.keys.removeAll { (start...end).contains($0.tick) }
+                if start > 0 && (gate.keys.first?.tick ?? start) >= start {
+                    gate.setKey(CurveKey(tick: 0, value: 0, interpolation: .constant))
+                }
+                gate.setKey(CurveKey(tick: start, value: 1, interpolation: .constant))
+                gate.setKey(CurveKey(tick: end, value: 0, interpolation: .constant))
+                list.removeAll { $0.target == target && $0.path == path }
+                list.append(PropertyTrack(target: target, path: path, channels: [gate]))
+                report.tracks.append(GeneratedTrack(target: "\(target)", path: path, keys: [gate.keys.count],
+                                                    samples: ticks.count, maxError: [0]))
+            }
         }
         var pose: PoseClip?
         if let actor = request.ragdoll, let scene {

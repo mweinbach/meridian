@@ -2,9 +2,14 @@ import Foundation
 
 /// Every animatable property, addressed by target and dotted path.
 public enum AnimationRegistry {
+    /// A timeline control, consumed by the fixed step. It never rewrites the
+    /// authored material, mass or body kind on an entity.
+    public static let kinematic = AnimatableProperty("physics.kinematic", .toggle, 0...1,
+        "1 drives local rigid transforms and carried colliders, 0 returns control to physics")
+
     public static func properties(for target: AnimationTarget) -> [AnimatableProperty] {
         switch target {
-        case .entity: entity.map(\.property)
+        case .entity: entity.map(\.property) + [kinematic]
         case .light: light.map(\.property)
         case .environment: environment.map(\.property)
         case .camera: camera.map(\.property)
@@ -14,7 +19,7 @@ public enum AnimationRegistry {
 
     public static func property(_ path: String, on target: AnimationTarget) -> AnimatableProperty? {
         switch target {
-        case .entity: entityAccess(path)?.property
+        case .entity: path == kinematic.path ? kinematic : entityAccess(path)?.property
         case .light: lightPaths[path]?.property
         case .environment: environmentPaths[path]?.property
         case .camera: cameraPaths[path]?.property
