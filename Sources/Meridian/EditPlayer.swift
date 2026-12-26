@@ -22,8 +22,14 @@ public final class EditPlayer {
         /// to the same instant. Never advance a saved fork in place.
         func snapshot() throws -> Source {
             let copy = Source(try game.fork(), tick: tick)
+            // Restoring a seek checkpoint continues the same mix. A fresh
+            // generation would clear its voices and reverb on the next tick.
+            copy.game.soundGeneration = game.soundGeneration
             copy.sound = sound
-            copy.audioGame = try audioGame?.fork()
+            if let audioGame {
+                copy.audioGame = try audioGame.fork()
+                copy.audioGame?.soundGeneration = audioGame.soundGeneration
+            }
             copy.audioTick = audioTick
             copy.audioChunks = audioChunks
             return copy

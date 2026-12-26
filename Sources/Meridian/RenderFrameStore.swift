@@ -39,8 +39,8 @@ struct RenderFrameStore {
     init(_ plan: RenderJobPlan, game: Game, base: URL, renderer: FrameRenderer, ticks: Int,
          edit: Edit? = nil, frames: Range<Int>) throws {
         self.plan = plan
-        self.base = base
-        key = try plan.renderKey(game: game, base: base, renderer: renderer, ticks: ticks, edit: edit)
+        self.base = URL(fileURLWithPath: base.path, isDirectory: true)
+        key = try plan.renderKey(game: game, base: self.base, renderer: renderer, ticks: ticks, edit: edit)
         if !plan.overwrite {
             for frame in frames {
                 try Task.checkCancellation()
