@@ -83,7 +83,7 @@ struct EditPassExposure {
     func grade(_ image: HDRFrame, settings: RenderSettings, frameIndex: Int, assetRoot: URL?) throws -> HDRFrame {
         guard let master else { return image }
         return try Compositor.compose(master, to: image.resampled(to: settings), passes: nil,
-                                      editMasks: masks, frameIndex: frameIndex, threads: nil) { path in
+                                      editMasks: masks, frameIndex: frameIndex, threads: nil, imageRoot: assetRoot) { path in
             guard let assetRoot else { throw CompositeError("lut3d.path \"\(path)\": no LUT resolver provided") }
             return try Compositor.loadLUT(path, root: assetRoot)
         }

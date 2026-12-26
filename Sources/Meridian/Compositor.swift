@@ -95,11 +95,11 @@ public enum Compositor {
         }
     ) throws -> HDRFrame {
         try compose(stack, to: frame, passes: passes, editMasks: [:], frameIndex: frameIndex,
-                    threads: threads, resolveLUT: resolveLUT)
+                    threads: threads, imageRoot: imageRoot, resolveLUT: resolveLUT)
     }
 
     static func compose(_ stack: CompositeStack, to frame: HDRFrame, passes: PassFrame?,
-                        editMasks: [Int: EditGradeMask], frameIndex: Int, threads: Int?,
+                        editMasks: [Int: EditGradeMask], frameIndex: Int, threads: Int?, imageRoot: URL?,
                         resolveLUT: (String) throws -> CubeLUT) throws -> HDRFrame {
         try stack.validate()
         guard stack.isEnabled else { return frame }
