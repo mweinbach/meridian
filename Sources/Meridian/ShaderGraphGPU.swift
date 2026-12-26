@@ -24,7 +24,7 @@ extension ShaderGraph {
         return """
         \(declarations)
         struct GraphSurface { \(v3) tint; float rough; float metal; };
-        GraphSurface evaluateGraph(\(arguments)\(v2) uv, float facing, float rough, float metal) {
+        \(metal ? "__attribute__((noinline)) " : "")GraphSurface evaluateGraph(\(arguments)\(v2) uv, float facing, float rough, float metal) {
             GraphSurface result;
             result.tint = \(v3)(1.0); result.rough = rough; result.metal = metal;
             \(v4) header = \(word("0"));

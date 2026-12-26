@@ -154,8 +154,13 @@ final class DeformableSurfaceTests: XCTestCase {
         XCTAssertFalse(frame.tethers[0].guides.isEmpty)
         solver.limit(&frame, 0)
         XCTAssertTrue(frame.tethers[0].taut, "the supported path is taut even when the end-to-end chord is short")
+        // The initial route is already longer than the tether. Its positional
+        // correction is separate from the impulse stopping the downward load.
+        let correction = frame.masses.map(\.kick)
+        XCTAssertLessThan(correction[0].x, 0)
+        XCTAssertLessThan(correction[1].y, 0)
         solver.settle(&frame, starts: [points[0]])
-        let pull = frame.masses[0].kick, reaction = frame.masses[1].kick
+        let pull = frame.masses[0].kick - correction[0], reaction = frame.masses[1].kick - correction[1]
         XCTAssertLessThan(pull.x, -0.01)
         XCTAssertGreaterThan(pull.y, 0.01)
         XCTAssertLessThan(reaction.y, -0.01)
