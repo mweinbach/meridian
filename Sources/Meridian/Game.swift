@@ -1971,7 +1971,26 @@ public final class Game {
     /// built shape library when the snapshot's recipes are the live ones.
     func restore(_ snapshot: Snapshot, root: URL?, overlay: URL? = nil, sharedShapes: Bool = false,
                  reuseUnchangedFiles: Bool = false, continuing sequence: BakedTick? = nil) throws {
-        func corrupt(_ reason: String) -> SceneError { .invalidSnapshot(reason: "The saved scene is invalid: \(reason)") }
+        // Timed movie samples restore scenes on a worker stack. Keep the large
+        // validation temporaries in separate frames, especially in debug builds.
+        var library = try restoredLibrary(snapshot, root: root, overlay: overlay, sharedShapes: sharedShapes,
+                                          reuseUnchangedFiles: reuseUnchangedFiles)
+        let restored = try restoredEntities(snapshot, library: library)
+        try validateRestoredState(snapshot, in: restored, library: library)
+        let validatedCollections = try Self.validateCollections(snapshot.collections, in: restored)
+        try library.prepareVibrations(in: restored, materials: snapshot.physicalMaterials ?? [:], loading: true)
+        // Only commit after decoding, loading every file and checking all references.
+        var canonical = snapshot
+        canonical.collections = validatedCollections
+        install(canonical, library: library, restored: restored, continuing: sequence)
+    }
+
+    private func corrupt(_ reason: String) -> SceneError {
+        .invalidSnapshot(reason: "The saved scene is invalid: \(reason)")
+    }
+
+    private func restoredLibrary(_ snapshot: Snapshot, root: URL?, overlay: URL?, sharedShapes: Bool,
+                                 reuseUnchangedFiles: Bool) throws -> Assets {
         guard snapshot.version == 1, snapshot.camera.isValid, (0..<Int.max / 2).contains(snapshot.tick),
               snapshot.replay?.isValid != false, snapshot.physics?.isValid != false,
               (snapshot.rainPhase ?? .zero).absolute.max() <= RainField.side * 0.5,
@@ -2054,6 +2073,11 @@ public final class Game {
             guard VisualMaterial.validName(name) else { throw corrupt("visual material name \(name) is blank or reserved") }
             try library.validate(look, named: name, physical: materials)
         }
+        return library
+    }
+
+    private func restoredEntities(_ snapshot: Snapshot, library: Assets) throws -> [String: Entity] {
+        let materials = snapshot.physicalMaterials ?? [:]
         var restored: [String: Entity] = [:]
         for saved in snapshot.entities {
             let entity = try resolvingMaterial(on: saved, library: materials, files: library.files, looks: library.materials)
@@ -2100,6 +2124,10 @@ public final class Game {
         } else {
             try validateLightLinks(replacingEnvironment: SceneEnvironment(), in: restored)
         }
+        return restored
+    }
+
+    private func validateRestoredState(_ snapshot: Snapshot, in restored: [String: Entity], library: Assets) throws {
         for (id, work) in snapshot.waterDragWork ?? [:] {
             guard restored[id]?.body?.displacesWater == true, work.isValid else {
                 throw corrupt("waterDragWork for \(id) needs a body that displaces water")
@@ -2193,12 +2221,6 @@ public final class Game {
             else { throw corrupt("its playback names cutscene \(current.name), which is missing or shorter than tick \(current.tick)") }
         }
         try snapshot.mission?.validate(in: restored, cutscenes: shots)
-        let validatedCollections = try Self.validateCollections(snapshot.collections, in: restored)
-        try library.prepareVibrations(in: restored, materials: materials, loading: true)
-        // Only commit after decoding, loading every file and checking all references.
-        var canonical = snapshot
-        canonical.collections = validatedCollections
-        install(canonical, library: library, restored: restored, continuing: sequence)
     }
 
     func install(_ snapshot: Snapshot, library: Assets, restored: [String: Entity], prewarmParticles: Bool = true,

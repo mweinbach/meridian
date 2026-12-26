@@ -175,8 +175,19 @@ extension PhysicsWorld {
             return
         }
 
-        // At least one body or pair triggered a split. Partition awake dynamic roots
-        // into deterministic connected TOI groups.
+        // Don't reserve the partition and rollback frames on the common
+        // single-slice path. Cache bakes run on a small worker stack.
+        guard let (groups, calmRootCount) = partitionIslands(dt: dt, minBodyDuration: minBodyDuration, ground: ground) else {
+            answered.removeAll(keepingCapacity: true)
+            simulateSubstepGlobal(dt: dt, ground: ground)
+            return
+        }
+        advanceIslands(groups, calmRootCount: calmRootCount, dt: dt, ground: ground)
+    }
+
+    /// Partition awake dynamic roots into deterministic connected TOI groups.
+    private mutating func partitionIslands(dt: Double, minBodyDuration: Double, ground: TerrainStream?)
+        -> ([FastTOIGroup], Int)? {
         let bodyCount = bodies.count
         toi.begin(bodyCount)
         if minBodyDuration < dt {
@@ -252,11 +263,7 @@ extension PhysicsWorld {
             if leaderSeen.insert(leader).inserted { fastLeaders.append(leader) }
         }
         fastLeaders.sort()
-        guard !fastLeaders.isEmpty else {
-            answered.removeAll(keepingCapacity: true)
-            simulateSubstepGlobal(dt: dt, ground: ground)
-            return
-        }
+        guard !fastLeaders.isEmpty else { return nil }
         for (g, leader) in fastLeaders.enumerated() {
             toi.groupID[leader] = Int32(g)
         }
@@ -281,11 +288,7 @@ extension PhysicsWorld {
         }
 
         // If no calm body can be separated from fast groups, run the exact global path.
-        if calmRootCount == 0 {
-            answered.removeAll(keepingCapacity: true)
-            simulateSubstepGlobal(dt: dt, ground: ground)
-            return
-        }
+        guard calmRootCount > 0 else { return nil }
 
         // Attach fixtures, pairs, links, and mechanisms to their owning fast group.
         if !fixtures.isEmpty {
@@ -343,7 +346,12 @@ extension PhysicsWorld {
             groups[g].neighbors.sort()
             groups[g].movingKinematics.sort()
         }
+        return (groups, calmRootCount)
+    }
 
+    private mutating func advanceIslands(_ partition: [FastTOIGroup], calmRootCount: Int, dt: Double, ground: TerrainStream?) {
+        var groups = partition
+        let bodyCount = bodies.count
         var anyFastMechanism = false
         var fastMechIslands = [Bool]()
         let savedMechStill = [Bool]()
