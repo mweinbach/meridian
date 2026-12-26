@@ -713,7 +713,8 @@ extension Editor {
     func sculptLens(for view: ViewRays) -> SculptLens {
         let camera = view.camera
         guard let pose = sculptPose else {
-            return SculptLens(eye: V3(camera.position), forward: camera.forward, up: camera.up, fovY: camera.fovY, aspect: view.aspect)
+            return SculptLens(eye: V3(camera.position), forward: camera.forward, up: camera.up, fovY: camera.fovY, aspect: view.aspect,
+                              orthographicHeight: camera.orthographicHeight)
         }
         let scale = V3(pose.scale)
         let validScale = (0..<3).allSatisfy({ scale[$0].isFinite && abs(scale[$0]) >= 1e-6 && abs(scale[$0]) <= 1e9 })
@@ -721,7 +722,8 @@ extension Editor {
                           forward: V3(pose.rotation.transposed(D3(camera.forward))),
                           up: V3(pose.rotation.transposed(D3(camera.up))),
                           fovY: camera.fovY, aspect: view.aspect,
-                          scale: validScale && scale != V3(repeating: 1) ? scale : nil)
+                          scale: validScale && scale != V3(repeating: 1) ? scale : nil,
+                          orthographicHeight: camera.orthographicHeight)
     }
 
     func sculptWorldPoint(_ p: V3) -> D3 {

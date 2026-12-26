@@ -230,8 +230,9 @@ extension Draw {
         // Use the oriented bounds rather than pivot distance. A wide floor
         // can pass under the eye while its origin is hundreds of metres away.
         let view = RasterFrustum(self, right: camera.right, up: camera.up, forward: camera.forward,
-                                 slopes: slopes, near: camera.near, far: camera.far)
+                                 slopes: slopes, near: camera.near, far: camera.far, orthographic: camera.isOrthographic)
         guard let box = view.coverage(mesh.bounds) else { return nil }
+        if camera.isOrthographic { return selectedDetail(worldError: pixelSlope) }
         guard box.depth > camera.near, pixelSlope > 0 else { return self }
         // Radial motion also changes pixel position away from the optical
         // axis. Bound the projection derivative over the whole object.

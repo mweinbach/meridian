@@ -66,7 +66,7 @@ public final class SoftwareRenderer: Sendable {
         nonisolated(unsafe) let opaqueZ = (transBatch != nil || hasVolumes || hasParticles) ? UnsafeMutablePointer<Float>.allocate(capacity: view.width * view.height) : nil
         defer { opaqueZ?.deallocate() }
         var views = SoftwareModeling(draws, exposure: exposure, right: view.right, up: view.up, forward: view.forward,
-                                     rowStep: view.rowStep, width: view.width, height: view.height)
+                                     rowStep: view.rowStep, width: view.width, height: view.height, orthographic: view.orthographic)
         let guide = views?.needsGuide == true ? UnsafeMutablePointer<V4>.allocate(capacity: view.width * view.height) : nil
         defer { guide?.deallocate() }
         guide?.initialize(repeating: .zero, count: view.width * view.height)
@@ -118,7 +118,7 @@ public final class SoftwareRenderer: Sendable {
             SoftwareVolumes(scene, lighting: lighting).composite(
                 into: &composed, opaqueInvZ: rawOpaqueZ, width: view.width, height: view.height,
                 forward: view.forward, right: view.right, up: view.up,
-                extent: view.extent, near: view.near, far: view.far
+                extent: view.extent, near: view.near, far: view.far, orthographic: view.orthographic
             )
         }
         if hasParticles, let rawOpaqueZ = opaqueZ {
@@ -132,8 +132,11 @@ public final class SoftwareRenderer: Sendable {
         var result: [V3]
         if let depth {
             let depths = UnsafeBufferPointer(start: depth, count: composed.count)
-            let occluded = ao.map { SceneEffects.applyGTAO(composed, depth: depths, width: view.width, height: view.height, fovY: scene.camera.fovY, settings: $0) } ?? composed
-            let graded = grade.map { SceneEffects.finish(occluded, depth: depths, width: view.width, height: view.height, params: $0) } ?? occluded
+            let occluded = ao.map { SceneEffects.applyGTAO(composed, depth: depths, width: view.width, height: view.height, fovY: scene.camera.fovY, orthographicHeight: scene.camera.orthographicHeight, settings: $0) } ?? composed
+            let graded = grade.map {
+                SceneEffects.finish(occluded, depth: depths, width: view.width, height: view.height,
+                                    params: $0, orthographic: view.orthographic)
+            } ?? occluded
             result = filter ? LensFilter.apply(graded, depth: depths, width: view.width, height: view.height,
                                                optics: scene.camera.opticalParameters(height: view.height)) : graded
         } else {
@@ -154,6 +157,7 @@ private struct Projection {
     let aspect, near, far: Float
     let forward, right, up: V3
     let extent: V2
+    let orthographic: Bool
     let rayStep: V3
     let rowStep: Float
     let waterClip: Float?
@@ -170,7 +174,8 @@ private struct Projection {
         forward = camera.forward
         right = camera.right
         up = camera.up
-        let slope = tanf(camera.fovY * 0.5)
+        orthographic = camera.isOrthographic
+        let slope = camera.verticalExtent
         extent = V2(slope * aspect, slope)
         rowStep = 2 * slope / Float(height)
         rayStep = right * rowStep
@@ -184,14 +189,22 @@ private struct Projection {
         right * (p.x * extent.x) + up * (p.y * extent.y) + forward * p.z
     }
 
+    // The scanline step describes the imaging plane at z=1. For a parallel
+    // view that offset translates the ray instead of changing its direction.
+    func divisor(_ z: Float) -> Float { orthographic ? 1 : z }
+    func position(_ ray: V3, _ z: Float) -> V3 {
+        orthographic ? (ray - forward) + forward * z : ray * z
+    }
+
     func outcode(_ p: V3) -> Int {
         var mask = 0
         if p.z < near { mask |= 1 }
         if p.z > far { mask |= 2 }
-        if p.x < -p.z { mask |= 4 }
-        if p.x > p.z { mask |= 8 }
-        if p.y < -p.z { mask |= 16 }
-        if p.y > p.z { mask |= 32 }
+        let w = divisor(p.z)
+        if p.x < -w { mask |= 4 }
+        if p.x > w { mask |= 8 }
+        if p.y < -w { mask |= 16 }
+        if p.y > w { mask |= 32 }
         return mask
     }
 
@@ -199,10 +212,10 @@ private struct Projection {
         switch plane {
         case 1: p.z - near
         case 2: far - p.z
-        case 4: p.z + p.x
-        case 8: p.z - p.x
-        case 16: p.z + p.y
-        default: p.z - p.y
+        case 4: divisor(p.z) + p.x
+        case 8: divisor(p.z) - p.x
+        case 16: divisor(p.z) + p.y
+        default: divisor(p.z) - p.y
         }
     }
 }
@@ -222,10 +235,10 @@ private struct ClipVertex {
         switch plane {
         case 1: p.z = view.near
         case 2: p.z = view.far
-        case 4: p.x = -p.z
-        case 8: p.x = p.z
-        case 16: p.y = -p.z
-        default: p.y = p.z
+        case 4: p.x = -view.divisor(p.z)
+        case 8: p.x = view.divisor(p.z)
+        case 16: p.y = -view.divisor(p.z)
+        default: p.y = view.divisor(p.z)
         }
         return ClipVertex(p: p, normal: mix(a.normal, b.normal, t), uv: a.uv + (b.uv - a.uv) * t, mask: 0)
     }
@@ -261,7 +274,7 @@ private struct Batch {
             spans.removeAll(keepingCapacity: true)
             if let partition = draw.mesh.rasterPartition {
                 let frustum = RasterFrustum(draw, right: view.right, up: view.up, forward: view.forward,
-                                            slopes: view.extent, near: view.near, far: view.far)
+                                            slopes: view.extent, near: view.near, far: view.far, orthographic: view.orthographic)
                 partition.select(draw.mesh, view: frustum, into: &spans)
             } else { spans.append(RasterSpan(draw.mesh)) }
             let water = draw.material.kind == .water
@@ -385,16 +398,16 @@ private struct Batch {
                         let py = Float(top + pixel/tileSide)+0.5
                         let ray = view.forward + view.up*(view.extent.y-py*view.rowStep)
                             + view.rayStep*(px-0.5*Float(view.width))
-                        let direction = normalized(ray)
+                        let direction = view.orthographic ? view.forward : normalized(ray)
                         let n = normalized(triangle.waterNormal(w,z))
-                        var s = lighting.whitewater(material,at:ray*z,normal:n,view:-direction,
-                                                    flow:triangle.uv(w,z).uv,pixel:view.rowStep*z)
+                        var s = lighting.whitewater(material,at:view.position(ray,z),normal:n,view:-direction,
+                                                    flow:triangle.uv(w,z).uv,pixel:view.rowStep*view.divisor(z))
                         if softContact, closest > 0 {
-                            let width = min(0.032,0.008+2.5*view.rowStep*z)
+                            let width = min(0.032,0.008+2.5*view.rowStep*view.divisor(z))
                             let fade = softwareSmooth(0,width,1/closest-z)
                             s.w *= fade+(1-fade)*softwareSmooth(10,30,z)
                         }
-                        let light = lighting.fog(V3(s.x,s.y,s.z),direction,length(ray)*z)
+                        let light = lighting.fog(V3(s.x,s.y,s.z),direction,(view.orthographic ? 1 : length(ray))*z)
                         let i = glass && depth > hits[pixel+glassOffset].depth ? pixel+layer : pixel
                         foam[i] = V4(light,1)*s.w + foam[i]*(1-s.w)
                     }
@@ -421,15 +434,15 @@ private struct Batch {
                         guard material.kind == .water else { continue }
                         let ray = row + view.rayStep * (Float(x) + 0.5 - Float(view.width) * 0.5)
                         let z = 1 / lake.depth
-                        let position = ray * z
-                        let dpdx = (view.rayStep - ray * (triangle.gradientX.z * z)) * z
-                        let dpdy = (view.up * -view.rowStep - ray * (triangle.gradientY.z * z)) * z
+                        let position = view.position(ray, z)
+                        let dpdx = (view.rayStep - ray * (triangle.gradientX.z * z)) * view.divisor(z)
+                        let dpdy = (view.up * -view.rowStep - ray * (triangle.gradientY.z * z)) * view.divisor(z)
                         let n = lighting.lakeNormal(p: lighting.originXZ + V2(position.x, position.z),
                                                     uv: triangle.uv(lake.weights, z),
                                                     dXZdx: V2(dpdx.x, dpdx.z), dXZdy: V2(dpdy.x, dpdy.z),
                                                     map: material.normalMap)
                         let uv = hasReflection
-                            ? lighting.reflectionUV(normalized(ray), normal: n,
+                            ? lighting.reflectionUV(view.orthographic ? view.forward : normalized(ray), normal: n,
                                                     depth: max(0, triangle.waterNormal(lake.weights, z).y))
                             : .zero
                         lakeQuads[index] = LakeQuad(normal: n, uv: uv, valid: true)
@@ -441,8 +454,8 @@ private struct Batch {
                 let row = view.forward + view.up * sy
                 for x in left..<right {
                     let ray = row + view.rayStep * (Float(x) + 0.5 - Float(view.width) * 0.5)
-                    let rayLength = length(ray)
-                    let direction = ray / rayLength
+                    let rayLength: Float = view.orthographic ? 1 : length(ray)
+                    let direction = view.orthographic ? view.forward : ray / rayLength
                     let index = (y - top) * tileSide + x - left
                     let hit = empty ? Hit() : hits[index]
                     let pane = glass ? hits[index + glassOffset] : Hit()
@@ -480,12 +493,12 @@ private struct Batch {
                             let chord = hasExit ? (1 / exit - z) * rayLength : Float.infinity
                             let finish = lighting.liquidFinish(draws[triangle.draw], triangle: triangle.source,
                                 uv: triangle.uv(lake.weights, z), normal: normalized(waterNormal), view: -direction,
-                                position: ray * z, footprint: view.rowStep * z, chord: chord, mappedNormal: triangle.basis.mapped)
-                            surface = lighting.liquid(finish, position: ray * z, ray: direction, path: min(path, chord),
+                                position: view.position(ray, z), footprint: view.rowStep * view.divisor(z), chord: chord, mappedNormal: triangle.basis.mapped)
+                            surface = lighting.liquid(finish, position: view.position(ray, z), ray: direction, path: min(path, chord),
                                                       bed: bed, glass: submerged) + material.emission
                         } else {
-                            let dpdx = (view.rayStep - ray * (triangle.gradientX.z * z)) * z
-                            let dpdy = (view.up * -view.rowStep - ray * (triangle.gradientY.z * z)) * z
+                            let dpdx = (view.rayStep - ray * (triangle.gradientX.z * z)) * view.divisor(z)
+                            let dpdy = (view.up * -view.rowStep - ray * (triangle.gradientY.z * z)) * view.divisor(z)
                             let dw = lighting.ocean == nil && depth < 1.5 ? triangle.waterDepthWidth(z, depth) : 0
                             var cachedNormal: V3?
                             var variance: Float = 0
@@ -509,8 +522,8 @@ private struct Batch {
                                 }
                             }
                             surface = lighting.water(material, uv: triangle.uv(lake.weights, z),
-                                                     position: ray * z, ray: direction, depth: depth, path: path,
-                                                     bed: bed, normal: waterNormal, pixelWidth: view.rowStep * z,
+                                                     position: view.position(ray, z), ray: direction, depth: depth, path: path,
+                                                     bed: bed, normal: waterNormal, pixelWidth: view.rowStep * view.divisor(z),
                                                      dXZdx: V2(dpdx.x, dpdx.z), dXZdy: V2(dpdy.x, dpdy.z),
                                                      depthWidth: dw, cachedNormal: cachedNormal,
                                                      normalVariance: variance, reflectionDX: rDX, reflectionDY: rDY,
@@ -530,7 +543,7 @@ private struct Batch {
                             skin = surface.skin
                             lit = lighting.fog(surface.light, direction, rayLength * distance)
                         } else { painted = true }
-                        color = modeling.shade(source, draw, triangle: triangle.source, position: ray * distance,
+                        color = modeling.shade(source, draw, triangle: triangle.source, position: view.position(ray, distance),
                                                direction: direction, depth: distance, normal: triangle.normal(hit.weights),
                                                uv: triangle.uv(hit.weights, distance), lit: lit, x: x, y: y)
                     } else {
@@ -569,7 +582,7 @@ private struct Batch {
                         if let frost, drop.depth <= pane.depth, foam.isEmpty || foam[index+layer].w == 0 {
                             let radius = sheet.pane.spread * (1 - closest / pane.depth) / view.rowStep
                             let exit = sheet.pane.displacement
-                            let delta = exit - ray * dot(exit, view.forward)
+                            let delta = exit - (view.orthographic ? view.forward : ray) * dot(exit, view.forward)
                             let projected = V2(dot(delta, view.right), -dot(delta, view.up)) / view.rowStep
                             frost.store(V4(through, radius), transmission: sheet.transmission, x: x, y: y,
                                         projection: V4(projected.x, projected.y, closest, pane.depth))
@@ -643,12 +656,12 @@ private struct Batch {
                         let pixel = y * w + x
                         guard hit.depth > opaqueDepth[pixel] else { continue }
                         let ray = row + view.rayStep * (Float(x) + 0.5 - wf * 0.5)
-                        let rayLength = length(ray)
-                        let direction = ray / rayLength
+                        let rayLength: Float = view.orthographic ? 1 : length(ray)
+                        let direction = view.orthographic ? view.forward : ray / rayLength
                         let z = 1 / hit.depth
                         let triangle = triangles[hit.index]
                         let built = triangle.buildSurface(hit.weights, z, draw, lighting, direction, ray, view)
-                        let position = ray * z
+                        let position = view.position(ray, z)
                         let viewDir = -direction
                         var surface = built.surface
                         if dot(surface.normal, viewDir) < 0 { surface.normal = -surface.normal }
@@ -667,8 +680,8 @@ private struct Batch {
                                 let shiftDist = avgScale * 0.65 * nv
                                 let proj = view.project(position + refr * shiftDist)
                                 if proj.z > view.near {
-                                    let qx = (0.5 + 0.5 * proj.x / proj.z) * wf - 0.5
-                                    let qy = (0.5 - 0.5 * proj.y / proj.z) * hf - 0.5
+                                    let qx = (0.5 + 0.5 * proj.x / view.divisor(proj.z)) * wf - 0.5
+                                    let qy = (0.5 - 0.5 * proj.y / view.divisor(proj.z)) * hf - 0.5
                                     let ix = max(0, min(w - 1, Int(qx.rounded())))
                                     let iy = max(0, min(h - 1, Int(qy.rounded())))
                                     if opaqueDepth[iy * w + ix] < hit.depth {
@@ -767,10 +780,13 @@ private struct Triangle {
     let backFace: Bool
     let basis: TangentFrame
     let gradientX, gradientY: V3
+    let axialDepth: V3?
 
     init?(_ a: ClipVertex, _ b: ClipVertex, _ c: ClipVertex, _ id: Int, _ source: Int,
           _ basis: TangentFrame, _ view: Projection) {
-        let q = V3(repeating: 1) / V3(a.p.z, b.p.z, c.p.z)
+        let depths = V3(a.p.z, b.p.z, c.p.z)
+        axialDepth = view.orthographic ? depths : nil
+        let q = view.orthographic ? V3(repeating: 1) : V3(repeating: 1) / depths
         let i = Point(a.p, q.x, view), j = Point(b.p, q.y, view), k = Point(c.p, q.z, view)
         left = max(0, (min(i.x, j.x, k.x) + subpixel - 1) / subpixel)
         right = min(view.width - 1, max(i.x, j.x, k.x) >> 8)
@@ -793,8 +809,8 @@ private struct Triangle {
         let u = V3(a.uv.x, b.uv.x, c.uv.x), v = V3(a.uv.y, b.uv.y, c.uv.y)
         let dx = V3(Float(bc.dx), Float(ca.dx), Float(ab.dx)) * reciprocal
         let dy = V3(Float(bc.dy), Float(ca.dy), Float(ab.dy)) * reciprocal
-        gradientX = V3(dot(dx, u), dot(dx, v), dx.sum())
-        gradientY = V3(dot(dy, u), dot(dy, v), dy.sum())
+        gradientX = V3(dot(dx, u), dot(dx, v), view.orthographic ? 0 : dx.sum())
+        gradientY = V3(dot(dy, u), dot(dy, v), view.orthographic ? 0 : dy.sum())
     }
 
     func rasterize(_ id: Int, _ x: Int, _ y: Int, _ hits: UnsafeMutableBufferPointer<Hit>,
@@ -825,8 +841,23 @@ private struct Triangle {
             for pixel in start...(start + (x1 - x0)) {
                 if a >= bc.threshold && b >= ca.threshold && c >= ab.threshold {
                     let weights = V3(Float(a), Float(b), Float(c)) * reciprocal
-                    let depth = weights.sum()
-                    if view.waterClip.map({ vertical >= $0 * depth }) ?? true { emit(pixel,depth,weights) }
+                    if let axialDepth {
+                        // Linear barycentrics for depth and attributes. Keep the
+                        // reciprocal-depth buffer convention used by all layers.
+                        let z = dot(weights, axialDepth)
+                        if let clip = view.waterClip {
+                            let sx = Float(x + pixel % tileSide) + 0.5 - Float(view.width) * 0.5
+                            guard vertical + view.rayStep.y * sx + view.forward.y * (z - 1) >= clip else {
+                                a += bc.dx; b += ca.dx; c += ab.dx
+                                continue
+                            }
+                        }
+                        let depth = 1 / z
+                        emit(pixel, depth, weights * depth)
+                    } else {
+                        let depth = weights.sum()
+                        if view.waterClip.map({ vertical >= $0 * depth }) ?? true { emit(pixel,depth,weights) }
+                    }
                 }
                 a += bc.dx
                 b += ca.dx
@@ -893,7 +924,7 @@ private extension Triangle {
             emitted *= V3(max(0, texel.x), max(0, texel.y), max(0, texel.z))
         }
         return SoftwareGlass(surface, emission: emitted, lighting: lighting,
-                             position: ray * z, view: -direction)
+                             position: view.position(ray, z), view: -direction)
     }
 
     /// The blended box projection here, for draws that have one. The steps
@@ -901,9 +932,9 @@ private extension Triangle {
     @inline(__always)
     private func taps(_ draw: Draw, _ normal: V3, _ z: Float, _ ray: V3, _ view: Projection) -> BoxTaps? {
         guard let blend = draw.material.boxBlend else { return nil }
-        return BoxTaps(blend, draw: draw, position: ray * z, normal: normal,
-                       dx: (view.rayStep - ray * (gradientX.z * z)) * z,
-                       dy: (view.up * -view.rowStep - ray * (gradientY.z * z)) * z)
+        return BoxTaps(blend, draw: draw, position: view.position(ray, z), normal: normal,
+                       dx: (view.rayStep - ray * (gradientX.z * z)) * view.divisor(z),
+                       dy: (view.up * -view.rowStep - ray * (gradientY.z * z)) * view.divisor(z))
     }
 
     /// Both sets of a forked draw's coordinates here, for triangles that
@@ -912,9 +943,9 @@ private extension Triangle {
     @inline(__always)
     private func forked(_ draw: Draw, _ z: Float, _ ray: V3, _ view: Projection) -> ForkTaps? {
         guard draw.material.forked else { return nil }
-        return ForkTaps(draw, triangle: source, at: ForkTaps.weights(of: ray * z, draw, triangle: source),
-                        dx: (view.rayStep - ray * (gradientX.z * z)) * z,
-                        dy: (view.up * -view.rowStep - ray * (gradientY.z * z)) * z)
+        return ForkTaps(draw, triangle: source, at: ForkTaps.weights(of: view.position(ray, z), draw, triangle: source),
+                        dx: (view.rayStep - ray * (gradientX.z * z)) * view.divisor(z),
+                        dy: (view.up * -view.rowStep - ray * (gradientY.z * z)) * view.divisor(z))
     }
 
     /// The smoothed normal. Normalization cancels the common denominator of the weights.
@@ -930,8 +961,9 @@ private extension Triangle {
         let ny = V3(n0.y, n1.y, n2.y)
         let dWx = V3(Float(bc.dx), Float(ca.dx), Float(ab.dx)) * reciprocal
         let dWy = V3(Float(bc.dy), Float(ca.dy), Float(ab.dy)) * reciprocal
-        let dx = (dot(dWx, ny) - depth * gradientX.z) * z
-        let dy = (dot(dWy, ny) - depth * gradientY.z) * z
+        let footprint = axialDepth == nil ? z : 1
+        let dx = (dot(dWx, ny) - depth * gradientX.z) * footprint
+        let dy = (dot(dWy, ny) - depth * gradientY.z) * footprint
         return abs(dx) + abs(dy)
     }
 
@@ -939,8 +971,9 @@ private extension Triangle {
         let uv = (uv0 * weights.x + uv1 * weights.y + uv2 * weights.z) * z
         // Quotient rule on (u/z, v/z) / (1/z). Use the local footprint,
         // not a single mip for the whole (possibly receding) triangle.
-        let dx = (V2(gradientX.x, gradientX.y) - uv * gradientX.z) * z
-        let dy = (V2(gradientY.x, gradientY.y) - uv * gradientY.z) * z
+        let footprint = axialDepth == nil ? z : 1
+        let dx = (V2(gradientX.x, gradientX.y) - uv * gradientX.z) * footprint
+        let dy = (V2(gradientY.x, gradientY.y) - uv * gradientY.z) * footprint
         return SoftwareUV(uv: uv, dx: dx, dy: dy)
     }
 
@@ -948,7 +981,7 @@ private extension Triangle {
     func shade(_ weights: V3, _ z: Float, _ draw: Draw, _ lighting: SoftwareLighting,
                _ direction: V3, _ ray: V3, _ view: Projection, facet: V3? = nil) -> (light: V3, skin: Bool) {
         let built = buildSurface(weights, z, draw, lighting, direction, ray, view, facet: facet)
-        return (lighting.surface(built.surface, position: ray * z, view: -direction, draw: draw, emitted: built.emitted),
+        return (lighting.surface(built.surface, position: view.position(ray, z), view: -direction, draw: draw, emitted: built.emitted),
                 draw.material.kind == .skin && built.surface.character.mask > 0)
     }
 
@@ -960,7 +993,7 @@ private extension Triangle {
         let box = taps(draw, n, z, ray, view), fork = forked(draw, z, ray, view)
         let crown = material.kind == .foliage && material.orm == nil && material.roughness >= 0.99
         if ((material.kind == .foliage && !crown) || material.kind == .hair || material.kind == .fabric) && dot(n, direction) > 0 { n = -n }
-        let position = ray * z
+        let position = view.position(ray, z)
         let coords = uv(weights, z)
         let weather = lighting.surfaceWeather(at: position, kind: material.kind)
         var surface = SoftwareSurface(material, n, coords, skin: weather.skin,
@@ -989,8 +1022,8 @@ private extension Triangle {
         if crown { surface.roughness = 1 }
         surface.applyBasinFilm(lighting, material: material, at: position)
         surface.applyWaterFilm(lighting, kind: material.kind, wetness: weather.wetness, at: position, uv: coords, dXZ: {
-            let dpdx = (view.rayStep - ray * (gradientX.z * z)) * z
-            let dpdy = (view.up * -view.rowStep - ray * (gradientY.z * z)) * z
+            let dpdx = (view.rayStep - ray * (gradientX.z * z)) * view.divisor(z)
+            let dpdy = (view.up * -view.rowStep - ray * (gradientY.z * z)) * view.divisor(z)
             return (V2(dpdx.x, dpdx.z), V2(dpdy.x, dpdy.z))
         }, mappedNormal: basis.mappedSigned)
         var emitted: V3?

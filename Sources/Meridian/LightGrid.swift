@@ -43,7 +43,7 @@ import Foundation
 
     /// Up to 32 spheres of influence, each centred in metres from the eye.
     init(_ camera: Camera, aspect: Float, spheres: [(center: V3, radius: Float)]) {
-        let vertical = tanf(camera.fovY * 0.5), horizontal = vertical * aspect
+        let vertical = camera.verticalExtent, horizontal = vertical * aspect
         let right = camera.right, up = camera.up, forward = camera.forward
         for (i, sphere) in spheres.enumerated() {
             let p = sphere.center, z = dot(p, forward)
@@ -52,8 +52,8 @@ import Foundation
             guard far >= near else { continue }
 
             func range(_ c: Float, _ extent: Float, _ count: Int) -> ClosedRange<Int>? {
-                let low = (c - radius) / (c < radius ? near : far)
-                let high = (c + radius) / (c < -radius ? far : near)
+                let low = (c - radius) / (camera.isOrthographic ? 1 : (c < radius ? near : far))
+                let high = (c + radius) / (camera.isOrthographic ? 1 : (c < -radius ? far : near))
                 guard low <= extent, high >= -extent else { return nil }
                 func tile(_ v: Float) -> Int { min(count - 1, Int(saturate(0.5 + 0.5 * v / extent) * Float(count))) }
                 return tile(low)...tile(high)

@@ -105,6 +105,7 @@ extension Catalog {
     ])
     static let cameraKey = Operation("Director camera key.", required: ["tick", "position"], [
         "tick": "60 Hz time from the start", "position": "world position or local offset in meters from anchor",
+        "orthographicHeight": "vertical span in metres for parallel projection",
         "yaw": "radians", "pitch": "radians", "fovY": "vertical field of view in radians",
         "anchor": "entity to follow", "target": "look at this entity", "aimOffset": "world offset from target",
         "interpolation": "outgoing segment, default linear", "lens": "thin lens or omit for a pinhole"

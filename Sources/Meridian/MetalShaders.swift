@@ -17,13 +17,13 @@ float spotWeight(constant LocalLight &light, float3 toward) {
     return t * t * (3.0f - 2.0f * t);
 }
 struct Frame {
-    float4 right, up; // w = tangent of horizontal / vertical half field of view
+    float4 right, up; // w = half window at unit depth
     float4 forward, sun, radiance; // w = near, far, fog density
     float4 origin; // wrapped camera XZ, world height, time
     float4 effects; // height over lake, clip below lake, reflection available, light count
     float4 viewport; // inverse render size, shadow texel in meters
     float4 shadowX, shadowY, shadowZ, farX, farY, farZ, climate, optics;
-    float4 storm, sea, skin, shafts, probeGain, probeOptions, diffuse[9];
+    float4 storm, sea, skin, shafts, probeGain, probeOptions, diffuse[9]; // diffuse[8].w = parallel projection
     LocalLight lights[32];
     uint tiles[144];
     float4 shelters[12];
@@ -72,11 +72,21 @@ float3 shadowProjection(float3 p, constant Frame &f) {
     float4 q = float4(p, 1);
     return float3(dot(f.shadowX, q), dot(f.shadowY, q), dot(f.shadowZ, q));
 }
+bool parallelView(constant Frame &f) { return f.diffuse[8].w > 0.0f; }
+float cameraW(float z, constant Frame &f) { return parallelView(f) ? 1.0f : z; }
+float3 viewDirection(float3 p, constant Frame &f) { return parallelView(f) ? f.forward.xyz : unit(p); }
+float viewDistance(float3 p, constant Frame &f) { return parallelView(f) ? dot(p, f.forward.xyz) : length(p); }
+float3 pixelOffset(float2 xy, constant Frame &f) {
+    return xy.x * f.right.w * f.right.xyz + xy.y * f.up.w * f.up.xyz;
+}
+float3 rayOrigin(float3 p, constant Frame &f) {
+    return parallelView(f) ? p - f.forward.xyz * dot(p, f.forward.xyz) : float3(0);
+}
 float4 cameraClip(float3 p, constant Frame &f) {
     float z = dot(p, f.forward.xyz);
     // Metal maps the finite far plane to 0 and the near plane to 1.
-    float depth = f.forward.w * ((f.sun.w - z) / (f.sun.w - f.forward.w));
-    return float4(dot(p, f.right.xyz) / f.right.w, dot(p, f.up.xyz) / f.up.w, depth, z);
+    float depth = cameraW(f.forward.w, f) * ((f.sun.w - z) / (f.sun.w - f.forward.w));
+    return float4(dot(p, f.right.xyz) / f.right.w, dot(p, f.up.xyz) / f.up.w, depth, cameraW(z, f));
 }
 vertex Screen shadowVertex(VertexIn v [[stage_in]], constant Frame &f [[buffer(1)]], constant Object &o [[buffer(2)]]) {
     float3 p = o.offset.xyz + yaw(v.position * o.scale.xyz, o.offset.w, o.scale.w);
@@ -275,9 +285,9 @@ float3 skyBackground(float3 ray, constant Frame &f, texture2d<float> panorama) {
 fragment float4 sky(Screen in [[stage_in]], constant Frame &f [[buffer(1)]],
                     texture2d<float> panorama [[texture(6)]]) {
     float2 xy = in.uv * float2(2, -2) + float2(-1, 1);
-    float3 ray = f.forward.xyz + f.right.xyz * (xy.x * f.right.w) + f.up.xyz * (xy.y * f.up.w);
-    float3 direction = unit(ray);
-    float3 color = skyBackground(direction, f, panorama) + scatteredLight(float3(0), direction, 1e20f, f);
+    float3 ray = f.forward.xyz + pixelOffset(xy,f);
+    float3 direction = viewDirection(ray,f);
+    float3 color = skyBackground(direction, f, panorama) + scatteredLight(rayOrigin(ray,f), direction, 1e20f, f);
     return float4(min(float3(65504.0f), color), 65504.0f);
 }
 
@@ -761,7 +771,7 @@ float3 indirect(Finish s, float3 view, constant Frame &f, constant Object &o,
 // Keep the closest exit surface per pixel. This distinguishes the small
 // optical depth of flying drops from the depth of the open basin below.
 fragment float liquidExit(Surface in [[stage_in]], constant Frame &f [[buffer(1)]]) {
-    if (dot(in.normal, in.relative) <= 0.0f) discard_fragment();
+    if (dot(in.normal, viewDirection(in.relative, f)) <= 0.0f) discard_fragment();
     return dot(in.relative, f.forward.xyz);
 }
 
@@ -769,7 +779,7 @@ fragment float liquidExit(Surface in [[stage_in]], constant Frame &f [[buffer(1)
 // space and use radiance from the light probe when a ray leaves the image.
 float2 screenPoint(float3 p, constant Frame &f) {
     float z = dot(p, f.forward.xyz);
-    return 0.5f + 0.5f * float2(dot(p, f.right.xyz) / f.right.w, -dot(p, f.up.xyz) / f.up.w) / max(0.0001f, z);
+    return 0.5f + 0.5f * float2(dot(p, f.right.xyz) / f.right.w, -dot(p, f.up.xyz) / f.up.w) / cameraW(max(0.0001f, z),f);
 }
 \(meridianGlassShader)
 \(meridianPrincipledMath)
@@ -878,7 +888,7 @@ fragment float4 rainStreak(Surface in [[stage_in]], constant Frame &f [[buffer(1
     if (f.effects.y > 0 && in.relative.y + f.effects.x < 0) discard_fragment();
     float crossSection = saturate(1 - abs(2 * in.uv.x - 1) / max(0.0001f, in.uv.y));
     float coverage = crossSection * smoothstep(0.0f, 0.52f, in.uv.y) * (1 - smoothstep(0.82f, 1.0f, in.uv.y));
-    float depth = length(in.relative);
+    float depth = viewDistance(in.relative, f);
     float3 color = float3(0.32f,0.41f,0.51f) + 0.118f * f.radiance.xyz + f.storm.y * float3(0.54f,0.69f,1);
     uint2 tile = min(uint2(15, 8), uint2(in.clip.xy * f.viewport.xy * float2(16, 9)));
     uint mask = f.tiles[tile.y * 16 + tile.x];
@@ -919,11 +929,11 @@ func meridianSurfaceShader(emitters: Bool, boxed: Bool = false, forked: Bool = f
     // the facing first.
     let facing = (faceted ? """
     float3 facet = unit(cross(dfdx(in.relative), dfdy(in.relative)));
-    if (dot(facet, in.relative) > 0) facet = -facet;
+    if (dot(facet, viewDirection(in.relative, f)) > 0) facet = -facet;
 
 """ : "") + """
     bool water = o.material.x == waterKind, leaf = o.material.x == foliageKind;
-    float3 v = -unit(in.relative);
+    float3 v = -viewDirection(in.relative, f);
     float3 n = water ? float3(0, 1, 0) : \(faceted ? "facet" : "unit(in.normal)");
     if ((leaf || o.material.x == hairKind || o.material.x == fabricKind || o.material.x == glassKind) && dot(n, v) < 0) n = -n;
 
@@ -1152,7 +1162,7 @@ func meridianFinishShader(emitters: Bool, area: Bool = false, volumes: Bool = fa
     lit += o.emission.xyz * glow;
     float height = max(0.0f, f.origin.y + 0.5f * in.relative.y);
     float density = max(0.0f, f.radiance.w) * exp(-height * 0.0048f);
-    float cameraDistance = length(in.relative);
+    float cameraDistance = viewDistance(in.relative, f);
     float opticalDepth = density * cameraDistance;
     float transmission = exp(-opticalDepth);
     float mu = saturate(dot(-v, f.sun.xyz));
@@ -1171,7 +1181,7 @@ func meridianFinishShader(emitters: Bool, area: Bool = false, volumes: Bool = fa
     // HDR alpha carries signed camera depth for the optional optical pass.
     float z = clamp(dot(in.relative, f.forward.xyz), 0.0001f, 65504.0f);
     // The transmitted backdrop already contains air scattering to the eye.
-    float3 fog = haze * (1 - transmission) + scatteredLight(float3(0), -v, cameraDistance, f);
+    float3 fog = haze * (1 - transmission) + scatteredLight(rayOrigin(in.relative,f), -v, cameraDistance, f);
     if (s.kind == glassKind || s.kind == waterKind) fog *= 1 - s.profile;
     float3 color = lit * transmission + fog;
     return float4(min(color, float3(65504)), s.kind == skinKind && s.mask > 0 ? -z : z);

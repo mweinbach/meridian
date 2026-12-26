@@ -92,7 +92,17 @@ extension Game {
         if toward.norm < 1e-6 { toward = -D3(eye.forward) }
         toward = toward * (1 / toward.norm)
         let vertical = Double(eye.fovY), horizontal = 2 * atan(tan(vertical / 2) * aspect)
-        let distance = radius / sin(fill * min(vertical, horizontal) / 2)
+        let distance: Double
+        if eye.isOrthographic {
+            let height = Float(2 * radius / (fill * min(1, aspect)))
+            guard Camera.heightRange.contains(height), 2 * radius <= Double(eye.far - eye.near) else {
+                throw TrackError("Subject does not fit the camera span or clipping range")
+            }
+            eye.orthographicHeight = height
+            distance = min(Double(eye.far) - radius, max(Double(eye.near) + radius, (eye.position - centre).norm))
+        } else {
+            distance = radius / sin(fill * min(vertical, horizontal) / 2)
+        }
         eye.position = centre + toward * distance
         eye.aim(at: centre, autofocus: true)
         return eye
@@ -110,7 +120,7 @@ extension Game {
     public func visibleEntities(from eye: Camera? = nil, aspect: Double = 16.0 / 9.0, minimum: Double = 0.0001) -> [ShotVisibility] {
         let scene = self.scene(indirect: false, from: eye, aspect: Float(aspect))
         let camera = scene.camera, forward = camera.forward, right = camera.right, up = camera.up
-        let ty = tan(Double(camera.fovY) / 2), tx = ty * aspect
+        let ty = Double(camera.verticalExtent), tx = ty * aspect
         let owners = objects(Set(entities.keys))
         var boxes = [String: (low: SIMD2<Double>, high: SIMD2<Double>, near: Double, area: Double)]()
         for draw in scene.allDraws {
@@ -133,7 +143,7 @@ extension Game {
             guard !points.isEmpty, let near = depth.min(), near <= Double(camera.far) else { continue }
             var low = SIMD2<Double>(repeating: .infinity), high = -low
             for p in points {
-                let z = max(plane, Double(dot(p, forward)))
+                let z = camera.isOrthographic ? 1 : max(plane, Double(dot(p, forward)))
                 let q = SIMD2(Double(dot(p, right)) / z / tx, Double(dot(p, up)) / z / ty)
                 low = pointwiseMin(low, q)
                 high = pointwiseMax(high, q)
@@ -161,7 +171,7 @@ extension Game {
         let distance = max(0.01, ((centre - eye.position) * D3(eye.forward)).sum())
         let gate = Double(eye.lens?.sensorHeightMM ?? 24)
         let f = gate / (2 * tan(Double(eye.fovY) / 2)), limit = acceptableMM ?? gate / 800
-        guard let lens = eye.lens else {
+        guard !eye.isOrthographic, let lens = eye.lens else {
             return FocusReport(subject: id, distance: distance, focusDistance: nil, focalLengthMM: f, circleOfConfusionMM: 0,
                                acceptableMM: limit, near: nil, far: nil, inFocus: true)
         }

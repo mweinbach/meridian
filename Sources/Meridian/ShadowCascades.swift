@@ -49,7 +49,7 @@ final class ShadowCascadeCache {
             fx = f.x.bitPattern; fy = f.y.bitPattern; fz = f.z.bitPattern
             rx = r.x.bitPattern; ry = r.y.bitPattern; rz = r.z.bitPattern
             ux = u.x.bitPattern; uy = u.y.bitPattern; uz = u.z.bitPattern
-            fovY = camera.fovY.bitPattern; near = camera.near.bitPattern
+            fovY = (camera.orthographicHeight.map { -$0 } ?? camera.fovY).bitPattern; near = camera.near.bitPattern
             far = camera.far.bitPattern; self.aspect = aspect.bitPattern
             self.sun = sun
         }
@@ -344,7 +344,7 @@ extension RenderScene {
                     // When the whole bounded scene fits cleanly within the camera's visible
                     // depth range, anchor a single cascade to the scene bounds so camera
                     // translation and rotation never change the shadow texel size.
-                    if zMax <= zMin * 16 && all.halfWidth <= visHalfWidth * 2.5 {
+                    if camera.isOrthographic || (zMax <= zMin * 16 && all.halfWidth <= visHalfWidth * 2.5) {
                         return ShadowCascadeLayout(x: x, y: y, z: sun, near: allCascade, far: explicitFarCascade(nearHalfWidth: all.halfWidth))
                     }
 
@@ -857,18 +857,21 @@ private struct ViewFrustum {
 
     let planes: (V4, V4, V4, V4, V4, V4)
     private let forward, rx, uy: V3
+    private let orthographic: Bool
     private let zNear, zFar: Float
 
     init(camera: Camera, aspect: Float, zNear: Float, zFar: Float) {
         let f = camera.forward, r = camera.right, u = camera.up
-        let tanY = tanf(camera.fovY * 0.5), tanX = tanY * aspect
+        let tanY = camera.verticalExtent, tanX = tanY * aspect
+        orthographic = camera.isOrthographic
+        let axis = orthographic ? V3.zero : f
         planes = (
             V4(f, -zNear),
             V4(-f, zFar),
-            V4(f * tanX + r, 0),
-            V4(f * tanX - r, 0),
-            V4(f * tanY + u, 0),
-            V4(f * tanY - u, 0)
+            V4(axis * tanX + r, orthographic ? tanX : 0),
+            V4(axis * tanX - r, orthographic ? tanX : 0),
+            V4(axis * tanY + u, orthographic ? tanY : 0),
+            V4(axis * tanY - u, orthographic ? tanY : 0)
         )
         forward = f
         rx = r * tanX
@@ -879,6 +882,13 @@ private struct ViewFrustum {
 
     @inline(__always)
     func forEachCorner(_ body: (V3) -> Void) {
+        if orthographic {
+            for depth in [zNear, zFar] {
+                let center = forward * depth
+                body(center - rx - uy); body(center + rx - uy); body(center + rx + uy); body(center - rx + uy)
+            }
+            return
+        }
         let d0 = forward - rx - uy, d1 = forward + rx - uy, d2 = forward + rx + uy, d3 = forward - rx + uy
         body(d0 * zNear); body(d1 * zNear); body(d2 * zNear); body(d3 * zNear)
         body(d0 * zFar); body(d1 * zFar); body(d2 * zFar); body(d3 * zFar)

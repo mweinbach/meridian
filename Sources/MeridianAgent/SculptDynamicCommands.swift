@@ -34,7 +34,7 @@ extension Catalog {
             "view": "picture name (front, right, or a name from the last preview) or a full InspectionView object. Give view, sheet or lens",
             "sheet": "contact sheet pictures array (from preview.pictures) or {pictures, picture}, used with imagePixels, pixels or uv",
             "picture": "picture name inside sheet, optional when sheet is {pictures, picture} or when pixels/imagePixels lie inside one panel",
-            "lens": "object-space SculptLens {eye, forward, up, fovY, aspect}. Give view, sheet or lens",
+            "lens": "object-space SculptLens {eye, forward, up, fovY, aspect, orthographicHeight?}. Give view, sheet or lens",
             "mode": "remove (default, cuts inside away) or keep (keeps only inside)",
             "orthographic": "true sweeps parallel to the view forward direction for an exact flat cut; false (default) sweeps along the perspective frustum",
             "detail": "optional target edge length in metres (0.000001...1000000) to retriangulate the cut cap",

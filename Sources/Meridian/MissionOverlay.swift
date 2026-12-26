@@ -186,11 +186,11 @@ import AppKit
         if let point = status.position, let distance = status.distance, !status.canInteract {
             let r = V3(point - camera.position)
             let z = Meridian.dot(camera.forward, r)
-            let focal = 0.5 * h / CGFloat(tanf(camera.fovY * 0.5))
+            let focal = h / CGFloat(camera.frameHeight(at: z))
             let side = CGFloat(Meridian.dot(camera.right, r))
             let up = CGFloat(Meridian.dot(camera.up, r))
-            let x = z > camera.near ? w * 0.5 + side * focal / CGFloat(z) : (side < 0 ? -w : 2 * w)
-            let y = z > camera.near ? h * 0.5 + up * focal / CGFloat(z) + 40 : h * 0.5
+            let x = z > camera.near ? w * 0.5 + side * focal : (side < 0 ? -w : 2 * w)
+            let y = z > camera.near ? h * 0.5 + up * focal + 40 : h * 0.5
             let mx = max(48, min(w - 48, x)), my = max(72, min(h - 118, y))
             let direction = x < mx ? "‹ " : (x > mx ? "› " : "")
             let meters = distance < 1000 ? String(format: "%.0f m", distance.rounded(.up)) : String(format: "%.1f km", distance / 1000)

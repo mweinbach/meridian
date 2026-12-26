@@ -120,11 +120,23 @@ private struct CameraTrackPanel: View {
                         if target == nil { $0.cameras[i].aimOffset = nil }
                     }
                 }
-                number("Field of view · °", Double(key.fovY ?? editor.game.camera.fovY) * 180 / .pi) { value in
-                    editor.updateSequence { $0.cameras[i].fovY = Float(value * .pi / 180) }
-                }
-                LensPanel(lens: key.lens, targeted: key.target != nil) { lens in
-                    editor.updateSequence { $0.cameras[i].lens = lens }
+                Toggle("Orthographic", isOn: Binding(get: { key.orthographicHeight != nil }, set: { on in
+                    editor.updateSequence { timeline in
+                        timeline.cameras[i].orthographicHeight = on ? 10 : nil
+                        if on { timeline.cameras[i].lens = nil }
+                    }
+                }))
+                if let span = key.orthographicHeight {
+                    number("Vertical span · m", Double(span)) { value in
+                        editor.updateSequence { $0.cameras[i].orthographicHeight = Float(value) }
+                    }
+                } else {
+                    number("Field of view · °", Double(key.fovY ?? editor.game.camera.fovY) * 180 / .pi) { value in
+                        editor.updateSequence { $0.cameras[i].fovY = Float(value * .pi / 180) }
+                    }
+                    LensPanel(lens: key.lens, targeted: key.target != nil) { lens in
+                        editor.updateSequence { $0.cameras[i].lens = lens }
+                    }
                 }
             }
         }

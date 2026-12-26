@@ -6,7 +6,8 @@ import Dispatch
 extension SceneEffects {
     /// Match the Metal camera pass before the depth-of-field gather. Use the
     /// closer gradient at a silhouette to avoid treating the sky as a surface.
-    static func finish(_ pixels: [V3], depth: UnsafeBufferPointer<Float>, width: Int, height: Int, params: V4) -> [V3] {
+    static func finish(_ pixels: [V3], depth: UnsafeBufferPointer<Float>, width: Int, height: Int,
+                       params: V4, orthographic: Bool = false) -> [V3] {
         let extent = V2(Float(width), Float(height))
         return [V3](unsafeUninitializedCapacity: pixels.count) { buffer, count in
             nonisolated(unsafe) let destination = buffer.baseAddress!
@@ -21,7 +22,8 @@ extension SceneEffects {
                         func delta(_ dx: Int, _ dy: Int) -> V3 {
                             let u = max(0, min(width - 1, x + dx)), v = max(0, min(height - 1, y + dy))
                             let w = abs(zBuffer[v * width + u]), diff = w - z
-                            let xy = (point * diff + V2(Float(u - x), Float(v - y)) * w) / params.x
+                            let offset = V2(Float(u - x), Float(v - y))
+                            let xy = (orthographic ? offset : point * diff + offset * w) / params.x
                             return V3(xy.x, xy.y, diff)
                         }
                         func tangent(_ a: V3, _ b: V3) -> V3 {
@@ -32,7 +34,7 @@ extension SceneEffects {
                         let h = tangent(delta(-span, 0), delta(span, 0))
                         let v = tangent(delta(0, -span), delta(0, span))
                         let n = normalized(cross(v, h))
-                        let radius = max(3, min(144, 0.156 * params.x / z))
+                        let radius = max(3, min(144, 0.156 * params.x / (orthographic ? 1 : z)))
                         var occlusion: Float = 0
                         for tap in LensFilter.disk {
                             let offset = tap * (2.8 + radius * (tap * tap).sum())
@@ -75,10 +77,11 @@ extension SceneEffects {
     /// Deterministic horizon-based GTAO matching `MetalAO` (`gtaoTrace` + optional
     /// depth-aware separable bilateral blur). Called only when `settings.enabled`.
     static func applyGTAO(_ pixels: [V3], depth: UnsafeBufferPointer<Float>, width: Int, height: Int,
-                          fovY: Float, settings: AmbientOcclusionSettings) -> [V3] {
+                          fovY: Float, orthographicHeight: Float? = nil, settings: AmbientOcclusionSettings) -> [V3] {
         guard settings.enabled, settings.strength > 0, width > 0, height > 0 else { return pixels }
         let count = width * height
-        let focal: Float = 0.5 * Float(height) / tanf(fovY * 0.5)
+        let parallel = orthographicHeight != nil
+        let focal = Float(height) / (orthographicHeight ?? (2 * tanf(fovY * 0.5)))
         let halfW: Float = Float(width) * 0.5
         let halfH: Float = Float(height) * 0.5
         let radius = settings.radius
@@ -111,15 +114,15 @@ extension SceneEffects {
                     let vy: Float = -(cy * (z / focal))
                     let vz: Float = -z
                     let vInvLen: Float = 1 / max(1e-20, vx * vx + vy * vy + vz * vz).squareRoot()
-                    let viewDir = V3(vx * vInvLen, vy * vInvLen, vz * vInvLen)
+                    let viewDir = parallel ? V3(0, 0, -1) : V3(vx * vInvLen, vy * vInvLen, vz * vInvLen)
 
                     func delta(_ dx: Int, _ dy: Int) -> V3 {
                         let qx = max(0, min(width - 1, x + dx))
                         let qy = max(0, min(height - 1, y + dy))
                         let qz = abs(zPtr[qy * width + qx])
                         let diff: Float = qz - z
-                        let ddx: Float = (cx * diff + Float(qx - x) * qz) / focal
-                        let ddy: Float = (cy * diff + Float(qy - y) * qz) / focal
+                        let ddx: Float = (parallel ? Float(qx - x) : cx * diff + Float(qx - x) * qz) / focal
+                        let ddy: Float = (parallel ? Float(qy - y) : cy * diff + Float(qy - y) * qz) / focal
                         return V3(ddx, ddy, diff)
                     }
                     func tangent(_ a: V3, _ b: V3, _ eps: Float) -> V3 {
@@ -136,7 +139,7 @@ extension SceneEffects {
 
                     let noiseSpatial = gtaoIGN(fx, fy)
                     let noiseOffset = gtaoIGN(fx + 7, fy + 13)
-                    let screenRadius: Float = max(2, min(256, radius * focal / z))
+                    let screenRadius: Float = max(2, min(256, radius * focal / (parallel ? 1 : z)))
                     let stepPx: Float = screenRadius / Float(steps)
                     var visSum: Float = 0
                     var unoccSum: Float = 0
@@ -174,8 +177,8 @@ extension SceneEffects {
                             let q1y = max(0, min(height - 1, y + dy))
                             let qz1 = abs(zPtr[q1y * width + q1x])
                             if qz1 > 0.0001 && qz1 < 65000 {
-                                let d1x: Float = ((Float(q1x) + 0.5 - halfW) * qz1 - cx * z) / focal
-                                let d1y: Float = ((Float(q1y) + 0.5 - halfH) * qz1 - cy * z) / focal
+                                let d1x: Float = (parallel ? Float(q1x - x) : (Float(q1x) + 0.5 - halfW) * qz1 - cx * z) / focal
+                                let d1y: Float = (parallel ? Float(q1y - y) : (Float(q1y) + 0.5 - halfH) * qz1 - cy * z) / focal
                                 let d1z: Float = qz1 - z
                                 let d2: Float = d1x * d1x + d1y * d1y + d1z * d1z
                                 if d2 > 1e-10 {
@@ -194,8 +197,8 @@ extension SceneEffects {
                             let q2y = max(0, min(height - 1, y - dy))
                             let qz2 = abs(zPtr[q2y * width + q2x])
                             if qz2 > 0.0001 && qz2 < 65000 {
-                                let d2x: Float = ((Float(q2x) + 0.5 - halfW) * qz2 - cx * z) / focal
-                                let d2y: Float = ((Float(q2y) + 0.5 - halfH) * qz2 - cy * z) / focal
+                                let d2x: Float = (parallel ? Float(q2x - x) : (Float(q2x) + 0.5 - halfW) * qz2 - cx * z) / focal
+                                let d2y: Float = (parallel ? Float(q2y - y) : (Float(q2y) + 0.5 - halfH) * qz2 - cy * z) / focal
                                 let d2z: Float = qz2 - z
                                 let d2: Float = d2x * d2x + d2y * d2y + d2z * d2z
                                 if d2 > 1e-10 {

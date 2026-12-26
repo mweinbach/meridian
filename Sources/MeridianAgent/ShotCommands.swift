@@ -2,7 +2,8 @@ import Foundation
 import Meridian
 
 extension Catalog {
-    static let cameraRig = Operation("Camera component: the entity is a viewpoint, never drawn. Give fovY or focalLength, not both.", [
+    static let cameraRig = Operation("Camera component: the entity is a viewpoint, never drawn. Choose orthographicHeight, fovY or focalLength.", [
+        "orthographicHeight": "parallel projection, vertical span in metres, 0.00001...1e9",
         "fovY": "vertical field of view in radians, 0.01...3.13, default 1.05",
         "focalLength": "lens focal length in mm, 1...5000, with sensorHeightMM", "sensorHeightMM": "vertical gate in mm 1...70, default 24",
         "fStop": "aperture 0.7...64 for depth of field; omit for a pinhole", "focusDistance": "meters 0.01...1e9, default 5",
@@ -300,6 +301,7 @@ extension AgentSession {
             if let subject {
                 guard var entity = game.entities[subject], entity.parent == nil else { throw Fault("\(subject) must be a root camera entity") }
                 entity.position = eye.position
+                if let height = eye.orthographicHeight { entity.camera?.orthographicHeight = height }
                 entity.yaw = eye.yaw
                 entity.pitch = eye.pitch == 0 ? nil : eye.pitch
                 if entity.camera?.focusTarget == nil, eye.lens != nil { entity.camera?.focusDistance = eye.lens?.focusDistance }
@@ -308,7 +310,7 @@ extension AgentSession {
                 guard let sequence, let tick, var timeline = game.cutscenes[sequence] else {
                     throw Fault("apply needs a camera entity, or a sequence and tick for a camera key")
                 }
-                var key = CameraKey(tick: tick, position: eye.position, yaw: eye.yaw, pitch: eye.pitch, fovY: eye.fovY, lens: eye.lens)
+                var key = CameraKey(tick: tick, position: eye.position, yaw: eye.yaw, pitch: eye.pitch, fovY: eye.fovY, lens: eye.lens, orthographicHeight: eye.orthographicHeight)
                 if let old = timeline.cameras.first(where: { $0.tick == tick }) { key.interpolation = old.interpolation }
                 timeline.cameras.removeAll { $0.tick == tick }
                 timeline.cameras.append(key)

@@ -54,6 +54,7 @@ struct SoftwareLighting: Sendable {
     let reflection: HDRFrame?
     let right, up, forward: V3
     let projectionScale: V2
+    let orthographic: Bool
     private let density, sunSpread: Float
     private let lights: [LocalLight]
     private let pointLinkBits: [UInt32]
@@ -118,6 +119,7 @@ struct SoftwareLighting: Sendable {
         right = camera.right
         up = camera.up
         forward = camera.forward
+        orthographic = camera.isOrthographic
         projectionScale = V2(repeating: 0.5) / extent
         self.shadows = shadows
         self.volumes = scene.volumes
@@ -256,7 +258,7 @@ struct SoftwareLighting: Sendable {
             ?? V3(0.32,0.42,0.63) * (0.18 + 0.82*softwareSmooth(0,0.4,sun.y))
         let env = imageLighting?.skyRadiance(r,lod:2.6) ?? Self.skylight(r, mu: saturate(dot(r, sun)), day: day)
         var local = V3.zero
-        let uv = V2(repeating:0.5) + V2(dot(right,p),-dot(up,p)) * projectionScale / max(0.000001,dot(forward,p))
+        let uv = V2(repeating:0.5) + V2(dot(right,p),-dot(up,p)) * projectionScale / (orthographic ? 1 : max(0.000001,dot(forward,p)))
         var mask = grid.mask(at: uv)
         while mask != 0 {
             let light = lights[mask.trailingZeroBitCount]
@@ -441,7 +443,7 @@ struct SoftwareLighting: Sendable {
         var result = visible > 0 ? brdf(sun, spread: sunSpread) * radiance * visible : V3.zero
         if lights.isEmpty && (emitters == nil || own == nil) && areaLights == nil { return result }
         let uv = V2(repeating: 0.5) + V2(dot(right, position), -dot(up, position)) * projectionScale /
-            max(0.000001, dot(forward, position))
+            (orthographic ? 1 : max(0.000001, dot(forward, position)))
         if let emitters, let own {
             result += emitters.light(at: position, uv: uv, normal: normal, geometric: geometric ?? normal, view: view,
                                      own: own, diffuse: diffuse, f0: f0, roughness: roughness,
@@ -642,7 +644,7 @@ struct SoftwareLighting: Sendable {
         color += brdf(sun, visible: vis) * radiance
 
         let uv = V2(repeating: 0.5) + V2(dot(right, position), -dot(up, position)) * projectionScale /
-            max(0.000001, dot(forward, position))
+            (orthographic ? 1 : max(0.000001, dot(forward, position)))
         var mask = lights.isEmpty ? 0 : grid.mask(at: uv)
         while mask != 0 {
             let index = mask.trailingZeroBitCount

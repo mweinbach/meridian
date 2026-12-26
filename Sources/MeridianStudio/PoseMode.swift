@@ -204,6 +204,7 @@ extension Editor {
         let low = points.reduce(first) { pointwiseMin($0, $1) }, high = points.reduce(first) { pointwiseMax($0, $1) }
         let center = (low + high) / 2, radius = max(0.15, Float(((high - low) * (high - low)).sum().squareRoot() / 2))
         var camera = game.camera
+        if camera.isOrthographic { camera.orthographicHeight = max(0.5, radius * 2.8) }
         camera.position = center - D3(camera.forward * max(0.5, radius * 1.4 / sinf(camera.fovY * 0.5)))
         navigate(camera)
     }

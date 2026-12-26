@@ -661,7 +661,7 @@ extension Draw {
     func windowed(camera: Camera, slopes: V2) -> Draw {
         guard let partition = mesh.live?.partition else { return self }
         let frustum = RasterFrustum(self, right: camera.right, up: camera.up, forward: camera.forward,
-                                    slopes: slopes, near: camera.near, far: camera.far)
+                                    slopes: slopes, near: camera.near, far: camera.far, orthographic: camera.isOrthographic)
         var found = [RasterSpan]()
         partition.select(mesh, view: frustum, into: &found)
         var runs = found.map(\.indices)

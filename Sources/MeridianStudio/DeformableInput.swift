@@ -114,7 +114,7 @@ import Meridian
         case .box(let start, _, let mode)?:
             drag = .box(start: start, end: p, mode: mode)
         case .point(let index, let plane)?:
-            let eye = view.camera.position, ray = view.ray(p), normal = D3(view.camera.forward)
+            let eye = view.origin(p), ray = view.ray(p), normal = D3(view.camera.forward)
             let denominator = (ray * normal).sum()
             guard abs(denominator) > 1e-4 else { return true }
             let t = ((plane - eye) * normal).sum() / denominator

@@ -35,7 +35,7 @@ extension Catalog {
             "clamp": "path-tracer indirect firefly clamp, > 0 and <= 65504 (requires samples)",
             "sequence": "optional cutscene to start on an isolated copy (live render only)",
             "ticks": "advance the live preview copy by 0...216000 ticks (live render only)",
-            "viewpoint": "private camera override {position, lookAt, fovY?, lens?} (live render only)",
+            "viewpoint": "private camera override {position, lookAt, orthographicHeight?, fovY?, lens?} (live render only)",
             "matteSamples": "Cryptomatte coverage samples per pixel axis, 1...8, default 3 (live render only)"
         ]),
         "inspectLUT": Operation("Parse and validate an Adobe/Iridas 3D .cube LUT file inside the workspace, returning title, size, domain bounds and SHA-256 digest.", required: ["path"], [

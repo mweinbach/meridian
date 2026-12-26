@@ -73,6 +73,7 @@ extension Editor {
         let span = high - low
         let radius = max(0.15, Float((span * span).sum().squareRoot() / 2))
         var camera = game.camera
+        if camera.isOrthographic { camera.orthographicHeight = max(0.5, radius * 2.8) }
         camera.position = center - D3(camera.forward * max(0.5, radius * 1.4 / sinf(camera.fovY * 0.5)))
         navigate(camera)
     }

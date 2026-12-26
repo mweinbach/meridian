@@ -687,17 +687,26 @@ struct Inspector: View {
             vector("Position · m", game.camera.position) { axis, v in updateCamera { $0.position[axis] = v } }
             number("Yaw · °", Double(game.camera.yaw) * 180 / .pi) { v in updateCamera { $0.yaw = Float(v * .pi / 180) } }
             number("Pitch · °", Double(game.camera.pitch) * 180 / .pi) { v in updateCamera { $0.pitch = Float(v * .pi / 180) } }
-            number("Vertical FOV · °", Double(game.camera.fovY) * 180 / .pi) { v in updateCamera { $0.fovY = Float(v * .pi / 180) } }
+            Toggle("Orthographic", isOn: Binding(get: { game.camera.isOrthographic }, set: { enabled in
+                updateCamera { $0.orthographicHeight = enabled ? $0.frameHeight(at: 10) : nil }
+            }))
+            if let height = game.camera.orthographicHeight {
+                number("Vertical span · m", Double(height)) { v in updateCamera { $0.orthographicHeight = Float(v) } }
+            } else {
+                number("Vertical FOV · °", Double(game.camera.fovY) * 180 / .pi) { v in updateCamera { $0.fovY = Float(v * .pi / 180) } }
+            }
             number("Near clip · m", Double(game.camera.near)) { v in updateCamera { $0.near = Float(v) } }
             number("Far clip · m", Double(game.camera.far)) { v in updateCamera { $0.far = Float(v) } }
-            LensPanel(lens: game.camera.lens, targeted: false) { lens in updateCamera { $0.lens = lens } }
+            if !game.camera.isOrthographic {
+                LensPanel(lens: game.camera.lens, targeted: false) { lens in updateCamera { $0.lens = lens } }
+            }
         }
     }
 
     private func updateCamera(_ change: (inout Camera) -> Void) {
         var camera = editor.game.camera
         change(&camera)
-        guard camera.isValid else { editor.message = "Invalid camera. Check pitch, FOV and clipping planes."; return }
+        guard camera.isValid else { editor.message = "Check the camera angles, projection and clipping planes."; return }
         editor.edit { $0.camera = camera }
     }
 

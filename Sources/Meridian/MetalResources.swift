@@ -277,6 +277,7 @@ private struct ShadowReceivers {
 
     init(camera: Camera, mirror: Camera?, sun: V3, aspect: Float) {
         func planes(_ view: Camera) -> [V4] {
+            guard !view.isOrthographic else { return [] }
             let origin = V3(view.position-camera.position)
             let y = tanf(0.5 * view.fovY)
             let w = view.right * (y*aspect), h = view.up * y, f = view.forward
@@ -369,7 +370,10 @@ private struct ShadowVolume {
 struct FrameUniforms {
     private let right, up, forward, sun, radiance, origin, effects, viewport: V4
     /// Invert cameraClip's finite reverse-Z projection after rasterization.
-    var inverseDepth: V2 { V2(1/forward.w-1/sun.w,1/sun.w) }
+    var inverseDepth: V2 {
+        // A negative slope encodes linear reverse Z, positive encodes reciprocal Z.
+        diffuse.8.w != 0 ? V2(forward.w - sun.w, sun.w) : V2(1/forward.w-1/sun.w,1/sun.w)
+    }
     private var shadowX, shadowY, shadowZ: V4
     private let farX, farY, farZ, climate, optics: V4
     private let storm, sea, skin, shafts, probeGain, probeOptions: V4
@@ -392,7 +396,7 @@ struct FrameUniforms {
     fileprivate init(_ scene: RenderScene, aspect: Float, width: Int, height: Int,
                      shadow: ShadowVolume, wide: ShadowVolume? = nil, eye: D3, hasReflection: Bool) {
         let camera = scene.camera, position = camera.position
-        let extent = tanf(camera.fovY * 0.5)
+        let extent = camera.verticalExtent
         right = V4(camera.right, extent * aspect)
         up = V4(camera.up, extent)
         forward = V4(camera.forward, camera.near)
@@ -412,6 +416,9 @@ struct FrameUniforms {
         optics = scene.camera.opticalParameters(height: height)
         let axis = scene.ocean?.detailAxis ?? .zero
         // The unused alpha lanes hold the ocean axis and water clock.
+        // The last diffuse alpha is unused by lighting. Share the mode with
+        // all Metal stages without changing the constant buffer layout.
+        let parallel: Float = camera.isOrthographic ? 1 : 0
         let waterTime = scene.waterTime
         let basin = scene.basinControls
         if let lighting = scene.imageLighting {
@@ -419,12 +426,12 @@ struct FrameUniforms {
             probeOptions = V4(lighting.cosine, lighting.sine, lighting.sky.background, lighting.sky.blur)
             let c = lighting.probe.diffuse
             diffuse = (V4(c[0], lighting.sky.horizon ?? 0), V4(c[1], axis.x), V4(c[2], axis.y), V4(c[3], waterTime), V4(c[4], basin.x),
-                       V4(c[5], basin.y), V4(c[6], basin.z), V4(c[7], basin.w), V4(c[8], 0))
+                       V4(c[5], basin.y), V4(c[6], basin.z), V4(c[7], basin.w), V4(c[8], parallel))
         } else {
             probeGain = V4(0, 0, 0, -1)
             probeOptions = .zero
             diffuse = (.zero, V4(0, 0, 0, axis.x), V4(0, 0, 0, axis.y), V4(0, 0, 0, waterTime),
-                       V4(0,0,0,basin.x), V4(0,0,0,basin.y), V4(0,0,0,basin.z), V4(0,0,0,basin.w), .zero)
+                       V4(0,0,0,basin.x), V4(0,0,0,basin.y), V4(0,0,0,basin.z), V4(0,0,0,basin.w), V4(0,0,0,parallel))
         }
         let center = shadow.center - V3(position - eye)
         shadowX = V4(shadow.x, -dot(center, shadow.x)) / shadow.halfWidth
@@ -791,7 +798,7 @@ struct MetalFrame {
         optics = scene.camera.needsOpticalPass(draws, height: height) ? scene.camera.opticalParameters(height: height) : nil
         grade = scene.effects?.cameraParameters(scene.camera, height: height)
         ambientOcclusion = scene.clipBelowWater ? nil : scene.effects?.activeAmbientOcclusion
-        focal = 0.5 * Float(height) / tanf(scene.camera.fovY * 0.5)
+        focal = 0.5 * Float(height) / scene.camera.verticalExtent
         let mirror = visible.contains { $0.material.kind == .water } ? scene.reflection() : nil
         let scale = min(0.5, 1024 / Float(max(width, height)))
         reflectionWidth = max(1, Int((Float(width) * scale).rounded()))

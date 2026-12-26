@@ -18,11 +18,13 @@ constant float2 lensDisk[20] = { \(meridianOpticalTaps) };
 // of the secant from the same full-precision reverse-Z surface.
 struct CameraFinishUniforms { float4 params; float2 inverseDepth; };
 float viewDepth(depth2d<float> depth, int2 p, float2 inverseDepth) {
-    return 1.0f / fma(depth.read(uint2(p)),inverseDepth.x,inverseDepth.y);
+    float value = fma(depth.read(uint2(p)),inverseDepth.x,inverseDepth.y);
+    return inverseDepth.x < 0.0f ? value : 1.0f / value;
 }
 float3 viewDelta(depth2d<float> depth, int2 pixel, int2 d, int2 size, float z, float f, float2 inverseDepth) {
     int2 p = clamp(pixel + d, int2(0), size - 1);
     float w = viewDepth(depth,p,inverseDepth), diff = w-z;
+    if (inverseDepth.x < 0.0f) return float3(float2(p - pixel) / f, diff);
     float2 xy = (float2(pixel) + 0.5f - float2(size) * 0.5f) * diff + float2(p - pixel) * w;
     return float3(xy / f, diff);
 }
@@ -49,7 +51,7 @@ fragment float4 cameraFinish(Screen in [[stage_in]], texture2d<float, access::re
         float3 d = viewDelta(depth,p,int2(0,span),size,z,params.x,projection);
         float band = 0.0022f * z;
         float3 n = unit(cross(viewTangent(u,d,band), viewTangent(l,r,band)));
-        float radius = clamp(0.156f * params.x / z, 3.0f, 144.0f);
+        float radius = clamp(0.156f * params.x / (projection.x < 0.0f ? 1.0f : z), 3.0f, 144.0f);
         float occ = 0;
         for (uint i = 0; i < 20; ++i) {
             float2 point = lensDisk[i];

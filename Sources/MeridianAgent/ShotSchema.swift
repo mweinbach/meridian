@@ -73,6 +73,10 @@ extension MCPServer {
         case _ where (operation == "editClip" || operation == "shotEntry")
                 && ["start", "end", "trimStart", "trimEnd", "dissolve", "fadeIn", "fadeOut"].contains(name):
             return number(0, 5_184_000, integer: true)
+        case "orthographicHeight":
+            var span = number(1e-5, 1e9)
+            if operation == "camera" { span["type"] = .array([.string("number"), .string("null")]) }
+            return span
         case "fovY" where operation == "cameraRig": return number(0.01, 3.13)
         case "focalLength" where operation == "cameraRig": return number(1, 5000)
         case "fStop" where operation == "cameraRig": return number(0.7, 64)

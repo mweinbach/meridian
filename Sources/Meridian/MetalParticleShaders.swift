@@ -7,7 +7,7 @@ import MetalKit
 struct ParticleFrameGPU: BitwiseCopyable, Sendable {
     var right: V4     // xyz = camera right, w = tan(fovX/2)
     var up: V4        // xyz = camera up, w = tan(fovY/2)
-    var forward: V4   // xyz = camera forward, w = near
+    var forward: V4   // xyz = camera forward, w = near (negative for parallel projection)
     var sun: V4       // xyz = sun direction, w = far
     var radiance: V4  // xyz = sun color, w = fog density
     var skyUp: V4     // xyz = hemisphere ambient up, w = clipBelowWater (0/1)
@@ -16,7 +16,7 @@ struct ParticleFrameGPU: BitwiseCopyable, Sendable {
     init(_ scene: RenderScene, width: Int, height: Int) {
         let camera = scene.camera
         let aspect = Float(max(1, width)) / Float(max(1, height))
-        let extentY = tanf(camera.fovY * 0.5)
+        let extentY = camera.verticalExtent
         let extentX = extentY * aspect
         let maxSun = max(scene.sunColor.x, max(scene.sunColor.y, scene.sunColor.z))
         let skyGain = min(1.0, max(0.12, maxSun * 0.25))
@@ -24,7 +24,7 @@ struct ParticleFrameGPU: BitwiseCopyable, Sendable {
         let downRGB = V3(0.22, 0.20, 0.18) * skyGain
         right = V4(camera.right, extentX)
         up = V4(camera.up, extentY)
-        forward = V4(camera.forward, camera.near)
+        forward = V4(camera.forward, camera.isOrthographic ? -camera.near : camera.near)
         sun = V4(scene.sunDirection, camera.far)
         radiance = V4(scene.sunColor, scene.fogDensity)
         skyUp = V4(upRGB, scene.clipBelowWater ? 1.0 : 0.0)
@@ -504,6 +504,10 @@ struct ParticleOut {
 
 static inline float4 particleClip(float3 p, constant ParticleFrame &f) {
     float z = dot(p, f.forward.xyz);
+    if (f.forward.w < 0.0f) {
+        float depth = (f.sun.w - z) / (f.sun.w + f.forward.w);
+        return float4(dot(p, f.right.xyz) / f.right.w, dot(p, f.up.xyz) / f.up.w, depth, 1);
+    }
     float depth = f.forward.w * ((f.sun.w - z) / (f.sun.w - f.forward.w));
     return float4(dot(p, f.right.xyz) / f.right.w, dot(p, f.up.xyz) / f.up.w, depth, z);
 }
@@ -652,7 +656,7 @@ fragment float4 particleBillboardFragment(
     if (alpha <= 1e-3f) discard_fragment();
     float fog = f.radiance.w;
     if (fog > 0.0f) {
-        float dist = length(in.relative);
+        float dist = f.forward.w < 0.0f ? dot(in.relative, f.forward.xyz) : length(in.relative);
         float trans = exp(-fog * dist);
         if (b.flags.y != 0u) {
             rgb *= trans;

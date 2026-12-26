@@ -112,16 +112,16 @@ struct MeshOperation {
     /// The view the knife line was last drawn in.
     var cameraAtLine: ViewRays?
 
-    /// The plane through the eye and a line drawn on screen, in the mesh's own space.
+    /// The plane through both pointer rays in the mesh's own space.
     static func plane(through a: V2, _ b: V2, pose: Pose, camera view: ViewRays?) -> (point: V3, normal: V3)? {
         guard let view, span(b - a) > 3 else { return nil }
-        let ra = view.ray(a), rb = view.ray(b)
+        let ra = view.ray(a), rb = view.camera.isOrthographic ? view.origin(b) - view.origin(a) : view.ray(b)
         let n = D3(ra.y * rb.z - ra.z * rb.y, ra.z * rb.x - ra.x * rb.z, ra.x * rb.y - ra.y * rb.x)
         let size = (n * n).sum().squareRoot()
         guard size > 1e-9 else { return nil }
         let inverse = pose.rotation.transposed
-        let reach = ((pose.position - view.camera.position) * ra).sum()
-        let point = inverse(view.camera.position + ra * max(0, reach) - pose.position) / pose.scale
+        let reach = ((pose.position - view.origin(a)) * ra).sum()
+        let point = inverse(view.origin(a) + ra * max(0, reach) - pose.position) / pose.scale
         // A plane normal maps by the inverse transpose: scale it instead of dividing.
         let normal = inverse(n / size) * pose.scale
         return (V3(point), normalized(V3(normal)))
@@ -148,7 +148,7 @@ struct MeshOperation {
 extension ViewRays {
     /// Parameter along the line through `origin` closest to the pixel's ray.
     func parameter(_ p: V2, origin: D3, axis a: D3) -> Double? {
-        let d = ray(p), w = camera.position - origin
+        let d = ray(p), w = self.origin(p) - origin
         let b = (a * d).sum(), denominator = 1 - b * b
         guard denominator > 1e-5 else { return nil }
         return ((a * w).sum() - b * (d * w).sum()) / denominator
@@ -156,12 +156,11 @@ extension ViewRays {
 
     /// World metres one point of pointer travel covers at a world position.
     func metres(at point: D3) -> Double {
-        let depth = max(Double(camera.near), (V3(point - camera.position) * camera.forward).sum().doubleValue)
-        return depth / Double(0.5 * size.y / tanf(camera.fovY * 0.5))
+        let depth = max(camera.near, dot(V3(point - camera.position), camera.forward))
+        return Double(camera.frameHeight(at: depth)) / Double(max(1, size.y))
     }
 }
 
-private extension Float { var doubleValue: Double { Double(self) } }
 private func span(_ v: V2) -> Float { (v.x * v.x + v.y * v.y).squareRoot() }
 
 /// A world-space transform of selected elements, written as the mesh-space `transform` edit.

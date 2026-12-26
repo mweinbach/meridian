@@ -4,6 +4,7 @@ import Meridian
 extension Catalog {
     static let viewpoint = Operation("Preview from an independent camera. Omit lens for pinhole. A lens can focus on lookAt.", required: ["position", "lookAt"], [
         "position": "world-space eye", "lookAt": "world-space aim and optional autofocus point",
+        "orthographicHeight": "parallel projection vertical span in metres, omit fovY and lens",
         "fovY": "vertical field of view in radians", "near": "near plane", "far": "far plane", "lens": "thin-lens settings"
     ])
     static let reach = Operation("Bend a named limb using a model-space goal and optional pole.", required: ["root", "joint", "end", "target"], [
@@ -31,9 +32,14 @@ extension Arguments {
             guard range > 1e-8, range.isFinite else { throw Fault("Choose distinct eye and aim positions") }
             var lens: CameraLens? = try a.patch("lens", nil, schema: Catalog.lens)
             if lens?.focusDistance == nil { lens?.focusDistance = Float(range) }
+            let height = try a.fields["orthographicHeight"].map { _ in try a.float("orthographicHeight", default: 1) }
+            if height != nil && (a.fields["fovY"] != nil || lens != nil) {
+                throw Fault("Give orthographicHeight alone for a parallel preview")
+            }
             let camera = try Camera(position: eye, yaw: Float(atan2(aim.x, -aim.z)), pitch: Float(atan2(aim.y, radial)),
                                     fovY: a.float("fovY", default: original.fovY), near: a.float("near", default: original.near),
-                                    far: a.float("far", default: original.far), lens: lens)
+                                    far: a.float("far", default: original.far), lens: lens,
+                                    orthographicHeight: height)
             guard camera.isValid else { throw Fault("Invalid preview camera") }
             return camera
         }

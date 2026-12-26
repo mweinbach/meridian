@@ -6,6 +6,7 @@ public struct CameraKey: Codable, Equatable, Sendable, TimelineKey {
     public var tick: Int
     public var position: D3
     public var yaw, pitch, fovY: Float?
+    public var orthographicHeight: Float?
     public var anchor, target: String?
     public var aimOffset: D3?
     public var lens: CameraLens?
@@ -13,12 +14,13 @@ public struct CameraKey: Codable, Equatable, Sendable, TimelineKey {
 
     public init(tick: Int, position: D3, yaw: Float = 0, pitch: Float = 0, fovY: Float = 1.05,
                 anchor: String? = nil, target: String? = nil, aimOffset: D3? = nil,
-                interpolation: Interpolation = .linear, lens: CameraLens? = nil) {
+                interpolation: Interpolation = .linear, lens: CameraLens? = nil, orthographicHeight: Float? = nil) {
         self.tick = tick
         self.position = position
         self.yaw = yaw
         self.pitch = pitch
         self.fovY = fovY
+        self.orthographicHeight = orthographicHeight
         self.anchor = anchor
         self.target = target
         self.aimOffset = aimOffset
@@ -27,7 +29,7 @@ public struct CameraKey: Codable, Equatable, Sendable, TimelineKey {
     }
 
     var isValid: Bool {
-        Camera(position: position, yaw: yaw ?? 0, pitch: pitch ?? 0, fovY: fovY ?? 1.05).isValid
+        Camera(position: position, yaw: yaw ?? 0, pitch: pitch ?? 0, fovY: fovY ?? 1.05, orthographicHeight: orthographicHeight).isValid
             && aimOffset?.inWorld != false && (target != nil || aimOffset == nil) && lens?.isValid != false
     }
 
@@ -37,6 +39,7 @@ public struct CameraKey: Codable, Equatable, Sendable, TimelineKey {
         result.yaw = yaw ?? 0
         result.pitch = pitch ?? 0
         result.fovY = fovY ?? game.camera.fovY
+        result.orthographicHeight = orthographicHeight
         result.lens = lens
         result.roll = nil
         if let anchor, let parent = game.presentedEntity(anchor) {

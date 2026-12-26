@@ -22,10 +22,10 @@ import Meridian
         var result = Outline()
         guard editor.physicsTools.showColliders else { return result }
         let game = editor.game, camera = view.camera
-        let focal = Double(0.5 * view.size.y / tanf(camera.fovY * 0.5)), forward = D3(camera.forward)
+        let forward = D3(camera.forward)
         func pixels(_ radius: Double, at point: D3) -> CGFloat? {
             let depth = ((point - camera.position) * forward).sum()
-            return depth > 0 ? CGFloat(radius * focal / depth) : nil
+            return depth > 0 ? CGFloat(radius / view.metres(at: point)) : nil
         }
         for id in editor.selectedIDs {
             guard let settings = game.entities[id]?.deformable, let points = game.deformableParticles(id), !points.isEmpty

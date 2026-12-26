@@ -48,7 +48,19 @@ final class QuadViewTests: XCTestCase {
 
         XCTAssertLessThan(top.forward.y, -0.999)
         XCTAssertGreaterThan(top.position.y, pivot.y + 100)
-        XCTAssertEqual(top.fovY, QuadViewCamera.orthographicFOV, accuracy: 1e-6)
+        for camera in [top, front, right] {
+            XCTAssertEqual(camera.orthographicHeight, 12)
+            let rays = ViewRays(camera: camera, size: V2(600, 400))
+            let start = V2(300, 200), end = V2(400, 160)
+            let shift = rays.offset(from: start, to: end, pivot: pivot, constraint: .free, frame: .identity)
+            XCTAssertEqual((shift * D3(camera.right)).sum(), 3, accuracy: 1e-4)
+            XCTAssertEqual((shift * D3(camera.up)).sum(), 1.2, accuracy: 1e-4)
+            let q = rays.project(pivot + shift + D3(camera.forward) * 50)
+            XCTAssertEqual(q?.x ?? 0, end.x, accuracy: 0.001)
+            XCTAssertEqual(q?.y ?? 0, end.y, accuracy: 0.001)
+            let axis = rays.offset(from: start, to: end, pivot: pivot, constraint: .axis(0), frame: .identity)
+            if abs(camera.right.x) > 0.99 { XCTAssertEqual(axis.x, 3, accuracy: 1e-4) }
+        }
 
         XCTAssertLessThan(front.forward.z, -0.999)
         XCTAssertGreaterThan(front.position.z, pivot.z + 100)
@@ -57,6 +69,27 @@ final class QuadViewTests: XCTestCase {
         XCTAssertGreaterThan(right.position.x, pivot.x + 100)
 
         XCTAssertEqual(persp, custom)
+    }
+
+    func testQuadViewZoomKeepsPivotAndPanTracksPointer() throws {
+        let size = V2(640, 400), pivot = D3(10, 5, 11)
+        var state = QuadViewState()
+        state.distance = 10
+        let p = V2(55, -27)
+        for pane in QuadViewPane.allCases where pane.isOrthographic {
+            let delta = QuadViewCamera.panOffset(for: pane, delta: p, paneHeight: 400, distance: state.distance)
+            let camera = QuadViewCamera.camera(for: pane, around: pivot + delta, distance: state.distance, aspect: 1.6)
+            let rays = ViewRays(camera: camera, size: size)
+            let pixel = try XCTUnwrap(rays.project(pivot))
+            XCTAssertEqual(pixel.x, 320 + p.x, accuracy: 0.001)
+            XCTAssertEqual(pixel.y, 200 + p.y, accuracy: 0.001)
+        }
+        state.zoom(by: 0.5)
+        let zoom = QuadViewCamera.camera(for: .front, around: pivot, distance: state.distance, aspect: 1.6)
+        XCTAssertEqual(zoom.orthographicHeight, 5)
+        let before = QuadViewCamera.camera(for: .front, around: pivot, distance: 10, aspect: 1.6)
+        XCTAssertEqual(zoom.position, before.position, "Only the height changes on zoom")
+        XCTAssertEqual(try XCTUnwrap(zoom.project(pivot, aspect: 1.6)).uv, V2(0.5, 0.5))
     }
 
     func testQuadViewZoomClampingAndPanOffset() {

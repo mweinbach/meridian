@@ -5,14 +5,16 @@ import Foundation
 struct RasterFrustum {
     let x, y, z, offset: V3
     let slopes: V2
+    let orthographic: Bool
     let near, far, margin: Float
 
-    init(_ draw: Draw, right: V3, up: V3, forward: V3, slopes: V2, near: Float, far: Float) {
+    init(_ draw: Draw, right: V3, up: V3, forward: V3, slopes: V2, near: Float, far: Float, orthographic: Bool = false) {
         x = draw.unrotate(right) * draw.scale
         y = draw.unrotate(up) * draw.scale
         z = draw.unrotate(forward) * draw.scale
         offset = V3(dot(draw.offset, right), dot(draw.offset, up), dot(draw.offset, forward))
         self.slopes = slopes
+        self.orthographic = orthographic
         self.near = near
         self.far = far
         // Allow for cancellation on assets exported far from their pivot.
@@ -29,8 +31,10 @@ struct RasterFrustum {
         let p = V2(abs(dot(center, x) + offset.x), abs(dot(center, y) + offset.y))
         let d = V2(dot(half, pointwiseMax(x, -x)), dot(half, pointwiseMax(y, -y))) + margin
         let low = p - d, high = p + d
-        guard low.x <= last * slopes.x, low.y <= last * slopes.y else { return nil }
-        let inside = first >= near && last <= far && high.x <= first * slopes.x && high.y <= first * slopes.y
+        let outsideLimit = orthographic ? slopes : last * slopes
+        let insideLimit = orthographic ? slopes : first * slopes
+        guard low.x <= outsideLimit.x, low.y <= outsideLimit.y else { return nil }
+        let inside = first >= near && last <= far && high.x <= insideLimit.x && high.y <= insideLimit.y
         return (first, high, inside)
     }
 }

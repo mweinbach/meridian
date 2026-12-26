@@ -69,7 +69,7 @@ extension Editor {
 
     /// The pointer's ray in the sculpted object's space.
     func sculptRay(_ p: V2, view: ViewRays) -> (origin: V3, direction: V3) {
-        (sculptObjectPoint(view.camera.position), sculptObjectDirection(view.ray(p)))
+        (sculptObjectPoint(view.origin(p)), sculptObjectDirection(view.ray(p)))
     }
 
     /// The surface under a pixel, past hidden groups.
@@ -100,8 +100,7 @@ extension Editor {
         } else {
             avgScale = 1
         }
-        let focal = 0.5 * view.size.y / tanf(camera.fovY * 0.5)
-        return length * avgScale * focal / depth
+        return length * avgScale * view.size.y / camera.frameHeight(at: depth)
     }
 
     func sculptPointerMoved(_ p: V2, view: ViewRays) -> Bool {

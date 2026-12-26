@@ -1111,6 +1111,7 @@ enum StudioError: LocalizedError {
         let aspect = Float(max(1, size.width) / max(1, size.height))
         let extent = max(wall.scale.x / aspect, wall.scale.y)
         let distance = max(1, 0.7 * extent / tanf(camera.fovY / 2)) + wall.scale.z / 2
+        if camera.isOrthographic { camera.orthographicHeight = max(0.5, 1.4 * extent) }
         camera.position = wall.position - D3(camera.forward * distance)
         navigate(camera)
     }
@@ -1254,7 +1255,12 @@ enum StudioError: LocalizedError {
                 radius = Meridian.length(tank.size) * 0.5
             } else { radius = meshSize(item.mesh) * world.visualScale.max() }
         }
-        let distance = max(1, radius * 1.3 / sinf(camera.fovY * 0.5))
+        let distance = camera.isOrthographic
+            ? min(camera.far - radius, max(camera.near + radius, 2 * radius))
+            : max(1, radius * 1.3 / sinf(camera.fovY * 0.5))
+        if camera.isOrthographic {
+            camera.orthographicHeight = min(Camera.heightRange.upperBound, max(0.5, 2.6 * radius))
+        }
         camera.position = point - D3(camera.forward * distance)
         navigate(camera)
         focusViewport()

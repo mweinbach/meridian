@@ -6,6 +6,8 @@ public struct CameraRig: Codable, Equatable, Sendable {
     public static let defaultSensorHeightMM: Float = 24
     /// Vertical field of view in radians. Exclusive with `focalLength`.
     public var fovY: Float?
+    /// Vertical span in world metres for a parallel projection.
+    public var orthographicHeight: Float?
     /// Lens focal length in millimetres against `sensorHeightMM`.
     public var focalLength: Float?
     public var sensorHeightMM: Float?
@@ -21,8 +23,9 @@ public struct CameraRig: Codable, Equatable, Sendable {
 
     public init(fovY: Float? = nil, focalLength: Float? = nil, sensorHeightMM: Float? = nil, fStop: Float? = nil,
                 focusDistance: Float? = nil, focusTarget: String? = nil, focusOffset: D3? = nil,
-                near: Float? = nil, far: Float? = nil) {
+                near: Float? = nil, far: Float? = nil, orthographicHeight: Float? = nil) {
         self.fovY = fovY
+        self.orthographicHeight = orthographicHeight
         self.focalLength = focalLength
         self.sensorHeightMM = sensorHeightMM
         self.fStop = fStop
@@ -46,6 +49,12 @@ public struct CameraRig: Codable, Equatable, Sendable {
     }
 
     public var problem: String? {
+        if let orthographicHeight {
+            if !Camera.heightRange.contains(orthographicHeight) { return "orthographicHeight must be 0.00001...1e9 m" }
+            if fovY != nil || focalLength != nil || fStop != nil {
+                return "Choose orthographicHeight or the perspective lens controls"
+            }
+        }
         if fovY != nil && focalLength != nil { return "Give fovY or focalLength, not both" }
         if let fovY, !(0.01...3.13).contains(fovY) { return "fovY must be 0.01...3.13 radians" }
         if let focalLength, !(1...5000).contains(focalLength) { return "focalLength must be 1...5000 mm" }
@@ -69,6 +78,10 @@ public struct CameraRig: Codable, Equatable, Sendable {
     /// A track may only write the field of view the rig is authored with.
     static func trackProblem(_ path: String, on entity: Entity) -> String? {
         guard let rig = entity.camera else { return "\(path) needs a camera on \(entity.id)" }
+        if path == "camera.orthographicHeight" && rig.orthographicHeight == nil { return "Set orthographicHeight before animating it" }
+        if rig.orthographicHeight != nil && ["camera.fovY", "camera.focalLength", "camera.fStop"].contains(path) {
+            return "Animate camera.orthographicHeight on an orthographic camera"
+        }
         if path == "camera.fovY" && rig.focalLength != nil { return "\(entity.id) uses focalLength; animate camera.focalLength" }
         if path == "camera.focalLength" && rig.focalLength == nil { return "\(entity.id) uses fovY; set focalLength to animate it" }
         return nil
@@ -113,7 +126,7 @@ extension Game {
         let basis = Basis(posed), forward = basis.rotate(D3(0, 0, -1))
         var eye = Camera(position: posed.position, yaw: Float(atan2(forward.x, -forward.z)),
                          pitch: Float(asin(min(1, max(-1, forward.y)))), fovY: rig.verticalFieldOfView,
-                         near: rig.near ?? camera.near, far: rig.far ?? camera.far)
+                         near: rig.near ?? camera.near, far: rig.far ?? camera.far, orthographicHeight: rig.orthographicHeight)
         eye.roll = Camera.roll(of: basis, level: eye)
         if let fStop = rig.fStop {
             var focus = rig.focusDistance ?? 5
