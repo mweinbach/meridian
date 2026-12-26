@@ -26,6 +26,7 @@ extension Editor {
         let radius = max(0.0001, 0.54 * hypot(high.x - low.x, high.y - low.y))
         var garment = item.garment ?? GarmentSettings(parts: [driver], pinY: pin, hemY: hem)
         garment.parts = [driver] + garment.parts.dropFirst().filter { $0 != driver }
+        garment.rigidParts.removeAll { $0 == driver }
         garment.pinY = pin
         garment.hemY = hem
         garment.center = (low + high) * 0.5
@@ -81,7 +82,8 @@ extension Inspector {
                 }.lineLimit(1)
             }
             if let garment = item.garment, let driver {
-                garmentLayers(garment, model: model, driver: driver, skinned: skinned)
+                garmentLayers(garment, model: model, driver: driver)
+                garmentCollisionSettings(garment)
                 choice("Fabric", value: garment.fabric.rawValue, options: FabricSettings.Preset.allCases.map(\.rawValue),
                        optional: false) { name in
                     if let name, let preset = FabricSettings.Preset(rawValue: name) {
@@ -103,8 +105,28 @@ extension Inspector {
         }.controlSize(.small)
     }
 
-    private func garmentLayers(_ garment: GarmentSettings, model: Model, driver: Int, skinned: [Int]) -> some View {
-        let available = skinned.filter { !garment.parts.contains($0) }
+    private func garmentCollisionSettings(_ garment: GarmentSettings) -> some View {
+        DisclosureGroup("Cage and contacts") {
+            Toggle("World collisions", isOn: Binding(get: { garment.collisions }, set: { on in
+                editor.updateGarment { $0.collisions = on }
+            }))
+            Toggle("Self contact", isOn: Binding(get: { garment.selfCollision }, set: { on in
+                editor.updateGarment { $0.selfCollision = on }
+            }))
+            Stepper("Contact layer  \(garment.contactLayer)", value: Binding(get: { garment.contactLayer }, set: { layer in
+                editor.updateGarment { $0.contactLayer = layer }
+            }), in: 0...15).help("Higher layers move around lower layers on other garments.")
+            Toggle("Open panel", isOn: Binding(get: { garment.openSeam != nil }, set: { on in
+                editor.updateGarment { $0.openSeam = on ? 0 : nil }
+            }))
+            if let angle = garment.openSeam {
+                number("Cut angle · rad", Double(angle)) { v in editor.updateGarment { $0.openSeam = Float(v) } }
+            }
+        }
+    }
+
+    private func garmentLayers(_ garment: GarmentSettings, model: Model, driver: Int) -> some View {
+        let available = model.parts.indices.filter { !garment.parts.contains($0) }
         return DisclosureGroup("Layers  ·  \(garment.parts.count)") {
             ForEach(garment.parts, id: \.self) { part in
                 HStack {
@@ -114,10 +136,23 @@ extension Inspector {
                         Text("Driver").foregroundStyle(Ink.muted)
                     } else {
                         GlyphButton("minus.circle", "Remove layer \(part + 1)") {
-                            editor.updateGarment { $0.parts.removeAll { $0 == part } }
+                            editor.updateGarment {
+                                $0.parts.removeAll { $0 == part }
+                                $0.rigidParts.removeAll { $0 == part }
+                            }
                         }
                     }
                 }
+            }
+            ForEach(Array(garment.parts.dropFirst()), id: \.self) { part in
+                Toggle("Rigid · \(partName(part, in: model))", isOn: Binding(get: {
+                    garment.rigidParts.contains(part)
+                }, set: { on in
+                    editor.updateGarment { settings in
+                        settings.rigidParts.removeAll { $0 == part }
+                        if on { settings.rigidParts.append(part) }
+                    }
+                }))
             }
             Menu("Add layer") {
                 ForEach(available, id: \.self) { part in

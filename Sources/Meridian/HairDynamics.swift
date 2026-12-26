@@ -27,20 +27,23 @@ struct HairMotion: Codable, Sendable {
             particles.allSatisfy { length($0.point) <= 1e8 && length($0.prior) <= 1e8 }
     }
 
-    mutating func step(_ entity: Entity, rig: HairBinding, tick: Int, wind: V3, wetness: Float, worldGravity: Float) {
+    mutating func step(_ entity: Entity, rig: HairBinding, tick: Int, wind: V3, wetness: Float, worldGravity: Float,
+                       contacts: WearableContacts? = nil) {
         let basis = Basis(entity)
         let settings = entity.hair ?? HairSettings()
         let anchor = entity.position + basis.y * Double(rig.anchorHeight * entity.scale.y)
         let velocity = V3((anchor - (previous ?? anchor)) * 60)
+        let oldBasis = previousAngles.map { Basis(pitch: $0.x, yaw: $0.y, roll: $0.z) } ?? basis
+        let oldAnchor = previous ?? anchor
         previous = anchor.inWorld ? anchor : nil
         let jump = dot(velocity, velocity) > 40000
         let v = jump ? V3.zero : velocity
         let inertia = jump ? V3.zero : (speed - v) * (0.62 / 60)
         speed = v
         var angular = V3.zero
-        if rig.locks != nil {
+        if rig.locks != nil || contacts != nil {
             let angles = V3(entity.pitch ?? 0, entity.yaw, entity.roll ?? 0)
-            if let old = previousAngles, !jump {
+            if let old = previousAngles, !jump, rig.locks != nil {
                 let prior = Basis(pitch: old.x, yaw: old.y, roll: old.z)
                 let x = V3(basis.inverse(prior.x)), y = V3(basis.inverse(prior.y)), z = V3(basis.inverse(prior.z))
                 let turn = V3(y.z - z.y, z.x - x.z, x.y - y.x) * 0.5
@@ -57,6 +60,14 @@ struct HairMotion: Codable, Sendable {
         let time = Float(tick % 216000) / 60
         let damping = (1 - settings.damping) * (1 - wetness * 0.25)
         let spans = GroomRig.spans, knots = GroomRig.knots
+        // Sweep from the old world position, expressed in today's carrier.
+        // Reuse the saved anchor and angles so forks need no contact history.
+        func start(_ p: V3) -> V3 {
+            if jump { return p }
+            let arm = (p - V3(0, rig.anchorHeight, 0)) * entity.scale
+            let relative = (oldAnchor - entity.position) + oldBasis.rotate(D3(arm))
+            return V3(basis.inverse(relative)) / entity.scale
+        }
         particles!.withUnsafeMutableBufferPointer { state in
             for lock in 0..<(rig.points.count / knots) {
                 let root = lock * knots
@@ -89,6 +100,25 @@ struct HairMotion: Codable, Sendable {
                         var point = state[i].point - correction * share
                         for volume in settings.capsules {
                             point = volume.project(point, padding: radius * (1 - Float(j) / Float(spans)))
+                        }
+                        if let contacts, pass == 1 || pass == 3 {
+                            let skin = max(0.001, radius * (1 - 0.85 * Float(j) / Float(spans)))
+                            // A narrow rail may pass between the knots. Share
+                            // one midpoint correction before the final length
+                            // pass, without releasing the fixed root.
+                            if pass == 1 {
+                                let mid = (state[i - 1].point + point) * 0.5
+                                let old = (state[i - 1].prior + state[i].prior) * 0.5
+                                let push = contacts.project(mid, from: start(old), padding: skin) - mid
+                                if j > 1 { state[i - 1].point += push }
+                                point += push * (j == 1 ? 2 : 1)
+                            }
+                            point = contacts.project(point, from: start(state[i].prior), padding: skin)
+                            // A pinned root trapped in a solid cannot satisfy
+                            // both constraints. Keep the lock within reach.
+                            let arm = point - state[i - 1].point
+                            let limit = 1.25 * rig.lengths[i]
+                            if length(arm) > limit { point = state[i - 1].point + normalized(arm) * limit }
                         }
                         state[i].point = point
                     }
@@ -146,10 +176,14 @@ extension Game {
         return rig
     }
 
-    func updateHair() {
+    func updateHair(layers: [WearableSurface] = []) {
         if groomIDs == nil { groomIDs = orderedIDs.filter { (assets.dynamicGuideCount(entities[$0]!.mesh) ?? 0) > 0 } }
         guard let groomIDs, !groomIDs.isEmpty else { return }
         groomMeshes.removeAll(keepingCapacity: true)
+        var fabric = layers
+        if groomIDs.contains(where: { entities[$0]?.hair?.clothCollisions == true }) {
+            appendSheetSurfaces(to: &fabric)
+        }
         let outside = currentEnvironment.weather
         for id in groomIDs {
             guard let entity = presentedEntity(id) else { continue }
@@ -160,8 +194,20 @@ extension Game {
             } else { continue }
             let weather = localWeather(outside, at: entity.position)
             let wind = weather?.wind ?? (terrainEnabled ? V3(1.2, 0, 0.35) : .zero)
+            var contacts: WearableContacts?
+            if let hair = entity.hair, hair.collisions || hair.clothCollisions {
+                var reach: Float = 0
+                for root in stride(from: 0, to: binding.points.count, by: GroomRig.knots) {
+                    var extent = length(binding.points[root])
+                    for j in 1...GroomRig.spans { extent += binding.lengths[root + j] }
+                    reach = max(reach, extent)
+                }
+                contacts = WearableContacts(entity, game: self, reach: reach * entity.scale.max(), solids: hair.collisions,
+                                             surfaces: hair.clothCollisions ? fabric : [])
+            }
             groomMotion[id, default: HairMotion()].step(entity, rig: binding, tick: tick, wind: wind,
-                                                       wetness: weather?.wetness ?? 0, worldGravity: Float(physics.gravity))
+                                                       wetness: weather?.wetness ?? 0, worldGravity: Float(physics.gravity),
+                                                       contacts: contacts)
         }
     }
 

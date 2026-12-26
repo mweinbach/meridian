@@ -1176,9 +1176,9 @@ public final class Game {
                                                slideVelocities: slideVelocities) : nil
         if liquids { advanceBasins() }
         let water = FabricWaterCache(pending: pending)
-        updateGarments(water: water)
-        updateHair()
+        let layers = updateGarments(water: water)
         updateCloth(overlap: overlap, water: water)
+        updateHair(layers: layers)
         if let pending { liquidStates[pending.id] = pending.task.finish() }
         advanceDeformables(coupleBodies: coupleBodies)
         if smokeVolumeCount > 0 { advanceSmokeVolumes() }

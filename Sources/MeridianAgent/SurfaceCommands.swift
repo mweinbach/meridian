@@ -61,7 +61,10 @@ extension Catalog {
         "hemY": "bottom of the simulated region", "center": "XZ center", "radius": "XZ fit radius",
         "maxDisplacement": "maximum offset from the animated surface", "stiffness": "recovery 0...1",
         "damping": "velocity damping 0...1", "windResponse": "multiplier 0...4", "capsules": "bone-relative body contacts",
-        "fabric": "material preset name"
+        "fabric": "material preset name", "collisions": "project against terrain and solid scene props, default false",
+        "selfCollision": "separate nonadjacent folds, default false", "contactLayer": "0...15, outer bands yield to lower layers",
+        "openSeam": "cut at an angle in radians from +Z toward +X, -pi...pi, omit for a closed wrap",
+        "rigidParts": "distinct non-driver entries from parts to move as rigid hardware"
     ])
     static let garmentCapsule = Operation("A joint-driven capsule in character bind coordinates.", required: ["joint", "start", "end", "radius"], [
         "joint": "joint name on this model", "start": "first end in bind space", "end": "last end in bind space",

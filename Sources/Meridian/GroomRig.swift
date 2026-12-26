@@ -31,14 +31,17 @@ public typealias HairCapsule = CollisionCapsule
 public struct HairSettings: Codable, Equatable, Sendable {
     public var stiffness, damping, gravity, windResponse: Float
     public var capsules: [HairCapsule]
+    public var collisions, clothCollisions: Bool
 
     public init(stiffness: Float = 0.52, damping: Float = 0.18, gravity: Float = 1, windResponse: Float = 1,
-                capsules: [HairCapsule] = []) {
+                capsules: [HairCapsule] = [], collisions: Bool = false, clothCollisions: Bool = false) {
         self.stiffness = stiffness
         self.damping = damping
         self.gravity = gravity
         self.windResponse = windResponse
         self.capsules = capsules
+        self.collisions = collisions
+        self.clothCollisions = clothCollisions
     }
 
     public init(from decoder: Decoder) throws {
@@ -49,6 +52,8 @@ public struct HairSettings: Codable, Equatable, Sendable {
         gravity = try c.decodeIfPresent(Float.self, forKey: .gravity) ?? gravity
         windResponse = try c.decodeIfPresent(Float.self, forKey: .windResponse) ?? windResponse
         capsules = try c.decodeIfPresent([HairCapsule].self, forKey: .capsules) ?? capsules
+        collisions = try c.decodeIfPresent(Bool.self, forKey: .collisions) ?? collisions
+        clothCollisions = try c.decodeIfPresent(Bool.self, forKey: .clothCollisions) ?? clothCollisions
     }
 
     var isValid: Bool {

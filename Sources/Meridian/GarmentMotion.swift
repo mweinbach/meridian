@@ -31,9 +31,11 @@ struct GarmentMotion: Codable, Sendable {
         return true
     }
 
+    @discardableResult
     mutating func step(_ entity: Entity, settings: GarmentSettings, rig: GarmentRig, anchors: [V3],
                        capsules: [CollisionCapsule], weather: Weather?, worldGravity: Double = WorldPhysics.standardGravity,
-                       water: FabricWater? = nil) {
+                       water: FabricWater? = nil, contacts: WearableContacts? = nil,
+                       export: Bool = false) -> WearableSurface? {
         let width = GarmentRig.columns, count = GarmentRig.count
         let basis = Basis(entity), prior = Basis(pitch: angles.x, yaw: angles.y, roll: angles.z)
         let shift = V3(basis.inverse(origin - entity.position)) / entity.scale
@@ -75,6 +77,7 @@ struct GarmentMotion: Codable, Sendable {
         var points = anchors
         var previous = anchors
         for i in 0..<width {
+            if !reset && (export || settings.selfCollision) { previous[i] = frame.point(particles[i].anchor) }
             particles[i] = Particle(anchor: anchors[i], offset: .zero, velocity: .zero)
         }
         for i in width..<count {
@@ -85,7 +88,7 @@ struct GarmentMotion: Codable, Sendable {
             previous[i] = oldAnchor + offset
             let relative = velocity - (anchor - oldAnchor)
             let inertia = limited(relative, to: settings.maxDisplacement * 0.65)
-            let tangent = (anchors[GarmentRig.right(i)] - anchors[GarmentRig.left(i)]) * scale
+            let tangent = (anchors[rig.right(i)] - anchors[rig.left(i)]) * scale
             let vertical = (anchors[i - width] - anchors[i + width < count ? i + width : i]) * scale
             let normal = normalized(cross(tangent, vertical))
             let airflow = limited(wind - velocity * scale * 60, to: 28)
@@ -119,6 +122,7 @@ struct GarmentMotion: Codable, Sendable {
         // Project against the animated lengths. Rest-pose distances would
         // fight the stride every time the legs separate.
         let lengths = rig.links.map { length(anchors[$0.a] - anchors[$0.b]) }
+        let skin = 0.5 * fabric.thickness
         for pass in 0..<4 {
             for j in rig.links.indices {
                 let k = pass.isMultiple(of: 2) ? j : rig.links.count - 1 - j
@@ -130,9 +134,13 @@ struct GarmentMotion: Codable, Sendable {
                 points[link.a] -= correction * link.weightA
                 points[link.b] += correction * link.weightB
             }
+            if settings.selfCollision {
+                rig.separateFolds(&points, previous: previous, gap: fabric.thickness)
+            }
             for i in width..<count {
                 var point = points[i]
                 for cap in capsules { point = cap.project(point, padding: 0.5 * fabric.thickness) }
+                if let contacts { point = contacts.project(point, from: previous[i], padding: skin) }
                 points[i] = anchors[i] + limited(point - anchors[i], to: distance * Float(i / width))
             }
         }
@@ -140,6 +148,13 @@ struct GarmentMotion: Codable, Sendable {
             let offset = limited(points[i] - anchors[i], to: distance * Float(i / width))
             particles[i] = Particle(anchor: anchors[i], offset: offset, velocity: points[i] - previous[i])
         }
+        guard export else { return nil }
+        func world(_ p: V3) -> V3 { V3(basis.rotate(D3(p * entity.scale))) }
+        // Pinned controls have zero solver velocity but a moving joint may
+        // sweep them through the outer layer. Export their actual travel too.
+        return WearableSurface(origin: entity.position, positions: points.map(world),
+                               travel: points.indices.map { world(points[$0] - previous[$0]) }, faces: rig.triangles,
+                               padding: skin * entity.scale.max(), layer: settings.contactLayer)
     }
 
     private func limited(_ vector: V3, to limit: Float) -> V3 {
@@ -150,16 +165,20 @@ struct GarmentMotion: Codable, Sendable {
     /// Transport the imported split normals with the cage. Interpolate the
     /// vector part of a quaternion divided by w (the half-angle tangent).
     /// One rotation per control preserves small folds and hard metal edges.
-    private func rotations() -> [V3] {
+    private func rotations(_ rig: GarmentRig, fromRest: Bool = false) -> [V3] {
         let width = GarmentRig.columns
         var result = Array(repeating: V3.zero, count: particles.count)
-        for i in width..<particles.count {
-            let a = particles[GarmentRig.left(i)], b = particles[GarmentRig.right(i)]
-            let c = particles[i - width], d = particles[i + width < particles.count ? i + width : i]
-            let tangent = b.anchor - a.anchor, down = d.anchor - c.anchor
+        for i in (fromRest ? 0 : width)..<particles.count {
+            let a = particles[rig.left(i)], b = particles[rig.right(i)]
+            let above = i < width ? i : i - width
+            let below = i + width < particles.count ? i + width : i
+            let c = particles[above], d = particles[below]
+            let across = b.anchor - a.anchor, vertical = d.anchor - c.anchor
+            let tangent = fromRest ? rig.rest[rig.right(i)] - rig.rest[rig.left(i)] : across
+            let down = fromRest ? rig.rest[below] - rig.rest[above] : vertical
             let x = normalized(tangent), z = normalized(cross(x, down)), y = cross(z, x)
-            let u = normalized(tangent + (b.offset - a.offset))
-            let w = normalized(cross(u, down + (d.offset - c.offset))), v = cross(w, u)
+            let u = normalized(across + (b.offset - a.offset))
+            let w = normalized(cross(u, vertical + (d.offset - c.offset))), v = cross(w, u)
             let divisor = max(0.5, 1 + dot(x, u) + dot(y, v) + dot(z, w))
             result[i] = (cross(x, u) + cross(y, v) + cross(z, w)) / divisor
         }
@@ -168,11 +187,29 @@ struct GarmentMotion: Codable, Sendable {
 
     func deform(_ parts: [Model.Part], rig: GarmentRig) -> [Model.Part] {
         var result = parts
-        let offsets = particles.map(\.offset), rotations = self.rotations()
+        let offsets = particles.map(\.offset), rotations = self.rotations(rig)
+        let frames = rig.rigid.isEmpty ? [] : self.rotations(rig, fromRest: true)
+        let shifts = rig.rigid.isEmpty ? [] : particles.indices.map { particles[$0].anchor - rig.rest[$0] + offsets[$0] }
         for (index, bindings, refinement) in rig.layers {
             let part = parts[index]
             var vertices = part.mesh.vertices
             vertices.withUnsafeMutableBufferPointer { buffer in
+                if let (mount, rest) = rig.rigid[index], buffer.count <= rest.vertices.count {
+                    // An unskinned buckle needs the carrier's full animated
+                    // transform. Reusing a skinned buckle would stretch it.
+                    let pivot = rest.vertices[Int(mount.vertex)].position
+                    let spin = mount.interpolate(frames), origin = mount.interpolate(rig.rest)
+                    func rotate(_ p: V3) -> V3 {
+                        let turn = cross(spin, p)
+                        return p + (turn + cross(spin, turn)) * (2 / (1 + dot(spin, spin)))
+                    }
+                    let target = origin + mount.interpolate(shifts) + rotate(pivot - origin)
+                    for i in buffer.indices {
+                        buffer[i].position = target + rotate(rest.vertices[i].position - pivot)
+                        buffer[i].normal = rotate(rest.vertices[i].normal)
+                    }
+                    return
+                }
                 for binding in bindings {
                     let i = Int(binding.vertex)
                     // Control vertices form the unchanged prefix. Bindings
