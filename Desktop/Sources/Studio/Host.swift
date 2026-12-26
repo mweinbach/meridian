@@ -1,7 +1,7 @@
 import CSDL3
 import DesktopHost
 import Foundation
-import Meridian
+@_spi(MeridianShaders) import Meridian
 import MeridianGL
 
 private func windowSize(_ window: OpaquePointer) throws -> (logical: V2, pixels: V2) {
