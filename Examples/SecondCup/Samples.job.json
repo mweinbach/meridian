@@ -1,0 +1,10 @@
+{
+  "items": [
+    {"edit":"Second Cup","output":"Renders/counter-####.png","renderer":"software","width":128,"height":72,"fps":30,"frameRange":[13,13],"overwrite":true},
+    {"edit":"Second Cup","output":"Renders/visor-####.png","renderer":"software","width":128,"height":72,"fps":30,"frameRange":[376,376],"overwrite":true},
+    {"edit":"Second Cup","output":"Renders/grip-####.png","renderer":"software","width":128,"height":72,"fps":30,"frameRange":[706,706],"overwrite":true},
+    {"edit":"Second Cup","output":"Renders/surface-####.png","renderer":"software","width":128,"height":72,"fps":30,"frameRange":[925,925],"overwrite":true},
+    {"edit":"Second Cup","output":"Renders/smile-####.png","renderer":"software","width":128,"height":72,"fps":30,"frameRange":[1225,1225],"overwrite":true},
+    {"edit":"Second Cup","output":"Renders/seats-####.png","renderer":"software","width":128,"height":72,"fps":30,"frameRange":[1513,1513],"overwrite":true}
+  ]
+}
