@@ -146,6 +146,43 @@ final class AssetLibraryTests: XCTestCase {
         XCTAssertEqual(try game.save(), lastGood)
     }
 
+    func testLinkedShaderImagesArePrivateAndRefreshWithTheirSource() throws {
+        let library = Game(terrain: false), game = Game(terrain: false)
+        let tile = root.appendingPathComponent("tile.png")
+        try HDRFrame.png(width: 1, height: 1, rgb: [255, 0, 0]).write(to: tile)
+        try library.register(SceneAsset(kind: "texture", path: "tile.png"), as: "tile", assetRoot: root)
+        var look = VisualMaterial()
+        look.shaderGraph = try ShaderGraph(nodes: [
+            "coords": TextureNode("uv"),
+            "paint": TextureNode("image", ["texture": "tile", "uv": "coords"]),
+            "draft": TextureNode("image", ["texture": "tile"])
+        ], outputs: ["color": "paint"])
+        try library.setVisualMaterial(look, named: "Paint")
+        var prop = Entity(id: "Box", position: .zero)
+        prop.visualMaterial = "Paint"
+        try library.upsert(prop)
+        try library.save().write(to: root.appendingPathComponent(source))
+
+        try HDRFrame.png(width: 1, height: 1, rgb: [0, 0, 255]).write(to: root.appendingPathComponent("local.png"))
+        try game.register(SceneAsset(kind: "texture", path: "local.png"), as: "tile", assetRoot: root)
+        let link = try game.linkAsset(source: source, entity: "Box", as: "Copy", assetRoot: root)
+        let key = link.id.uuidString + "/tile"
+        XCTAssertEqual(link.dependencies, ["tile.png"])
+        let name = try XCTUnwrap(game.entities["Copy"]?.visualMaterial)
+        let graph = try XCTUnwrap(game.visualMaterials[name]?.shaderGraph)
+        XCTAssertEqual(graph.textureKeys, [key])
+        XCTAssertEqual(graph.nodes["draft"]?.inputs["texture"], .text(key))
+        XCTAssertEqual(graph.nodes["paint"]?.inputs["uv"], .text("coords"))
+        XCTAssertEqual(game.texture(key)?.sample(.zero, lod: 0), V4(1, 0, 0, 1))
+        try HDRFrame.png(width: 1, height: 1, rgb: [0, 255, 0]).write(to: tile)
+        XCTAssertEqual(try game.assetLinkStatus("Copy", assetRoot: root).state, .changed)
+        try game.refreshAsset("Copy", assetRoot: root)
+        let reopened = Game(terrain: false)
+        try reopened.load(game.save(), assetRoot: root)
+        XCTAssertEqual(reopened.texture(key)?.sample(.zero, lod: 0), V4(0, 1, 0, 1))
+        XCTAssertEqual(reopened.texture("tile")?.sample(.zero, lod: 0), V4(0, 0, 1, 1))
+    }
+
     func testProjectLibrarySidecarChangesAndOfflineBundle() throws {
         let art = root.appendingPathComponent("Art", isDirectory: true)
         let library = Game(terrain: false)

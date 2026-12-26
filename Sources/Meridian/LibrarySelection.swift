@@ -208,6 +208,15 @@ struct LibrarySelection {
             result.sheenMap = try material.sheenMap.map(file)
             result.transmissionMap = try material.transmissionMap.map(file)
             result.opacityMap = try material.opacityMap.map(file)
+            if let graph = material.shaderGraph, !graph.textureKeys.isEmpty {
+                var nodes = graph.nodes
+                for (id, node) in graph.nodes where node.kind == "image" {
+                    if case .text(let texture) = node.inputs["texture"] {
+                        nodes[id]?.inputs["texture"] = .text(try file(texture))
+                    }
+                }
+                result.shaderGraph = try ShaderGraph(nodes: nodes, outputs: graph.outputs)
+            }
             return result
         }
         var visiting = Set<String>()
