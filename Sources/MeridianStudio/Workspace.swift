@@ -399,6 +399,10 @@ private struct Outliner: View {
                         Button(kind == "roundedBox" ? "Rounded Box" : kind.capitalized) { editor.create(kind) }
                     }
                     EditableMeshMenu(editor: editor)
+                    Menu("Geometry Nodes") {
+                        Button("Raised Block") { editor.createGeometry(.raisedBlock, name: "Raised Block") }
+                        Button("Scattered Grove") { editor.createGeometry(.orchard, name: "Grove") }
+                    }
                     Divider()
                     Button("Hanging Cloth") { editor.create("cloth") }
                     Button("Rope", action: editor.addRope)

@@ -1,0 +1,12 @@
+{"op":"reset","terrain":false,"seed":7}
+{"op":"shape","name":"Plinth","kind":"geometry","geometry":{"nodes":{"Base":{"kind":"box","values":{"radius":0.65,"height":0.5}},"Top":{"kind":"normal"},"Height":{"kind":"number","values":{"value":0.35}},"Step":{"kind":"extrude","inputs":{"mesh":"Base","selection":"Top","amount":"Height"}},"Cap":{"kind":"setPart","inputs":{"mesh":"Step","selection":"Top"},"values":{"part":2}}},"output":"Cap"}}
+{"op":"put","name":"Monument","mesh":"Plinth","position":[-3,0.25,-6],"color":[0.74,0.53,0.32]}
+{"op":"geometryEdit","name":"Plinth","nodes":{"Height":{"kind":"number","values":{"value":0.75}}}}
+{"op":"geometryInfo","name":"Plinth"}
+{"op":"shape","name":"Grove","kind":"geometry","geometry":{"groups":{"Tree":{"nodes":{"Height":{"kind":"parameter"},"Half":{"kind":"multiply","inputs":{"a":"Height"},"values":{"b":0.5}},"Crown":{"kind":"cone","inputs":{"height":"Height"},"values":{"radius":0.2,"segments":6}},"Root":{"kind":"transform","inputs":{"mesh":"Crown","y":"Half"}}},"output":"Root"}},"nodes":{"Patch":{"kind":"plane","values":{"segments":3,"radius":2,"height":3}},"Sites":{"kind":"scatter","inputs":{"mesh":"Patch"},"values":{"count":12,"seed":93}},"Tree":{"kind":"group","group":"Tree","values":{"value":0.85}},"Stand":{"kind":"instance","inputs":{"mesh":"Tree","points":"Sites"},"values":{"seed":17,"variation":0.35,"yaw":3.14}},"Together":{"kind":"join","inputs":{"a":"Patch","b":"Stand"}}},"output":"Together"}}
+{"op":"put","name":"Orchard","mesh":"Grove","position":[0.6,0,-6],"color":[0.19,0.48,0.27]}
+{"op":"geometryInfo","name":"Grove"}
+{"op":"save","path":"GeometryNodes.scene.json"}
+{"op":"load","path":"GeometryNodes.scene.json","details":false}
+{"op":"geometryInfo","name":"Grove"}
+{"op":"shapeTopology","name":"Plinth"}

@@ -455,6 +455,8 @@ public final class AgentSession {
             try game.modelShape(recipe, as: a.string("name"))
             return changed(try noted(recipe, shape: a.string("name")))
         case "shapeEdits": return try shapeEdits(a)
+        case "geometryInfo": return try geometryInfo(a)
+        case "geometryEdit": return try geometryEdit(a)
         case "shapeTopology": return try shapeTopology(a)
         case "uvLayout": return try uvLayout(a)
         case "shapeRename", "shapeRemove", "shapeDependencies", "shapeModifiers": return try modifierCommand(op, a)
@@ -838,6 +840,7 @@ public final class AgentSession {
             }
         }
         recipe.skin = try a.patch("skin", nil)
+        recipe.geometry = try a.patch("geometry", nil)
         recipe.edits = try a.patch("edits", nil)
         let sourceName = try a.optionalString("source")
         let modelName = try a.optionalString("model")

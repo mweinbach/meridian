@@ -38,6 +38,8 @@ Three horizontal cuts divide the wall into four 25 mm bands. The top is inset 5 
 
 ## How a stack runs
 
+For a procedural base, connect [geometry nodes](GeometryNodes.md) and choose one mesh as the graph output. The stack follows that output on each rebuild. Apply the stack through zero to bake just the generator and retain the editable stack.
+
 The base is the shape's primitive, or with `"kind":"mesh"` the mesh named by `source`: `cube`, `sphere`, a registered OBJ mesh asset, one part of a model chosen by `sourcePart` (index or material name), or another shape. A shape source hands over its polygons exactly as its own stack left them, n-gons, creases, sharp edges, parts and UVs included, so "start from that shape and keep editing" needs no copy. Shapes can also be read as [boolean operands](Modifiers.md#dependencies). Sources and operands load first, changing one rebuilds every shape that reads it, and a loop through either is refused. When the source file changes, every shape built from it rebuilds. Kind `polygons` starts from `base`, the polygons an [applied stack](#applying-a-stack) left behind.
 
 Conversion welds vertices closer than a millionth of the mesh extent (floor 1e-12 m on non-empty meshes). It keeps UV seams as per-corner coordinates and marks an edge sharp where the triangles' normals disagree. Triangle pairs that clearly form a flat, convex quad across their longest edge merge, grouping scores within 1e-4 by vertex indices so symmetric caps pair identically across scales. Collapsed triangles are dropped and bowtie vertices are split.

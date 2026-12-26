@@ -824,6 +824,12 @@ private struct ShapeFields: View {
     var body: some View {
         Text("\(recipe.kind.capitalized) · Edits apply to every instance.").font(.system(size: 10)).foregroundStyle(Ink.muted)
         if recipe.kind == "mesh" { MeshSourceFields(editor: editor, key: key, recipe: recipe) }
+        else if let graph = recipe.geometry {
+            Button("Edit Geometry Nodes…") { editor.geometryGraphWindow.show(editor: editor, key: key) }
+                .disabled(editor.playing)
+            Text("\(graph.nodes.count) nodes · \(graph.groups?.count ?? 0) groups · \(graph.output)")
+                .font(.caption).foregroundStyle(.secondary)
+        }
         else if recipe.isGenerated { GeneratedShapeFields(editor: editor, key: key, recipe: recipe) }
         else if recipe.base == nil { primitiveFields }
         if recipe.kind != "hair" { SmoothingField(editor: editor, key: key, recipe: recipe) }
