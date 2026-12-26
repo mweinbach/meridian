@@ -93,9 +93,8 @@ private struct ABCWriter {
                 remaining -= max(draw.mesh.indexCount, vertices.count)
                 let uv = vertices.flatMap { [$0.uv.x, 1 - $0.uv.y] }
                 if times.isEmpty {
-                    var indices = draw.mesh.indices
-                    for i in Swift.stride(from: 0, to: indices.count, by: 3) { indices.swapAt(i, i + 2) }
-                    surfaces.append(Surface(name: name, indices: indices, uv: uv))
+                    // Compare samples in mesh order. The writer reverses winding once.
+                    surfaces.append(Surface(name: name, indices: draw.mesh.indices, uv: uv))
                 } else {
                     guard part < surfaces.count, surfaces[part].name == name,
                           surfaces[part].indices == draw.mesh.indices, surfaces[part].uv == uv else {
