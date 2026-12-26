@@ -28,7 +28,13 @@ extension Editor {
             switch channel { case .rotation: r != nil; case .translation: t != nil; case .scale: s != nil }
         }
         if case .clip(let name) = target { return game.poseClips[name]?.joints.first { $0.joint == joint }.map { has($0.rotation, $0.translation, $0.scale) } ?? false }
-        return poseStack(target, of: mode.entity)?.joints?.first { $0.joint == joint }.map { has($0.rotation, $0.translation, $0.scale) } ?? false
+        guard let stack = poseStack(target, of: mode.entity) else { return false }
+        let tick = target == .sequence ? poseTick : Double(game.tick)
+        if let bake = stack.bake, let i = bake.index(of: joint, at: tick) {
+            let track = bake.joints[i]
+            return has(track.rotation, track.translation, track.scale)
+        }
+        return stack.joints?.first { $0.joint == joint }.map { has($0.rotation, $0.translation, $0.scale) } ?? false
     }
 
     /// Where one joint channel's edit lands, and at which tick.

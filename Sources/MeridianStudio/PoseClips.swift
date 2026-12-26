@@ -113,12 +113,18 @@ extension Editor {
         clipEdit("Mirror \(source)", open: name) { _ = try $0.mirrorClip(source, as: name) }
     }
 
-    /// Bake the target stack's constraints into joint keys: the whole sequence,
-    /// or the world clock up to now.
-    func bakePoseConstraints() {
+    var poseBakeEnd: Int { poseStackTarget == .sequence ? sequence?.duration ?? 0 : game.tick }
+
+    func bakePoseConstraints(from start: Int = 0, through end: Int? = nil) {
         guard let mode = posed else { return }
         let shot = poseStackTarget == .sequence ? sequenceName : nil
-        edit("Bake constraints of \(mode.entity)") { game in _ = try game.bakePose(of: mode.entity, sequence: shot) }
+        edit("Bake constraints of \(mode.entity)") { game in
+            _ = try game.bakePose(of: mode.entity, sequence: shot, from: start, through: end)
+        }
+    }
+
+    func removePoseBake() {
+        editPoseStack("Remove baked keys") { $0.bake = nil }
     }
 
     func animatedGLB() throws -> Data {

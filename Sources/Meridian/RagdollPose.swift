@@ -17,7 +17,7 @@ extension PoseClock {
     /// The sample every consumer of a pose receives: the pose stacks over the
     /// clip, then the bodies of a ragdoll over both.
     func posed(_ base: PoseSample?, _ entity: Entity) -> PoseSample? {
-        let sample = stacked(base, entity)
+        let sample = stackWithBake(base, entity)
         guard let game = simulated, let ragdoll = game.ragdolls[entity.id] else { return sample }
         let weight = ragdoll.levels(worldTick: worldTick, playback: playback).weight
         guard weight > 0, let rig = game.assets.models[entity.mesh]?.scene?.rig else { return sample }

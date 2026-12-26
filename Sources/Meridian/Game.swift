@@ -383,8 +383,8 @@ public final class Game {
     public private(set) var player: CharacterController?
     public internal(set) var avatar: PlayerAvatar?
     var footPoseCache: FootPoseCache?
-    /// Set while a pose constraint resolves its target, which may itself be posed.
-    var resolvingPoseTargets = false
+    /// Active dependencies only. Camera evaluation may reenter with a fresh clock.
+    var resolvingPoseTargets = Set<PoseDependency>()
     public var viewMode: ViewMode { player?.mode ?? .fly }
     public private(set) var contacts: [Contact] = []
     public internal(set) var joints: [String: DistanceJoint] = [:]

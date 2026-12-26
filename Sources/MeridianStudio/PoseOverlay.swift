@@ -148,7 +148,10 @@ extension Editor {
         let joints: [(String, [[Curve]?])]
         switch mode.target {
         case .clip(let name): joints = (game.poseClips[name]?.joints ?? []).map { ($0.joint, [$0.rotation, $0.translation, $0.scale]) }
-        default: joints = (poseStack(mode.target, of: mode.entity)?.joints ?? []).map { ($0.joint, [$0.rotation, $0.translation, $0.scale]) }
+        default:
+            let stack = poseStack(mode.target, of: mode.entity)
+            let tracks = (stack?.joints ?? []) + (stack?.bake?.joints ?? [])
+            joints = tracks.map { ($0.joint, [$0.rotation, $0.translation, $0.scale]) }
         }
         let chosen = joints.filter { mode.bones.isEmpty || mode.bones.contains($0.0) }
         return Array(Set(chosen.flatMap { $0.1.compactMap { $0?.first?.keys.map(\.tick) }.joined() })).sorted()
