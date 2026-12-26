@@ -37,6 +37,7 @@ struct EditGradeMask {
 struct EditPassExposure {
     let master: CompositeStack?
     let requested: [RenderPass]
+    private let graphPasses: Set<RenderPass>
     private var total: Float = 0
     private var masks = [Int: EditGradeMask]()
     private var output = PassFrame(width: 0, height: 0)
@@ -46,6 +47,7 @@ struct EditPassExposure {
     init(master: CompositeStack?, requested: [RenderPass] = []) {
         self.master = master
         self.requested = requested
+        graphPasses = master?.graph == nil ? [] : master?.requiredPasses ?? []
     }
 
     /// The shutter counts a pose once, including the unfilled part of a fade.
@@ -53,12 +55,12 @@ struct EditPassExposure {
         total += weight
         for layer in layers {
             let share = layer.weight * weight
-            if let master {
+            if let master, master.graph == nil {
                 for (i, effect) in master.layers.enumerated() where !effect.requiredPasses.isEmpty {
                     masks[i, default: EditGradeMask()].add(effect, data: layer.data, weight: share)
                 }
             }
-            if !requested.isEmpty { merge(layer.data, weight: share) }
+            if !requested.isEmpty || !graphPasses.isEmpty { merge(layer.data, weight: share) }
         }
     }
 
@@ -82,7 +84,7 @@ struct EditPassExposure {
 
     func grade(_ image: HDRFrame, settings: RenderSettings, frameIndex: Int, assetRoot: URL?) throws -> HDRFrame {
         guard let master else { return image }
-        return try Compositor.compose(master, to: image.resampled(to: settings), passes: nil,
+        return try Compositor.compose(master, to: image.resampled(to: settings), passes: graphPasses.isEmpty ? nil : output,
                                       editMasks: masks, frameIndex: frameIndex, threads: nil, imageRoot: assetRoot) { path in
             guard let assetRoot else { throw CompositeError("lut3d.path \"\(path)\": no LUT resolver provided") }
             return try Compositor.loadLUT(path, root: assetRoot)
@@ -120,7 +122,9 @@ struct EditPassExposure {
     private mutating func merge(_ sample: PassFrame, weight: Float) {
         if output.width == 0 {
             output = PassFrame(width: sample.width, height: sample.height)
-            if requested.contains(.object) { output.matte = Array(repeating: (0, 0), count: sample.matte.count) }
+            if requested.contains(.object) || graphPasses.contains(.object) {
+                output.matte = Array(repeating: (0, 0), count: sample.matte.count)
+            }
         }
         for key in Self.colors where !sample[keyPath: key].isEmpty {
             Self.accumulate(sample[keyPath: key], into: &output[keyPath: key], weight: weight)

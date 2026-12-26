@@ -5,6 +5,19 @@ import XCTest
 final class CompositeGraphTests: XCTestCase {
     private let beauty = HDRFrame(width: 4, height: 2, pixels: (1...8).map { V3(repeating: Float($0)) })
 
+    func testMasterGraphReceivesDissolvePassWithoutExportingIt() throws {
+        let graph = CompositeGraph(nodes: [.init(id: "color", kind: .pass, pass: .albedo)], output: "color")
+        var exposure = EditPassExposure(master: CompositeStack(graph: graph))
+        var a = PassFrame(width: 4, height: 2), b = a
+        a.albedo = Array(repeating: V3(1, 0, 0), count: 8)
+        b.albedo = Array(repeating: V3(0, 1, 0), count: 8)
+        exposure.add([(a, 0.25), (b, 0.75)], weight: 1)
+        XCTAssertNil(exposure.finish())
+        let settings = try RenderSettings(width: 4, height: 2)
+        let result = try exposure.grade(beauty, settings: settings, frameIndex: 0, assetRoot: nil)
+        XCTAssertEqual(result.pixels, Array(repeating: V3(0.25, 0.75, 0), count: 8))
+    }
+
     func testFanOutMaskedBlendAndPassDiscovery() throws {
         // Deliberately out of order. Two branches share the same beauty.
         let graph = CompositeGraph(nodes: [
