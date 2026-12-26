@@ -39,6 +39,9 @@ extension Assets {
               recipe.base == nil, recipe.skin == nil else {
             throw ModelingError("preserveModel requires a mesh recipe with a loaded model source")
         }
+        guard (model.alembic?.duration ?? 0) == 0 else {
+            throw ModelingError("Edit the source of the animated Alembic cache or export a static snapshot first")
+        }
         if let binding = rigging.bindings[name] {
             throw ModelingError("Edit the original bound shape \(binding.shape) to keep its authored skeleton")
         }
