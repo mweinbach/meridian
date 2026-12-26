@@ -29,7 +29,7 @@ extension PoseClock {
         }
         var clock = self
         func solvedKeys(_ stack: PoseStack?, tick: Int, sequence: String?) -> [JointSample] {
-            let time = tick
+            let time = Double(tick) + fraction
             guard let stack, let bake = stack.bake, bake.contains(time) else { return [] }
             for (index, constraint) in (stack.constraints ?? []).enumerated() where !constraint.isWholeEntityConstraint {
                 clock.skippedConstraints.insert(SkippedConstraint(entity: entity.id, sequence: sequence, index: index))
