@@ -220,6 +220,7 @@ public enum RenderTimed {
     /// `each` sees every time sample's scene, time, seed and the number of samples, for sampled passes.
     public static func frame(_ plan: RenderJobPlan, source: SimulationTimeSource, game: Game, frame: Int,
                              renderer: FrameRenderer, settings: RenderSettings,
+                             tracedPasses: Set<RenderPass> = [], record: ((PassFrame) -> Void)? = nil,
                              each: ((RenderScene, Double, UInt32, Int) -> Void)? = nil) throws -> (image: HDRFrame, renders: Int) {
         let times = self.times(plan, game: game, ticks: source.ticks, frame: frame)
         let split = times.count > 1 ? renderer.traced : nil
@@ -229,7 +230,13 @@ public enum RenderTimed {
             let scene = try source.present(at: time).frameScene(indirect: renderer.indirect, aspect: settings.renderAspect)
             let seed = seed(frame: frame, sample: i, count: times.count, time: time)
             each?(scene, time, seed, times.count)
-            exposure.add(try split.map { try $0(scene, settings, seed, spp) } ?? renderer.render(scene, settings, seed), weight: 1)
+            if !tracedPasses.isEmpty, let trace = renderer.tracedWithPasses {
+                let (image, data) = try trace(scene, settings, seed, spp, tracedPasses)
+                exposure.add(image, weight: 1)
+                record?(data)
+            } else {
+                exposure.add(try split.map { try $0(scene, settings, seed, spp) } ?? renderer.render(scene, settings, seed), weight: 1)
+            }
         }
         return (exposure.image, times.count)
     }
@@ -243,6 +250,7 @@ public enum RenderTimed {
         let shot = plan.item.sequence.flatMap { game.cutscenes[$0] }.flatMap { s in plan.item.shot.flatMap { s.shot(named: $0) } }
         let env = game.currentEnvironment
         let activeGrade = plan.grade(for: shot, environment: env)
+        let sampling = plan.passSampling(grade: activeGrade)
         let lutRoot = Compositor.jobAssetRoot(scene: plan.item.scene, base: base)
         let look = (transform: plan.transform(for: shot, environment: env), settings: try plan.settings(for: shot))
         let source = try self.source(plan, game: game, ticks: ticks, base: base)
@@ -257,7 +265,9 @@ public enum RenderTimed {
             indices = first..<min(count, last + 1)
         }
         let store = try RenderFrameStore(plan, game: game, base: base, renderer: renderer, ticks: ticks, frames: indices)
-        let passes = Set(plan.passes).union(activeGrade?.requiredPasses ?? []), tracer = passes.isEmpty ? nil : PassTracer()
+        let required = Set(plan.passes).union(activeGrade?.requiredPasses ?? [])
+        let traced = plan.tracedPasses(required, renderer: renderer, sampled: sampling.samples != nil)
+        let passes = required.subtracting(traced), tracer = passes.isEmpty ? nil : PassTracer()
         let names = game.entities.keys.sorted(), cuts = Cuts(plan, game: game)
         var written = 0, renders = 0, integrated = 0, renderSeconds = 0.0
         for frame in indices {
@@ -275,9 +285,9 @@ public enum RenderTimed {
                    !(Int(before.rounded(.down))..<Int(open.rounded(.up))).contains(where: cuts.after) {
                     previous = try source.present(at: before).frameScene(indirect: renderer.indirect, aspect: settings.renderAspect)
                 }
-                if let n = plan.passSamples {
+                if let n = sampling.samples {
                     // The beauty's own time samples: its scenes, seeds and split of the sample count.
-                    let into = PassSamples(width: settings.width, height: settings.height, passes: passes)
+                    let into = PassSamples(width: settings.width, height: settings.height, passes: passes, policy: sampling.policy)
                     sampled = into
                     each = { scene, time, seed, count in
                         into.add(tracer, scene: scene, previous: previous, motionScale: Float(sampler.interval / (time - before)),
@@ -289,9 +299,12 @@ public enum RenderTimed {
                                          matteSamples: plan.matteSamples, names: names)
                 }
             }
+            var lighting = PassAOVExposure(width: settings.width, height: settings.height)
             let (image, samples) = try self.frame(plan, source: source, game: game, frame: frame, renderer: renderer,
-                                                  settings: settings, each: each)
-            data = sampled?.frame(names: names) ?? data
+                                                   settings: settings, tracedPasses: traced,
+                                                   record: { lighting.add($0, weight: 1) }, each: each)
+            data = lighting.merge(into: sampled?.frame(names: names) ?? data, names: names)
+            data?.describe(plan: plan, traced: traced, poses: samples)
             renders += samples
             if samples > 1 { integrated += 1 }
             let graded = try Compositor.applyForJob(activeGrade, to: image, settings: settings,
@@ -317,6 +330,10 @@ public enum RenderTimed {
             report.startTick = clipStart(plan, game: game)
         }
         report.timeSamples = sampler.samples
+        if !plan.passes.isEmpty {
+            report.passPolicy = sampling.policy
+            report.passSamples = sampling.samples
+        }
         report.cache = plan.item.sequence.flatMap { plan.cacheURL(base: base, sequence: $0)?.path }
         return report
     }

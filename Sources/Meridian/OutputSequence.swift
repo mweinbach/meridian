@@ -13,6 +13,8 @@ public struct FrameRenderer {
     public var traced: ((RenderScene, RenderSettings, UInt32, Int) throws -> HDRFrame)? = nil
     /// Path tracers: render beauty together with requested expanded AOV passes in one trace.
     public var renderWithPasses: ((RenderScene, RenderSettings, UInt32, Set<RenderPass>) throws -> (HDRFrame, PassFrame))? = nil
+    /// The same trace with the beauty sample budget for a single shutter stratum.
+    public var tracedWithPasses: ((RenderScene, RenderSettings, UInt32, Int, Set<RenderPass>) throws -> (HDRFrame, PassFrame))? = nil
 
     public init(name: String, indirect: Bool, samples: Int? = nil, bounces: Int? = nil,
                 render: @escaping (RenderScene, RenderSettings, UInt32) throws -> HDRFrame) {
@@ -50,10 +52,13 @@ public struct FrameRenderer {
                                   noiseThreshold: noiseThreshold,
                                   minSamples: AdaptiveSampling.clampedMinSamples(minSamples, for: $3))
             }
-            frames.renderWithPasses = {
-                try tracer.renderWithPasses($0, settings: $1, samples: samples, bounces: bounces, seed: $2,
-                                            noiseThreshold: noiseThreshold, minSamples: minSamples, passes: $3)
+            let trace = { (scene: RenderScene, settings: RenderSettings, seed: UInt32, count: Int, passes: Set<RenderPass>) in
+                try tracer.renderWithPasses(scene, settings: settings, samples: count, bounces: bounces, seed: seed,
+                                            noiseThreshold: noiseThreshold,
+                                            minSamples: AdaptiveSampling.clampedMinSamples(minSamples, for: count), passes: passes)
             }
+            frames.tracedWithPasses = trace
+            frames.renderWithPasses = { try trace($0, $1, $2, samples, $3) }
             return frames
         case .metal, .metalPath: throw RenderJobError("The \(renderer.rawValue) renderer needs Metal on macOS")
         }
@@ -91,6 +96,9 @@ public struct RenderItemReport: Codable, Sendable {
     public var startTick: Int? = nil
     /// Time samples per frame and the cache played, for sub-tick renders.
     public var timeSamples: Int? = nil
+    /// Resolved primary visibility and requested spatial sample budget (before time splitting).
+    public var passPolicy: PassPolicy? = nil
+    public var passSamples: Int? = nil
     public var cache: String? = nil
     /// Light levels measured from a movie's frames, in cd/m².
     public var maxCLL: Int? = nil
@@ -173,6 +181,7 @@ public enum RenderSequence {
         let shot = plan.item.shot == nil ? nil : game.currentShot
         let env = game.currentEnvironment
         let activeGrade = plan.grade(for: shot, environment: env)
+        let sampling = plan.passSampling(grade: activeGrade)
         let lutRoot = Compositor.jobAssetRoot(scene: plan.item.scene, base: base)
         let look = (transform: plan.transform(for: shot, environment: env), settings: try plan.settings(for: shot))
         let startTick = game.playback?.tick
@@ -183,10 +192,7 @@ public enum RenderSequence {
         let motionTicks = passes.contains(.motion)
             ? Set((0..<schedule.frames).filter { !store.skipped.contains($0) }.map { schedule[$0].first - 1 }.filter { $0 >= 0 }) : []
         var priorScenes = [Int: RenderScene]()
-        let tracedAOVs = (renderer.renderWithPasses != nil && settings.scale == 1)
-            ? passes.intersection(RenderPass.tracedAOVs) : []
-        let requestTracedEmission = !tracedAOVs.isDisjoint(with: RenderPass.lightingAOVs) && passes.contains(.emission)
-        let requestedTraced = requestTracedEmission ? tracedAOVs.union([.emission]) : tracedAOVs
+        let requestedTraced = plan.tracedPasses(passes, renderer: renderer, sampled: sampling.samples != nil)
         let legacyPasses = passes.subtracting(requestedTraced)
         let tracer = legacyPasses.isEmpty ? nil : PassTracer()
         let names = game.entities.keys.sorted()
@@ -212,14 +218,14 @@ public enum RenderSequence {
                         if exposure.samples == 0 {
                             started = clock.now
                             prior = priorScenes.removeValue(forKey: tick)
-                            if plan.passSamples != nil && tracer != nil {
-                                sampled = PassSamples(width: settings.width, height: settings.height, passes: legacyPasses)
+                            if sampling.samples != nil && tracer != nil {
+                                sampled = PassSamples(width: settings.width, height: settings.height, passes: legacyPasses, policy: sampling.policy)
                             } else {
                                 data = tracer?.render(current(), previous: prior, width: settings.width, height: settings.height,
                                                       passes: legacyPasses, matteSamples: plan.matteSamples, names: names)
                             }
                         }
-                        if let tracer, let n = plan.passSamples {
+                        if let tracer, let n = sampling.samples {
                             // Every pose the exposure integrates, with its seed and weight.
                             sampled?.add(tracer, scene: current(), previous: prior, motionScale: 1 / Float(tick - window.first + 1),
                                          samples: n, seed: FrameRenderer.seed(tick: tick), weight: window.weight(at: tick))
@@ -246,7 +252,8 @@ public enum RenderSequence {
                 }
                 if !skipping {
                     if exposure.samples > 1 { integrated += 1 }
-                    let passData = aovExposure.merge(into: sampled?.frame(names: names) ?? data, names: names)
+                    var passData = aovExposure.merge(into: sampled?.frame(names: names) ?? data, names: names)
+                    passData?.describe(plan: plan, traced: requestedTraced, poses: exposure.samples)
                     let graded = try Compositor.applyForJob(activeGrade, to: exposure.image, settings: settings,
                                                             passes: passData, frameIndex: plan.firstFrame + frame, assetRoot: lutRoot)
                     let savedPasses = activeGrade == nil ? passData : passData?.keeping(plan.passes)
@@ -275,6 +282,10 @@ public enum RenderSequence {
                                 integratedFrames: integrated, samples: renderer.samples, bounces: renderer.bounces,
                                 passes: plan.passes, secondsPerFrame: written > 0 ? renderSeconds / Double(written) : nil,
                                 seconds: (clock.now - began).seconds)
+        if !plan.passes.isEmpty {
+            report.passPolicy = sampling.policy
+            report.passSamples = sampling.samples
+        }
         if let shot {
             report.shot = shot.name
             report.startTick = startTick

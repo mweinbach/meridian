@@ -208,7 +208,8 @@ enum GradePreviewMode: String, CaseIterable, Identifiable {
         let passes: PassFrame?
         if let stack, stack.isEnabled, !stack.requiredPasses.isEmpty {
             passes = PassTracer().render(scene, previous: nil, width: width, height: height,
-                                         passes: stack.requiredPasses, matteSamples: 3, names: names)
+                                         passes: stack.requiredPasses, names: names,
+                                         policy: stack.passPolicy ?? .surface, samples: stack.passSamples)
         } else {
             passes = nil
         }
@@ -353,6 +354,19 @@ struct CompositorPanel: View {
 
     @ViewBuilder private var gradeSettings: some View {
         let enabled = stack?.isEnabled ?? true
+        if stack?.requiredPasses.isEmpty == false {
+            Picker("Mask rays", selection: Binding<PassPolicy>(
+                get: { stack?.passPolicy ?? .surface },
+                set: { policy in
+                    CompositorOperations.mutate(for: scope, in: editor, label: "Mask visibility") {
+                        $0.passPolicy = policy == .surface ? nil : policy
+                    }
+                }
+            )) {
+                Text("First surface").tag(PassPolicy.surface)
+                Text("Through glass").tag(PassPolicy.visible)
+            }
+        }
         Toggle("Enabled", isOn: Binding(get: { enabled }, set: { on in
             CompositorOperations.mutate(for: scope, in: editor, label: on ? "Enable grade" : "Disable grade") {
                 $0.enabled = on ? nil : false

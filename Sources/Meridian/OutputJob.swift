@@ -86,7 +86,8 @@ extension RenderJob {
         "transform": DisplayTransform.allCases.map(\.rawValue), "compression": EXRCompression.allCases.map(\.rawValue),
         "pixelType": EXRPixelType.allCases.map(\.rawValue), "subTick": SubTickMode.allCases.map(\.rawValue),
         "shutterCurve": ShutterCurve.allCases.map(\.rawValue), "masteringPrimaries": MasteringPrimaries.allCases.map(\.rawValue),
-        "passes": RenderPass.allCases.map(\.rawValue), "exrLayout": EXRLayout.allCases.map(\.rawValue)
+        "passes": RenderPass.allCases.map(\.rawValue), "exrLayout": EXRLayout.allCases.map(\.rawValue),
+        "passPolicy": PassPolicy.allCases.map(\.rawValue)
     ]
 }
 
@@ -141,6 +142,7 @@ public struct RenderJobItem: Codable, Sendable, Equatable {
     public var matteSamples: Int?
     /// Rays per pixel for passes sampled like the beauty, 1...256. Omit for one ray through each pixel centre.
     public var passSamples: Int?
+    public var passPolicy: PassPolicy?
     /// `name.####.exr`/`.png` sequence pattern, or a `.mov`/`.mp4` movie.
     public var output: String
     public var codec: MovieCodec?

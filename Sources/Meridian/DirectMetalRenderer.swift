@@ -66,9 +66,10 @@ public final class DirectMetalRenderer {
     private let particleCache = MetalParticleCache()
     private var objectIDPipeline: (any MTLRenderPipelineState)?
     private var objectIDTexture: (any MTLTexture)?
+    private var objectDepth: (any MTLTexture)?
     /// Most recent live composite LUT load/validation error, or `nil`.
     public private(set) var lastCompositeError: String?
-    var debugCompositeTextureCount: Int { post.debugCompositeTextureCount + (objectIDTexture == nil ? 0 : 1) }
+    var debugCompositeTextureCount: Int { post.debugCompositeTextureCount + (objectIDTexture == nil ? 0 : 2) }
     var debugAOTextureCount: Int { post.debugAOTextureCount }
     var debugHasObjectIDTexture: Bool { objectIDTexture != nil }
     public var textureResidency: TextureResidency { textures.metrics }
@@ -615,15 +616,18 @@ public final class DirectMetalRenderer {
     }
 
     private func encodeObjectID(_ plan: MetalFrame, frame: DirectFrame, uniforms: MTLGPUAddress,
-                                target: MetalTargets, keepDepth: Bool) throws -> any MTLTexture {
+                                target: MetalTargets) throws -> any MTLTexture {
         if objectIDPipeline == nil {
             let lib = try Self.library(compiler, "Meridian object ID", meridianCompositeObjectIDSource)
             objectIDPipeline = try Self.pipeline(compiler, lib, vertex: "compObjectIDVertex", fragment: "compObjectID",
                                                  format: .r32Uint, layout: MetalMesh.descriptor())
         }
-        let w = target.depth.width, h = target.depth.height
-        if objectIDTexture?.width != w || objectIDTexture?.height != h {
-            objectIDTexture = try metalTarget(.r32Uint, width: w, height: h, device: device, usage: .shaderRead)
+        let grid = metalMaskGrid(target.depth.width, target.depth.height)
+        let w = target.depth.width * grid, h = target.depth.height * grid
+        if objectIDTexture?.width != w || objectIDTexture?.height != h || objectDepth == nil {
+            let ids = try metalTarget(.r32Uint, width: w, height: h, device: device, usage: .shaderRead)
+            objectDepth = try metalTarget(.depth32Float, width: w, height: h, device: device, usage: [])
+            objectIDTexture = ids
         }
         let oidTex = objectIDTexture!
         frame.use(oidTex)
@@ -632,10 +636,11 @@ public final class DirectMetalRenderer {
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
         pass.colorAttachments[0].storeAction = .store
-        frame.use(target.depth)
-        pass.depthAttachment.texture = target.depth
-        pass.depthAttachment.loadAction = .load
-        pass.depthAttachment.storeAction = keepDepth ? .store : .dontCare
+        frame.use(objectDepth!)
+        pass.depthAttachment.texture = objectDepth
+        pass.depthAttachment.loadAction = .clear
+        pass.depthAttachment.clearDepth = 0
+        pass.depthAttachment.storeAction = .dontCare
         guard let encoder = frame.command.makeRenderCommandEncoder(descriptor: pass) else {
             throw MetalFailure("Cannot encode Metal 4 object-ID pass")
         }
@@ -644,13 +649,13 @@ public final class DirectMetalRenderer {
         encoder.barrier(afterQueueStages: .fragment, beforeStages: .fragment)
         encoder.setArgumentTable(frame.table, stages: [.vertex, .fragment])
         encoder.setRenderPipelineState(objectIDPipeline!)
-        encoder.setDepthStencilState(readDepth)
+        encoder.setDepthStencilState(reversedDepth)
         let table = frame.table
         table.setAddress(uniforms, index: 1)
         table.setTexture(white.gpuResourceID, index: 0)
         var customAlbedo = false
         for list in [plan.draws, plan.oceans, plan.liquids, plan.panes, plan.translucent] {
-            for draw in list where draw.mesh.indexCount > 0 && draw.metalLayer == .opaque {
+            for draw in list where draw.mesh.indexCount > 0 {
                 let mesh = try meshes.resource(for: draw.mesh, device: device, poses: frame.poses, live: frame.live)
                 frame.use(mesh.vertices)
                 frame.use(mesh.indices)
@@ -777,7 +782,7 @@ public final class DirectMetalRenderer {
         }
         defer { activeVolumes = nil }
         let hasParticles = !particles.isEmpty
-        let keepDepth = plan.keepDepth || hasVolumes || hasParticles || needsDepth || needsObjectID
+        let keepDepth = plan.keepDepth || hasVolumes || hasParticles || needsDepth
         let scaleNext = metalFX && !hasVolumes && !hasParticles && plan.optics == nil && plan.grade == nil && plan.ambientOcclusion == nil && plan.overlays.isEmpty
         let views = !plan.modeled.isEmpty && MetalModelingAssets.isSupported(device)
         try draw(plan.draws, frame: frame, uniforms: main, target: targets, mirror: reflected?.color,
@@ -859,7 +864,7 @@ public final class DirectMetalRenderer {
             try particleCache.encodeDirect(
                 particles: particles, frameUniforms: particleFrame, frame: frame, slot: next,
                 target: targets!, device: device, compiler: compiler,
-                saveDepth: plan.keepDepth || needsDepth || needsObjectID,
+                saveDepth: plan.keepDepth || needsDepth,
                 beforeScale: metalFX && plan.optics == nil && plan.grade == nil && plan.ambientOcclusion == nil && plan.overlays.isEmpty,
                 reversedDepth: reversedDepth, readDepth: readDepth,
                 meshes: &meshes, texture: { try self.texture($0, frame: frame) }
@@ -874,13 +879,14 @@ public final class DirectMetalRenderer {
         if !plan.overlays.isEmpty {
             try draw(plan.overlays, frame: frame, uniforms: main, target: MetalTargets(color: color, depth: targets!.depth),
                      panorama: plan.panorama, label: "Fine strands and precipitation", beforeScale: metalFX,
-                     saveDepth: needsDepth || needsObjectID, overlay: true, strandGrade: plan.grade)
+                     saveDepth: needsDepth, overlay: true, strandGrade: plan.grade)
         }
         let oid: (any MTLTexture)?
         if needsObjectID {
-            oid = try encodeObjectID(plan, frame: frame, uniforms: main, target: targets!, keepDepth: needsDepth)
+            oid = try encodeObjectID(plan, frame: frame, uniforms: main, target: targets!)
         } else {
             objectIDTexture = nil
+            objectDepth = nil
             oid = nil
         }
         guard let upscale else { return (color, oid) }
@@ -964,8 +970,9 @@ public final class DirectMetalRenderer {
         let plan = MetalFrame(scene, width: settings.renderWidth, height: settings.renderHeight, shadowCache: shadowCache)
         let enabled = scene.bloomEnabled
         let req = grade.activeRequiredPasses
-        let needsDepth = req.contains(.depth)
-        let needsObject = req.contains(.object)
+        let reference = try grade?.referenceGuides(scene, width: settings.renderWidth, height: settings.renderHeight, device: device)
+        let needsDepth = reference == nil && req.contains(.depth)
+        let needsObject = reference == nil && req.contains(.object)
         let extraObjectDraws = needsObject
             ? plan.draws.count + plan.oceans.count + plan.liquids.count + plan.panes.count + plan.translucent.count
             : 0
@@ -983,10 +990,11 @@ public final class DirectMetalRenderer {
                                      needsDepth: needsDepth, needsObjectID: needsObject, into: frame)
             guard let target = output.acquire() else { return nil }
             if let drawable = target.drawable { frame.command.useResidencySet(drawable.layer.residencySet) }
-            let depthInput: MetalCompositeDepth? = needsDepth ? targets.map { .raster(depth: $0.depth, inverseDepth: plan.main.inverseDepth) } : nil
+            let depthInput: MetalCompositeDepth? = reference?.depth ?? (needsDepth ? targets.map { .raster(depth: $0.depth, inverseDepth: plan.main.inverseDepth) } : nil)
             try post.present(encoded.color, to: target.texture, enabled: enabled,
                              exposure: settings.exposure, headroom: headroom,
-                             transform: transform, grade: grade, depth: depthInput, objectID: encoded.objectID,
+                             transform: transform, grade: grade, depth: depthInput, objectID: reference?.objects ?? encoded.objectID,
+                             maskGrid: reference == nil ? metalMaskGrid(settings.renderWidth, settings.renderHeight) : 0,
                              frameIndex: frameIndex, assetRoot: assetRoot,
                              draw: { try fullscreen($0, frame: frame, drawable: target.drawable?.texture) },
                              drawComposite: { try self.runComposite($0, frame: frame) })

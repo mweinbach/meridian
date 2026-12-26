@@ -630,14 +630,19 @@ public struct CompositeStack: Codable, Equatable, Sendable {
     public var enabled: Bool?
     public var transform: DisplayTransform?
     public var exposure: Float?
+    /// Optional high-fidelity primary guides for live and offline masks.
+    public var passPolicy: PassPolicy?
+    public var passSamples: Int?
     public var layers: [CompositeLayer]
     public var graph: CompositeGraph?
 
     public init(enabled: Bool? = nil, transform: DisplayTransform? = nil, exposure: Float? = nil,
-                layers: [CompositeLayer] = [], graph: CompositeGraph? = nil) {
+                passPolicy: PassPolicy? = nil, passSamples: Int? = nil, layers: [CompositeLayer] = [], graph: CompositeGraph? = nil) {
         self.enabled = enabled
         self.transform = transform
         self.exposure = exposure
+        self.passPolicy = passPolicy
+        self.passSamples = passSamples
         self.layers = layers
         self.graph = graph
     }
@@ -675,7 +680,7 @@ public struct CompositeStack: Codable, Equatable, Sendable {
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: AnyCodingKey.self)
-        try container.rejectUnknown(["enabled", "transform", "exposure", "layers", "graph"], context: "grade")
+        try container.rejectUnknown(["enabled", "transform", "exposure", "passPolicy", "passSamples", "layers", "graph"], context: "grade")
         enabled = try container.decodeIfPresent(Bool.self, forKey: AnyCodingKey("enabled"))
         if let rawTransform = try container.decodeIfPresent(String.self, forKey: AnyCodingKey("transform")) {
             guard let parsed = DisplayTransform(rawValue: rawTransform) else {
@@ -685,6 +690,8 @@ public struct CompositeStack: Codable, Equatable, Sendable {
             transform = parsed
         }
         exposure = try container.decodeIfPresent(Float.self, forKey: AnyCodingKey("exposure"))
+        passPolicy = try container.decodeIfPresent(PassPolicy.self, forKey: AnyCodingKey("passPolicy"))
+        passSamples = try container.decodeIfPresent(Int.self, forKey: AnyCodingKey("passSamples"))
         layers = try container.decodeIfPresent([CompositeLayer].self, forKey: AnyCodingKey("layers")) ?? []
         graph = try container.decodeIfPresent(CompositeGraph.self, forKey: AnyCodingKey("graph"))
     }
@@ -694,6 +701,8 @@ public struct CompositeStack: Codable, Equatable, Sendable {
         try container.encodeIfPresent(enabled, forKey: AnyCodingKey("enabled"))
         try container.encodeIfPresent(transform, forKey: AnyCodingKey("transform"))
         try container.encodeIfPresent(exposure, forKey: AnyCodingKey("exposure"))
+        try container.encodeIfPresent(passPolicy, forKey: AnyCodingKey("passPolicy"))
+        try container.encodeIfPresent(passSamples, forKey: AnyCodingKey("passSamples"))
         try container.encode(layers, forKey: AnyCodingKey("layers"))
         try container.encodeIfPresent(graph, forKey: AnyCodingKey("graph"))
     }
@@ -701,6 +710,9 @@ public struct CompositeStack: Codable, Equatable, Sendable {
     public func validate() throws {
         if let exposure {
             try CompositeValidation.finite(exposure, in: Self.exposureRange, field: "exposure")
+        }
+        if let passSamples, !(1...256).contains(passSamples) {
+            throw CompositeError("grade.passSamples must be 1...256")
         }
         guard layers.count <= Self.maximumLayers else {
             throw CompositeError("layers: has \(layers.count) layers; allowed 0...\(Self.maximumLayers)")

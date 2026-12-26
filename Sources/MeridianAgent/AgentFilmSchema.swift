@@ -64,6 +64,7 @@ extension MCPServer {
         case "startTick" where item: return number(0, 216_000, integer: true)
         case "matteSamples" where item: return number(1, 8, integer: true)
         case "passSamples" where item: return number(1, 256, integer: true)
+        case "passPolicy" where item: return choices(PassPolicy.allCases.map(\.rawValue))
         case "firstFrame" where item: return number(0, 9_999_999, integer: true)
         case "passFiles" where item, "resume" where item, "audio" where item: return ["type": .string("boolean")]
         case "bake" where item, "replace" where operation == "bakeCache": return ["type": .string("boolean")]
