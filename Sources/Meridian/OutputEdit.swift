@@ -177,7 +177,7 @@ public enum RenderEdit {
         let masterPassesNeeded = masterGrade?.requiredPasses ?? []
         let uniformOutput = settings.scale != 1 && player.hasAnyGrade(jobGrade: plan.item.grade)
         let transform = plan.transform(forEdit: player.edit, environment: game.currentEnvironment)
-        let schedule = MovieShutter(ticks: player.duration, fps: plan.fps, degrees: plan.animatic ? 0 : plan.shutter)
+        let schedule = MovieShutter(ticks: player.duration, fps: plan.fps, degrees: plan.animatic ? 0 : plan.shutter, frameAligned: true)
         let indices = try plan.editFrameRange(totalFrames: schedule.frames)
         let files = FileManager.default
         func url(_ path: String) -> URL { URL(fileURLWithPath: path, relativeTo: base).standardizedFileURL }

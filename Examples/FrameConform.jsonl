@@ -1,0 +1,9 @@
+{"op":"reset","terrain":false}
+{"op":"asset","kind":"audio","name":"bell","path":"Examples/Audio/watch-bell.wav"}
+{"op":"cutscene","name":"reel","timeline":{"duration":240,"cameras":[{"tick":0,"position":[0,2,6]}],"shots":[{"name":"intro","start":0,"end":60},{"name":"main","start":60,"end":240}]}}
+{"op":"edit","name":"Film","edit":{"fps":24,"handles":3,"clips":[{"sequence":"reel","shot":"intro","fadeIn":3},{"sequence":"reel","shot":"main","dissolve":3,"fadeOut":3}],"audioTracks":[{"audio":"bell","name":"Bell","start":60},{"audio":"bell","name":"Overlap","start":90,"trimStart":0.125,"duration":30}]}}
+{"op":"exportEdit","name":"Film","path":".meridian/shots/film.otio"}
+{"op":"exportEdit","name":"Film","path":".meridian/shots/film.edl"}
+{"op":"edit","name":"PAL","edit":{"fps":25,"handles":2,"clips":[{"sequence":"reel","start":0,"end":2},{"sequence":"reel","start":2,"end":5},{"sequence":"reel","start":5,"end":60,"fadeOut":2}]}}
+{"op":"exportEdit","name":"PAL","path":".meridian/shots/pal.edl"}
+{"op":"exportEdit","name":"PAL","path":".meridian/shots/pal.otio"}

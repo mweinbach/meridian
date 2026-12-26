@@ -122,11 +122,21 @@ extension Editor {
     // MARK: Key operations
 
     func moveKeys(by delta: Double) {
+        guard delta != 0 else { return }
+        moveSelectedKeys { $0 + delta }
+    }
+
+    func stepKeys(by frames: Int) {
+        let rate = timeline.rate
+        moveSelectedKeys { rate.step($0, by: frames) }
+    }
+
+    private func moveSelectedKeys(_ newTime: (Double) -> Double) {
         let keys = editableSelection
-        guard !keys.isEmpty, delta != 0 else { return }
+        guard !keys.isEmpty else { return }
         var selection = keys
         editTimeline("Move keys") { doc in
-            let (next, moved) = try doc.moving(keys, by: delta)
+            let (next, moved) = try doc.retimed(keys, map: newTime)
             selection = moved
             return next
         }
@@ -172,8 +182,9 @@ extension Editor {
 
     func duplicateKeys() {
         let keys = editableSelection
-        guard !keys.isEmpty else { return }
-        let at = Double(playhead), step = max(1, timeline.rate.ticksPerFrame.rounded())
+        guard let last = keys.map(\.tick).max() else { return }
+        let at = Double(playhead)
+        let step = timeline.rate.step(last, by: 1) - last
         var selection = Set<KeyRef>()
         editTimeline("Duplicate keys") { doc in
             let (next, copies) = try doc.duplicating(keys, to: at, step: step)

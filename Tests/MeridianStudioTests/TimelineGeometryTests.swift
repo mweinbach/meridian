@@ -4,6 +4,24 @@ import Meridian
 @testable import MeridianStudio
 
 final class TimelineGeometryTests: XCTestCase {
+    func testFrameSteppingTimecodeAndMinimumShotLengthStayInPhase() {
+        for fps in [24, 25, 30, 60] {
+            let rate = FrameRate(fps: fps)
+            var tick = 0.0
+            for f in 0..<(fps * 10) {
+                XCTAssertEqual(tick, rate.tick(frame: Double(f)))
+                XCTAssertEqual(rate.timecode(Int(tick)), EditExport.timecode(f, fps: fps))
+                tick = rate.step(tick, by: 1)
+            }
+            XCTAssertEqual(tick, 600)
+            XCTAssertEqual(rate.step(tick, by: -fps * 10), 0)
+            var sequence = Cutscene(duration: 120, cameras: [CameraKey(tick: 0, position: .zero)])
+            sequence.shots = [Shot(name: "A", start: 0, end: 60), Shot(name: "B", start: 60, end: 120)]
+            let last = ShotOperations.moving(.cut(0), to: 120, in: sequence, rate: rate)
+            XCTAssertEqual(last.shots?.last?.start, Int(rate.tick(frame: Double(2 * fps - 1))))
+        }
+    }
+
     func testFrameRatesMapTicksFramesAndTimecode() {
         let film = FrameRate(fps: 24), video = FrameRate(fps: 30), pal = FrameRate(fps: 25), full = FrameRate(fps: 60)
         XCTAssertEqual(film.ticksPerFrame, 2.5)

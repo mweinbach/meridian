@@ -120,7 +120,11 @@ struct DopeSheet: View {
                 let pivot = Double(editor.playhead)
                 editor.dragTimeline { doc, selection in
                     let keys = selection.filter { !$0.lane.readOnly && !editor.timeline.locked.contains($0.lane.trackID) }
-                    guard scale else { return try doc.moving(keys, by: target - anchor) }
+                    guard scale else {
+                        if flags.contains(.shift) { return try doc.moving(keys, by: target - anchor) }
+                        let frames = Int((rate.frame(target) - rate.frame(anchor)).rounded())
+                        return try doc.retimed(keys) { rate.step($0, by: frames) }
+                    }
                     guard abs(anchor - pivot) > 0.5 else { return (doc, selection) }
                     let factor = (target - pivot) / (anchor - pivot)
                     guard factor > 0.01 else { throw KeyEditError("Scale keys by a positive factor.") }

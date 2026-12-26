@@ -59,7 +59,7 @@ extension Catalog {
     ])
     static let sceneEdit = Operation("An ordered cut of sequence shots and ranges, stored with the scene.", required: ["clips"], [
         "clips": "1...1024 editClip objects in record order", "fps": "conform rate 24 (default), 25, 30 or 60",
-        "handles": "default handle ticks for shot renders and conform exports, 0...216000",
+        "handles": "handle duration in 60 Hz ticks for shot renders and conform, 0...216000. Round frames × 60 / fps once (one frame is 3 at 24 fps, 2 at 25).",
         "grade": "optional master compositeStack object applied once after clip blending and before overlays",
         "overlays": "optional array of up to \(EditOverlay.maximumCount) editOverlay objects",
         "audioTracks": "optional array of up to \(EditAudioClip.maximumCount) editAudioClip objects"
@@ -232,7 +232,7 @@ extension AgentSession {
             conform.firstFrame = try a.integer("firstFrame", default: 1)
             let otio = path.lowercased().hasSuffix(".otio")
             let url = try file(path, suffix: otio ? ".otio" : ".edl")
-            let data = otio ? try EditExport.otio(edit, sequences: game.cutscenes, conform: conform)
+            let data = otio ? try EditExport.otio(edit, game: game, assetRoot: root, conform: conform)
                 : Data(try EditExport.edl(edit, sequences: game.cutscenes, conform: conform).utf8)
             try data.write(to: url, options: .atomic)
             let events = try EditExport.events(edit, sequences: game.cutscenes, conform: conform)

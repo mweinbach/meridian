@@ -362,7 +362,9 @@ public struct RenderJobPlan: Sendable, Equatable {
     }
 
     /// Frames for a clip of this many ticks at this plan's rate.
-    public func frames(ticks: Int) -> Int { MovieShutter(ticks: ticks, fps: fps, degrees: shutter).frames }
+    public func frames(ticks: Int) -> Int {
+        MovieShutter(ticks: ticks, fps: fps, degrees: shutter, frameAligned: item.edit != nil || item.shot != nil).frames
+    }
 }
 
 extension RenderJobPlan {
@@ -399,7 +401,7 @@ extension RenderJobPlan {
 
     /// The ticks a shot render covers: the shot plus handles, inside the sequence.
     public func range(of shot: Shot, in sequence: Cutscene) -> Range<Int> {
-        max(0, shot.start - handles)..<min(sequence.duration, shot.end + handles)
+        EditFrameGrid(fps).padded(shot, handles: handles, duration: sequence.duration)
     }
 
     /// Shots and grades select their own transform unless the item names one.

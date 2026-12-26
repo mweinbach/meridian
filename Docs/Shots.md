@@ -214,10 +214,23 @@ The same items are available as flags. `--shot` renders one shot of `--sequence`
 `exportEdit` writes the edit as a `.edl` (CMX 3600) or `.otio` (OpenTimelineIO JSON) file that points at shot renders. `media` is the render's output pattern with `{sequence}`, `{shot}` and `{edit}`. Use the same pattern and handles as the render job. A pattern with `#` describes an image sequence, numbered from `firstFrame` (default 1).
 
 - Source timecode counts frames from the start of each render, handles included. Record timecode starts at 01:00:00:00, non-drop.
-- The EDL uses the `AX` reel with `* FROM CLIP NAME` and `* SOURCE FILE` comments. Dissolves are `D` events; fades dissolve from or to `BL`.
+- The EDL uses the `AX` reel with `* FROM CLIP NAME` and `* SOURCE FILE` comments. Dissolves use `D` events and fades dissolve from or to `BL`. Constant speeds use `M2` motion events. The EDL describes picture only.
 - The OTIO timeline has one video track. Clips reference an `ExternalReference` for movies or an `ImageSequenceReference` for frame patterns. Dissolves and fades are `SMPTE_Dissolve` transitions; a fade dissolves to or from a gap. `metadata.meridian` on each clip names its sequence and shot.
 
-Every cut, trim, transition and handle must land on a frame at the edit's `fps`. At 30 fps, that is every 2 ticks; at 24 fps, every 5; at 25, every 12. The export names the first value that does not fit. It also checks that the handles hold the material a dissolve plays after a clip's out point.
+The scene clock runs at 60 Hz. Studio stores frame `n` at the nearest tick to `n × 60 / fps`, rounding halves away from zero. Compute **absolute boundaries** before subtracting them. Adding a rounded one-frame tick count repeatedly would make the cut drift.
+
+| fps | Ticks for boundaries 0 through 5 | One frame in a duration field |
+| --- | --- | --- |
+| 24 | 0, 3, 5, 8, 10, 13 | 3 |
+| 25 | 0, 2, 5, 7, 10, 12 | 2 |
+| 30 | 0, 2, 4, 6, 8, 10 | 2 |
+| 60 | 0, 1, 2, 3, 4, 5 | 1 |
+
+At 24 fps, `start: 3, end: 5` selects the second frame. For trims, fades, dissolves and handles, encode the frame count as a duration measured from zero. A one-frame handle before tick 60 starts at tick 58 and the handle after tick 60 ends at 63. Existing tick-based scenes still load. Export reports the first off-grid boundary and a suggested tick, and checks that the media includes the outgoing dissolve tail. Match the shot render and export frame rates.
+
+OTIO places extra sounds on audio tracks with gaps for silence and separate tracks for overlaps. Audio ranges use the 48 kHz mix clock, so a source trim need not be a whole picture frame. File assets link to their resolved file URLs. The available range is the whole file and the clip range is the audible slice. An omitted duration plays to the source end or picture out, whichever comes first. Loops become repeated clips. In-memory sounds have missing media references. Gain, envelopes and fades remain in Meridian metadata. Constant picture speeds use a standard linear time warp with the record duration. Speed ramps carry the authored curve in metadata for readers that understand Meridian.
+
+[FrameConform.jsonl](../Examples/FrameConform.jsonl) exports a four-second edit with one-frame cuts and overlapping bells. The first bell starts at one second and stops at picture out. The second starts at 1.5 seconds and lasts half a second.
 
 ## Worked example: three shots and a cut of Stormwatch
 

@@ -56,8 +56,7 @@ struct RenderCut: Equatable {
         if let edit, !everyShot { return game.edits[edit].flatMap { try? $0.timeline(game.cutscenes).duration } }
         guard let name, let sequence = game.cutscenes[name] else { return nil }
         if let shot, let take = sequence.shot(named: shot) {
-            let pad = Int(rate.tick(frame: Double(handles)))
-            return min(sequence.duration, take.end + pad) - max(0, take.start - pad)
+            return rate.grid.padded(take, handles: rate.grid.tick(handles), duration: sequence.duration).count
         }
         return nil
     }
