@@ -169,7 +169,9 @@ extension Catalog {
     ])
     static let hairInput = Operation("Local guide dynamics for a hair mesh.", [
         "stiffness": "shape recovery 0...1", "damping": "velocity loss 0...1", "gravity": "multiplier 0...4",
-        "windResponse": "wind multiplier 0...4", "capsules": "up to 16 local collision capsules"
+        "windResponse": "wind multiplier 0...4", "capsules": "up to 16 local collision capsules",
+        "collisions": "contact with terrain and solid props, default false",
+        "clothCollisions": "contact with solved garments and sheets, default false"
     ])
     static let clothInput = Operation("Simulate a nonsolid plane with 3 to 32 segments per side.", [
         "pins": "top seam, left seam, two upper corners, or full border",

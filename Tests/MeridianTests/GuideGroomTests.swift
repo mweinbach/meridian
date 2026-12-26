@@ -28,6 +28,55 @@ final class GuideGroomTests: XCTestCase {
         XCTAssertThrowsError(try bad.build())
     }
 
+    func testParentedGuideMeetsMovingRailAndSolvedDrape() throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        try JSONEncoder().encode(fixture()).write(to: temp.appendingPathComponent("sample.groom.json"))
+        func stage(world: Bool, cloth: Bool) throws -> Game {
+            let game = Game(terrain: false)
+            try game.register(SceneAsset(kind: "groom", path: "sample.groom.json"), as: "Strands", assetRoot: temp)
+            try game.upsert(Entity(id: "head", position: D3(0, 2, 0), velocity: D3(0.03, 0, 0), spin: 0.08))
+            var hair = Entity(id: "locks", mesh: "Strands", position: .zero)
+            hair.parent = "head"
+            hair.hair = HairSettings(gravity: 0, windResponse: 0, collisions: world, clothCollisions: cloth)
+            try game.upsert(hair)
+            return game
+        }
+        let legacy = try stage(world: false, cloth: false)
+        let game = try stage(world: true, cloth: false)
+        let rail = Entity(id: "rail", position: D3(0.09, 1.85, 0.09), scale: V3(0.13, 0.055, 0.06),
+                          velocity: D3(0, 0, -0.24), solid: true)
+        try game.upsert(rail)
+        try legacy.upsert(rail)
+        legacy.step(ticks: 6)
+        game.step(ticks: 6)
+        func samples(_ scene: Game) throws -> [V3] {
+            try XCTUnwrap(scene.groomMotion["locks"]?.particles).map(\.point)
+        }
+        let rest = try samples(legacy), pushed = try samples(game)
+        XCTAssertEqual(pushed[0], rest[0])
+        XCTAssertLessThan(pushed.last!.z, rest.last!.z - 0.008)
+        let restored = Game(terrain: false)
+        try restored.load(game.save(), assetRoot: temp)
+        game.step(ticks: 3)
+        restored.step(ticks: 3)
+        XCTAssertEqual(try game.save(), try restored.save())
+
+        // The drape has no rigid body. Only the solved grid can catch the tip.
+        let drape = try stage(world: false, cloth: true)
+        try drape.modelShape(ShapeRecipe(kind: "plane", radius: 0.25, height: 0.5, segments: 4), as: "panel")
+        var sheet = Entity(id: "cape", mesh: "panel", position: D3(0, 1.85, 0.061), velocity: D3(0, 0, -0.18),
+                           pitch: .pi / 2)
+        sheet.cloth = ClothSettings(gravity: 0, windResponse: 0, collisions: false)
+        try drape.upsert(sheet)
+        drape.step(ticks: 6)
+        let combed = try samples(drape)
+        XCTAssertEqual(combed[0], rest[0])
+        XCTAssertLessThan(combed.last!.z, rest.last!.z - 0.002)
+        XCTAssertEqual(try JSONDecoder().decode(HairSettings.self, from: Data("{}".utf8)), HairSettings())
+    }
+
     func testPinnedRootsWindAngularInertiaReplayAndLOD() throws {
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)

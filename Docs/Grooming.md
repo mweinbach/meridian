@@ -78,6 +78,28 @@ Renders the groom on its surface from named views or a custom angle and remember
 
 **Mirror-plane placement (`GroomMirror.swift`)**: `add` uses a 3D spatial hash grid sized to the target density (`0.78 / sqrt(density)`) and a `RayBVH` over pre-stroke roots for deterministic 4-nearest-neighbor interpolation, handling both fine meshes (area-CDF sampling) and triangles larger than the brush (in-plane disk sampling). For single-axis mirrored `growGroom`, triangles straddling the mirror plane are included using their exact clipped half-area so the sampled area is not biased near the plane. In both mirrored `growGroom` and `add`, candidate roots within `0.42 * spacing` of a mirror plane are projected onto the plane and surface (via exact triangle-plane edge intersection for one axis, dual raycasts for two axes) and planted once as a self-mirrored guide with symmetrized direction and normal. After every dab on mirrored editing tools, self-mirrored guides keep their on-plane axes pinned, and paired symmetric guides whose roots match within `5e-5` of the initial segment length sync to remove accumulated floating-point drift (without overriding asymmetric surfaces).
 
+## Runtime contacts
+
+In Studio, under **Guide physics**, enable **World collisions** for nearby
+solid scene props and terrain. Enable **Garments and sheets** for the
+current fixed tick's fitted clothing and simulated sheets. These switches
+are independent of local head and shoulder capsules and of the brush
+collision option. Both default to off.
+
+```json
+{"hair":{"collisions":true,"clothCollisions":true,"damping":0.24}}
+```
+
+Both procedural locks and authored mobile guides use these settings.
+Attach the groom to the moving head or joint as usual. Roots and authored
+pinned sections stay fixed. Contacts sample the moving tips and intermediate
+knots in world metres, before render detail selection. Up to 16 rigid
+colliders and eight fabric surfaces participate per groom. The fabric
+and props move the guides one way. Fine rendered fibres between samples
+can still intersect thin objects. This feature does not simulate
+strand-to-strand contact. See the [moving scene](../Examples/WearableContacts.jsonl)
+and [garment layering](Garments.md#panels-hardware-and-contacts).
+
 ## Studio
 
 Select a groom entity (or a character entity that owns a child or surface-bound groom) and click the **Groom** button in the toolbar, click **Groom...** in the Hair groom inspector panel, or press `Shift+G`.

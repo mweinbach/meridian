@@ -286,8 +286,11 @@ public final class MCPServer {
         case "shelter" where operation == "breaker": shape = number(0, 1)
         case "oilMap", "selfCollision", "closedHem", "groundFeet", "shelter": shape["type"] = .string("boolean")
         case "garment": return schema(Catalog.garment, name: name, nullable: true, description: description)
-        case "parts":
-            shape = ["type": .string("array"), "minItems": .integer(1), "uniqueItems": .bool(true),
+        case "clothCollisions": shape["type"] = .string("boolean")
+        case "contactLayer": shape = number(0, 15, integer: true)
+        case "openSeam": shape = number(-Double(Float.pi), Double(Float.pi))
+        case "parts", "rigidParts":
+            shape = ["type": .string("array"), "minItems": .integer(name == "parts" ? 1 : 0), "uniqueItems": .bool(true),
                      "items": .object(["type": .string("integer"), "minimum": .integer(0)])]
         case "joint" where operation == "garmentCapsule": shape["type"] = .string("string")
         case "capsules" where operation == "garment": shape = track(Catalog.garmentCapsule, "garmentCapsule", max: 16)

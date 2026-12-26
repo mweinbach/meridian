@@ -166,6 +166,12 @@ extension Inspector {
             slider("Damping", settings.damping) { v in update { $0.damping = v } }
             slider("Gravity", settings.gravity, maximum: 4) { v in update { $0.gravity = v } }
             slider("Wind", settings.windResponse, maximum: 4) { v in update { $0.windResponse = v } }
+            Toggle("World collisions", isOn: Binding(get: { settings.collisions }, set: { on in
+                update { $0.collisions = on }
+            }))
+            Toggle("Garments and sheets", isOn: Binding(get: { settings.clothCollisions }, set: { on in
+                update { $0.clothCollisions = on }
+            }))
             ForEach(settings.capsules.indices, id: \.self) { i in
                 let cap = settings.capsules[i]
                 HStack {
