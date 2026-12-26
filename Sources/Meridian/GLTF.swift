@@ -41,7 +41,7 @@ public struct Model: Sendable {
         }
         scene = updated
         parts = edited
-        control = updated.map { ControlPose(edited, refinements: $0.refinements) }
+        control = updated.flatMap { ControlPose(edited, refinements: $0.refinements) }
     }
 
     /// Decode a glTF 2.0 JSON or binary container. `baseURL` is the trusted
