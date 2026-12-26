@@ -79,7 +79,13 @@ public final class MCPServer {
         switch name {
         case "uv" where operation == "material": return schema(Catalog.mapping, name: "uvMapping", nullable: true, description: description)
         case _ where Self.interchangeOperations.contains(operation): shape = interchangeShape(name, operation: operation)
-        case "edits" where operation == "shape" || operation == "shapeEdits":
+        case "objects" where operation == "editMeshes":
+            shape = ["type": .string("array"), "minItems": .integer(1), "uniqueItems": .bool(true),
+                     "items": .object(["type": .string("string")])]
+        case "part" where operation == "editMeshes": shape = ["type": .string("integer"), "minimum": .integer(0)]
+        case "singleUser" where operation == "editMeshes", "preserveModel" where operation == "shape":
+            shape["type"] = .string("boolean")
+        case "edits" where operation == "shape" || operation == "shapeEdits" || operation == "editMeshes":
             shape = ["type": .string("array"), "maxItems": .integer(PolyEdit.maximumStack), "items": .object([
                 "type": .string("object"), "required": .array([.string("kind")]),
                 "properties": .object(["kind": .object(choices(PolyEdit.kinds)),

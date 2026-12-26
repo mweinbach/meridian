@@ -44,6 +44,8 @@ struct MeshOperation {
     var select: PolySelector?
     /// The last value that applied cleanly: what confirming commits.
     var edit: PolyEdit?
+    /// Peer overlays are always derived from the gesture's initial state.
+    var companions: [(mode: MeshEdit, base: PolyMesh, before: PolySelection, lead: Int?)] = []
     /// Why the value under the pointer could not be applied.
     var note: String?
     /// Constraint, frames and typed entry of a modal transform.

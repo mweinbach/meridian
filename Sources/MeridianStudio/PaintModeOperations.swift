@@ -186,23 +186,34 @@ extension Editor {
     var paintNeedsUnwrap: Bool {
         guard let mode = painting, let item = game.entities[mode.entity],
               let meshes = try? paintMeshes(item.mesh, part: mode.draft.part) else { return false }
-        return !meshes.contains { Self.hasLayout($0.mesh) }
+        return meshes.contains { !Self.hasLayout($0.mesh) }
     }
 
-    /// Give the object a copy of its mesh with a texture layout of its own,
-    /// registered as unwrapMesh registers one, as one undo step. Returns its key.
+    /// Keep model layouts as scene recipes. A plain mesh can use a static GLB.
     private func unwrapForPaint(_ id: String) throws -> String {
         guard let item = game.entities[id] else { throw StudioError.message("\(id) is gone") }
         let source = item.mesh
         var key = source + "-unwrapped", n = 2
         while game.model(key) != nil || game.mesh(key) != nil { key = source + "-unwrapped-\(n)"; n += 1 }
+        if let model = game.model(source) {
+            let chosen = painting?.draft.part
+            let indices = model.parts.indices.filter { index in
+                (chosen == nil || chosen == index) && !Self.hasLayout(model.parts[index].mesh)
+            }
+            let recipe = try ShapeRecipe.unwrappedModel(source, parts: indices)
+            edit("Unwrap \(id) for painting") { game in
+                try game.modelShape(recipe, as: key)
+                var copy = item
+                copy.mesh = key
+                try game.upsert(copy)
+            }
+            guard game.entities[id]?.mesh == key else { throw StudioError.message("Could not unwrap \(id)") }
+            return key
+        }
         let models = (try? GameProject(opening: root)).flatMap { try? $0.manifest.expand("@models") } ?? "@models"
         let path = models + "/" + key + ".glb", root = root
-        let parts: [(mesh: Mesh, material: Material)]
-        if let model = game.model(source) { parts = model.parts.map { ($0.mesh, $0.material) } }
-        else if let mesh = game.mesh(source) { parts = [(mesh, Material(color: V3(repeating: 0.8)))] }
-        else { throw StudioError.message("No mesh or model named \(source)") }
-        let unwrapped = try parts.map { (try $0.mesh.uvUnwrapped().mesh, $0.material) }
+        guard let mesh = game.mesh(source) else { throw StudioError.message("No mesh named \(source)") }
+        let unwrapped = [(try mesh.uvUnwrapped().mesh, Material(color: V3(repeating: 0.8)))]
         edit("Unwrap \(id) for painting") { game in
             try game.registerMeshParts(unwrapped, as: key, path: path, assetRoot: root) { data in
                 try self.writePaintFile(path, data, root: root)

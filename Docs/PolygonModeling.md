@@ -36,6 +36,47 @@ The seat is a 44 cm slab 4 cm thick. The first loop cut seeds on an edge that ru
 
 Three horizontal cuts divide the wall into four 25 mm bands. The top is inset 5 mm, and `shrink` narrows the upward faces to the inner cap alone, leaving the rim ring where it is, before the cap is pushed 9 cm down to hollow the cup. Two faces straddle +X in the top and bottom bands; both pairs extrude 3 cm outward. Each cap then turns 90° about its inner edge, so the two caps face each other. Deleting them leaves two open loops, and `bridge` joins them with two rows of quads. The query after eight steps reports a closed shell with Euler characteristic 0, the signature of one handle. Creasing the rim and base edges keeps those lines while two Catmull-Clark levels round everything else. The export writes the 2,112 quads, not the render triangles.
 
+## Imported parts and multiple objects
+
+Select one or more mesh objects and press Tab. For an import, the part menu
+identifies each primitive by index and node or material name. Start on part 0
+or use **Editable Mesh** to create a new object from a specific part. Switching
+parts starts another stack on the current result. The source file stays intact.
+
+The object menu switches the active stack. Click or drag to select elements
+across objects, or use Select All. Selection masks belong to their own meshes.
+Transforms, extrusions and edits on the selection commit together. Undo and
+redo move every affected stack one step. Objects already using the same shape
+share an edit. **Edit a copy** isolates each selected object's stack. Converting
+an imported model or a plain mesh links only selected objects with the same
+source to the new stack. Other users keep their original asset.
+
+For example, move two selected surfaces up together as an agent.
+
+```jsonl
+{"op":"put","name":"Left","mesh":"cube","position":[-1,0,-4]}
+{"op":"put","name":"Right","mesh":"sphere","position":[1,0,-4]}
+{"op":"editMeshes","objects":["Left","Right"],"edits":[{"kind":"transform","offset":[0,0.25,0]}]}
+```
+
+`editMeshes` returns each entity's editable key. Pass `part` to pick a
+zero-based primitive, or `singleUser:true` to isolate linked shapes. With no
+edits it just prepares the stacks. Stack coordinates are local to each object.
+For an asset-level stack, build `{"op":"shape","name":"Jacket","kind":"mesh","source":"Actor","sourcePart":"Coat","preserveModel":true}`
+after registering the Actor model. Resolve a single primitive by index or
+unambiguous node or material name. Use `shapeTopology` and `shapeEdits` on Jacket,
+and `put.mesh` to draw the complete model. The agent enables preservation by
+default for animated sources. Old recipes without the flag retain their
+single-mesh extraction behavior.
+
+Imported model stacks keep the source model reference, materials, siblings,
+skeleton, animation and morph channels. UV chart splits copy the exact source
+corner. New topology samples the nearest original triangle for joint weights
+and morph deltas. Check areas where the skin folds close to itself. Stack
+application to plain polygons would drop this information, so model stacks
+stay live. Singular transforms and imported subdivision control cages are
+refused. For a Studio-authored binding, edit the bound shape.
+
 ## How a stack runs
 
 For a procedural base, connect [geometry nodes](GeometryNodes.md) and choose one mesh as the graph output. The stack follows that output on each rebuild. Apply the stack through zero to bake just the generator and retain the editable stack.

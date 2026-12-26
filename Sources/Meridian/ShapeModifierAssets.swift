@@ -7,7 +7,7 @@ extension Assets {
         guard let name = recipe.source else { return nil }
         // A sculpt hands over its own quads and triangles instead of a welded copy of its mesh.
         if let sculpt = sculpts[name], recipe.sourcePart == nil { return .polygons(try sculpt.polyMesh()) }
-        guard let shape = shapes[name] else { return try shapeSource(recipe).map(ShapeStart.mesh) }
+        guard let shape = shapes[name], models[name] == nil else { return try shapeSource(recipe).map(ShapeStart.mesh) }
         guard recipe.sourcePart == nil else { throw ModelingError("sourcePart needs a model source; \(name) is a shape") }
         guard shape.kind != "hair" else { throw ModelingError("Shape \(name) is hair and has no polygons to start from") }
         do { return .polygons(try shapePolygons(name)) }
@@ -18,6 +18,14 @@ extension Assets {
         guard let name = recipe.source else { return nil }
         guard grooms[name] == nil else { throw SceneError.missingAsset(name) }
         if let model = models[name] {
+            if recipe.preserveModel == true {
+                let index = try recipe.modelPart(in: model)
+                let mesh = model.parts[index].mesh
+                if recipe.unwrapParts?.contains(index) == true {
+                    return try mesh.uvUnwrapped(recipe.unwrapOptions ?? .init()).mesh
+                }
+                return mesh
+            }
             if let part = recipe.sourcePart {
                 let indices = try part.resolveIndices(in: model, named: name)
                 if indices.count == 1 { return model.parts[indices[0]].mesh }
@@ -95,9 +103,9 @@ extension Assets {
         var proposed = shapes
         proposed[key] = recipe
         if let cycle = ShapeDependencies.cycle(from: key, in: proposed) { throw ModelingError(ShapeDependencies.describe(cycle)) }
-        meshes[key] = try recipe.buildWithMultires(start: shapeStart(recipe), inputs: shapeInputs(recipe))
-        renderMeshes[key] = nil
         shapes[key] = recipe
+        try buildSurface(recipe, as: key)
+        renderMeshes[key] = nil
         refreshPartMeshes(for: key)
         try rebuildDependants(of: key)
     }
@@ -106,7 +114,7 @@ extension Assets {
     mutating func rebuildDependants(of key: String) throws {
         for name in ShapeDependencies.dependants(of: key, in: shapes) {
             let recipe = shapes[name]!
-            do { meshes[name] = try recipe.buildWithMultires(start: shapeStart(recipe), inputs: shapeInputs(recipe)) }
+            do { try buildSurface(recipe, as: name) }
             catch { throw ModelingError("Shape \(name), which reads \(key), no longer builds: \(error)") }
             renderMeshes[name] = nil
             refreshPartMeshes(for: name)
@@ -162,6 +170,7 @@ extension Game {
         var updated = assets
         updated.shapes[key] = nil
         updated.meshes[key] = nil
+        updated.models[key] = nil
         updated.renderMeshes[key] = nil
         updated.clearSculptMaterials(for: key)
         assets = updated
@@ -172,6 +181,7 @@ extension Game {
     /// The shape builds exactly the mesh it did before.
     public func applyShapeEdits(_ key: String, upTo: Int? = nil) throws {
         guard let recipe = assets.shapes[key] else { throw ModelingError("No shape named \(key)") }
+        guard recipe.preserveModel != true else { throw ModelingError("Keep the model stack live to retain its materials and animation") }
         guard recipe.kind != "hair", recipe.isPolygonal else { throw ModelingError("Shape \(key) has no polygon stack to apply") }
         let count = upTo ?? recipe.edits?.count ?? 0
         try modelShape(recipe.applying(shapePolygons(key, upTo: count), through: count), as: key)
@@ -190,6 +200,7 @@ extension Game {
         var updated = assets
         updated.shapes[name] = recipe
         updated.meshes[name] = updated.meshes[key]
+        updated.models[name] = updated.models[key]
         for reader in ShapeDependencies.dependants(of: key, in: assets.shapes) where assets.shapes[reader]!.dependencies.contains(key) {
             updated.shapes[reader] = updated.shapes[reader]!.renamingReferences(key, to: name)
         }
@@ -229,6 +240,7 @@ extension Game {
         }
         assets.shapes[key] = nil
         assets.meshes[key] = nil
+        assets.models[key] = nil
         assets.renderMeshes[key] = nil
     }
 }

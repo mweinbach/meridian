@@ -35,6 +35,25 @@ final class MeshToolCommandTests: XCTestCase {
         session = try AgentSession(workspace: root, project: "Dock")
     }
 
+    func testEditableObjectsRoundTripAndRejectPartialChanges() throws {
+        try send(#"{"op":"put","name":"Port","mesh":"cube","position":[-2,0,0]}"#)
+        try send(#"{"op":"put","name":"Starboard","mesh":"sphere","position":[2,0,0]}"#)
+        let ids = try send(#"{"op":"editMeshes","objects":["Port","Starboard"],"edits":[{"kind":"transform","offset":[0,1,0]}]}"#)
+        XCTAssertNotEqual(try ids.at("/Port"), try ids.at("/Starboard"))
+        for id in ["Port", "Starboard"] {
+            let key = try XCTUnwrap(session.game.entities[id]?.mesh)
+            XCTAssertEqual(try ids.at("/" + id), .string(key))
+            XCTAssertEqual(session.game.shapes[key]?.edits?.count, 1)
+        }
+        let original = session.game.shapes
+        // Face 10 exists on the sphere, but not on the six-sided cube.
+        try send(#"{"op":"editMeshes","objects":["Starboard","Port"],"edits":[{"kind":"transform","offset":[1,0,0],"select":{"kind":"index","element":"face","indices":[10]}}]}"#, ok: false)
+        XCTAssertEqual(session.game.shapes, original)
+        try reopen()
+        XCTAssertEqual(session.game.shapes, original)
+        XCTAssertTrue(try session.game.shapePolygons(try XCTUnwrap(session.game.entities["Port"]?.mesh)).bounds.low.y > 0)
+    }
+
     func testBooleanRegistersAClosedModelThatSurvivesSaveAndReload() throws {
         try send(#"{"op":"shape","kind":"cylinder","name":"Drill","radius":0.25,"height":2,"segments":24}"#)
         let report = try send(#"{"op":"booleanMesh","name":"Block","operation":"difference","a":"cube","b":"Drill"}"#)

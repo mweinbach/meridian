@@ -21,7 +21,6 @@ import Meridian
     private(set) var region: ScreenRegion?
     private(set) var pointer: V2?
     private var wheel: CGFloat = 0
-    private var views = MeshViewCache()
 
     init(editor: Editor) { self.editor = editor }
 
@@ -29,9 +28,9 @@ import Meridian
     var backing: Float = 2
 
     func projection(_ session: MeshEdit, view: ViewRays) -> (MeshGeometry, MeshProjection)? {
-        guard let pose = editor.meshPose, view.size.min() > 1 else { return nil }
-        return views.projection(session.geometry, revision: session.revision, pose: pose, view: view,
-                                scale: session.mesh.faceCount > 60_000 ? 1 : backing)
+        guard let pose = Pose.world(session.entity, in: editor.transformEntities), view.size.min() > 1 else { return nil }
+        return session.views.projection(session.geometry, revision: session.revision, pose: pose, view: view,
+                                        scale: session.objects.count > 1 || session.mesh.faceCount > 60_000 ? 1 : backing)
     }
 
     private func pick(_ p: V2, in session: MeshEdit, view: ViewRays) -> Int? {
@@ -165,7 +164,19 @@ import Meridian
             pressed(.gizmo)
             return true
         }
-        pressed(.pick, hit: pick(p, in: session, view: view))
+        // Resolve the hit in each object's local projection. Retain other masks
+        // for additive picks, then route the tool and inspector to the hit stack.
+        var best: (target: MeshEdit, hit: Int, depth: Float)?
+        for target in session.targets {
+            guard let hit = pick(p, in: target, view: view),
+                  let (_, frame) = projection(target, view: view) else { continue }
+            let x = Int(p.x * frame.scale), y = Int(p.y * frame.scale)
+            let depth = (0..<frame.width).contains(x) && (0..<frame.height).contains(y)
+                ? frame.inverse[y * frame.width + x] : 0
+            if best == nil || depth > best!.depth { best = (target, hit, depth) }
+        }
+        if let best { editor.activateMeshTarget(best.target) }
+        pressed(.pick, hit: best?.hit)
         return true
     }
 
@@ -206,8 +217,14 @@ import Meridian
         case .gizmo: if still { editor.cancelMeshOperation() } else { editor.confirmMeshOperation() }
         case .cut: if session.operation?.edit == nil { editor.cancelMeshOperation() } else { editor.confirmMeshOperation() }
         case .region:
-            if let region, let (geometry, projection) = projection(session, view: view) {
-                editor.meshSelect(projection.elements(session.element, in: region, of: geometry, xray: session.xray), mode: current.mode, region: true)
+            if let region {
+                for target in session.targets {
+                    guard let (geometry, frame) = projection(target, view: view) else { continue }
+                    let hits = frame.elements(target.element, in: region, of: geometry, xray: target.xray)
+                    let (next, lead) = target.picking(hits, mode: current.mode, region: true)
+                    target.select(next, active: lead, at: editor.token)
+                }
+                editor.meshChanged()
             }
             region = nil
         case .pick:
@@ -244,8 +261,8 @@ import Meridian
 
     /// Loop cut aims at edges of the mesh before the cut, not at the preview on show.
     private func aim(at p: V2, view: ViewRays) {
-        guard let op = editor.meshEdit?.operation, let pose = editor.meshPose else { return }
-        let (geometry, projection) = views.seed(op.base, pose: pose, view: view)
+        guard let session = editor.meshEdit, let op = session.operation, let pose = editor.meshPose else { return }
+        let (geometry, projection) = session.views.seed(op.base, pose: pose, view: view)
         editor.aimMeshLoopCut(at: projection.nearest(.edge, to: p, in: geometry, radius: 40, xray: editor.meshEdit?.xray ?? false))
     }
 
@@ -285,7 +302,7 @@ import Meridian
         guard let (geometry, projection) = projection(session, view: view) else { return nil }
         let look = MeshOverlay.Look(element: session.element, xray: session.xray,
                                     ghost: session.rollback != nil || session.operation?.live == false || session.recipe.retopology != nil)
-        return views.picture(geometry, projection, session: session, look: look).map { ($0, projection) }
+        return session.views.picture(geometry, projection, session: session, look: look).map { ($0, projection) }
     }
 }
 

@@ -106,14 +106,18 @@ struct Assets {
     }
 
     mutating func build(_ recipe: ShapeRecipe, as key: String) throws {
+        if shapes[key]?.preserveModel == true, recipe.preserveModel != true {
+            throw ModelingError("Replacing a model edit with base polygons would discard its other parts and animation")
+        }
         guard !key.isEmpty, Self.primitives[key] == nil, files[key] == nil,
-              models[key] == nil, textures[key] == nil, sounds[key] == nil else { throw SceneError.invalidAsset(key) }
+              models[key] == nil || shapes[key]?.preserveModel == true, textures[key] == nil, sounds[key] == nil else { throw SceneError.invalidAsset(key) }
         // Sources and boolean operands may be shapes; scenes build them first, in dependency order.
         try buildModeled(recipe, as: key)
     }
 
     mutating func clearShapes() {
         for key in shapes.keys {
+            if shapes[key]?.preserveModel == true { models[key] = nil }
             meshes[key] = nil
             renderMeshes[key] = nil
             shapePartMeshes[key] = nil

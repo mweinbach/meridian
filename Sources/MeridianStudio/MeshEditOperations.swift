@@ -44,6 +44,9 @@ extension Editor {
     @discardableResult func applyMeshEdit(_ edit: PolyEdit, label: String? = nil) -> Bool {
         guard let session = meshSession, session.operation == nil else { return false }
         finishGesture()
+        if !session.peers.isEmpty {
+            return applyMeshGroup(edit, in: session, label: label ?? edit.label)
+        }
         guard session.edits.count < PolyEdit.maximumStack else {
             message = "This shape already has \(PolyEdit.maximumStack) edits. Apply the stack to keep editing."
             return false

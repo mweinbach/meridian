@@ -6,6 +6,9 @@ extension Game {
     /// written bytes, so the session holds exactly what a reload will.
     package func registerMeshParts(_ parts: [(mesh: Mesh, material: Material)], as key: String, path: String, assetRoot: URL,
                                    publish: (Data) throws -> Void) throws -> (bytes: Int, model: Model) {
+        guard model(key)?.hasAnimationData != true else {
+            throw ModelingError("Cannot replace \(key)'s animation or skin with a static mesh")
+        }
         guard parts.contains(where: { !$0.mesh.indices.isEmpty }) else { throw ModelingError("The result has no triangles") }
         let writer = GLBWriter()
         try writer.append(key, draws: parts.map { Draw(mesh: $0.mesh, material: $0.material, offset: .zero) })

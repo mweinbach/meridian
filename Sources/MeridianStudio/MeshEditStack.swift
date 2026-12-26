@@ -102,6 +102,10 @@ extension Editor {
         guard let session = meshSession, session.operation == nil else { return false }
         finishGesture()
         let key = session.key, stamp = token, applied = count ?? session.edits.count
+        if session.recipe.preserveModel == true {
+            message = "Keep the model stack live to retain the other parts and animation."
+            return false
+        }
         let label = "Apply \(applied == session.edits.count ? "" : "\(applied) ")\(key) edit\(applied == 1 ? "" : "s")"
         if let recipe = game.shapes[key], recipe.kind != "hair", recipe.isPolygonal,
            let baked = try? game.shapePolygons(key, upTo: applied) {

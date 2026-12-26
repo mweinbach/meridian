@@ -20,7 +20,11 @@ final class PolygonModelingDocTests: XCTestCase {
             XCTAssertTrue(response.ok, String(decoding: response.response, as: UTF8.self))
             results.append(try XCTUnwrap(JSONDecoder().decode(JSON.self, from: response.response).at("/result")))
         }
-        XCTAssertEqual(results.count, 11)
+        XCTAssertEqual(results.count, 14)
+        let edited = results[13]
+        XCTAssertNotNil(try edited.at("/Left"))
+        XCTAssertNotNil(try edited.at("/Right"))
+        XCTAssertNotEqual(try edited.at("/Left"), try edited.at("/Right"))
         let crate = results[2]
         XCTAssertEqual(try crate.at("/topology/vertices"), .integer(96))
         XCTAssertEqual(try crate.at("/topology/edges"), .integer(224))

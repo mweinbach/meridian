@@ -1,5 +1,6 @@
 import Foundation
-import MeridianAgent
+import Meridian
+@testable import MeridianAgent
 import XCTest
 
 final class AgentSessionTests: XCTestCase {
@@ -507,6 +508,22 @@ final class AgentSessionTests: XCTestCase {
             try send(#"{"op":"asset","name":"sign","kind":"model","path":"model.gltf"}"#, to: session)
             try send(#"{"op":"assert","path":"/models/sign/animations/0","equals":"slide"}"#, to: session)
             try send(#"{"op":"put","name":"animated","mesh":"sign","animation":"slide","position":[0,0,-4]}"#, to: session)
+            try send(#"{"op":"shape","name":"Moving","kind":"mesh","source":"sign","sourcePart":0,"edits":[{"kind":"transform","offset":[0,0,1]}]}"#, to: session)
+            let animated = try XCTUnwrap(session.game.model("Moving"))
+            XCTAssertEqual(animated.animations, ["slide"])
+            XCTAssertEqual(animated.parts(animation: "slide", time: 0.5)[0].mesh.vertices[0].position, V3(1,-1,1))
+            try send(#"{"op":"put","name":"copy","mesh":"Moving","animation":"slide","position":[8,0,-4]}"#, to: session)
+            try send(#"{"op":"editMeshes","objects":["copy","animated"],"edits":[{"kind":"transform","offset":[0,1,0]}]}"#, to: session)
+            let key = try XCTUnwrap(session.game.entities["animated"]?.mesh)
+            XCTAssertNotEqual(key, "sign")
+            XCTAssertEqual(session.game.model(key)?.animations, ["slide"])
+            try send(#"{"op":"unwrapMesh","source":"sign","name":"MovingUV"}"#, to: session)
+            XCTAssertEqual(session.game.model("MovingUV")?.animations, ["slide"])
+            XCTAssertTrue(try XCTUnwrap(session.game.model("MovingUV")).parts[0].mesh.vertices.contains { $0.uv != .zero })
+            try send(#"{"op":"repairMesh","name":"Baked","source":"sign"}"#, to: session, succeeds: false)
+            XCTAssertNil(session.game.model("Baked"))
+            try send(#"{"op":"shape","name":"Stripped","kind":"mesh","source":"sign","preserveModel":false}"#, to: session, succeeds: false)
+            XCTAssertNil(session.game.mesh("Stripped"))
             try send(#"{"op":"step","ticks":30}"#, to: session)
             try send(#"{"op":"exportOBJ","name":"sign","animation":"absent","path":"pose.obj"}"#, to: session, succeeds: false)
             try send(#"{"op":"exportOBJ","name":"sign","animation":"slide","path":"pose.obj"}"#, to: session)
