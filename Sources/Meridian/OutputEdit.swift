@@ -93,7 +93,7 @@ public enum RenderEdit {
     /// and the shot's display exposure applied when `display` is true.
     public static func stills(_ player: EditPlayer, base: Game, renderer: FrameRenderer, settings: RenderSettings,
                               display: Bool, grade: CompositeStack? = nil, assetRoot: URL? = nil) throws -> [HDRFrame] {
-        try heldPictures(player, base: game, renderer: renderer, settings: settings, display: display,
+        try heldPictures(player, base: base, renderer: renderer, settings: settings, display: display,
                          grade: grade, assetRoot: assetRoot, master: nil).map(\.image)
     }
 
@@ -193,11 +193,13 @@ public enum RenderEdit {
         } else { stills = nil }
         var source = EditPassSource(settings, master: masterGrade, plan: plan, tracer: PassTracer())
         var passes = EditPassExposure(master: masterGrade, requested: plan.passes)
-        let motionTicks = plan.passes.contains(.motion)
-            ? Set(indices.filter { !store.skipped.contains($0) }.flatMap { index in
+        var motionTicks = Set<Int>()
+        if plan.passes.contains(.motion) {
+            for index in indices where !store.skipped.contains(index) {
                 let window = schedule[index]
-                return (window.first - 1)..<window.last
-            }) : []
+                motionTicks.formUnion((window.first - 1)..<window.last)
+            }
+        }
         var frame = 0, written = 0, integrated = 0, renders = stills?.count ?? 0, renderSeconds = 0.0
         var exposure = MovieExposure(), previous: EditPlayer.Pose?, started = clock.now
         let firstNeededTick = indices.isEmpty ? player.duration : schedule[indices.lowerBound].first
