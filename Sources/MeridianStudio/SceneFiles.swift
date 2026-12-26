@@ -146,8 +146,10 @@ extension Editor {
         let geometry = kind == "mesh"
         let panel = NSOpenPanel()
         let extensions = kind == "environment" ? ["hdr", "exr"] : kind == "audio" ? ["wav"] : motionOnly ? ["glb", "gltf"] : geometry ? ["obj", "glb", "gltf", "json"] : ["png", "ppm", "exr"]
-        panel.allowedContentTypes = extensions.compactMap { UTType(filenameExtension: $0) }
+        let types = kind == "video" ? ["mov", "mp4", "m4v"] : extensions
+        panel.allowedContentTypes = types.compactMap { UTType(filenameExtension: $0) }
         panel.title = kind == "environment" ? "Import HDR or EXR panorama" : kind == "audio" ? "Import WAV audio" : motionOnly ? "Import animated glTF" : geometry ? "Import OBJ, glTF or groom" : "Import \(kind.uppercased()) map"
+        if kind == "video" { panel.title = "Import MOV or MP4 footage" }
         guard panel.runModal() == .OK, let source = panel.url else { return }
         importAsset(source, kind: kind, motionOnly: motionOnly, assign: assign)
     }
@@ -163,7 +165,7 @@ extension Editor {
             let folder: String
             if let project = try? GameProject(opening: root) {
                 let role = geometry ? "models" : kind == "environment" ? "environments" : (kind == "audio" ? "audio" : "textures")
-                folder = try project.manifest.expand("@" + role)
+                folder = try project.manifest.expand(kind == "video" ? "@video" : "@" + role)
             } else { folder = (document.flatMap { projectPrefix(for: $0) } ?? "") + "Assets" }
             let relative = folder + "/\(UUID().uuidString)/\(source.lastPathComponent)"
             let destination = try SceneAsset.resolve(relative, root: root)
@@ -183,7 +185,7 @@ extension Editor {
                     }
                 } else if geometry { try insert(mesh: key) }
                 else if kind == "environment" { game.environment.skyLight = SkyLight(map: key) }
-                else if assign, var item = entity {
+                else if assign, kind != "video", var item = entity {
                     switch type {
                     case "audio": item.audio = SoundEmitter(clip: key, startTick: game.tick)
                     case "texture": item.texture = key

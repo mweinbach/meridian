@@ -106,7 +106,7 @@ public enum AppleEditMovie {
                                 }
                             }
                             if mixed == nil {
-                                if let stills { mixed = RenderEdit.held(stills, player.layers, settings: settings) }
+                                if let stills { mixed = RenderEdit.held(stills, player.layers, timeline: player.timeline, settings: settings) }
                                 else {
                                     mixed = try autoreleasepool {
                                         try player.picture(frames, settings: settings, display: true,

@@ -73,6 +73,7 @@ struct Assets {
     var textures: [String: Texture2D] = [:]
     var probes: [String: EnvironmentProbe] = [:]
     var sounds: [String: AudioClip] = [:]
+    var videos: [String: VideoMedia] = [:]
     var fonts: [String: FontFile] = [:]
     var files: [String: SceneAsset] = [:]
     var vibrations: [String: PreparedVibration] = [:]
@@ -96,6 +97,7 @@ struct Assets {
             textures[key] = nil
             probes[key] = nil
             sounds[key] = nil
+            videos[key] = nil
             fonts[key] = nil
         }
         files.removeAll()
@@ -128,6 +130,7 @@ struct Assets {
               asset.physicalMaterial == nil || asset.kind == "texture",
               asset.recipe == nil || (asset.kind == "environment" && (try? asset.recipe?.validate()) != nil),
               sounds[key] == nil || asset.kind == "audio",
+              videos[key] == nil || asset.kind == "video",
               files[key] == nil || files[key]?.kind == asset.kind
         else { throw SceneError.invalidAsset(key) }
         let url = try SceneAsset.resolve(asset.path, root: root)
@@ -141,6 +144,9 @@ struct Assets {
             let groom = try BoundGroom(source)
             grooms[key] = groom
             meshes[key] = groom.full.mesh
+        case "video":
+            guard meshes[key] == nil, models[key] == nil, textures[key] == nil else { throw SceneError.invalidAsset(key) }
+            videos[key] = try VideoMedia(url, key: key, path: asset.path)
         case "audio":
             guard meshes[key] == nil, models[key] == nil, textures[key] == nil else { throw SceneError.invalidAsset(key) }
             sounds[key] = try AudioClip(wave: Data(contentsOf: url, options: .mappedIfSafe))

@@ -120,11 +120,13 @@ The tick defaults to the middle of the shot.
 
 ## Edits
 
-An edit is an ordered list of clips, stored with the scene under `edits`. Each clip shows a shot of a sequence, or a tick range of any sequence, with optional trims and a transition in.
+An edit has a primary cut and optional independent picture tracks. A clip plays a shot, a sequence range or a registered movie. All source and record points below use 60 Hz ticks.
 
 | Field | Meaning |
 | --- | --- |
 | `sequence` | Source sequence. |
+| `video` | Registered movie key in place of `sequence` and `shot`. Omit `end` to use the remaining footage. |
+| `gain` | Linked sound gain, 0 to 4. The default is 1. Use 0 to mute the source while keeping its picture. |
 | `shot`, or `start` and `end` | The shot, or the source range. Without either, the whole sequence. |
 | `trimStart`, `trimEnd` | Ticks removed from the head and tail. |
 | `dissolve` | Cross-dissolve ticks from the previous clip. |
@@ -153,6 +155,27 @@ The edit's `fps` (24, 25, 30 or 60, default 24) sets the conform frame rate. `ha
 A dissolve starts at the cut. The incoming clip starts at its in point. The outgoing clip plays on past its out point for the length of the dissolve, as in an editor, so the outgoing sequence must have that much material after the out point. A clip cannot both dissolve and fade in, and a clip that fades out cannot dissolve into the next one. When a shot's tail is longer than the edit's `handles`, the `edit` reply carries `warnings`: renders of the edit play the tail anyway, but `exportEdit` and shot renders need handles that long.
 
 Pictures mix in scene-linear light before tone mapping. Inside a dissolve, the weight of the incoming clip at edit tick *t* is (*t* + ½) ÷ *D*. Fades multiply by the same ramp toward black. Shot exposure applies to each clip before the mix.
+
+### Movies and independent video tracks
+
+In Studio's edit strip, use the film menu to import MOV or MP4 footage. Reopen the menu and choose the movie to start an edit, insert a clip after the selection, or place it at the playhead above the cut. You can also place a copy of a selected shot above the cut. The **Video** inspector moves and trims these clips, sets speed and linked gain, and adjusts lane, opacity, scale and center. The main **Clip** controls and edge tools work on footage as well as shots. Saving, reopening and packaging use the normal scene asset references.
+
+For example, put an original movie at `Video/interview.mov` relative to the project root. The following cut needs at least 180 source ticks (three seconds). The main clip plays two seconds at double speed. The inset starts on record tick 12. Its source audio is muted to avoid doubling the main dialogue.
+
+```json
+{"op":"asset","kind":"video","name":"interview","path":"Video/interview.mov"}
+{"op":"assetInfo","name":"interview"}
+{"op":"edit","name":"Interview","edit":{"fps":30,"clips":[{"video":"interview","start":30,"end":150,"speed":2}],"videoTracks":[{"at":12,"track":1,"opacity":0.9,"position":[0.75,0.25],"scale":0.4,"clip":{"video":"interview","start":120,"end":180,"trimEnd":12,"gain":0,"fadeIn":4,"fadeOut":4}}]}}
+{"op":"sampleEdit","name":"Interview","tick":18}
+```
+
+`importAsset` with `kind: "video"` copies a workspace file into `@video` in a project. `assetInfo.video` reports the oriented size, length in ticks, nominal frame rate and presence of a sound track. Scene JSON stores the asset key and its relative file reference. If a file goes missing, restore it at the reported path before opening the scene. Register a replacement under the same key to relink a loaded scene. A shorter replacement must still cover all authored out points.
+
+Each `videoTracks` entry holds a `clip`, an independent record start `at` and a `track` in 1…63. A lane can start or end anywhere and extend the edit past the primary cut. Uncovered areas are black after the cut ends. Higher lanes draw over lower ones in scene-linear light, with later array entries on top for ties. `position` is normalized [x,y] of the center from the top left, `scale` is relative to frame size and `opacity` is 0…1. Defaults fill the frame. Lane fades reveal lower pictures. Use dissolves on the primary cut. Lanes composite before the edit grade and titles. The sample report numbers the primary clips first, followed by placements in author order. Its pictures list follows draw order. Each weight above the cut is that layer's opacity.
+
+On Apple platforms, AVFoundation selects the first video stream by presentation time and decodes the first audio stream if present. Source ticks count from the start of the video stream. Trims, fades and retiming apply to linked sound, resampled into the same 48 kHz stereo mix as the sequences. Speed changes alter pitch. Picture opacity and sound gain are independent. Decode uses SDR sRGB into scene-linear RGB and honors the movie's preferred orientation. Frames fill the edit raster. Simulation-only depth, motion and object mattes are unavailable for movie clips.
+
+Use the edit as the source of a PNG/EXR render or movie job to keep the composite. Animatics intentionally hold each clip's middle picture. Sequence-only EDL and OTIO conform reject these edits instead of dropping footage or lanes. From Swift use `game.editTimeline(name)` or `edit.timeline(game.cutscenes, videos: game.videos)` to resolve media. `EditPlayer.seek(to:)` moves silently. Studio keeps up to six recent simulation checkpoints with mixer and speed-ramp state, spaced two seconds apart and just after clip starts. Cold seeks and evicted ranges may still require replay from the start of an active simulation.
 
 Sound keeps playing across cuts. Each clip runs its own mix, which is warmed for 30 ticks before the clip starts, so reverb and looping emitters are already running at the first frame. Dissolves cross-fade at equal power. A hard cut overlaps the outgoing sound for one tick so the join never clicks. Fades ramp the sound with the picture.
 

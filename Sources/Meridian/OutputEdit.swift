@@ -32,7 +32,8 @@ extension RenderJob {
             if let name = item.edit {
                 guard let edit = game.edits[name] else { throw RenderJobError("items[\(i)]: no edit named \(name)") }
                 handles = handles ?? edit.handles
-                for clip in edit.clips where !targets.contains(where: { $0.sequence == clip.sequence && $0.shot == clip.shot }) {
+                for clip in edit.pictureClips
+                    where clip.video == nil && !targets.contains(where: { $0.sequence == clip.sequence && $0.shot == clip.shot }) {
                     targets.append((clip.sequence, clip.shot))
                 }
             } else if let sequence = item.sequence {
@@ -95,8 +96,16 @@ public enum RenderEdit {
                               display: Bool, grade: CompositeStack? = nil, assetRoot: URL? = nil) throws -> [HDRFrame] {
         var tracer: PassTracer?
         var anyGraded = false
-        let raw: [(frame: HDRFrame, graded: Bool)] = try player.timeline.spans.map { span in
+        let raw: [(frame: HDRFrame, graded: Bool)] = try player.timeline.allSpans.map { span in
             let tick = span.source.lowerBound + span.source.count / 2
+            if span.clip.video != nil {
+                let look = Compositor.activeClipGrade(item: grade, clip: span.clip.grade, shot: nil, environment: nil)
+                let frame = try player.media.frame(span, at: Double(tick), settings: settings, grade: look,
+                                                   frameIndex: span.index, assetRoot: assetRoot, outputSize: false)
+                if look != nil { anyGraded = true }
+                player.media.release(except: [])
+                return (frame, look != nil)
+            }
             let game = try EditPlayer.prepare(base, span: span, at: tick)
             let renderScene = game.frameScene(indirect: renderer.indirect, aspect: settings.renderAspect)
             var image = try renderer.render(renderScene, settings, FrameRenderer.seed(tick: tick))
@@ -126,13 +135,12 @@ public enum RenderEdit {
     }
 
     /// Mix held clip stills with the edit's weights at the current tick.
-    static func held(_ stills: [HDRFrame], _ layers: [EditTimeline.Layer], settings: RenderSettings) -> HDRFrame {
+    static func held(_ stills: [HDRFrame], _ layers: [EditTimeline.Layer], timeline: EditTimeline, settings: RenderSettings) -> HDRFrame {
         let w = stills.first?.width ?? settings.renderWidth
         let h = stills.first?.height ?? settings.renderHeight
         var pixels = [V3](repeating: .zero, count: w * h)
         for layer in layers where layer.weight > 0 {
-            let image = stills[layer.clip], w = Float(layer.weight)
-            for i in pixels.indices { pixels[i] += image.pixels[i] * w }
+            timeline.allSpans[layer.clip].composite(stills[layer.clip], weight: layer.weight, into: &pixels)
         }
         return HDRFrame(width: w, height: h, pixels: pixels)
     }
@@ -213,7 +221,7 @@ public enum RenderEdit {
                             }
                         }
                         if mixed == nil {
-                            if let stills { mixed = held(stills, player.layers, settings: settings) }
+                            if let stills { mixed = held(stills, player.layers, timeline: player.timeline, settings: settings) }
                             else {
                                 do {
                                     mixed = try player.picture(renderer, settings: settings, display: display,

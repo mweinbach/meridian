@@ -17,6 +17,17 @@ public final class EditPlayer {
             self.game = game
             self.tick = tick
         }
+
+        /// Game state, mixing history and the independent ramp cursor all belong
+        /// to the same instant. Never advance a saved fork in place.
+        func snapshot() throws -> Source {
+            let copy = Source(try game.fork(), tick: tick)
+            copy.sound = sound
+            copy.audioGame = try audioGame?.fork()
+            copy.audioTick = audioTick
+            copy.audioChunks = audioChunks
+            return copy
+        }
     }
 
     public let edit: Edit
@@ -26,16 +37,27 @@ public final class EditPlayer {
     /// and looping emitters are already running at its first frame.
     public let warmup: Int
     private let base: Game
+    let media: EditMedia
     private var sources: [Int: Source] = [:]
+    private var checkpoints: [(tick: Int, sources: [Int: Source])] = []
+    /// Offline renderers never retain extra game forks. Studio opts in on open.
+    public var keepsSeekCheckpoints = false {
+        didSet { if !keepsSeekCheckpoints { checkpoints.removeAll() } }
+    }
+    package var checkpointTicks: [Int] { checkpoints.map(\.tick) }
+    package private(set) var lastSeekSteps = 0
     /// Simulation caches by sequence. A clip whose first tick is cached
     /// starts there instead of stepping from the sequence's start.
-    public var caches: [String: SimulationCachePlayer] = [:]
+    public var caches: [String: SimulationCachePlayer] = [:] {
+        didSet { checkpoints.removeAll() }
+    }
     private var ahead: [Int: Pending] = [:]
     private var passTracer: PassTracer?
 
     public init(_ base: Game, edit: Edit, warmup: Int = 30) throws {
         self.edit = edit
-        timeline = try edit.timeline(base.cutscenes)
+        timeline = try edit.timeline(base.cutscenes, videos: base.videos)
+        media = EditMedia(base)
         self.base = base
         self.warmup = warmup
     }
@@ -51,6 +73,9 @@ public final class EditPlayer {
 
     /// The source game of a clip, positioned at its current source tick.
     public func game(clip: Int) throws -> Game {
+        guard timeline.allSpans.indices.contains(clip), timeline.allSpans[clip].clip.video == nil else {
+            throw TrackError("Clip \(clip + 1) has no simulated scene")
+        }
         guard let layer = (timeline.layers(at: tick).map { ($0.clip, $0.tick) } + timeline.audio(at: tick).map { ($0.clip, $0.tick) })
             .first(where: { $0.0 == clip }) else { throw TrackError("Clip \(clip + 1) is not playing at edit tick \(tick)") }
         return try source(clip, at: layer.1).game
@@ -66,12 +91,12 @@ public final class EditPlayer {
     /// it switches at the midpoint; fully faded clips show none.
     public var caption: String? {
         guard let layer = layers.filter({ $0.weight > 0 }).max(by: { $0.weight < $1.weight }) else { return nil }
-        return base.cutscenes[timeline.spans[layer.clip].clip.sequence]?.caption(at: layer.tick)
+        return base.cutscenes[timeline.allSpans[layer.clip].clip.sequence]?.caption(at: layer.tick)
     }
 
     /// Exposure of the shot a clip shows, in stops.
     public func exposure(clip: Int) -> Float {
-        let span = timeline.spans[clip]
+        let span = timeline.allSpans[clip]
         guard let shot = span.clip.shot else { return 0 }
         return base.cutscenes[span.clip.sequence]?.shot(named: shot)?.exposure ?? 0
     }
@@ -126,7 +151,7 @@ public final class EditPlayer {
     }
 
     private func pending(_ clip: Int, at sourceTick: Int) throws -> Pending {
-        let span = timeline.spans[clip], warm = max(0, sourceTick - warmup)
+        let span = timeline.allSpans[clip], warm = max(0, sourceTick - warmup)
         // A cached start is already at its tick: nothing to step, and its mix starts cold.
         if let cache = cache(span, at: sourceTick) {
             let game = try cache.seek(sourceTick).fork()
@@ -161,9 +186,8 @@ public final class EditPlayer {
     /// The next clip to start whose source is not ready, the steps it still
     /// needs and the ticks until it starts. Nil when nothing is left to prepare.
     public var upcoming: (clip: Int, steps: Int, startsIn: Int)? {
-        guard let current = timeline.span(at: tick)?.index,
-              ahead.values.filter(\.ready).count < 2 else { return nil }
-        for span in timeline.spans[current...] where span.record.lowerBound >= tick && sources[span.index] == nil {
+        guard ahead.values.filter(\.ready).count < 2 else { return nil }
+        for span in timeline.simulationStarts where span.record.lowerBound >= tick && sources[span.index] == nil {
             let early = ahead[span.index]
             if early?.ready == true { continue }
             let stepping = cache(span, at: span.source.lowerBound) == nil ? span.source.lowerBound - (early?.stepped ?? 0) : 0
@@ -180,7 +204,7 @@ public final class EditPlayer {
         var budget = steps
         let early: Pending
         if let started = ahead[clip] { early = started } else {
-            early = try pending(clip, at: timeline.spans[clip].source.lowerBound)
+            early = try pending(clip, at: timeline.allSpans[clip].source.lowerBound)
             ahead[clip] = early
             budget -= 1
         }
@@ -202,11 +226,17 @@ public final class EditPlayer {
         let frameIdx = frameIndex ?? tick
         let masterGrade = applyMasterGrade ? Compositor.activeEditGrade(item: grade, edit: edit.grade) : nil
         let needsMasterPasses = !(masterGrade?.requiredPasses.isEmpty ?? true)
-        var resolved: [(layer: EditTimeline.Layer, game: Game, clipGrade: CompositeStack?)] = []
+        var resolved: [(layer: EditTimeline.Layer, game: Game?, clipGrade: CompositeStack?)] = []
         resolved.reserveCapacity(activeLayers.count)
         var anyClipGraded = false
         for layer in activeLayers {
-            let span = timeline.spans[layer.clip]
+            let span = timeline.allSpans[layer.clip]
+            if span.clip.video != nil {
+                let look = Compositor.activeClipGrade(item: grade, clip: span.clip.grade, shot: nil, environment: nil)
+                if look != nil { anyClipGraded = true }
+                resolved.append((layer, nil, look))
+                continue
+            }
             let game = try source(layer.clip, at: layer.tick).game
             let shot = span.clip.shot.flatMap { game.cutscenes[span.clip.sequence]?.shot(named: $0) }
             let clipGrade = Compositor.activeClipGrade(item: grade, clip: span.clip.grade,
@@ -216,10 +246,16 @@ public final class EditPlayer {
         }
         let outW = anyClipGraded ? settings.width : settings.renderWidth
         let outH = anyClipGraded ? settings.height : settings.renderHeight
-        var pixels: [V3]?
+        var pixels = [V3](repeating: .zero, count: outW * outH)
         var primary: (weight: Double, scene: RenderScene, names: [String])?
         for entry in resolved {
-            let layer = entry.layer, game = entry.game
+            let layer = entry.layer, span = timeline.allSpans[layer.clip]
+            guard let game = entry.game else {
+                let image = try media.frame(span, at: layer.sourceTick, settings: settings, grade: entry.clipGrade,
+                                            frameIndex: frameIdx, assetRoot: assetRoot, outputSize: anyClipGraded)
+                span.composite(image, weight: layer.weight, into: &pixels)
+                continue
+            }
             if fresh { game.forgetLighting() }
             let renderScene = game.scene(indirect: renderer.indirect, from: view(game.viewCamera), aspect: settings.renderAspect)
             var image = try renderer.render(renderScene, settings, FrameRenderer.seed(tick: layer.tick))
@@ -239,12 +275,9 @@ public final class EditPlayer {
             if needsMasterPasses, layer.weight > (primary?.weight ?? -1) {
                 primary = (layer.weight, renderScene, game.entities.keys.sorted())
             }
-            let gain = Float(layer.weight) * (display ? exp2f(exposure(clip: layer.clip)) : 1)
-            if pixels == nil { pixels = image.pixels.map { $0 * gain } }
-            else { for i in pixels!.indices { pixels![i] += image.pixels[i] * gain } }
+            span.composite(image, weight: layer.weight, exposure: display ? exp2f(exposure(clip: layer.clip)) : 1, into: &pixels)
         }
-        var result = HDRFrame(width: outW, height: outH,
-                              pixels: pixels ?? [V3](repeating: .zero, count: outW * outH))
+        var result = HDRFrame(width: outW, height: outH, pixels: pixels)
         if let masterGrade {
             let needed = masterGrade.requiredPasses
             var passes: PassFrame?
@@ -263,7 +296,11 @@ public final class EditPlayer {
     public func hasActiveGrade(jobGrade: CompositeStack? = nil) -> Bool {
         if Compositor.activeEditGrade(item: jobGrade, edit: edit.grade) != nil { return true }
         for layer in layers where layer.weight > 0 {
-            let span = timeline.spans[layer.clip]
+            let span = timeline.allSpans[layer.clip]
+            if span.clip.video != nil {
+                if Compositor.activeClipGrade(item: jobGrade, clip: span.clip.grade, shot: nil, environment: nil) != nil { return true }
+                continue
+            }
             let shot = span.clip.shot.flatMap { base.cutscenes[span.clip.sequence]?.shot(named: $0) }
             let env = (sources[layer.clip]?.game.currentEnvironment) ?? base.environment
             if Compositor.activeClipGrade(item: jobGrade, clip: span.clip.grade,
@@ -278,7 +315,7 @@ public final class EditPlayer {
         if Compositor.activeEditGrade(item: jobGrade, edit: edit.grade) != nil { return true }
         if jobGrade != nil { return false }
         if base.environment.grade?.isEnabled == true { return true }
-        for span in timeline.spans {
+        for span in timeline.allSpans {
             if span.clip.grade?.isEnabled == true { return true }
             if let shotName = span.clip.shot,
                base.cutscenes[span.clip.sequence]?.shot(named: shotName)?.grade?.isEnabled == true { return true }
@@ -289,7 +326,8 @@ public final class EditPlayer {
     /// Trace auxiliary passes from the highest-weight clip for a master edit grade.
     func traceMasterPasses(for needed: Set<RenderPass>, settings: RenderSettings, indirect: Bool,
                            tracer: inout PassTracer?) throws -> PassFrame? {
-        guard !needed.isEmpty, let top = layers.filter({ $0.weight > 0 }).max(by: { $0.weight < $1.weight }) else { return nil }
+        guard !needed.isEmpty, let top = layers.filter({ $0.weight > 0 && timeline.allSpans[$0.clip].clip.video == nil })
+            .max(by: { $0.weight < $1.weight }) else { return nil }
         let game = try source(top.clip, at: top.tick).game
         let renderScene = game.frameScene(indirect: indirect, aspect: settings.renderAspect)
         let active = tracer ?? { let t = PassTracer(); tracer = t; return t }()
@@ -299,9 +337,17 @@ public final class EditPlayer {
 
     /// 800 stereo frames at 48 kHz for the current tick. Call once per tick.
     public func sound() throws -> [Float] {
+        try sound(scrubbing: false)
+    }
+
+    private func sound(scrubbing: Bool) throws -> [Float] {
         var mix = [Float](repeating: 0, count: 1600)
         for voice in timeline.audio(at: tick) {
-            let span = timeline.spans[voice.clip]
+            let span = timeline.allSpans[voice.clip]
+            if span.clip.video != nil {
+                if !scrubbing { try media.mix(span, at: tick, gain: voice.gain, into: &mix) }
+                continue
+            }
             if let ramp = span.speedRamp {
                 let (a, b) = voice.gain
                 guard a > 0 || b > 0 else { continue }
@@ -320,7 +366,7 @@ public final class EditPlayer {
                 mix[frame * 2 + 1] += samples[frame * 2 + 1] * gain
             }
         }
-        EditAudioMixer.mix(edit.audioTracks, at: tick, editDuration: duration, into: &mix, sound: base.sound)
+        if !scrubbing { EditAudioMixer.mix(edit.audioTracks, at: tick, editDuration: duration, into: &mix, sound: base.sound) }
         return mix
     }
 
@@ -382,9 +428,10 @@ public final class EditPlayer {
     /// Clips whose source must keep its shutter: a change of clips is a cut.
     struct Pose {
         let clips: [Int: MoviePose]
+        let footage: Set<Int>
         func continues(into player: EditPlayer) -> Bool {
             let next = Set(player.layers.filter { $0.weight > 0 }.map(\.clip))
-            guard next == Set(clips.keys) else { return false }
+            guard next == Set(clips.keys).union(footage) else { return false }
             return clips.allSatisfy { clip, pose in player.sources[clip].map { pose.continues(into: $0.game) } ?? false }
         }
     }
@@ -392,14 +439,50 @@ public final class EditPlayer {
     var pose: Pose {
         Pose(clips: Dictionary(uniqueKeysWithValues: layers.filter { $0.weight > 0 }.compactMap { layer in
             sources[layer.clip].map { (layer.clip, MoviePose($0.game)) }
-        }))
+        }), footage: Set(layers.filter { $0.weight > 0 && timeline.allSpans[$0.clip].clip.video != nil }.map(\.clip)))
+    }
+
+    /// Silent, random-access move. Footage and beds are indexed by time.
+    /// For a simulation replay from the latest preceding checkpoint, or the
+    /// first record tick of the oldest still-active clip (including handles).
+    public func seek(to requested: Int) throws {
+        keepsSeekCheckpoints = true
+        let target = max(0, min(requested, duration))
+        lastSeekSteps = 0
+        guard target != tick else { return }
+        let active = Set(timeline.layers(at: target).map(\.clip) + timeline.audio(at: target).map(\.clip))
+        let cold = active.map { timeline.allSpans[$0] }.filter { $0.clip.video == nil }
+            .map(\.record.lowerBound).min() ?? target
+        let best = checkpoints.filter { $0.tick >= cold && $0.tick <= target }.max { $0.tick < $1.tick }
+        if tick > target || tick < max(cold, best?.tick ?? 0) {
+            ahead.removeAll()
+            sources = try best?.sources.mapValues { try $0.snapshot() } ?? [:]
+            tick = best?.tick ?? cold
+        }
+        media.release(except: active)
+        while tick < target {
+            _ = try sound(scrubbing: true)
+            try step()
+            lastSeekSteps += 1
+        }
+    }
+
+    /// Limit retained simulations even when many lanes overlap. Capture after
+    /// stepping, before sound for the new tick has updated any emitter.
+    private func checkpoint() throws {
+        guard keepsSeekCheckpoints, !sources.isEmpty, sources.count <= 4,
+              tick.isMultiple(of: 120) || sources.keys.contains(where: { timeline.allSpans[$0].record.lowerBound + 1 == tick }),
+              !checkpoints.contains(where: { $0.tick == tick }) else { return }
+        if checkpoints.count == 6 { checkpoints.removeFirst() }
+        checkpoints.append((tick, try sources.mapValues { try $0.snapshot() }))
     }
 
     /// Advance without running any clip, for held stills.
     public func skip() {
         tick += 1
         sources.removeAll()
-        ahead = ahead.filter { timeline.spans[$0.key].record.lowerBound >= tick }
+        media.release(except: [])
+        ahead = ahead.filter { timeline.allSpans[$0.key].record.lowerBound >= tick }
     }
 
     /// Advance one tick. Clips that stay on screen or in the mix advance their
@@ -411,6 +494,7 @@ public final class EditPlayer {
         var nextTicks = [Int: Int]()
         for layer in timeline.layers(at: tick) { nextTicks[layer.clip] = max(nextTicks[layer.clip] ?? 0, layer.tick) }
         for voice in timeline.audio(at: tick) { nextTicks[voice.clip] = max(nextTicks[voice.clip] ?? 0, voice.tick) }
+        if !media.videos.isEmpty { media.release(except: Set(nextTicks.keys)) }
         for clip in sources.keys.sorted() {
             if live.contains(clip), let target = nextTicks[clip], let src = sources[clip] {
                 if src.tick < target {
@@ -425,5 +509,6 @@ public final class EditPlayer {
                 sources[clip] = nil
             }
         }
+        try checkpoint()
     }
 }

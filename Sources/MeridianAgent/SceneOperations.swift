@@ -259,13 +259,19 @@ extension Arguments {
                     }
                 case "clips" where path == "edit":
                     for (i, entry) in try args.array(name).enumerated() { try validate(entry, operation: Catalog.editClip, at: "clips[\(i)]") }
+                case "videoTracks" where path == "edit":
+                    for (i, entry) in try args.array(name).enumerated() {
+                        try validate(entry, operation: Catalog.editVideoClip, at: "videoTracks[\(i)]")
+                    }
+                case "clip" where path.hasPrefix("videoTracks["):
+                    try validate(item, operation: Catalog.editClip, at: nested)
                 case "overlays" where path == "edit":
                     for (i, entry) in try args.array(name).enumerated() { try validate(entry, operation: Catalog.editOverlay, at: "overlays[\(i)]") }
                 case "audioTracks" where path == "edit":
                     for (i, entry) in try args.array(name).enumerated() { try validate(entry, operation: Catalog.editAudioClip, at: "audioTracks[\(i)]") }
                 case "gainCurve" where path.hasPrefix("audioTracks["):
                     try validate(item, operation: Catalog.curve, at: nested)
-                case "speedCurve" where path.hasPrefix("clips["):
+                case "speedCurve" where path.hasPrefix("clips[") || path.hasPrefix("videoTracks["):
                     try validate(item, operation: Catalog.curve, at: nested)
                 case "actors", "clips", "reaches":
                     guard case .object(let tracks) = item else { throw Fault("\(name) must be an object") }

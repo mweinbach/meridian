@@ -31,7 +31,7 @@ extension Game {
             try cutscene.validate(name: name, entities: entities, assets: assets, lights: environment.lights.count,
                                   presets: environmentPresets)
             try validateEdits(replacing: name, with: cutscene)
-        } else if edits.values.contains(where: { $0.clips.contains { $0.sequence == name } }) {
+        } else if edits.values.contains(where: { $0.pictureClips.contains { $0.sequence == name } }) {
             throw TrackError("An edit uses sequence \(name); remove its clips first")
         } else if mission?.steps.contains(where: { $0.cutscene == name }) == true ||
                     triggers.values.contains(where: { $0.enter?.cutscene == name || $0.exit?.cutscene == name }) {

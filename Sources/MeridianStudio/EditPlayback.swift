@@ -14,7 +14,7 @@ extension Editor {
         return (name, edit)
     }
 
-    var openEditTimeline: EditTimeline? { shots.edit.flatMap { game.edits[$0] }.flatMap { try? $0.timeline(game.cutscenes) } }
+    var openEditTimeline: EditTimeline? { shots.edit.flatMap { try? game.editTimeline($0) } }
 
     /// The open edit's preview, rebuilt after the document changes.
     func editPreview() -> EditPreview? {

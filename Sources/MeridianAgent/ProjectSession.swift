@@ -158,6 +158,7 @@ extension AgentSession {
             case "model", "mesh", "groom", "font": folder = "models"
             case "texture", "normal", "orm", "height": folder = "textures"
             case "audio": folder = "audio"
+            case "video": folder = "video"
             case "environment": folder = "environments"
             default: throw Fault("Unknown asset kind \(kind)")
             }

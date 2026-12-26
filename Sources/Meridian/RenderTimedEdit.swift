@@ -5,7 +5,8 @@ extension EditTimeline {
     /// `layers(at:)`; between ticks the source times and the dissolve and
     /// fade weights move continuously.
     public func layers(time: Double) -> [(clip: Int, tick: Double, weight: Double)] {
-        guard let span = span(at: Int(time.rounded(.down))) else { return [] }
+        let extra = videoLayers(time: time).map { (clip: $0.clip, tick: $0.sourceTick, weight: $0.weight) }
+        guard let span = span(at: Int(time.rounded(.down))) else { return extra }
         let local = time - Double(span.record.lowerBound)
         var weight = fade(span, at: local + 0.5)
         var layers = [(clip: Int, tick: Double, weight: Double)]()
@@ -18,7 +19,7 @@ extension EditTimeline {
         }
         let curTick = sourcePosition(in: span, local: local, clampToSource: span.isRetimed)
         layers.append((span.index, curTick, weight))
-        return layers
+        return layers + extra
     }
 
     /// Record ticks a clip plays past its out point while the next clip dissolves in.
@@ -43,6 +44,7 @@ public final class TimedEdit {
     public let edit: Edit
     public let timeline: EditTimeline
     let scene: Game
+    private let media: EditMedia
     let assetRoot: URL
     private let caches: [String: SimulationCachePlayer]
     private let cuts: [RenderTimed.Cuts]
@@ -56,20 +58,22 @@ public final class TimedEdit {
     public init(_ plan: RenderJobPlan, game: Game, base: URL) throws {
         self.plan = plan
         scene = game
+        media = EditMedia(game)
         assetRoot = Compositor.jobAssetRoot(scene: plan.item.scene, base: base)
         let player = try RenderEdit.player(plan, game: game)
         edit = player.edit
         let timeline = player.timeline
         self.timeline = timeline
-        cuts = timeline.spans.map { RenderTimed.Cuts(sequence: game.cutscenes[$0.clip.sequence], pinned: $0.clip.shot) }
+        cuts = timeline.allSpans.map { RenderTimed.Cuts(sequence: game.cutscenes[$0.clip.sequence], pinned: $0.clip.shot) }
         // A time between a dissolve's last two ticks blends one tick further.
-        reach = timeline.spans.map { span in
+        reach = timeline.allSpans.map { span in
             let tail = timeline.tailSourceTicks(span.index)
             return min(span.source.count + tail + (tail > 0 ? 1 : 0), span.sequenceDuration - span.source.lowerBound)
         }
         var caches = [String: SimulationCachePlayer]()
         if plan.item.cache != nil {
-            let needed = Dictionary(zip(timeline.spans, reach).map { ($0.clip.sequence, $0.source.lowerBound + $1) }, uniquingKeysWith: max)
+            let needed = Dictionary(zip(timeline.allSpans, reach).filter { $0.0.clip.video == nil }
+                .map { ($0.clip.sequence, $0.source.lowerBound + $1) }, uniquingKeysWith: max)
             for (sequence, frames) in needed.sorted(by: { $0.key < $1.key }) {
                 guard let url = plan.cacheURL(base: base, sequence: sequence) else { continue }
                 if plan.item.bake != true && !FileManager.default.fileExists(atPath: url.path) { continue }
@@ -96,8 +100,9 @@ public final class TimedEdit {
     /// True when edit ticks `n` and `n + 1` are two sides of a cut: a change
     /// of clips without a dissolve, or a cut inside a clip that plays through.
     func cut(after n: Int) -> Bool {
-        guard let a = timeline.span(at: n), let b = timeline.span(at: n + 1) else { return false }
-        if a.index != b.index && b.clip.dissolve == nil { return true }
+        let a = timeline.span(at: n), b = timeline.span(at: n + 1)
+        if a?.index != b?.index && b?.clip.dissolve == nil { return true }
+        if timeline.videoSpans.contains(where: { $0.record.lowerBound == n + 1 || $0.record.upperBound == n + 1 }) { return true }
         let next = Set(timeline.layers(at: n + 1).map(\.clip))
         return timeline.layers(at: n).contains { next.contains($0.clip) && cuts[$0.clip].after($0.tick) }
     }
@@ -109,7 +114,7 @@ public final class TimedEdit {
 
     private func source(_ clip: Int) throws -> SimulationTimeSource {
         if let live = sources[clip] { return live }
-        let span = timeline.spans[clip], made: SimulationTimeSource
+        let span = timeline.allSpans[clip], made: SimulationTimeSource
         if let cache = caches[span.clip.sequence] {
             do {
                 made = try CachedTimeSource(cache, offset: span.source.lowerBound, ticks: reach[clip], mode: plan.subTick, shot: span.clip.shot)
@@ -133,7 +138,7 @@ public final class TimedEdit {
     public func frame(_ frame: Int, renderer: FrameRenderer, settings: RenderSettings,
                       display: Bool, frameIndex: Int? = nil) throws -> (image: HDRFrame, renders: Int, samples: Int) {
         let now = Int(plan.sampler.open(frame).rounded(.down))
-        for clip in sources.keys where timeline.spans[clip].record.upperBound + timeline.tail(clip) <= now { sources[clip] = nil }
+        for clip in sources.keys where timeline.allSpans[clip].record.upperBound + timeline.tail(clip) <= now { sources[clip] = nil }
         let times = self.times(frame: frame)
         let split = times.count > 1 ? renderer.traced : nil
         let spp = max(1, (renderer.samples ?? 1) / times.count)
@@ -142,8 +147,8 @@ public final class TimedEdit {
         let masterNeeded = masterGrade?.requiredPasses ?? []
         let uniformOutput = settings.scale != 1 && (masterGrade != nil
             || (plan.item.grade == nil && (scene.environment.grade?.isEnabled == true
-                || edit.clips.contains { $0.grade?.isEnabled == true }
-                || edit.clips.contains { c in c.shot.flatMap { scene.cutscenes[c.sequence]?.shot(named: $0)?.grade?.isEnabled } == true })))
+                || timeline.allSpans.contains { $0.clip.grade?.isEnabled == true }
+                || timeline.allSpans.contains { s in s.clip.shot.flatMap { scene.cutscenes[s.clip.sequence]?.shot(named: $0)?.grade?.isEnabled } == true })))
         var exposure = MovieExposure(), renders = 0
         var masterPasses: PassFrame?
         for (i, time) in times.enumerated() {
@@ -153,7 +158,16 @@ public final class TimedEdit {
             var pixels: [V3]?
             var primary: (weight: Double, scene: RenderScene, names: [String])?
             for layer in active {
-                let span = timeline.spans[layer.clip]
+                let span = timeline.allSpans[layer.clip]
+                if span.clip.video != nil {
+                    let look = Compositor.activeClipGrade(item: plan.item.grade, clip: span.clip.grade, shot: nil, environment: nil)
+                    let image = try media.frame(span, at: layer.tick, settings: settings, grade: look, frameIndex: gradeIdx,
+                                                assetRoot: assetRoot, outputSize: uniformOutput)
+                    if pixels == nil { pixels = [V3](repeating: .zero, count: outW * outH) }
+                    span.composite(image, weight: layer.weight, into: &pixels!)
+                    renders += 1
+                    continue
+                }
                 let game = try source(layer.clip).present(at: layer.tick - Double(span.source.lowerBound))
                 // Two clips can share one cache player, so pin and render before advancing to the next layer.
                 if game.playback?.shot != span.clip.shot { try game.pinShot(span.clip.shot) }
@@ -184,11 +198,11 @@ public final class TimedEdit {
                 if i == 0, !masterNeeded.isEmpty, layer.weight > (primary?.weight ?? -1) {
                     primary = (layer.weight, renderScene, game.entities.keys.sorted())
                 }
-                let gain = Float(layer.weight) * (display ? exp2f(stops(span)) : 1)
-                if pixels == nil { pixels = image.pixels.map { $0 * gain } }
-                else { for p in pixels!.indices { pixels![p] += image.pixels[p] * gain } }
+                if pixels == nil { pixels = [V3](repeating: .zero, count: outW * outH) }
+                span.composite(image, weight: layer.weight, exposure: display ? exp2f(stops(span)) : 1, into: &pixels!)
                 renders += 1
             }
+            if !media.videos.isEmpty { media.release(except: Set(active.map(\.clip))) }
             if i == 0, !masterNeeded.isEmpty, let primary {
                 let tracer = passTracer ?? { let t = PassTracer(); passTracer = t; return t }()
                 masterPasses = tracer.render(primary.scene, previous: nil, width: settings.width, height: settings.height,
@@ -210,7 +224,8 @@ extension RenderEdit {
     /// from the sequence's first tick; they step live from there.
     public static func attachCaches(_ plan: RenderJobPlan, player: EditPlayer, game: Game, base: URL) throws {
         guard plan.item.cache != nil else { return }
-        let needed = Dictionary(player.timeline.spans.map { ($0.clip.sequence, $0.source.upperBound) }, uniquingKeysWith: max)
+        let needed = Dictionary(player.timeline.allSpans.filter { $0.clip.video == nil }
+            .map { ($0.clip.sequence, $0.source.upperBound) }, uniquingKeysWith: max)
         for (sequence, frames) in needed.sorted(by: { $0.key < $1.key }) {
             guard let url = plan.cacheURL(base: base, sequence: sequence) else { continue }
             if plan.item.bake != true && !FileManager.default.fileExists(atPath: url.path) { continue }
