@@ -1,0 +1,7 @@
+{"op":"reset","terrain":false}
+{"op":"shape","name":"Ring","kind":"torus","radius":0.6,"thickness":0.125,"segments":24}
+{"op":"put","name":"Grate","mesh":"Ring","body":"kinematic","collider":"mesh","position":[0,0,0]}
+{"op":"put","name":"Pool","liquid":{"budget":"offline","size":[2,2,2],"spacing":0.0625,"fillMin":[0,0.5625,0],"fillMax":[1,1,1],"initialVelocity":[0,-2,0],"gravity":[0,0,0],"iterations":1,"substeps":1}}
+{"op":"liquidReport","name":"Pool"}
+{"op":"step","ticks":2}
+{"op":"liquidReport","name":"Pool"}

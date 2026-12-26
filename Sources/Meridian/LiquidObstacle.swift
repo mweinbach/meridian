@@ -6,6 +6,13 @@ public struct LiquidObstacle: Sendable {
     public var center, velocity: V3
     private let half, x, y, z, extent, angular: V3
     private let sphere: Float
+    // Keep the full query body out of the hot box/sphere value and share
+    // its immutable geometry across all translated substep poses.
+    private final class Geometry: Sendable {
+        let body: RigidBody
+        init(_ body: RigidBody) { self.body = body }
+    }
+    private var geometry: Geometry?
     /// Only assigned when a Game links this contact to a dynamic body.
     var bodyIndex: Int?
     /// The struck face can be a welded child of the body receiving momentum.
@@ -24,17 +31,30 @@ public struct LiquidObstacle: Sendable {
                   basis: Basis(pitch: pitch, yaw: yaw, roll: roll), velocity: velocity, angular: angularVelocity)
     }
 
-    init(_ entity: Entity, relativeTo tank: Entity, inherited: RigidMotion? = nil) {
-        let local = Basis(tank), world = Basis(entity)
-        let half = entity.scale * 0.5
-        let rotation = Basis(x: local.inverse(world.x), y: local.inverse(world.y), z: local.inverse(world.z))
+    init(_ entity: Entity, relativeTo tank: Entity, inherited: RigidMotion? = nil, shape: ColliderShape? = nil) {
+        let local = Basis(tank)
+        let shape = shape ?? ColliderShape(primitive: entity)
+        var query: RigidBody?
+        let world = Basis(entity)
+        if let shape {
+            // Query relative to the mass centre, in tank axes, at the
+            // accepted end pose. RigidBody normally rewinds kinematics.
+            var body = RigidBody(entity, prescribed: RigidMotion(), shape: shape)
+            body.position = .zero
+            body.orient(tank.rotation.conjugate * body.orientation)
+            query = body
+        }
+        let half = shape.map { V3($0.half) } ?? entity.scale * 0.5
+        let rotation = query?.basis ?? Basis(x: local.inverse(world.x), y: local.inverse(world.y), z: local.inverse(world.z))
         let velocity = inherited?.linear ?? entity.velocity
         let omega = inherited?.angular ?? D3(entity.body?.angularVelocity ?? V3(0, -entity.spin, 0))
-        self.init(center: V3(local.inverse(entity.position - tank.position)),
+        let offset = shape.map { world.rotate($0.center) } ?? .zero
+        self.init(center: V3(local.inverse(entity.position - tank.position + offset)),
                   half: half, sphere: entity.body?.shape == .sphere ? half.min() : 0,
                   basis: rotation, velocity: V3(local.inverse(velocity - tank.velocity)),
                   angular: V3(local.inverse(omega)))
         collider = entity.id
+        geometry = query.map(Geometry.init)
     }
 
     private init(center: V3, half: V3, sphere: Float, basis: Basis, velocity: V3, angular: V3) {
@@ -59,8 +79,8 @@ public struct LiquidObstacle: Sendable {
     private func local(_ p: V3) -> V3 { V3(dot(p, x), dot(p, y), dot(p, z)) }
     private func rotate(_ p: V3) -> V3 { x * p.x + y * p.y + z * p.z }
 
-    /// Sphere against a sphere or a rounded box, with the nearest face as
-    /// a deterministic escape direction if an obstacle was placed over water.
+    /// A parcel of radius `padding` against the actual collider. Queries
+    /// and normals use tank axes throughout, including mesh edge normals.
     func contact(_ point: V3, padding: Float) -> (normal: V3, depth: Float)? {
         let d = point - center
         guard abs(d.x) < extent.x + padding, abs(d.y) < extent.y + padding,
@@ -69,6 +89,16 @@ public struct LiquidObstacle: Sendable {
             let r = sphere + padding, distance = length(d)
             guard distance < r else { return nil }
             return (distance > 1e-8 ? d / distance : V3(0, 1, 0), r - distance)
+        }
+        if let geometry {
+            let body = geometry.body, p = D3(d)
+            if let surface = body.mesh {
+                guard let hit = body.meshTouch(surface, from: p, to: p, skin: Double(padding)) else { return nil }
+                return (V3(hit.normal), Float((hit.point - p).projected(on: hit.normal)))
+            }
+            let hit = body.surface(at: p)
+            guard hit.distance < Double(padding) else { return nil }
+            return (V3(hit.normal), padding - Float(hit.distance))
         }
         let p = local(d)
         let v = p - p.clamped(lowerBound: -half, upperBound: half)
@@ -109,6 +139,21 @@ public struct LiquidObstacle: Sendable {
         let start = previous - center + velocity * dt
         let travel = point - center - start
         let a = dot(travel, travel)
+        if let geometry {
+            let end = point - center, reach = extent + padding
+            guard (0..<3).allSatisfy({ min(start[$0], end[$0]) <= reach[$0] &&
+                max(start[$0], end[$0]) >= -reach[$0] }) else { return point }
+            let body = geometry.body
+            if let surface = body.mesh {
+                guard let hit = body.meshTouch(surface, from: D3(start), to: D3(end), skin: Double(padding)) else { return point }
+                return point + V3(hit.point - D3(end))
+            }
+            guard a > padding * padding,
+                  let hit = body.firstTouch(from: D3(start), to: D3(end), skin: Double(padding)) else { return point }
+            let axis = V3(hit.normal), approach = dot(travel, axis)
+            guard approach < 0 else { return point }
+            return point - axis * (approach * Float(1 - hit.fraction))
+        }
         guard a > padding * padding else { return point }
         let fraction: Float, normal: V3
         if sphere > 0 {
