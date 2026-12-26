@@ -943,7 +943,9 @@ func meridianSurfaceShader(emitters: Bool, boxed: Bool = false, forked: Bool = f
     let hasFluids = !(emitters && area)
     let leaned = boxed ? "maps.normal" : "forkNormal(normals, fork, steps, n)"
     return """
-\(volumes || emitters ? "__attribute__((noinline))\n" : "")float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, float visibility,
+// Keep the lighting path separate from the material interpreter on Apple GPUs.
+__attribute__((noinline))
+float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, float visibility,
                       constant Frame &f, constant Object &o, texture2d<float> panorama, float3 glow\(emitters ? """
 ,
                       constant Emitters &e, depth2d<float> emitterShadows, texture2d_array<float> emitterTiles
@@ -1123,7 +1125,8 @@ constant VolumeBatch &volumeBatch [[buffer(6)]], array<texture3d<float>, 8> volu
 /// local lights, the glow and the air in front of them.
 func meridianFinishShader(emitters: Bool, area: Bool = false, volumes: Bool = false) -> String {
     """
-\(volumes || emitters ? "__attribute__((noinline))\n" : "")float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, float visibility,
+__attribute__((noinline))
+float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, float visibility,
                       constant Frame &f, constant Object &o, texture2d<float> panorama, float3 glow\(emitters ? """
 ,
                       constant Emitters &e, depth2d<float> emitterShadows, texture2d_array<float> emitterTiles
