@@ -1,0 +1,76 @@
+{"op":"createProject","path":".meridian/SecondCup","name":"Second Cup","remember":false,"terrain":false}
+{"op":"importAsset","name":"Courier","kind":"model","source":"Examples/Models/Courier.gltf","path":"@models/Courier.gltf"}
+{"op":"importAsset","name":"Bell","kind":"audio","source":"Examples/Audio/watch-bell.wav","path":"@audio/watch-bell.wav"}
+{"op":"importAsset","name":"Relay","kind":"audio","source":"Examples/Audio/ignition.wav","path":"@audio/ignition.wav"}
+{"op":"importAsset","name":"Latch","kind":"audio","source":"Examples/Audio/boards-a.wav","path":"@audio/boards-a.wav"}
+{"op":"camera","position":[-0.12,1.52,3.2],"pitch":-0.07,"fovY":0.64}
+{"op":"environment","sunDirection":[-0.6,0.67,0.53],"sunColor":[2.6,1.85,1.25],"weather":{"wind":[2.4,0,-0.45]},"fogDensity":0,"lights":[{"position":[-1.15,2.15,0.9],"color":[1,0.51,0.19],"intensity":2.5,"radius":3},{"position":[0.64,1.82,-0.48],"color":[0.12,0.78,1],"intensity":3.2,"radius":3}]}
+
+# A midnight tea stall. Copper rails frame the clock and the blue station windows.
+{"op":"put","name":"Tiles","position":[0,-0.04,0],"scale":[7,0.08,6],"color":[0.04,0.085,0.12],"roughness":0.31}
+{"op":"put","name":"Wall","position":[0,1.52,-1.2],"scale":[7,3.1,0.1],"color":[0.018,0.043,0.069]}
+{"op":"put","name":"Glass","position":[0,1.61,-1.12],"scale":[4.8,1.43,0.04],"color":[0.014,0.081,0.16],"emission":[0.012,0.085,0.21],"emissionLight":false}
+{"op":"put","name":"Rail","position":[0,2.3,-1.05],"scale":[4.9,0.045,0.1],"color":[0.83,0.36,0.09],"metallic":0.7}
+{"op":"put","name":"Sill","position":[0,0.92,-1.05],"scale":[4.9,0.065,0.13],"color":[0.83,0.36,0.09],"metallic":0.7}
+{"op":"put","name":"Left mullion","position":[-1.15,1.61,-1.04],"scale":[0.065,1.35,0.1],"color":[0.09,0.22,0.25]}
+{"op":"put","name":"Right mullion","position":[1.15,1.61,-1.04],"scale":[0.065,1.35,0.1],"color":[0.09,0.22,0.25]}
+{"op":"put","name":"Counter","position":[0,0.84,0.56],"scale":[3.3,0.1,0.62],"color":[0.115,0.043,0.035],"roughness":0.27}
+{"op":"put","name":"Edge","position":[0,0.85,0.875],"scale":[3.3,0.018,0.018],"color":[0.83,0.36,0.09],"metallic":0.74}
+{"op":"put","name":"Cabinet","position":[0,0.39,0.56],"scale":[3.2,0.81,0.55],"color":[0.019,0.17,0.17],"roughness":0.31}
+{"op":"shape","name":"Trim","kind":"torus","radius":0.29,"thickness":0.017,"segments":32}
+{"op":"put","name":"Clock","mesh":"sphere","position":[0.5,1.83,-0.91],"scale":[0.59,0.59,0.09],"color":[0.024,0.057,0.072],"roughness":0.31}
+{"op":"put","name":"Bezel","mesh":"Trim","position":[0.5,1.83,-0.903],"pitch":1.5708,"metallic":0.7,"color":[0.96,0.4,0.07]}
+{"op":"put","name":"Hour","position":[0.474,1.9,-0.855],"scale":[0.018,0.15,0.014],"roll":0.36,"emission":[1,0.46,0.08]}
+{"op":"put","name":"Minute","position":[0.5,1.932,-0.84],"scale":[0.011,0.21,0.012],"emission":[0.99,0.82,0.45]}
+{"op":"put","name":"Lamp","mesh":"sphere","position":[0.74,1.59,0.35],"scale":[0.34,0.26,0.34],"color":[0.12,0.05,0.025],"roughness":0.32}
+{"op":"put","name":"Cable","position":[0.74,2.4,0.35],"scale":[0.012,1.43,0.012],"color":[0.06,0.04,0.034]}
+
+# Pip's coat, crest, dark visor and a separate skinned mouth with a smile morph.
+{"op":"put","name":"Pip","mesh":"Courier","position":[-0.46,0,0],"garment":{"parts":[0],"pinY":1.16,"hemY":0.91,"radius":0.25,"maxDisplacement":0.028,"windResponse":1.7}}
+{"op":"shape","name":"Quiff","kind":"hair","radius":0.084,"height":0.156,"thickness":0.014,"segments":20,"profile":[[0,0.024],[0.106,-0.05],[0.16,-0.12]]}
+{"op":"put","name":"Crest","mesh":"Quiff","parent":"Pip","joint":"mixamorig:Head","position":[0,1.768,0],"color":[0.94,0.15,0.028],"shading":"hair","hair":{"stiffness":0.48,"damping":0.16,"gravity":0.72,"windResponse":1.3}}
+{"op":"put","name":"Visor","mesh":"sphere","parent":"Pip","joint":"mixamorig:Head","position":[0,1.613,0.171],"scale":[0.29,0.18,0.057],"color":[0.003,0.011,0.019],"roughness":0.18}
+{"op":"put","name":"Left pixel","mesh":"sphere","parent":"Pip","joint":"mixamorig:Head","position":[-0.057,1.638,0.201],"scale":[0.03,0.046,0.015],"emission":[0.16,3.6,2.4],"emissionLight":false}
+{"op":"put","name":"Right pixel","mesh":"sphere","parent":"Pip","joint":"mixamorig:Head","position":[0.057,1.638,0.201],"scale":[0.03,0.046,0.015],"emission":[0.16,3.6,2.4],"emissionLight":false}
+{"op":"shape","name":"Lip","kind":"sweep","segments":8,"radius":0.006,"spine":[[-0.054,0,-0.002],[-0.027,0,0],[0,0,0],[0.027,0,0],[0.054,0,-0.002]]}
+{"op":"skeleton","name":"Display","skeleton":{"joints":[{"name":"Jaw","tail":[0,0.03,0]}]}}
+{"op":"bind","name":"Expression","shape":"Lip","skeleton":"Display","weights":"distance"}
+{"op":"shapeKey","binding":"Expression","action":"set","name":"Smile","edits":[{"kind":"transform","select":{"kind":"nearest","element":"vertex","point":[0,0,0.006]},"offset":[0,-0.026,0],"radius":0.054,"falloff":"smooth"}]}
+{"op":"put","name":"Mouth","mesh":"Expression","parent":"Pip","joint":"mixamorig:Head","position":[0,1.595,0.204],"color":[0.14,1,0.8],"emission":[0.12,2.6,1.9],"emissionLight":false}
+{"op":"shapeKey","binding":"Expression","action":"value","name":"Smile","entity":"Mouth","value":0}
+
+# Tea machine. The red porcelain grip is also the IK target for Pip's hand.
+{"op":"shape","name":"Boiler","kind":"lathe","segments":24,"profile":[[0.18,0],[0.196,0.03],[0.195,0.09],[0.172,0.12],[0.172,0.55],[0.185,0.565],[0.175,0.59],[0.12,0.63],[0.04,0.65]]}
+{"op":"put","name":"Kettle","mesh":"Boiler","position":[-1.22,0.89,0.39],"color":[0.7,0.25,0.065],"metallic":0.77,"roughness":0.26}
+{"op":"put","name":"Slot","position":[-0.93,1.15,0.31],"scale":[0.05,0.29,0.06],"color":[0.027,0.055,0.062],"metallic":0.55}
+{"op":"put","name":"Handle","position":[-0.88,1.24,0.32],"mesh":"sphere","scale":[0.105,0.105,0.105],"color":[0.93,0.049,0.015],"roughness":0.24}
+{"op":"put","name":"Stem","parent":"Handle","position":[-1.08,0,0],"scale":[1.72,0.28,0.28],"metallic":0.9,"color":[0.63,0.36,0.12]}
+{"op":"shape","name":"Porcelain","kind":"lathe","segments":32,"profile":[[0.091,0],[0.105,0.012],[0.12,0.15],[0.119,0.163],[0.109,0.164],[0.106,0.16],[0.1,0.023]]}
+{"op":"put","name":"First","mesh":"Porcelain","position":[-0.29,0.89,0.51],"color":[0.048,0.38,0.33],"roughness":0.25}
+{"op":"put","name":"Guest","mesh":"Porcelain","position":[0.27,0.89,0.51],"color":[0.94,0.46,0.13],"roughness":0.25}
+{"op":"put","name":"First rim","mesh":"Trim","position":[-0.29,1.05,0.51],"scale":[0.39,0.39,0.39],"color":[0.9,0.48,0.12],"metallic":0.57}
+{"op":"put","name":"Guest rim","mesh":"Trim","position":[0.27,1.05,0.51],"scale":[0.39,0.39,0.39],"color":[0.9,0.48,0.12],"metallic":0.57}
+{"op":"put","name":"Tea","position":[0.27,0.981,0.51],"color":[0.54,0.107,0.012],"roughness":0.08,"liquid":{"size":[0.16,0.14,0.16],"spacing":0.024,"fillMax":[1,0.84,1],"initialVelocity":[0.11,0,0],"iterations":2,"substeps":2,"jet":{"center":[-0.041,-0.028,0],"radius":0.039,"velocity":[0.05,0.26,0]}}}
+{"op":"put","name":"Steam","position":[0.27,1.27,0.51],"scale":[0.36,0.52,0.36]}
+{"op":"setSmokeVolume","name":"Steam","kind":"smoke","resolution":[8,12,8],"pressureIterations":8,"buoyancy":0.4,"densityScale":14,"color":[0.96,0.87,0.74],"dissolve":1.3}
+{"op":"put","name":"Vent","position":[0.27,1.072,0.51],"scale":[0.111,0.095,0.111],"hidden":true}
+{"op":"setSmokeEmitter","name":"Vent","shape":"sphere","density":2.8,"velocity":[0.02,0.27,0],"temperature":0.7,"noise":0.37,"rate":34}
+
+# Six independently editable takes. Each starts on its own 60 Hz source clock.
+{"op":"cutscene","name":"Closing","timeline":{"duration":720,"shots":[{"name":"Counter","start":0,"end":720}],"cameras":[{"tick":0,"position":[0.63,1.7,3.6],"target":"Pip","aimOffset":[0.29,1.28,0.09],"fovY":0.61},{"tick":720,"position":[0.02,1.52,2.15],"target":"Pip","aimOffset":[0.18,1.35,0.09],"fovY":0.61}],"clips":{"Pip":[{"tick":0,"clip":"Wave","loop":false,"speed":0.7},{"tick":200,"fadeTicks":35}]},"cues":[{"tick":90,"duration":180,"caption":"Pip   /   Last train. Last cup.","sound":"Relay","gain":0.6},{"tick":455,"duration":180,"sound":"Bell","source":"Clock"}]}}
+{"op":"cutscene","name":"Request","timeline":{"duration":600,"shots":[{"name":"Visor","start":0,"end":600}],"cameras":[{"tick":0,"position":[-0.3,1.66,1.12],"target":"Pip","aimOffset":[0,1.65,0.12],"fovY":0.53},{"tick":600,"position":[-0.57,1.64,0.93],"target":"Pip","aimOffset":[0,1.64,0.12],"fovY":0.49}],"actors":{"Pip":[{"tick":0,"position":[-0.46,0,0],"yaw":0},{"tick":95,"position":[-0.46,0,0],"yaw":0.24},{"tick":390,"position":[-0.46,0,0],"yaw":0.24},{"tick":580,"position":[-0.46,0,0],"yaw":-0.16}]},"cues":[{"tick":12,"duration":138,"caption":"Pip   /   You again?","sound":"Relay","gain":0.8},{"tick":250,"duration":174,"caption":"Bell   /   One for the night shift.","sound":"Bell","gain":1.6}]}}
+{"op":"trackKey","sequence":"Request","target":"entity:Mouth","path":"shapeKey.Smile","tick":0,"value":0}
+{"op":"trackKey","sequence":"Request","target":"entity:Mouth","path":"shapeKey.Smile","tick":30,"value":1}
+{"op":"trackKey","sequence":"Request","target":"entity:Mouth","path":"shapeKey.Smile","tick":140,"value":0}
+{"op":"cutscene","name":"Pull","timeline":{"duration":480,"shots":[{"name":"Grip","start":0,"end":480}],"cameras":[{"tick":0,"position":[-1.38,1.27,1.32],"target":"Handle","aimOffset":[0.1,0.04,0],"fovY":0.54},{"tick":480,"position":[-0.8,1.5,1.38],"target":"Handle","aimOffset":[0.14,0.08,0],"fovY":0.65}],"actors":{"Handle":[{"tick":0,"position":[-0.88,1.24,0.32]},{"tick":30,"position":[-0.88,1.24,0.32]},{"tick":80,"position":[-0.88,1.04,0.32]},{"tick":300,"position":[-0.88,1.04,0.32]},{"tick":390,"position":[-0.88,1.24,0.32]}]},"reaches":{"Pip":[{"root":"mixamorig:RightArm","joint":"mixamorig:RightForeArm","end":"mixamorig:RightHand","anchor":"Handle","pole":[-0.2,-0.1,-0.4],"keys":[{"tick":0,"weight":0},{"tick":30,"weight":1},{"tick":390,"weight":1},{"tick":458,"weight":0}]}]},"cues":[{"tick":78,"duration":40,"sound":"Latch","source":"Handle","gain":1.3},{"tick":122,"duration":147,"caption":"Pip   /   I thought you ran on batteries.","sound":"Relay","gain":0.55},{"tick":385,"duration":40,"sound":"Latch","source":"Handle"}]}}
+{"op":"cutscene","name":"Steep","timeline":{"duration":600,"shots":[{"name":"Surface","start":0,"end":600}],"cameras":[{"tick":0,"position":[0.44,1.45,1.03],"target":"Guest","aimOffset":[0,0.17,0],"fovY":0.59},{"tick":600,"position":[-0.03,1.19,1.35],"target":"Guest","aimOffset":[0,0.22,0],"fovY":0.53}],"cues":[{"tick":62,"duration":180,"caption":"Bell   /   I do.","sound":"Bell","gain":1.35},{"tick":350,"duration":145,"caption":"Bell   /   It's cold up here.","sound":"Bell","gain":0.74}]}}
+{"op":"cutscene","name":"Reply","timeline":{"duration":600,"shots":[{"name":"Smile","start":0,"end":600}],"cameras":[{"tick":0,"position":[-0.06,1.54,1.41],"target":"Pip","aimOffset":[0,1.57,0.1],"fovY":0.63},{"tick":600,"position":[-0.23,1.67,1.35],"target":"Pip","aimOffset":[0,1.59,0.1],"fovY":0.55}],"cues":[{"tick":30,"duration":140,"caption":"Pip   /   Well, come down then.","sound":"Relay","gain":0.8},{"tick":370,"duration":120,"caption":"Pip   /   I'll keep the light on.","sound":"Relay","gain":0.6}]}}
+{"op":"trackKey","sequence":"Reply","target":"entity:Mouth","path":"shapeKey.Smile","tick":0,"value":0}
+{"op":"trackKey","sequence":"Reply","target":"entity:Mouth","path":"shapeKey.Smile","tick":48,"value":1}
+{"op":"cutscene","name":"Company","timeline":{"duration":840,"shots":[{"name":"Two seats","start":0,"end":840}],"cameras":[{"tick":0,"position":[0.21,1.27,1.59],"target":"Guest","aimOffset":[-0.25,0.25,0],"fovY":0.67},{"tick":840,"position":[-0.66,1.49,3.92],"target":"Guest","aimOffset":[-0.44,0.42,-0.12],"fovY":0.56}],"actors":{"Lamp":[{"tick":0,"position":[0.74,1.59,0.35],"roll":-0.16},{"tick":170,"position":[0.74,1.59,0.35],"roll":0.14},{"tick":360,"position":[0.74,1.59,0.35],"roll":0}]},"clips":{"Pip":[{"tick":0,"clip":"Wave","speed":0.5,"loop":false},{"tick":280,"fadeTicks":32}]},"cues":[{"tick":100,"duration":180,"caption":"Bell   /   Make that two.","sound":"Bell","gain":1.25},{"tick":436,"duration":133,"caption":"Pip   /   Already did.","sound":"Relay","gain":0.75}]}}
+{"op":"trackKey","sequence":"Company","target":"entity:Lamp","path":"emission","tick":0,"value":[0,0,0]}
+{"op":"trackKey","sequence":"Company","target":"entity:Lamp","path":"emission","tick":80,"value":[3.4,1.15,0.18]}
+{"op":"edit","name":"Second Cup","edit":{"fps":30,"clips":[{"sequence":"Closing","shot":"Counter"},{"sequence":"Request","shot":"Visor"},{"sequence":"Pull","shot":"Grip"},{"sequence":"Steep","shot":"Surface"},{"sequence":"Reply","shot":"Smile"},{"sequence":"Company","shot":"Two seats","fadeOut":90}]}}
+{"op":"save"}
+{"op":"load","path":"@scenes/main.scene.json","details":false}
+{"op":"sampleEdit","name":"Second Cup","tick":750}
