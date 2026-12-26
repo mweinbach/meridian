@@ -30,7 +30,7 @@ struct ToolIndex {
         "cast", "castRay", "castShape", "clothReport", "fontInfo", "colliderReport", "deformableReport", "findPath", "fluidContact", "formNodes",
         "ground", "inspectMesh", "jointPosition", "jointReport", "joints", "liquidReport", "oceanHit", "oceanSample", "oceanSurvey",
         "oceanVolumeReport", "oceanVolumeSample", "overlapShape", "physicsIslands", "pick", "ragdollPreset", "sampleEdit", "sampleTrack",
-        "shapeDependencies", "shapeTopology", "shotReport", "surfaceHit", "terrainPoint", "vibrationReport", "weatherReport",
+        "shapeDependencies", "shapeTopology", "geometryInfo", "shotReport", "surfaceHit", "terrainPoint", "vibrationReport", "weatherReport",
         "paintInfo", "retopologyInfo", "sculptProbe", "sampleForceField", "sampleMotionPath", "smokeReport", "smokeSample", "particleReport", "listAreaLights", "listDrivers", "evaluateDrivers", "listCollections", "gradeReport", "inspectLUT",
     ]
     /// Operations that change the open scene or add files. Nothing already

@@ -56,6 +56,8 @@ public struct ShapeRecipe: Codable, Sendable, Equatable {
     public var loft: LoftShape?
     /// Kind `skin`: the points, radii and links the cage wraps.
     public var skin: SkinGraph?
+    /// Kind `geometry`: local procedural network evaluated before the polygon stack.
+    public var geometry: GeometryGraph?
     /// Another asset whose surface the polygons are drawn on (see `RetopologyTarget`).
     public var retopology: RetopologyTarget?
 
@@ -94,13 +96,14 @@ public struct ShapeRecipe: Codable, Sendable, Equatable {
         text = try c.decodeIfPresent(TextShape.self, forKey: .text)
         loft = try c.decodeIfPresent(LoftShape.self, forKey: .loft)
         skin = try c.decodeIfPresent(SkinGraph.self, forKey: .skin)
+        geometry = try c.decodeIfPresent(GeometryGraph.self, forKey: .geometry)
         retopology = try c.decodeIfPresent(RetopologyTarget.self, forKey: .retopology)
     }
 
     /// Whether the shape builds through polygons and the stack, rather than as a plain primitive.
     public var isPolygonal: Bool {
         edits != nil || source != nil || sourcePart != nil || smoothing != nil || kind == "mesh" || kind == "polygons"
-            || isGenerated || kind == "skin" || skin != nil || retopology != nil
+            || isGenerated || kind == "skin" || skin != nil || retopology != nil || kind == "geometry" || geometry != nil
     }
 
     /// Generates outward-facing triangles, unit normals, and top-origin UVs.

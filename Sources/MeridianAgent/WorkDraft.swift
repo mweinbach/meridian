@@ -79,7 +79,7 @@ extension AgentSession {
             "poseClip", "poseStack", "jointKey", "capturePose", "convertClip", "bakePose", "mirrorClip", "editClip",
             "setConstraintInverse", "switchSpace", "setDriver", "removeDriver",
             "setCollection", "removeCollection",
-            "shapeRename", "shapeRemove", "shapeDependencies", "shapeModifiers",
+            "shapeRename", "shapeRemove", "shapeDependencies", "shapeModifiers", "geometryEdit", "geometryInfo",
             "bodyJoint", "coupling", "ragdoll",
             "skeleton", "editSkeleton", "bind", "weights", "editWeights", "shapeKey",
             "clothBody", "rope", "softBody", "deformablePins",

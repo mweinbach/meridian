@@ -260,6 +260,7 @@ private func fail(_ error: Error) -> Never {
         editor.cancelSequenceSeek()
         editor.exportTask?.cancel()
         editor.textureGraphWindow.close()
+        editor.geometryGraphWindow.close()
         editor.viewport?.stop()
         if FileManager.default.fileExists(atPath: editor.staging.path) {
             try? FileManager.default.removeItem(at: editor.staging)
