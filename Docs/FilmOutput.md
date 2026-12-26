@@ -79,9 +79,10 @@ Changing the camera, lighting, size, pass list or encoding causes Meridian to re
 
 An existing file without a readable receipt, including output from an older release, or a file replaced by another tool stops the job before rendering. Choose a new pattern or explicitly set `overwrite: true` to replace the requested files. With `resume: false`, any existing output stops the job unless overwrite is enabled. Movies and contact sheets keep their separate single-file replacement rules.
 
-For example, submit these jobs in order to `meridian` in a fresh workspace. The second request skips the matching frame. The last writes a 64x32 image to the same path.
+In a fresh workspace, create a project and submit these jobs in order. The second render skips the matching frame. The last writes a 64x32 image to the same path.
 
 ```jsonl
+{"op":"createProject","path":"ResumeDemo","remember":false}
 {"op":"renderJob","job":{"items":[{"output":"Renders/resume.####.png","renderer":"software","width":32,"height":16,"ticks":2}]}}
 {"op":"renderJob","job":{"items":[{"output":"Renders/resume.####.png","renderer":"software","width":32,"height":16,"ticks":2,"resume":true}]}}
 {"op":"renderJob","job":{"items":[{"output":"Renders/resume.####.png","renderer":"software","width":64,"height":32,"ticks":2}]}}

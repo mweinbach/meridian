@@ -758,9 +758,9 @@ In Studio choose **Multiresolution → Allow topology edit…**, check the activ
 
 For agent requests, include `topologyCheckpoint` with a fresh name on `sculptRemesh`, `sculptTrim`, `sculptForm`, `sculptDynamicTopology`, `sculptDetailFlood`, or `sculptStrokes` with dynamic detail or Simplify. The default still refuses a topology change on multires. Select the level with `multiresLevel` first. A failed edit or `previewOnly` leaves the hierarchy and the saved names alone.
 
-The [topology example](../Examples/Models/SculptTopology.jsonl) edits a masked box at two levels, saves its remeshed branch and restores the hierarchy. For an existing clay sculpt the conversion request is
+The [topology example](../Examples/Models/SculptTopology.jsonl) edits a masked box at two levels, saves its remeshed branch and restores the hierarchy. For an existing clay sculpt, send this command to the agent.
 
-```json
+```jsonl
 {"op":"sculptRemesh","name":"clay","size":0.08,"topologyCheckpoint":"original levels"}
 ```
 
@@ -774,9 +774,7 @@ Each named snapshot adds one existing binary sculpt or multires file as base64 d
 
 In **Form**, choose **Primitive**, enable **Solid tree**, then select an example or combine a shape with the tree using union, intersection or subtraction. Edit children in the text field or paste the node from an agent's `form`. The gizmo and position, rotation and scale settings place the entire tree. **Preview tree** evaluates the real combine. Cancel drops the preview. Applying the tree creates one undo step. For example, use this object to cut a bore through a box before adding it to a sculpt.
 
-```json
-{"kind":"subtract","children":[{"kind":"box","size":1},{"kind":"cylinder","radius":0.22,"height":1.5}]}
-```
+`{"kind":"subtract","children":[{"kind":"box","size":1},{"kind":"cylinder","radius":0.22,"height":1.5}]}`
 
 Open **Mask → Polygon selection** to choose an example or paste a `PolySelector` such as `{"kind":"normal","direction":[0,1,0],"angle":0.8}`. Choose Replace, Add, Subtract or Multiply and optionally invert. Preview without committing, cancel, or apply once. Selection indices belong to the active level. The engine validates the selector and resolves it on that level's polygon surface. Recipes and selectors use the same fields and units as the agent. Studio edits the tree and selector drafts during the session, and saves the resulting surface and mask.
 
