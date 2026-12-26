@@ -100,7 +100,7 @@ public enum AppleEditMovie {
                         if inRange {
                             if exposure.samples == 0, hud { overlay = player.caption.map { MissionOverlay.Snapshot(caption: $0) } }
                             if mixed == nil {
-                                if let stills { mixed = RenderEdit.held(stills, player.layers, settings: settings) }
+                                if let stills { mixed = RenderEdit.held(stills, player.layers, timeline: player.timeline, settings: settings) }
                                 else {
                                     mixed = try autoreleasepool {
                                         try player.sample(frames, settings: settings, display: true,

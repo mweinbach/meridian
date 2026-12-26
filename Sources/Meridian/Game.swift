@@ -721,6 +721,9 @@ public final class Game {
         let updates = try materialUpdates(for: asset, as: key)
         var replacement = assets
         try replacement.register(asset, as: key, root: assetRoot, preparedModel: model, preparedMesh: mesh)
+        if asset.kind == "video" {
+            for (name, edit) in edits { try edit.validate(name: name, sequences: cutscenes, assets: replacement) }
+        }
         if asset.kind == "model", assets.models[key] != nil {
             try installModel(replacement, as: key, publish: publish)
         } else {

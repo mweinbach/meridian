@@ -58,7 +58,7 @@ extension Catalog {
             "name": "asset or shape name"
         ]),
         "importAsset": Operation("Copy a workspace file and its local glTF dependencies into the project, then register it. Identical files can be reused.", required: ["source", "kind", "name"], [
-            "source": "workspace-relative source file", "kind": "model, mesh, groom, environment, texture, normal, orm, height or audio",
+            "source": "workspace-relative source file", "kind": "model, mesh, groom, environment, texture, normal, orm, height, audio or video",
             "name": "asset library key", "path": "optional project destination, e.g. @models/actors/pilot.glb"
         ]),
         "packageScene": Operation("Package the live scene and its resources in a new, self-contained directory.", [

@@ -44,6 +44,9 @@ public enum EditExport {
     /// Place every clip on whole frames. Cuts, trims, transitions and handles
     /// must land on the frame grid so the conform matches the render exactly.
     public static func events(_ edit: Edit, sequences: [String: Cutscene], conform: EditConform) throws -> [ConformEvent] {
+        guard edit.videoTracks?.isEmpty != false, !edit.clips.contains(where: { $0.video != nil }) else {
+            throw TrackError("This conform supports sequence cuts only. Render the edit to include movies and independent picture tracks.")
+        }
         let fps = conform.fps
         guard [24, 25, 30, 60].contains(fps) else { throw TrackError("fps must be 24, 25, 30 or 60") }
         var cut = edit

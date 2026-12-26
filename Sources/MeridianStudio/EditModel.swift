@@ -15,12 +15,18 @@ enum EditTransition: String, CaseIterable, Sendable { case cut = "Cut", dissolve
 /// rounded to the edit's frame grid so cuts conform exactly.
 struct EditOperations {
     let sequences: [String: Cutscene]
+    let videos: [String: VideoInfo]
 
-    func checked(_ edit: Edit) throws -> Edit {
-        do { _ = try edit.timeline(sequences); return edit } catch let error as TrackError { throw StudioError.message(error.message) }
+    init(sequences: [String: Cutscene], videos: [String: VideoInfo] = [:]) {
+        self.sequences = sequences
+        self.videos = videos
     }
 
-    func spans(_ edit: Edit) throws -> [EditTimeline.Span] { try edit.timeline(sequences).spans }
+    func checked(_ edit: Edit) throws -> Edit {
+        do { _ = try edit.timeline(sequences, videos: videos); return edit } catch let error as TrackError { throw StudioError.message(error.message) }
+    }
+
+    func spans(_ edit: Edit) throws -> [EditTimeline.Span] { try edit.timeline(sequences, videos: videos).spans }
 
     /// A clip of a shot, or of a whole sequence without shots, appended or inserted.
     func inserting(_ clip: EditClip, into edit: Edit?, at index: Int? = nil) throws -> Edit {

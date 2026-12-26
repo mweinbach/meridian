@@ -10,6 +10,16 @@ mm="$PWD/.build/release/meridian-metal"
 m="$PWD/.build/release/meridian"
 ```
 
+## Rendering a cut with movies
+
+Use the named edit as the job source. [Movies and independent video tracks](Shots.md#movies-and-independent-video-tracks) shows how to import footage, trim the linked sound and stack the clips. This example writes ten frames of that cut using the software renderer. The render path also samples independently placed clips at fractional shutter times.
+
+```json
+{"items":[{"edit":"Interview","output":"Renders/interview.####.png","renderer":"software","fps":30,"width":320,"height":180,"frameRange":[1,10]}]}
+```
+
+Supply the loaded scene when rendering a live job. For a job on disk, add the scene path to the item. Choose a MOV or MP4 output and leave audio enabled for the linked mix. Save the movie alongside its project-relative reference before moving a project to another Mac.
+
 ## Path-traced shots
 
 `--raytrace` uses the Metal path tracer, and `--cpu-trace` uses the portable CPU tracer. Both trace `--samples` paths per pixel for each 60 Hz pose (default 16) with `--bounces` indirect bounces (default 3). `--denoise` applies the Metal denoiser to each pose. For interactive progressive path tracing inside Studio's viewport and path-traced `previewAsset` captures, see [ModelingViews.md](ModelingViews.md#path-traced-viewport).

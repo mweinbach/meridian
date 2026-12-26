@@ -3,7 +3,7 @@ import SwiftUI
 import Meridian
 
 enum EditInspectorTab: String, CaseIterable, Identifiable {
-    case clip = "Clip", grade = "Grade", overlays = "Overlays", audio = "Audio"
+    case clip = "Clip", video = "Video", grade = "Grade", overlays = "Overlays", audio = "Audio"
     var id: String { rawValue }
 }
 
@@ -25,7 +25,7 @@ struct EditPanel: View {
             Divider()
             header
             Divider()
-            if let cut = editor.openEdit, let timeline = try? cut.timeline(editor.game.cutscenes) {
+            if let cut = editor.openEdit, let timeline = editor.openEditTimeline {
                 HStack(spacing: 0) {
                     EditTrack(editor: editor, thumbnails: editor.shotCache.thumbnails, edit: cut, timeline: timeline, mode: mode)
                     if let tab = inspector {
@@ -52,14 +52,16 @@ struct EditPanel: View {
         guard let cut = editor.openEdit else { return base }
         let overlayLanes = Set((cut.overlays ?? []).map(\.effectiveTrack)).count
         let audioExtra = cut.audioTracks?.isEmpty == false ? 28 : 0
+        let videoExtra = Set((cut.videoTracks ?? []).map(\.track)).count * 18
         let needed = CGFloat(34 + 22 + 4 + 58 + 10 + 30 + 8 + overlayLanes * 17 + (overlayLanes > 0 ? 2 : 0) + audioExtra)
-        return max(base, min(360, needed))
+        return max(base, min(360, needed + CGFloat(videoExtra)))
     }
 
     private var header: some View {
         let cut = editor.openEdit, fps = cut?.fps ?? 24, duration = editor.openEditTimeline?.duration ?? 0
         return HStack(spacing: 4) {
             Text("Edit").panelHeading()
+            VideoSourceMenu(editor: editor) { inspector = .video }
             Menu {
                 ForEach(editor.game.edits.keys.sorted(), id: \.self) { name in Button(name) { editor.openEditNamed(name) } }
                 Divider()
@@ -216,7 +218,7 @@ private struct EditTrack: View {
         for (i, span) in timeline.spans.enumerated() {
             let rect = layout.rect(i), picked = editor.shots.clip == i
             context.fill(Path(roundedRect: rect, cornerRadius: 4), with: .color(Ink.inset))
-            if let image = thumbnails.image(sequence: span.clip.sequence, shot: span.clip.shot, tick: span.source.lowerBound,
+            if span.clip.video == nil, let image = thumbnails.image(sequence: span.clip.sequence, shot: span.clip.shot, tick: span.source.lowerBound,
                                             in: editor.game, token: editor.token) {
                 let thumb = CGRect(x: rect.minX + 2, y: rect.minY + 2, width: min(rect.width - 4, (rect.height - 4) * 16 / 9), height: rect.height - 4)
                 if thumb.width > 8 {
@@ -226,7 +228,7 @@ private struct EditTrack: View {
                 }
             }
             context.stroke(Path(roundedRect: rect, cornerRadius: 4), with: .color(picked ? Ink.mint : Ink.border), lineWidth: picked ? 1.5 : 1)
-            let textX = rect.minX + min(rect.width - 4, (rect.height - 4) * 16 / 9) + 6
+            let textX = rect.minX + (span.clip.video == nil ? min(rect.width - 4, (rect.height - 4) * 16 / 9) : 0) + 6
             if rect.maxX - textX > 30 {
                 var inner = context
                 inner.clip(to: Path(rect))
@@ -239,7 +241,8 @@ private struct EditTrack: View {
                     badges.append(String(format: "%.2g×", speed))
                 }
                 if let grade = span.clip.grade { badges.append(grade.isEnabled ? "Grade" : "Grade off") }
-                let subtitle = badges.isEmpty ? span.clip.sequence : "\(span.clip.sequence) · \(badges.joined(separator: " · "))"
+                let source = span.clip.video.map { "Movie · \($0)" } ?? span.clip.sequence
+                let subtitle = badges.isEmpty ? source : "\(source) · \(badges.joined(separator: " · "))"
                 inner.draw(Text(subtitle).font(.system(size: 10)).foregroundStyle(badges.isEmpty ? Ink.muted : Ink.gold),
                            at: CGPoint(x: textX, y: rect.minY + 27), anchor: .leading)
                 inner.draw(Text(EditExport.timecode(EditFrameGrid(fps).display(span.source.lowerBound), fps: fps)).font(.system(size: 9, design: .monospaced))
@@ -307,6 +310,18 @@ private struct EditTrack: View {
             context.stroke(path, with: .color(clip.isMultiple(of: 2) ? Ink.axes[2] : Ink.mint), lineWidth: 1.2)
         }
         var extraY = band.maxY + 4
+        for lane in Set(timeline.videoSpans.compactMap { $0.videoTrack?.track }).sorted(by: >) {
+            for span in timeline.videoSpans where span.videoTrack?.track == lane {
+                let x = layout.axis.x(Double(span.record.lowerBound)), end = layout.axis.x(Double(span.record.upperBound))
+                let bar = CGRect(x: x, y: extraY, width: max(2, end - x), height: 16)
+                context.fill(Path(roundedRect: bar, cornerRadius: 2), with: .color(Ink.mint.opacity(0.25)))
+                var inside = context
+                inside.clip(to: Path(bar))
+                inside.draw(Text("V\(lane + 1)  \(span.clip.label)").font(.system(size: 9)).foregroundStyle(Ink.text),
+                            at: CGPoint(x: x + 3, y: bar.midY), anchor: .leading)
+            }
+            extraY += 18
+        }
         if let overlays = edit.overlays, !overlays.isEmpty {
             let laneTracks = Array(Set(overlays.map(\.effectiveTrack))).sorted(by: >)
             for lane in laneTracks {
@@ -395,6 +410,7 @@ private struct EditInspector: View {
             VStack(alignment: .leading, spacing: 8) {
                 switch tab {
                 case .clip: clipSection
+                case .video: VideoLaneInspector(editor: editor, edit: edit, timeline: timeline)
                 case .grade: gradeSection
                 case .overlays: overlaysSection
                 case .audio: audioSection
@@ -409,6 +425,16 @@ private struct EditInspector: View {
             let clip = span.clip
             let fps = edit.fps ?? 24
             Text("Clip \(idx + 1): \(clip.label)").font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.text)
+            if let key = clip.video, let info = editor.game.videos[key] {
+                Text("\(info.width) × \(info.height) · \(info.ticks) ticks · \(info.hasAudio ? "Linked sound" : "Silent")")
+                NumberField(value: Double(clip.gain ?? 1), fieldLabel: "Source gain") { value in
+                    editor.updateEdit("Movie gain") { edit in
+                        var next = edit
+                        next.clips[idx].gain = Float(min(4, max(0, value)))
+                        return next
+                    }
+                }
+            }
             HStack(spacing: 6) {
                 Text("Speed").foregroundStyle(Ink.muted)
                 Slider(value: Binding(

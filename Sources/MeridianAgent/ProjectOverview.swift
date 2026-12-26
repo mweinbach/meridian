@@ -79,6 +79,7 @@ struct AssetReport: Encodable {
     let averageRadiance: V3?
     let guides: Int?
     let sampleRate: Int?
+    let video: VideoInfo?
     let seconds: Double?
     let dependencies: [String]
 }
@@ -236,6 +237,7 @@ extension AgentSession {
                            pixels: texture.map { [$0.width, $0.height] }, pixelFormat: format,
                            mipLevels: image?.levels.count, pixelBytes: image?.storageByteCount, averageRadiance: probe?.average,
                            guides: game.groom(name)?.guides.count, sampleRate: sound?.sampleRate,
-                           seconds: sound?.duration, dependencies: dependencies)
+                           video: game.videos[name], seconds: sound?.duration ?? game.videos[name].map { Double($0.ticks) / 60 },
+                           dependencies: dependencies)
     }
 }
