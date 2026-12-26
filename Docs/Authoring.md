@@ -22,6 +22,14 @@ The following example works in `meridian serve` or as a JSONL file. It builds a 
 
 Positions are in metres. The world uses +Y up, +X right and −Z forward. Angles in Swift and JSON use radians. Studio labels angles displayed in degrees. One tick is 1/60 s. World coordinates stay in Double precision until a draw becomes camera-relative.
 
+## Recovering unsaved work
+
+After a committed edit, Studio waits 10 seconds and takes a private recovery copy of the latest revision. More edits during that interval share one write. The copy lives under `~/Library/Application Support/Meridian Studio/Recovery/`. Studio keeps the last complete copy until its replacement is ready. It leaves your scene, sculpt files and unsaved-changes indicator alone. Edits made after the last completed copy can be lost in a crash.
+
+After an unexpected exit, launch Studio again. **Recover** opens the copy as an edited document with an empty undo history. **Later** keeps it for a future launch. **Discard Recovery** deletes that copy. Saving successfully, undoing back to the saved version or choosing **Don’t Save** clears the current copy. Canceling a prompt and failed saves leave it available.
+
+For example, if you imported a mesh into a new stage and sculpted it before the crash, choose **Recover**, then **Save** and pick a scene filename. Studio keeps temporary imports and sculpt surfaces, including multiresolution detail. A named scene still needs its project folder and ordinary files such as textures and models. If someone changed or removed the original scene, use **Save As** in a separate folder to keep both versions and their assets.
+
 ## Selection, snapping and undo
 
 Studio selects a set of objects and lights. One member of the set is active. The inspector edits the active object, and the gizmo and Local orientation follow it.

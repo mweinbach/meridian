@@ -47,8 +47,8 @@ enum StudioError: LocalizedError {
     /// Still geometry for element snapping, gathered once per transform.
     var snapCache: SnapScene?
     var pending: Baseline?
-    private var beforePlay: Checkpoint?
-    private var physicsOrigin: (game: Game, mode: ViewMode)?
+    private(set) var beforePlay: Checkpoint?
+    private(set) var physicsOrigin: (game: Game, mode: ViewMode)?
     private var previousImpact: ContactSoundEvent?
     private var previousLoad: (tick: Int, load: LiquidResonance)?
     @Published var soloSelected = false
@@ -65,6 +65,7 @@ enum StudioError: LocalizedError {
     @Published private(set) var resumeAfterSeek: Bool?
     var token = UUID()
     private var savedToken: UUID
+    var recovery: SceneRecovery?
     private(set) var game: Game
     let audioEnabled: Bool
     private(set) var document: URL?
@@ -385,12 +386,20 @@ enum StudioError: LocalizedError {
         changed()
     }
 
+    /// Keep the document's original save guard across a restart.
+    func markRecovered(original: Data?) {
+        documentBytes = original
+        token = UUID()
+        changed()
+    }
+
     func invalidate() { viewport?.needsFrame = true }
     func focusViewport() {
         if let viewport { window?.makeFirstResponder(viewport) }
     }
 
     private func changed() {
+        recovery?.changed(self)
         window?.isDocumentEdited = dirty
         window?.title = "\(sceneName) — Meridian Studio"
         objectWillChange.send()
@@ -523,6 +532,7 @@ enum StudioError: LocalizedError {
                 apply(backwards ? record.before : record.after)
             }
             if backwards { history.pushRedo(record) } else { history.pushUndo(record) }
+            recovery?.changed(self)
         } catch {
             if backwards { history.pushUndo(record) } else { history.pushRedo(record) }
             report(error)
