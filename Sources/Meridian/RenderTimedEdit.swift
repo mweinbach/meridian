@@ -49,7 +49,7 @@ public final class TimedEdit {
     /// Ticks each clip can be asked for, from its first source tick.
     private let reach: [Int]
     private var sources: [Int: SimulationTimeSource] = [:]
-    private var passTracer: PassTracer?
+    private let passTracer = PassTracer()
 
     /// `game` is the scene every clip forks. Sequences whose cache exists, or
     /// is baked here when the item asks, play from it; the others step.
@@ -115,8 +115,13 @@ public final class TimedEdit {
                 made = try CachedTimeSource(cache, offset: span.source.lowerBound, ticks: reach[clip], mode: plan.subTick, shot: span.clip.shot)
             } catch let error as SimulationCacheError { throw RenderJobError("\(plan.name): \(error.localizedDescription)") }
         } else {
+            // Seeking to the prior shutter can move back one frame at the clip's maximum playback speed.
+            let motion = plan.passes.contains(.motion)
+            let sourceRate = span.clip.speedCurve == nil ? span.clip.effectiveSpeed : EditClip.speedRange.upperBound
+            let keep = motion ? Int(ceil(sourceRate * plan.sampler.interval)) + 2 : 8
             made = SteppedTimeSource(try EditPlayer.prepare(scene, span: span, at: span.source.lowerBound),
-                                     ticks: reach[clip], mode: plan.subTick)
+                                     ticks: reach[clip], mode: plan.subTick,
+                                     history: motion, keep: keep)
         }
         sources[clip] = made
         return made
@@ -132,26 +137,48 @@ public final class TimedEdit {
     /// only when `display` is true (PNG and movies). Frames render in order.
     public func frame(_ frame: Int, renderer: FrameRenderer, settings: RenderSettings,
                       display: Bool, frameIndex: Int? = nil) throws -> (image: HDRFrame, renders: Int, samples: Int) {
+        let result = try renderFrame(frame, renderer: renderer, settings: settings, display: display, frameIndex: frameIndex)
+        return (result.image, result.renders, result.samples)
+    }
+
+    func renderFrame(_ frame: Int, renderer: FrameRenderer, settings: RenderSettings,
+                     display: Bool, frameIndex: Int? = nil) throws -> (image: HDRFrame, renders: Int, samples: Int, passes: PassFrame?) {
         let now = Int(plan.sampler.open(frame).rounded(.down))
         for clip in sources.keys where timeline.spans[clip].record.upperBound + timeline.tail(clip) <= now { sources[clip] = nil }
         let times = self.times(frame: frame)
-        let split = times.count > 1 ? renderer.traced : nil
+        let split = times.count > 1 && renderer.traced != nil
         let spp = max(1, (renderer.samples ?? 1) / times.count)
         let gradeIdx = frameIndex ?? (plan.format == .movie ? frame : plan.firstFrame + frame)
         let masterGrade = Compositor.activeEditGrade(item: plan.item.grade, edit: edit.grade)
-        let masterNeeded = masterGrade?.requiredPasses ?? []
+        var passSource = EditPassSource(settings, master: masterGrade, plan: plan, times: times.count, tracer: passTracer)
+        var passes = EditPassExposure(master: masterGrade, requested: plan.passes)
+        if plan.passes.contains(.motion) {
+            let open = min(plan.sampler.open(frame), Double(timeline.duration - 1)), prior = open - plan.sampler.interval
+            if prior >= 0, !(Int(prior.rounded(.down))..<Int(open.rounded(.up))).contains(where: cut(after:)) {
+                let activeClips = Set(times.flatMap { timeline.layers(time: $0).map { $0.clip } })
+                for layer in timeline.layers(time: prior) where layer.weight > 0 && activeClips.contains(layer.clip) {
+                    let span = timeline.spans[layer.clip]
+                    let game = try source(layer.clip).present(at: layer.tick - Double(span.source.lowerBound))
+                    if game.playback?.shot != span.clip.shot { try game.pinShot(span.clip.shot) }
+                    passSource.previous[layer.clip] = game.frameScene(indirect: false, aspect: settings.renderAspect)
+                }
+            }
+        }
         let uniformOutput = settings.scale != 1 && (masterGrade != nil
             || (plan.item.grade == nil && (scene.environment.grade?.isEnabled == true
                 || edit.clips.contains { $0.grade?.isEnabled == true }
                 || edit.clips.contains { c in c.shot.flatMap { scene.cutscenes[c.sequence]?.shot(named: $0)?.grade?.isEnabled } == true })))
         var exposure = MovieExposure(), renders = 0
-        var masterPasses: PassFrame?
         for (i, time) in times.enumerated() {
+            if !passSource.previous.isEmpty {
+                let delta = max(0, time - plan.sampler.open(frame))
+                passSource.motionScale = Float(plan.sampler.interval / (plan.sampler.interval + delta))
+            }
             let active = timeline.layers(time: time).filter { $0.weight > 0 }
             var outW = uniformOutput ? settings.width : settings.renderWidth
             var outH = uniformOutput ? settings.height : settings.renderHeight
             var pixels: [V3]?
-            var primary: (weight: Double, scene: RenderScene, names: [String])?
+            var contributions: [(data: PassFrame, weight: Float)] = []
             for layer in active {
                 let span = timeline.spans[layer.clip]
                 let game = try source(layer.clip).present(at: layer.tick - Double(span.source.lowerBound))
@@ -162,17 +189,12 @@ public final class TimedEdit {
                                                            shot: shot?.grade, environment: game.currentEnvironment.grade)
                 let renderScene = game.frameScene(indirect: renderer.indirect, aspect: settings.renderAspect)
                 let seed = RenderTimed.seed(frame: frame, sample: i, count: times.count, time: layer.tick)
-                var image = try split.map { try $0(renderScene, settings, seed, spp) } ?? renderer.render(renderScene, settings, seed)
+                var (image, data) = try passSource.render(renderScene, game: game, renderer: renderer, seed: seed,
+                                                          clip: layer.clip, grade: clipGrade, split: split ? spp : nil)
+                if !passSource.needed.isEmpty, let data { contributions.append((data, Float(layer.weight))) }
                 if let clipGrade {
-                    let needed = clipGrade.requiredPasses
-                    var passes: PassFrame?
-                    if !needed.isEmpty {
-                        let tracer = passTracer ?? { let t = PassTracer(); passTracer = t; return t }()
-                        passes = tracer.render(renderScene, previous: nil, width: settings.width, height: settings.height,
-                                               passes: needed, matteSamples: plan.matteSamples, names: game.entities.keys.sorted())
-                    }
                     image = try Compositor.applyForJob(clipGrade, to: image, settings: settings,
-                                                       passes: passes, frameIndex: gradeIdx, assetRoot: assetRoot)
+                                                       passes: data, frameIndex: gradeIdx, assetRoot: assetRoot)
                     if let existing = pixels, (outW != settings.width || outH != settings.height) {
                         pixels = HDRFrame(width: outW, height: outH, pixels: existing).resampled(to: settings).pixels
                     }
@@ -181,27 +203,20 @@ public final class TimedEdit {
                 } else if image.width != outW || image.height != outH {
                     image = image.resampled(to: settings)
                 }
-                if i == 0, !masterNeeded.isEmpty, layer.weight > (primary?.weight ?? -1) {
-                    primary = (layer.weight, renderScene, game.entities.keys.sorted())
-                }
                 let gain = Float(layer.weight) * (display ? exp2f(stops(span)) : 1)
                 if pixels == nil { pixels = image.pixels.map { $0 * gain } }
                 else { for p in pixels!.indices { pixels![p] += image.pixels[p] * gain } }
                 renders += 1
             }
-            if i == 0, !masterNeeded.isEmpty, let primary {
-                let tracer = passTracer ?? { let t = PassTracer(); passTracer = t; return t }()
-                masterPasses = tracer.render(primary.scene, previous: nil, width: settings.width, height: settings.height,
-                                             passes: masterNeeded, matteSamples: plan.matteSamples, names: primary.names)
-            }
+            passes.add(contributions, weight: 1)
             let black = [V3](repeating: .zero, count: outW * outH)
             let sampleFrame = HDRFrame(width: outW, height: outH, pixels: pixels ?? black)
             let uniform = uniformOutput && sampleFrame.width != settings.width
             exposure.add(uniform ? sampleFrame.resampled(to: settings) : sampleFrame, weight: 1)
         }
-        let graded = try Compositor.applyForJob(masterGrade, to: exposure.image, settings: settings,
-                                                passes: masterPasses, frameIndex: gradeIdx, assetRoot: assetRoot)
-        return (graded, renders, times.count)
+        let data = passes.finish()
+        let graded = try passes.gradeForJob(exposure.image, settings: settings, frameIndex: gradeIdx, assetRoot: assetRoot)
+        return (graded, renders, times.count, data)
     }
 }
 
@@ -231,9 +246,8 @@ extension RenderEdit {
         let files = FileManager.default
         func url(_ path: String) -> URL { URL(fileURLWithPath: path, relativeTo: base).standardizedFileURL }
         var skip = Set<Int>()
-        for frame in indices where files.fileExists(atPath: url(plan.path(frame: frame)).path) && !plan.overwrite {
-            guard plan.resume else { throw RenderJobError("\(url(plan.path(frame: frame)).path) exists; set resume or overwrite") }
-            if FrameFile.isComplete(url(plan.path(frame: frame))) { skip.insert(frame) }
+        for frame in indices {
+            if try skipFrame(frame, plan: plan, url: url) { skip.insert(frame) }
         }
         try files.createDirectory(at: url(plan.path(frame: indices.lowerBound)).deletingLastPathComponent(), withIntermediateDirectories: true)
         var written = 0, renders = 0, integrated = 0, renderSeconds = 0.0
@@ -245,15 +259,15 @@ extension RenderEdit {
                 continue
             }
             let started = clock.now
-            let made = try edit.frame(frame, renderer: renderer, settings: settings, display: display)
+            let made = try edit.renderFrame(frame, renderer: renderer, settings: settings, display: display)
             renders += made.renders
             if made.samples > 1 { integrated += 1 }
             if hasOverlays || transform != plan.transform {
                 let overlayTick = min(edit.timeline.duration - 1, max(0, Int(plan.sampler.open(frame).rounded(.down))))
-                try writeFrame(made.image, frame: frame, overlayTick: overlayTick, edit: edit.edit,
+                try writeFrame(made.image, passes: made.passes, frame: frame, overlayTick: overlayTick, edit: edit.edit,
                                game: game, plan: plan, url: url, transform: transform)
             } else {
-                try RenderSequence.write(made.image, passes: nil, frame: frame, plan: plan, url: url)
+                try RenderSequence.write(made.image, passes: made.passes, frame: frame, plan: plan, url: url)
             }
             written += 1
             let seconds = (clock.now - started).seconds
@@ -265,7 +279,7 @@ extension RenderEdit {
         var report = RenderItemReport(name: plan.name, output: plan.output, renderer: renderer.name, width: settings.width,
                                       height: settings.height, fps: plan.fps, ticks: edit.timeline.duration, frames: indices.count,
                                       written: written, skipped: indices.count - written, renderedPoses: renders, integratedFrames: integrated,
-                                      samples: spp, bounces: renderer.bounces, passes: [],
+                                      samples: spp, bounces: renderer.bounces, passes: plan.passes,
                                       secondsPerFrame: written > 0 ? renderSeconds / Double(written) : nil, seconds: (clock.now - began).seconds)
         report.timeSamples = sampler.samples
         report.cache = edit.cache

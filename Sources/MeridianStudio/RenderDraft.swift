@@ -39,6 +39,7 @@ struct RenderDraft: Equatable {
 
     var rate: FrameRate { FrameRate(fps: fps) }
     var movie: Bool { output == .mov || output == .mp4 }
+    var supportsPasses: Bool { !movie && !(cut.whole && (cut.animatic || cut.contactSheet)) }
 
     var path: String {
         let file: String, name = cut.stem(name)
@@ -71,7 +72,7 @@ struct RenderDraft: Equatable {
             item.noiseThreshold = noiseThreshold
             item.minSamples = noiseThreshold == nil ? nil : minSamples
         }
-        item.passes = passes.isEmpty || movie ? nil : passes.sorted()
+        item.passes = supportsPasses && !passes.isEmpty ? passes.sorted() : nil
         // EXR keeps scene-linear values; display transforms apply to PNG and movies.
         item.transform = output == .exr ? nil : transform
         if movie {

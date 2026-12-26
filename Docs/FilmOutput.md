@@ -324,9 +324,35 @@ What is not promised:
 
 `RenderRepeatTests` renders a small frame three times with each renderer, resumes it and renders it from a cache, and compares the bytes.
 
+## Edit passes
+
+A named edit can request the same channels as a shot. This example renders a complete cut, with its transitions, as a scene-linear OpenEXR sequence.
+
+```json
+{
+  "items": [
+    {
+      "edit": "Cut A",
+      "output": "renders/mix.####.exr",
+      "renderer": "software",
+      "width": 640, "height": 360, "fps": 30,
+      "passes": ["object", "depth", "normal", "albedo"],
+      "matteSamples": 3
+    }
+  ]
+}
+```
+
+Each frame contains RGB and the requested channels. Set `passFiles` to true for additional per-pass EXRs. PNG sequences put passes in separate EXRs automatically. The report lists the saved passes. Data used only by a grade stays private. The master grade, titles and overlays affect beauty only.
+
+- Every contributing camera is sampled at the same source time as its picture, including retiming, dissolve tails and all shutter poses. The shutter closes at cuts. The whole-tick renderer uses the overlap of each tick with the shutter. The sub-tick renderer gives each stratified sample equal weight. `passSamples` splits the ray budget over those poses with at least one ray per pose.
+- Object coverage combines by entity ID. Cryptomatte keeps the four greatest accumulated coverages, breaking ties by unsigned ID. Repeated names across shots denote the same entity. The manifest includes names from both shots. During a fade to black coverage falls with the picture. A halfway dissolve between two solid objects gives each 0.5 coverage.
+- Depth, normal, position, UV and motion keep the nearest visible surface at each pixel, with the first contribution winning ties. A single Z channel cannot encode two cameras. For independent surfaces use `"shot": "*"` and `{shot}` in the output. Motion uses the same clip’s previous pose, with zero motion for an incoming clip without history.
+- Albedo, emission, lighting and scalar passes integrate with the picture weights. A fade leaves the missing share black. Shot display exposure adjusts PNG beauty and movies only. Auxiliary data stays in its original units. Master masks evaluate object and depth together per contribution, independently of the one surface selected for export.
+
 ## Limits
 
-- The six original passes (`depth`, `normal`, `albedo`, `emission`, `motion`, `object`) come from a CPU primary trace, not from the GPU tracer's own buffers, except `emission` when paired with a lighting AOV (`diffuse`, `specular`, or `indirect`) on an unscaled path-traced render. Without `passSamples` they are not anti-aliased, apart from Cryptomatte coverage, and they do not see depth of field or the shutter. With it they follow the beauty's pixel footprint, lens and shutter, but not refraction, transparency or the underwater clip: a pass sample stops at the first surface. Edits and movies carry no passes.
+- The six original passes (`depth`, `normal`, `albedo`, `emission`, `motion`, `object`) come from a CPU primary trace, not from the GPU tracer's own buffers, except `emission` when paired with a lighting AOV (`diffuse`, `specular`, or `indirect`) on an unscaled path-traced render. Without `passSamples` they are not anti-aliased, apart from Cryptomatte coverage, and they do not see depth of field or the shutter. With it they follow the beauty's pixel footprint, lens and shutter, but not refraction, transparency or the underwater clip: a pass sample stops at the first surface. Movies, animatics and contact sheets carry no passes. For edits, see [Edit passes](#edit-passes).
 - Under `noiseThreshold`, the `MetalRayRenderer` viewport denoiser uses the configured target `samples` budget when scaling guide variance; offline EXR captures default to `denoise: false`.
 - `position` and `uv` AOVs record sample 0 (the unjittered pixel center) so compositors receive exact surface points rather than blended coordinates across edges.
 - EXR compression is lossless only: DWA, B44 and PXR24 are neither written nor read, and neither are tiled, deep or multi-part files or integer channels. A single `--capture` to `.exr` is always uncompressed 32-bit float RGB.

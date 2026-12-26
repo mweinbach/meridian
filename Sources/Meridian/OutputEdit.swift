@@ -93,25 +93,26 @@ public enum RenderEdit {
     /// and the shot's display exposure applied when `display` is true.
     public static func stills(_ player: EditPlayer, base: Game, renderer: FrameRenderer, settings: RenderSettings,
                               display: Bool, grade: CompositeStack? = nil, assetRoot: URL? = nil) throws -> [HDRFrame] {
-        var tracer: PassTracer?
+        try heldPictures(player, base: game, renderer: renderer, settings: settings, display: display,
+                         grade: grade, assetRoot: assetRoot, master: nil).map(\.image)
+    }
+
+    static func heldPictures(_ player: EditPlayer, base: Game, renderer: FrameRenderer, settings: RenderSettings,
+                             display: Bool, grade: CompositeStack?, assetRoot: URL?, master: CompositeStack?) throws -> [EditPicture] {
+        let tracer = PassTracer()
+        let source = EditPassSource(settings, master: master, tracer: tracer)
         var anyGraded = false
-        let raw: [(frame: HDRFrame, graded: Bool)] = try player.timeline.spans.map { span in
+        let raw: [(picture: EditPicture, graded: Bool)] = try player.timeline.spans.map { span in
             let tick = span.source.lowerBound + span.source.count / 2
             let game = try EditPlayer.prepare(base, span: span, at: tick)
             let renderScene = game.frameScene(indirect: renderer.indirect, aspect: settings.renderAspect)
-            var image = try renderer.render(renderScene, settings, FrameRenderer.seed(tick: tick))
             let shot = span.clip.shot.flatMap { game.cutscenes[span.clip.sequence]?.shot(named: $0) }
             let clipGrade = Compositor.activeClipGrade(item: grade, clip: span.clip.grade,
                                                        shot: shot?.grade, environment: game.currentEnvironment.grade)
+            var (image, passes) = try source.render(renderScene, game: game, renderer: renderer,
+                                                    seed: FrameRenderer.seed(tick: tick), clip: span.index, grade: clipGrade)
             var graded = false
             if let clipGrade {
-                let needed = clipGrade.requiredPasses
-                var passes: PassFrame?
-                if !needed.isEmpty {
-                    let active = tracer ?? { let t = PassTracer(); tracer = t; return t }()
-                    passes = active.render(renderScene, previous: nil, width: settings.width, height: settings.height,
-                                           passes: needed, matteSamples: 3, names: game.entities.keys.sorted())
-                }
                 image = try Compositor.applyIfActive(clipGrade, to: image, settings: settings,
                                                      passes: passes, frameIndex: span.index, assetRoot: assetRoot)
                 graded = true
@@ -119,27 +120,43 @@ public enum RenderEdit {
             }
             let gain = display ? exp2f(player.exposure(clip: span.index)) : 1
             let out = gain == 1 ? image : HDRFrame(width: image.width, height: image.height, pixels: image.pixels.map { $0 * gain })
-            return (out, graded)
+            var picture = EditPicture(image: out)
+            if !source.needed.isEmpty, let passes { picture.layers = [(data: passes, weight: 1)] }
+            return (picture, graded)
         }
-        guard anyGraded else { return raw.map(\.frame) }
-        return raw.map { $0.graded ? $0.frame : $0.frame.resampled(to: settings) }
+        return raw.map { entry in
+            guard anyGraded, !entry.graded else { return entry.picture }
+            return EditPicture(image: entry.picture.image.resampled(to: settings), layers: entry.picture.layers)
+        }
     }
 
     /// Mix held clip stills with the edit's weights at the current tick.
-    static func held(_ stills: [HDRFrame], _ layers: [EditTimeline.Layer], settings: RenderSettings) -> HDRFrame {
-        let w = stills.first?.width ?? settings.renderWidth
-        let h = stills.first?.height ?? settings.renderHeight
+    static func held(_ stills: [EditPicture], _ layers: [EditTimeline.Layer], settings: RenderSettings) -> EditPicture {
+        let w = stills.first?.image.width ?? settings.renderWidth
+        let h = stills.first?.image.height ?? settings.renderHeight
         var pixels = [V3](repeating: .zero, count: w * h)
+        var contributions = [(data: PassFrame, weight: Float)]()
         for layer in layers where layer.weight > 0 {
-            let image = stills[layer.clip], w = Float(layer.weight)
+            let image = stills[layer.clip].image, w = Float(layer.weight)
+            if let data = stills[layer.clip].layers.first?.data { contributions.append((data, w)) }
             for i in pixels.indices { pixels[i] += image.pixels[i] * w }
         }
-        return HDRFrame(width: w, height: h, pixels: pixels)
+        return EditPicture(image: HDRFrame(width: w, height: h, pixels: pixels), layers: contributions)
+    }
+
+    /// Use the same set of files as the sequence writer, including PNG sidecars.
+    static func skipFrame(_ frame: Int, plan: RenderJobPlan, url: (String) -> URL) throws -> Bool {
+        guard !plan.overwrite else { return false }
+        let files = [url(plan.path(frame: frame))] +
+            (plan.passFiles ? plan.passes.map { url(plan.path(frame: frame, pass: $0)) } : [])
+        guard let existing = files.first(where: { FileManager.default.fileExists(atPath: $0.path) }) else { return false }
+        guard plan.resume else { throw RenderJobError("\(existing.path) exists; set resume or overwrite") }
+        return files.allSatisfy(FrameFile.isComplete)
     }
 
     /// Write one edit frame as EXR or PNG, applying active `overlays` after display
     /// encoding (for PNG) or in scene-linear space (for EXR).
-    static func writeFrame(_ image: HDRFrame, frame: Int, overlayTick: Int, edit: Edit, game: Game,
+    static func writeFrame(_ image: HDRFrame, passes: PassFrame?, frame: Int, overlayTick: Int, edit: Edit, game: Game,
                            plan: RenderJobPlan, url: (String) -> URL, transform: DisplayTransform) throws {
         let settings = plan.settings
         switch plan.format {
@@ -148,10 +165,7 @@ public enum RenderEdit {
             if edit.overlays?.isEmpty == false {
                 out = EditOverlayRenderer.apply(edit.overlays, at: overlayTick, to: out, texture: game.texture)
             }
-            var layers = ImageLayers(width: settings.width, height: settings.height)
-            layers.set(rgb: nil, out.pixels)
-            layers.store(plan.pixelType)
-            try layers.writeEXR(to: url(plan.path(frame: frame)), compression: plan.compression)
+            try RenderSequence.write(out, passes: passes, frame: frame, plan: plan, url: url)
         case .png:
             var rgb = transform.rgb8(image, settings: settings)
             if edit.overlays?.isEmpty == false {
@@ -161,6 +175,7 @@ public enum RenderEdit {
             }
             let data = HDRFrame.png(width: settings.width, height: settings.height, rgb: rgb, compress: true)
             try data.write(to: url(plan.path(frame: frame)), options: .atomic)
+            try RenderSequence.writePassFiles(passes, frame: frame, plan: plan, url: url)
         case .movie: throw RenderJobError("movies are not frame sequences")
         }
     }
@@ -174,7 +189,6 @@ public enum RenderEdit {
         let settings = plan.settings, display = plan.format != .exr
         let lutRoot = Compositor.jobAssetRoot(scene: plan.item.scene, base: base)
         let masterGrade = Compositor.activeEditGrade(item: plan.item.grade, edit: player.edit.grade)
-        let masterPassesNeeded = masterGrade?.requiredPasses ?? []
         let uniformOutput = settings.scale != 1 && player.hasAnyGrade(jobGrade: plan.item.grade)
         let transform = plan.transform(forEdit: player.edit, environment: game.currentEnvironment)
         let schedule = MovieShutter(ticks: player.duration, fps: plan.fps, degrees: plan.animatic ? 0 : plan.shutter)
@@ -182,49 +196,49 @@ public enum RenderEdit {
         let files = FileManager.default
         func url(_ path: String) -> URL { URL(fileURLWithPath: path, relativeTo: base).standardizedFileURL }
         var skip = [Bool](repeating: false, count: schedule.frames)
-        for frame in indices where files.fileExists(atPath: url(plan.path(frame: frame)).path) && !plan.overwrite {
-            guard plan.resume else { throw RenderJobError("\(url(plan.path(frame: frame)).path) exists; set resume or overwrite") }
-            skip[frame] = FrameFile.isComplete(url(plan.path(frame: frame)))
-        }
+        for frame in indices { skip[frame] = try skipFrame(frame, plan: plan, url: url) }
         try files.createDirectory(at: url(plan.path(frame: indices.lowerBound)).deletingLastPathComponent(), withIntermediateDirectories: true)
-        let stills: [HDRFrame]?
+        let stills: [EditPicture]?
         if plan.animatic {
             do {
-                stills = try self.stills(player, base: game, renderer: renderer, settings: settings,
-                                         display: display, grade: plan.item.grade, assetRoot: lutRoot)
+                stills = try heldPictures(player, base: game, renderer: renderer, settings: settings,
+                                         display: display, grade: plan.item.grade, assetRoot: lutRoot, master: masterGrade)
             } catch let error as CompositeError { throw RenderJobError("grade: \(error.message)") }
         } else { stills = nil }
-        var masterTracer: PassTracer?
+        var source = EditPassSource(settings, master: masterGrade, plan: plan, tracer: PassTracer())
+        var passes = EditPassExposure(master: masterGrade, requested: plan.passes)
+        let motionTicks = plan.passes.contains(.motion)
+            ? Set(indices.filter { !skip[$0] }.flatMap { index in
+                let window = schedule[index]
+                return (window.first - 1)..<window.last
+            }) : []
         var frame = 0, written = 0, integrated = 0, renders = stills?.count ?? 0, renderSeconds = 0.0
-        var exposure = MovieExposure(), previous: EditPlayer.Pose?, masterPassData: PassFrame?, started = clock.now
+        var exposure = MovieExposure(), previous: EditPlayer.Pose?, started = clock.now
         let firstNeededTick = indices.isEmpty ? player.duration : schedule[indices.lowerBound].first
         for _ in 0..<player.duration {
             if frame >= indices.upperBound { break }
-            var mixed: HDRFrame?
+            var mixed: EditPicture?
             while frame < indices.upperBound, schedule[frame].first <= player.tick {
                 let window = schedule[frame], inRange = indices.contains(frame), skipping = !inRange || skip[frame]
                 if previous?.continues(into: player) != false {
                     if !skipping {
-                        if exposure.samples == 0 {
-                            started = clock.now
-                            if !masterPassesNeeded.isEmpty {
-                                masterPassData = try player.traceMasterPasses(for: masterPassesNeeded, settings: settings,
-                                                                              indirect: renderer.indirect, tracer: &masterTracer)
-                            }
-                        }
+                        if exposure.samples == 0 { started = clock.now }
                         if mixed == nil {
                             if let stills { mixed = held(stills, player.layers, settings: settings) }
                             else {
                                 do {
-                                    mixed = try player.picture(renderer, settings: settings, display: display,
+                                    mixed = try player.sample(renderer, settings: settings, display: display,
                                                                grade: plan.item.grade, frameIndex: plan.firstFrame + frame,
-                                                               assetRoot: lutRoot, applyMasterGrade: false)
+                                                               assetRoot: lutRoot, passes: source)
                                 } catch let error as CompositeError { throw RenderJobError("grade: \(error.message)") }
                                 renders += player.layers.filter { $0.weight > 0 }.count
                             }
                         }
-                        let sample = uniformOutput && mixed!.width != settings.width ? mixed!.resampled(to: settings) : mixed!
-                        exposure.add(sample, weight: window.weight(at: player.tick))
+                        let picture = mixed!
+                        let image = picture.image, weight = window.weight(at: player.tick)
+                        let sample = uniformOutput && (image.width != settings.width || image.height != settings.height) ? image.resampled(to: settings) : image
+                        exposure.add(sample, weight: weight)
+                        passes.add(picture.layers, weight: weight)
                     }
                     if player.tick < window.last {
                         if inRange { previous = player.pose }
@@ -233,14 +247,14 @@ public enum RenderEdit {
                 }
                 if !skipping {
                     if exposure.samples > 1 { integrated += 1 }
-                    let graded = try Compositor.applyForJob(masterGrade, to: exposure.image, settings: settings,
-                                                            passes: masterPassData, frameIndex: plan.firstFrame + frame,
-                                                            assetRoot: lutRoot)
+                    let data = passes.finish()
+                    let graded = try passes.gradeForJob(exposure.image, settings: settings,
+                                                        frameIndex: plan.firstFrame + frame, assetRoot: lutRoot)
                     if player.edit.overlays?.isEmpty == false || transform != plan.transform {
-                        try writeFrame(graded, frame: frame, overlayTick: window.first, edit: player.edit,
+                        try writeFrame(graded, passes: data, frame: frame, overlayTick: window.first, edit: player.edit,
                                        game: game, plan: plan, url: url, transform: transform)
                     } else {
-                        try RenderSequence.write(graded, passes: nil, frame: frame, plan: plan, url: url)
+                        try RenderSequence.write(graded, passes: data, frame: frame, plan: plan, url: url)
                     }
                     written += 1
                     renderSeconds += (clock.now - started).seconds
@@ -251,10 +265,13 @@ public enum RenderEdit {
                 }
                 exposure = MovieExposure()
                 previous = nil
-                masterPassData = nil
+                passes = EditPassExposure(master: masterGrade, requested: plan.passes)
                 frame += 1
             }
             if frame >= indices.upperBound { break }
+            if motionTicks.contains(player.tick) {
+                source.previous = try player.motionScenes(settings: settings)
+            }
             // Animatic stills hold; frames before `indices` are skipped directly to `firstNeededTick`.
             if stills != nil || player.tick + 1 < firstNeededTick { player.skip() } else { try player.step() }
         }
@@ -262,7 +279,7 @@ public enum RenderEdit {
         return RenderItemReport(name: plan.name, output: plan.output, renderer: renderer.name, width: settings.width,
                                 height: settings.height, fps: plan.fps, ticks: player.duration, frames: indices.count, written: written,
                                 skipped: indices.count - written, renderedPoses: renders, integratedFrames: integrated,
-                                samples: renderer.samples, bounces: renderer.bounces, passes: [],
+                                samples: renderer.samples, bounces: renderer.bounces, passes: plan.passes,
                                 secondsPerFrame: written > 0 ? renderSeconds / Double(written) : nil, seconds: (clock.now - began).seconds)
     }
 }

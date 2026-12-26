@@ -93,6 +93,13 @@ public enum Compositor {
             throw CompositeError("lut3d.path \"\(path)\": no LUT resolver provided")
         }
     ) throws -> HDRFrame {
+        try compose(stack, to: frame, passes: passes, editMasks: [:], frameIndex: frameIndex,
+                    threads: threads, resolveLUT: resolveLUT)
+    }
+
+    static func compose(_ stack: CompositeStack, to frame: HDRFrame, passes: PassFrame?,
+                        editMasks: [Int: EditGradeMask], frameIndex: Int, threads: Int?,
+                        resolveLUT: (String) throws -> CubeLUT) throws -> HDRFrame {
         try stack.validate()
         guard stack.isEnabled else { return frame }
 
@@ -101,6 +108,7 @@ public enum Compositor {
 
         // Validate pass availability up front with the first layer naming the missing pass.
         for (i, layer) in stack.layers.enumerated() where layer.isEnabled && layer.effectiveOpacity > 0 {
+            if editMasks[i] != nil { continue }
             let needed = layer.requiredPasses
             if needed.contains(.object) {
                 guard let passes, !passes.matte.isEmpty, passes.width == width, passes.height == height else {
@@ -139,12 +147,13 @@ public enum Compositor {
             modified = true
         }
 
-        for layer in stack.layers {
+        for (index, layer) in stack.layers.enumerated() {
             guard layer.isEnabled else { continue }
             let opacity = layer.effectiveOpacity
             guard opacity > 0 else { continue }
             let mode = layer.effectiveBlend
-            let mask = CompositeOps.buildMask(layer.mask, width: width, height: height, passes: passes, threads: threads)
+            let edit = editMasks[index]
+            let mask = edit?.coverage ?? CompositeOps.buildMask(layer.mask, width: width, height: height, passes: passes, threads: threads)
             let before = pixels
             switch layer.kind {
             case .exposure(let g):
@@ -163,7 +172,8 @@ public enum Compositor {
             case .glare(let g):
                 pixels = CompositeOps.applyGlare(g, src: before, width: width, height: height, blend: mode, opacity: opacity, mask: mask, threads: threads)
             case .mist(let g):
-                pixels = CompositeOps.applyMist(g, src: before, depth: passes!.depth, width: width, height: height, blend: mode, opacity: opacity, mask: mask, threads: threads)
+                pixels = CompositeOps.applyMist(g, src: before, depth: passes?.depth ?? [], width: width, height: height,
+                                                blend: mode, opacity: opacity, mask: mask, threads: threads, factors: edit?.mist)
             case .lens(let g):
                 pixels = CompositeOps.applyLens(g, src: before, width: width, height: height, frameIndex: frameIndex, blend: mode, opacity: opacity, mask: mask, threads: threads)
             }

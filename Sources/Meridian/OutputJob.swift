@@ -288,6 +288,7 @@ public struct RenderJobPlan: Sendable, Equatable {
         passes = Array(Set(item.passes ?? [])).sorted()
         try check(passes.count == item.passes?.count ?? 0, "passes must not repeat")
         passFiles = item.passFiles ?? (format == .png && !passes.isEmpty)
+        try check(format != .png || passes.isEmpty || passFiles, "PNG passes need separate EXR files; omit passFiles or set it true")
         matteSamples = item.matteSamples ?? 3
         try check((1...8).contains(matteSamples), "matteSamples must be 1...8")
         try check(item.matteSamples == nil || passes.contains(.object), "matteSamples needs the object pass")
@@ -373,10 +374,9 @@ extension RenderJobPlan {
         try check((0...216_000).contains(item.handles ?? 0), "handles must be 0...216000 ticks")
         try check(item.handles == nil || item.shot != nil, "handles apply to shot renders")
         if every { try check(item.output.contains("{shot}"), "rendering every shot needs {shot} in output") }
-        let composite = item.edit != nil && item.shot == nil
-        if composite || item.animatic == true {
-            try check(item.passes == nil && item.passFiles == nil && item.matteSamples == nil,
-                      "passes need single-shot renders; an edit mixes several")
+        if item.animatic == true || item.contactSheet == true {
+            try check(item.passes == nil && item.passFiles == nil && item.matteSamples == nil && item.passSamples == nil,
+                      "animatics and contact sheets render beauty only; omit passes and pass settings")
         }
         if item.animatic == true {
             try check(item.edit != nil || item.sequence != nil, "animatic needs an edit or a sequence")

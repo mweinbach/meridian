@@ -10,7 +10,7 @@ extension Catalog {
         "path": "project-relative .json render job file; use instead of job"
     ])
 
-    static let renderJobItem = Operation("One shot of a render job. Only output is required.", required: ["output"], [
+    static let renderJobItem = Operation("One render job item. Only output is required.", required: ["output"], [
         "output": "frame pattern ending .exr or .png with one run of # for the number (e.g. @renders/shot.####.exr), or a .mov/.mp4 movie",
         "name": "label for progress and the report", "scene": "scene, project folder or manifest; omit for the live session",
         "sequence": "cutscene to play from its start", "startTick": "ticks to advance before the first frame, 0...216000",
@@ -24,7 +24,7 @@ extension Catalog {
         "clamp": Catalog.clampNote,
         "noiseThreshold": Catalog.noiseThresholdNote,
         "minSamples": Catalog.minSamplesNote,
-        "passes": "any of " + RenderPass.allCases.map(\.rawValue).joined(separator: ", ") + " for sequences",
+        "passes": "any of " + RenderPass.allCases.map(\.rawValue).joined(separator: ", ") + " for EXR or PNG sequences including full edits. Omit for movies, animatics and contact sheets",
         "passFiles": "also write each pass as its own EXR (always on for PNG sequences with passes)",
         "matteSamples": "object coverage samples per pixel axis 1...8, default 3",
         "passSamples": "rays per pixel 1...256 for passes sampled like the beauty: its sub-pixel offsets, lens and shutter samples; omit for pixel centres",

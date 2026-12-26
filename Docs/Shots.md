@@ -189,7 +189,7 @@ Render-job items take five more fields:
 | `contactSheet` | Write one PNG tiling a frame from every shot of the sequence, or every clip of the edit. |
 | `frameRange` | Optional `[first, last]` inclusive frame numbers (relative to `firstFrame`, default `1`). Works on sequences, shots and edits (both EXR/PNG sequences and edit `.mov`/`.mp4` movies, writing only the requested frames with sample-accurate trimmed 48 kHz audio). For edits, `first <= last` and the range must lie completely inside the edit's total frames. |
 
-`output` can use `{sequence}`, `{shot}` and `{edit}`. A clip with a tick range is named after its sequence. `/`, `\` and `:` in names become `_`. `*` requires `{shot}` in `output`. Shots and edits set their own range, so `startTick` and `ticks` are refused. Edits and animatics write beauty only (no passes).
+`output` can use `{sequence}`, `{shot}` and `{edit}`. A clip with a tick range is named after its sequence. `/`, `\` and `:` in names become `_`. `*` requires `{shot}` in `output`. Shots and edits set their own range, so `startTick` and `ticks` are refused. Whole edits can write [auxiliary passes](FilmOutput.md#edit-passes) on EXR and PNG sequences. Animatics, contact sheets and movies carry beauty only.
 
 An edit takes `subTick`, `shutterSamples` and `shutterCurve` like a sequence: every clip is sampled at exact times between ticks, a dissolve mixes two moving clips at each shutter sample, and the shutter closes at a hard cut and at a cut inside a clip. `cache` then plays each clip from its sequence's cache. Animatics and contact sheets hold whole ticks. See [Simulation cache](SimulationCache.md#motion-blur).
 

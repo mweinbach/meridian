@@ -25,7 +25,7 @@ public enum AppleEditMovie {
         let meter = hdr?.measure == true ? LightMeter(transform) : nil
         let masterGrade = Compositor.activeEditGrade(item: grade, edit: player.edit.grade)
         if let masterGrade { try masterGrade.validate() }
-        let masterNeeded = masterGrade?.requiredPasses ?? []
+        let source = EditPassSource(settings, master: masterGrade, tracer: PassTracer())
         let hasOverlays = player.edit.overlays?.isEmpty == false
         let uniformOutput = settings.scale != 1 && player.hasAnyGrade(jobGrade: grade)
         try MovieShutter.validate(shutter, fps: fps)
@@ -74,11 +74,11 @@ public enum AppleEditMovie {
             mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked, mBytesPerPacket: 8,
             mFramesPerPacket: 1, mBytesPerFrame: 8, mChannelsPerFrame: 2, mBitsPerChannel: 32, mReserved: 0)
         let pcm = try CMAudioFormatDescription(audioStreamBasicDescription: stream)
-        let stills = animatic ? try RenderEdit.stills(player, base: base, renderer: frames, settings: settings,
-                                                      display: true, grade: grade, assetRoot: assetRoot) : nil
-        var masterTracer: PassTracer?
+        let stills = animatic ? try RenderEdit.heldPictures(player, base: base, renderer: frames, settings: settings,
+                                                      display: true, grade: grade, assetRoot: assetRoot, master: masterGrade) : nil
+        var passes = EditPassExposure(master: masterGrade)
         var frame = 0, written = 0, integrated = 0, renders = stills?.count ?? 0
-        var exposure = MovieExposure(), previous: EditPlayer.Pose?, masterPassData: PassFrame?
+        var exposure = MovieExposure(), previous: EditPlayer.Pose?
         var overlay: MissionOverlay.Snapshot?
         let end = frameRange == nil
             ? CMTime(value: Int64(ticks), timescale: 60)
@@ -93,31 +93,28 @@ public enum AppleEditMovie {
             for tick in 0..<ticks {
                 if frame >= activeRange.upperBound && (sound == nil || tick >= lastAudioTick) { break }
                 try Task.checkCancellation()
-                var mixed: HDRFrame?
+                var mixed: EditPicture?
                 while frame < activeRange.upperBound, schedule[frame].first <= tick {
                     let window = schedule[frame], inRange = activeRange.contains(frame)
                     if previous?.continues(into: player) != false {
                         if inRange {
-                            if exposure.samples == 0 {
-                                if hud { overlay = player.caption.map { MissionOverlay.Snapshot(caption: $0) } }
-                                if !masterNeeded.isEmpty {
-                                    masterPassData = try player.traceMasterPasses(for: masterNeeded, settings: settings,
-                                                                                  indirect: frames.indirect, tracer: &masterTracer)
-                                }
-                            }
+                            if exposure.samples == 0, hud { overlay = player.caption.map { MissionOverlay.Snapshot(caption: $0) } }
                             if mixed == nil {
                                 if let stills { mixed = RenderEdit.held(stills, player.layers, settings: settings) }
                                 else {
                                     mixed = try autoreleasepool {
-                                        try player.picture(frames, settings: settings, display: true,
+                                        try player.sample(frames, settings: settings, display: true,
                                                            grade: grade, frameIndex: frame, assetRoot: assetRoot,
-                                                           applyMasterGrade: false)
+                                                           passes: source)
                                     }
                                     renders += player.layers.filter { $0.weight > 0 }.count
                                 }
                             }
-                            let sample = uniformOutput && mixed!.width != settings.width ? mixed!.resampled(to: settings) : mixed!
-                            exposure.add(sample, weight: window.weight(at: tick))
+                            let picture = mixed!
+                            let image = picture.image, weight = window.weight(at: tick)
+                            let sample = uniformOutput && image.width != settings.width ? image.resampled(to: settings) : image
+                            exposure.add(sample, weight: weight)
+                            passes.add(picture.layers, weight: weight)
                         }
                         if tick < window.last {
                             if inRange { previous = player.pose }
@@ -125,14 +122,9 @@ public enum AppleEditMovie {
                         }
                     }
                     if inRange {
-                        let image: HDRFrame
-                        if let masterGrade {
-                            image = try autoreleasepool {
-                                try Compositor.applyIfActive(masterGrade, to: exposure.image, settings: settings,
-                                                             passes: masterPassData, frameIndex: frame, assetRoot: assetRoot)
-                            }
-                        } else {
-                            image = exposure.image
+                        _ = passes.finish()
+                        let image = try autoreleasepool {
+                            try passes.grade(exposure.image, settings: settings, frameIndex: frame, assetRoot: assetRoot)
                         }
                         let pixels: CVReadOnlyPixelBuffer
                         if deep {
@@ -164,7 +156,7 @@ public enum AppleEditMovie {
                     exposure = MovieExposure()
                     previous = nil
                     overlay = nil
-                    masterPassData = nil
+                    passes = EditPassExposure(master: masterGrade)
                     frame += 1
                 }
                 if let sound, tick < lastAudioTick {
