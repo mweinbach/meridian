@@ -42,11 +42,10 @@ struct RenderCut: Equatable {
             if contactSheet {
                 item.contactSheet = true
                 item.fps = nil
-                item.codec = nil; item.audio = nil; item.hud = nil; item.compression = nil; item.passes = nil
+                item.codec = nil; item.audio = nil; item.hud = nil; item.compression = nil
                 item.transform = item.transform == .linear ? nil : item.transform
             } else {
                 item.animatic = true
-                item.passes = nil
             }
         }
     }

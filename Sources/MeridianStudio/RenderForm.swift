@@ -144,11 +144,13 @@ struct RenderForm: View {
                             }.labelsHidden().frame(width: 100)
                         }
                     }
-                    Text("Passes").foregroundStyle(Ink.muted)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), alignment: .leading)], alignment: .leading, spacing: 4) {
-                        ForEach(RenderPass.allCases, id: \.self) { pass in
-                            Toggle(pass.title, isOn: Binding(get: { draft.passes.contains(pass) },
-                                set: { if $0 { draft.passes.insert(pass) } else { draft.passes.remove(pass) } }))
+                    if draft.supportsPasses {
+                        Text("Passes").foregroundStyle(Ink.muted)
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), alignment: .leading)], alignment: .leading, spacing: 4) {
+                            ForEach(RenderPass.allCases, id: \.self) { pass in
+                                Toggle(pass.title, isOn: Binding(get: { draft.passes.contains(pass) },
+                                    set: { if $0 { draft.passes.insert(pass) } else { draft.passes.remove(pass) } }))
+                            }
                         }
                     }
                 }

@@ -158,6 +158,20 @@ final class ShotCommandTests: XCTestCase {
     }
     #endif
 
+    func testAgentWritesEditPassesThroughRenderJob() throws {
+        try send(#"{"op":"createProject","path":"Film"}"#)
+        try stage()
+        try send(#"{"op":"edit","name":"cut","edit":{"clips":[{"sequence":"scene","shot":"wide"},{"sequence":"scene","shot":"close","dissolve":12}]}}"#)
+        let job = try send(#"{"op":"renderJob","job":{"items":[{"edit":"cut","output":"Renders/mix.####.exr","renderer":"software","width":32,"height":18,"fps":30,"frameRange":[32,32],"passes":["object","depth"]}]}}"#)
+        XCTAssertEqual(try job.at("/items/0/written"), .integer(1))
+        XCTAssertEqual(try job.at("/items/0/passes"), .array([.string("depth"), .string("object")]))
+        let file = root.appendingPathComponent("Film/Renders/mix.0032.exr")
+        let image = try ImageLayers(exr: Data(contentsOf: file))
+        XCTAssertNotNil(image.channels["Z"])
+        XCTAssertNotNil(image.channels["CryptoObject00.R"])
+        try send(#"{"op":"renderJob","job":{"items":[{"edit":"cut","output":"Renders/held.####.exr","animatic":true,"passes":["depth"]}]}}"#, ok: false)
+    }
+
     func testEditsSampleExportAndRenderInProcess() throws {
         try send(#"{"op":"createProject","path":"Film"}"#)
         try stage()

@@ -31,7 +31,7 @@ public final class EditPlayer {
     /// starts there instead of stepping from the sequence's start.
     public var caches: [String: SimulationCachePlayer] = [:]
     private var ahead: [Int: Pending] = [:]
-    private var passTracer: PassTracer?
+    private let passTracer = PassTracer()
 
     public init(_ base: Game, edit: Edit, warmup: Int = 30) throws {
         self.edit = edit
@@ -198,10 +198,21 @@ public final class EditPlayer {
                         grade: CompositeStack? = nil, frameIndex: Int? = nil, assetRoot: URL? = nil,
                         applyMasterGrade: Bool = true,
                         view: (Camera) -> Camera = { $0 }) throws -> HDRFrame {
+        let master = applyMasterGrade ? Compositor.activeEditGrade(item: grade, edit: edit.grade) : nil
+        let source = EditPassSource(settings, master: master, tracer: passTracer)
+        let sample = try self.sample(renderer, settings: settings, display: display, fresh: fresh, grade: grade,
+                                frameIndex: frameIndex ?? tick, assetRoot: assetRoot, passes: source, view: view)
+        var data = EditPassExposure(master: master)
+        data.add(sample.layers, weight: 1)
+        _ = data.finish()
+        return try data.grade(sample.image, settings: settings, frameIndex: frameIndex ?? tick, assetRoot: assetRoot)
+    }
+
+    /// Keep each layer's data with the picture until all shutters using this tick have sampled it.
+    func sample(_ renderer: FrameRenderer, settings: RenderSettings, display: Bool, fresh: Bool = true,
+                grade: CompositeStack?, frameIndex frameIdx: Int, assetRoot: URL?, passes: EditPassSource,
+                view: (Camera) -> Camera = { $0 }) throws -> EditPicture {
         let activeLayers = layers.filter { $0.weight > 0 }
-        let frameIdx = frameIndex ?? tick
-        let masterGrade = applyMasterGrade ? Compositor.activeEditGrade(item: grade, edit: edit.grade) : nil
-        let needsMasterPasses = !(masterGrade?.requiredPasses.isEmpty ?? true)
         var resolved: [(layer: EditTimeline.Layer, game: Game, clipGrade: CompositeStack?)] = []
         resolved.reserveCapacity(activeLayers.count)
         var anyClipGraded = false
@@ -217,46 +228,28 @@ public final class EditPlayer {
         let outW = anyClipGraded ? settings.width : settings.renderWidth
         let outH = anyClipGraded ? settings.height : settings.renderHeight
         var pixels: [V3]?
-        var primary: (weight: Double, scene: RenderScene, names: [String])?
+        var contributions = [(data: PassFrame, weight: Float)]()
         for entry in resolved {
             let layer = entry.layer, game = entry.game
             if fresh { game.forgetLighting() }
             let renderScene = game.scene(indirect: renderer.indirect, from: view(game.viewCamera), aspect: settings.renderAspect)
-            var image = try renderer.render(renderScene, settings, FrameRenderer.seed(tick: layer.tick))
+            var (image, data) = try passes.render(renderScene, game: game, renderer: renderer,
+                                                  seed: FrameRenderer.seed(tick: layer.tick), clip: layer.clip,
+                                                  grade: entry.clipGrade)
+            if !passes.needed.isEmpty, let data { contributions.append((data, Float(layer.weight))) }
             if let clipGrade = entry.clipGrade {
-                let needed = clipGrade.requiredPasses
-                var passes: PassFrame?
-                if !needed.isEmpty {
-                    let tracer = passTracer ?? { let t = PassTracer(); passTracer = t; return t }()
-                    passes = tracer.render(renderScene, previous: nil, width: settings.width, height: settings.height,
-                                           passes: needed, matteSamples: 3, names: game.entities.keys.sorted())
-                }
                 image = try Compositor.applyIfActive(clipGrade, to: image, settings: settings,
-                                                     passes: passes, frameIndex: frameIdx, assetRoot: assetRoot)
+                                                     passes: data, frameIndex: frameIdx, assetRoot: assetRoot)
             } else if anyClipGraded {
                 image = image.resampled(to: settings)
-            }
-            if needsMasterPasses, layer.weight > (primary?.weight ?? -1) {
-                primary = (layer.weight, renderScene, game.entities.keys.sorted())
             }
             let gain = Float(layer.weight) * (display ? exp2f(exposure(clip: layer.clip)) : 1)
             if pixels == nil { pixels = image.pixels.map { $0 * gain } }
             else { for i in pixels!.indices { pixels![i] += image.pixels[i] * gain } }
         }
-        var result = HDRFrame(width: outW, height: outH,
-                              pixels: pixels ?? [V3](repeating: .zero, count: outW * outH))
-        if let masterGrade {
-            let needed = masterGrade.requiredPasses
-            var passes: PassFrame?
-            if !needed.isEmpty, let primary {
-                let tracer = passTracer ?? { let t = PassTracer(); passTracer = t; return t }()
-                passes = tracer.render(primary.scene, previous: nil, width: settings.width, height: settings.height,
-                                       passes: needed, matteSamples: 3, names: primary.names)
-            }
-            result = try Compositor.applyIfActive(masterGrade, to: result, settings: settings,
-                                                  passes: passes, frameIndex: frameIdx, assetRoot: assetRoot)
-        }
-        return result
+        let image = HDRFrame(width: outW, height: outH,
+                             pixels: pixels ?? [V3](repeating: .zero, count: outW * outH))
+        return EditPicture(image: image, layers: contributions)
     }
 
     /// True when the current tick has an active per-clip or master grade.
@@ -286,15 +279,19 @@ public final class EditPlayer {
         return false
     }
 
-    /// Trace auxiliary passes from the highest-weight clip for a master edit grade.
-    func traceMasterPasses(for needed: Set<RenderPass>, settings: RenderSettings, indirect: Bool,
-                           tracer: inout PassTracer?) throws -> PassFrame? {
-        guard !needed.isEmpty, let top = layers.filter({ $0.weight > 0 }).max(by: { $0.weight < $1.weight }) else { return nil }
-        let game = try source(top.clip, at: top.tick).game
-        let renderScene = game.frameScene(indirect: indirect, aspect: settings.renderAspect)
-        let active = tracer ?? { let t = PassTracer(); tracer = t; return t }()
-        return active.render(renderScene, previous: nil, width: settings.width, height: settings.height,
-                             passes: needed, matteSamples: 3, names: game.entities.keys.sorted())
+    /// Motion compares a clip with its own prior pose, never with the other camera.
+    func motionScenes(settings: RenderSettings) throws -> [Int: RenderScene] {
+        var scenes = [Int: RenderScene]()
+        for layer in layers where layer.weight > 0 {
+            let span = timeline.spans[layer.clip]
+            let next = timeline.layers(at: tick + 1).first { $0.clip == layer.clip }
+            guard let next, next.weight > 0 else { continue }
+            if span.clip.shot == nil, let sequence = base.cutscenes[span.clip.sequence],
+               sequence.shotIndex(at: layer.tick) != sequence.shotIndex(at: next.tick) { continue }
+            let game = try source(layer.clip, at: layer.tick).game
+            scenes[layer.clip] = game.frameScene(indirect: false, aspect: settings.renderAspect)
+        }
+        return scenes
     }
 
     /// 800 stereo frames at 48 kHz for the current tick. Call once per tick.
@@ -379,13 +376,18 @@ public final class EditPlayer {
         }, gain: gain, into: &mix)
     }
 
-    /// Clips whose source must keep its shutter: a change of clips is a cut.
+    /// Follow the same clips across a dissolve edge. A hard cut has no
+    /// continuous clip, so the shutter must close on the previous pose.
     struct Pose {
         let clips: [Int: MoviePose]
         func continues(into player: EditPlayer) -> Bool {
             let next = Set(player.layers.filter { $0.weight > 0 }.map(\.clip))
-            guard next == Set(clips.keys) else { return false }
-            return clips.allSatisfy { clip, pose in player.sources[clip].map { pose.continues(into: $0.game) } ?? false }
+            let continuing = next.intersection(clips.keys)
+            guard !continuing.isEmpty else { return false }
+            return continuing.allSatisfy { clip in
+                guard let game = player.sources[clip]?.game, let pose = clips[clip] else { return false }
+                return pose.continues(into: game)
+            }
         }
     }
 

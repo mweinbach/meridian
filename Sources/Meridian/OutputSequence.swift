@@ -308,7 +308,12 @@ public enum RenderSequence {
             try data.write(to: url(plan.path(frame: frame)), options: .atomic)
         case .movie: throw RenderJobError("movies are not frame sequences")
         }
+        try writePassFiles(passes, frame: frame, plan: plan, url: url)
+    }
+
+    static func writePassFiles(_ passes: PassFrame?, frame: Int, plan: RenderJobPlan, url: (String) -> URL) throws {
         guard let passes, plan.passFiles else { return }
+        let settings = plan.settings
         for pass in plan.passes {
             var single = passes
             for other in RenderPass.allCases where other != pass { single.clear(other) }
