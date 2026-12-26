@@ -101,6 +101,7 @@ struct InterchangeStatus: View {
 
     func install(in menu: NSMenu, editor: Editor) {
         self.editor = editor
+        installGeometryInterchange(in: menu)
         for (title, action) in [("Import USD…", #selector(importUSD)), ("Export Scene as USD…", #selector(exportScene)),
                                 ("Export Selection as USD…", #selector(exportSelection))] {
             menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
@@ -118,7 +119,7 @@ struct InterchangeStatus: View {
 }
 
 extension Editor {
-    private var interchangeFolders: (models: String, textures: String) {
+    var interchangeFolders: (models: String, textures: String) {
         if let project = try? GameProject(opening: root),
            let models = try? project.manifest.expand("@models"), let textures = try? project.manifest.expand("@textures") {
             return (models, textures)

@@ -213,7 +213,8 @@ extension GLTFScene {
 
 extension Model {
     public var animationDurations: [String: Float] {
-        Dictionary(uniqueKeysWithValues: (scene?.clips ?? []).map { ($0.name, $0.duration) })
+        if let alembic, alembic.duration > 0 { return [AlembicCache.clip: Float(alembic.duration)] }
+        return Dictionary(uniqueKeysWithValues: (scene?.clips ?? []).map { ($0.name, $0.duration) })
     }
 
     func pose(_ sample: PoseSample, binding: Retarget?, source: Model?) throws -> [GLTFPose] {
@@ -251,6 +252,7 @@ extension Model {
     }
 
     func parts(sample: PoseSample, binding: Retarget?, source: Model?, useControl: Bool = false) -> [Part] {
+        if let alembic { return alembic.parts(for: sample, rest: parts) }
         guard let scene else { return parts }
         let rest = useControl ? control?.parts ?? parts : parts
         return (try? scene.bake(local: pose(sample, binding: binding, source: source), rest: rest)) ?? rest

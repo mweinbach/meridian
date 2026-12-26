@@ -20,7 +20,7 @@ struct SurfaceCook {
         for (name, asset) in game.meridianAssets {
             let file = try SceneAsset.resolve(asset.path, root: stage)
             switch asset.kind {
-            case "model": models.insert(file)
+            case "model": if file.pathExtension.lowercased() != "abc" { models.insert(file) }
             case "environment": skies[file] = game.environmentProbe(name)?.panorama
             case "texture", "normal", "orm", "height":
                 let use: Sampling = asset.kind == "texture" ? .color(cutoffs[name] ?? 0) : .linear
