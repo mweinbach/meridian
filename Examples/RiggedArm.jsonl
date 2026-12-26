@@ -13,7 +13,7 @@
 {"op":"assert","path":"/entities/Arm/shapeKeys/flex","equals":0}
 {"op":"poseClip","name":"Curl","clip":{"model":"arm","duration":60,"loop":false,"joints":[{"joint":"forearm","rotation":[{"keys":[{"tick":0,"value":0,"interpolation":"bezier"},{"tick":60,"value":0}]},{"keys":[{"tick":0,"value":0,"interpolation":"bezier"},{"tick":60,"value":1.5}]},{"keys":[{"tick":0,"value":0,"interpolation":"bezier"},{"tick":60,"value":0}]}]},{"joint":"hand","rotation":[{"keys":[{"tick":0,"value":0,"interpolation":"bezier"},{"tick":60,"value":0}]},{"keys":[{"tick":0,"value":0,"interpolation":"bezier"},{"tick":60,"value":0.6}]},{"keys":[{"tick":0,"value":0,"interpolation":"bezier"},{"tick":60,"value":0}]}]}]}}
 {"op":"cutscene","name":"Flex","timeline":{"duration":120,"cameras":[{"tick":0,"position":[3.2,1.5,2.4],"target":"Arm","aimOffset":[0,0.9,0.3],"fovY":0.6}]}}
-{"op":"poseStack","entity":"Arm","sequence":"Flex","stack":{"layers":[{"clip":"Curl","blend":"override","start":20,"loop":false}]}}
+{"op":"poseStack","entity":"Arm","sequence":"Flex","stack":{"layers":[{"clip":"Curl","blend":"override","inTick":20,"outTick":80,"loop":false}]}}
 {"op":"trackKey","tick":20,"value":0,"interpolation":"bezier","sequence":"Flex","target":"entity:Arm","path":"shapeKey.flex"}
 {"op":"trackKey","tick":80,"value":1,"sequence":"Flex","target":"entity:Arm","path":"shapeKey.flex"}
 {"id":"bicep0","op":"weights","binding":"arm","entity":"Arm","sequence":"Flex","tick":0,"select":{"kind":"nearest","element":"vertex","point":[0,0.4,0.13]},"expect":[0,0.4,0.1249],"tolerance":0.0005}

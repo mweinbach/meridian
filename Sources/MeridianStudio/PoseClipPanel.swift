@@ -20,7 +20,7 @@ struct PoseClipPanel: View {
                     Image(systemName: "film").foregroundStyle(name == open ? Ink.gold : Ink.muted)
                     Text(name).lineLimit(1).truncationMode(.middle)
                     Spacer()
-                    Text("\(Int(clip.duration))t\(clip.loop == true ? " ⟲" : "")").font(.system(size: 10, design: .monospaced)).foregroundStyle(Ink.muted)
+                    Text("\(Int(clip.duration))t\(clip.loops ? " ⟲" : "")").font(.system(size: 10, design: .monospaced)).foregroundStyle(Ink.muted)
                 }.padding(.horizontal, 7).frame(height: 24)
                     .background(name == open ? Ink.mint.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 4))
                     .contentShape(Rectangle())
@@ -47,7 +47,7 @@ struct PoseClipPanel: View {
                 .padding(.horizontal, 7).frame(height: 25).well()
         }
         number("Length · ticks", clip.duration) { editor.setClipLength(name, ticks: $0) }
-        Toggle("Loop", isOn: Binding(get: { clip.loop == true }, set: { on in editor.updatePoseClip(name, "Loop \(name)") { $0.loop = on ? true : nil } }))
+        Toggle("Loop", isOn: Binding(get: { clip.loops }, set: { on in editor.updatePoseClip(name, "Loop \(name)") { $0.loops = on } }))
         let joints = (try? editor.game.jointNames(model: clip.model)) ?? []
         choice("Root", value: clip.rootMotion?.joint, options: joints, fallback: "No root motion") {
             editor.setClipRootMotion(name, joint: $0, mode: clip.rootMotion?.mode ?? .inPlace)

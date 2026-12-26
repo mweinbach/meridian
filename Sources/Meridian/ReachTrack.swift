@@ -37,7 +37,7 @@ public struct ReachTrack: Codable, Equatable, Sendable {
         self.keys = keys
     }
 
-    func weight(at tick: Int) -> Float {
+    func weight(at tick: Double) -> Float {
         let (a, b, t) = keys.segment(at: tick, defaultInterpolation: .smooth)
         return a.weight + (b.weight - a.weight) * t
     }
@@ -80,7 +80,7 @@ extension PoseClock {
         reference.shot?.reaches = nil
         let basis = Basis(actor)
         return tracks.compactMap { track in
-            let weight = track.weight(at: tick)
+            let weight = track.weight(at: Double(tick) + fraction)
             guard weight > 0 else { return nil }
             let anchor: Entity?
             if let id = track.anchor {

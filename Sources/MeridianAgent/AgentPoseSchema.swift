@@ -93,7 +93,10 @@ extension MCPServer {
         case ("poseMask", "weights"): return ["type": .string("object"), "additionalProperties": .object(number(0, 1))]
         case ("poseLayer", "speed"): return number(-16, 16)
         case ("poseLayer", "offset"): return number(-1e6, 1e6)
-        case ("poseLayer", "start"): return number(-1e9, 1e9, integer: true)
+        case ("poseLayer", "start"), ("poseLayer", "inTick"), ("poseLayer", "outTick"): return number(-1e9, 1e9, integer: true)
+        case ("poseLayer", "trimFrom"), ("poseLayer", "trimTo"): return number(0, 1e9)
+        case ("poseLayer", "blendIn"), ("poseLayer", "blendOut"): return number(0, 2e9, integer: true)
+        case ("poseLayer", "muted"): return boolean
         case ("poseTolerance", _): return number(0, 1)
         case ("jointKey", "rotation"): return vector(-PoseClip.rotationLimit, PoseClip.rotationLimit)
         case ("jointKey", "translation"): return vector(-PoseClip.translationLimit, PoseClip.translationLimit)

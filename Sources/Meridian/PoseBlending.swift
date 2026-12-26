@@ -30,6 +30,16 @@ extension GLTFPose {
     }
 }
 
+extension ClosedRange where Bound == Double {
+    /// The source time is relative to the first retained tick. Floor also
+    /// wraps reverse playback, and the cycle count drives accumulated travel.
+    func clipTime(_ elapsed: Double, loop: Bool) -> (tick: Double, cycles: Double) {
+        let length = upperBound - lowerBound
+        let cycles = loop && length > 0 ? (elapsed / length).rounded(.down) : 0
+        return (lowerBound + Swift.min(length, Swift.max(0, elapsed - cycles * length)), cycles)
+    }
+}
+
 extension GLTFScene {
     /// Apply layers, then joint keys, in authored order. Nodes driven by a
     /// fixed matrix are left alone.
@@ -37,7 +47,16 @@ extension GLTFScene {
         guard !sample.layers.isEmpty || !sample.keys.isEmpty else { return }
         guard let rig else { throw GLTFError("Pose layers need a skin") }
         for layer in sample.layers {
-            let clip = try sampled(PoseSample(current: layer.clip))
+            guard let source = clips.first(where: { $0.name == layer.clip }) else { throw GLTFError("Unknown clip \(layer.clip)") }
+            let duration = source.authored?.ticks ?? Double(source.duration) * 60
+            let range = (layer.trimFrom ?? 0)...(layer.trimTo ?? duration)
+            let time = range.clipTime(layer.sourceTick, loop: layer.loop && source.authored?.loops != false)
+            var clip = poses
+            if let authored = source.authored {
+                authored.apply(at: time.tick, cycles: time.cycles, trim: layer.trimFrom == nil && layer.trimTo == nil ? nil : range, to: &clip)
+            } else {
+                try source.apply(time: Float(time.tick / 60), to: &clip, loop: false)
+            }
             let factors = layer.mask?.factors(rig, nodes: local.count)
             for n in local.indices where local[n].matrix == nil && clip[n].matrix == nil {
                 let f = layer.weight * (factors?[n] ?? 1)

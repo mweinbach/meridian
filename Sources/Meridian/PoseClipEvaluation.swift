@@ -87,22 +87,20 @@ struct AuthoredClip: Sendable {
     }
 
     var ticks: Double { source.duration }
-    var loops: Bool { source.loop ?? true }
+    var loops: Bool { source.loops }
 
     func drives(_ nodes: Set<Int>) -> Bool {
         joints.contains { ($0.rotation != nil || $0.translation != nil) && nodes.contains($0.node) }
     }
 
-    /// Seconds become 60 Hz ticks. Looping wraps into the clip; otherwise the
-    /// time clamps, holding the first or last frame.
+    /// Base animation is in seconds. Layers already have a fractional source tick.
     func apply(time: Float, to poses: inout [GLTFPose], skeleton: Set<Int>? = nil, loop: Bool = true) {
-        var t = Double(time) * 60, cycles = 0.0
-        if loop && loops {
-            cycles = (t / ticks).rounded(.down)
-            t = min(ticks, max(0, t - cycles * ticks))
-        } else {
-            t = min(ticks, max(0, t))
-        }
+        let (tick, cycles) = (0...ticks).clipTime(Double(time) * 60, loop: loop && loops)
+        apply(at: tick, cycles: cycles, to: &poses, skeleton: skeleton)
+    }
+
+    func apply(at t: Double, cycles: Double, trim: ClosedRange<Double>? = nil,
+               to poses: inout [GLTFPose], skeleton: Set<Int>? = nil) {
         for (i, joint) in joints.enumerated() {
             if let skeleton, !skeleton.contains(joint.node) { continue }
             var pose = poses[joint.node]
@@ -117,7 +115,15 @@ struct AuthoredClip: Sendable {
                     case .inPlace:
                         travel.x = 0
                         travel.z = 0
-                    case .accumulate: travel += root.travel * Float(cycles)
+                    case .accumulate where cycles != 0:
+                        var stride = root.travel
+                        if let trim {
+                            let delta = V3(curves.map { Float($0.value(at: trim.upperBound) - $0.value(at: trim.lowerBound)) })
+                            stride = root.parent.direction(delta)
+                            stride.y = 0
+                        }
+                        travel += stride * Float(cycles)
+                    case .accumulate: break
                     }
                     offset = root.inverse.direction(travel)
                 }

@@ -81,6 +81,48 @@ final class PoseCommandTests: XCTestCase {
         XCTAssertEqual(try send(#"{"op":"poseClip","name":"Short"}"#).at("/result/duration")?.number, 60)
     }
 
+    func testRiggedArmLoopDefaultsAndStripBoundariesWithoutRender() throws {
+        let script = Self.courier.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("RiggedArm.jsonl")
+        let lines = try String(contentsOf: script, encoding: .utf8).split(separator: "\n")
+        for line in lines {
+            if line.contains(#""op":"render""#) { break }
+            try send(String(line))
+        }
+        let first = String(try XCTUnwrap(lines.first { $0.contains(#""id":"tip0""#) }))
+        let last = String(try XCTUnwrap(lines.first { $0.contains(#""id":"tip80""#) }))
+        try send(first.replacingOccurrences(of: "\"tick\":0", with: "\"tick\":19"))
+        try send(first.replacingOccurrences(of: "\"tick\":0", with: "\"tick\":81"))
+        let source = String(try XCTUnwrap(lines.first { $0.contains(#""op":"poseClip""#) }))
+        try send(source.replacingOccurrences(of: ",\"loop\":false", with: ""))
+        // With only the layer's explicit false, the final source key still holds.
+        try send(last)
+        // A start-only layer with both flags missing must still wrap on either side.
+        try send(#"{"op":"poseStack","entity":"Arm","sequence":"Flex","stack":{"layers":[{"clip":"Curl","start":20}]}}"#)
+        try send(first, ok: false)
+        try send(last, ok: false)
+    }
+
+    func testPoseStripRoundTripAndValidation() throws {
+        try scene()
+        try send(#"{"op":"poseClip","name":"Bend","clip":\#(bend)}"#)
+        let set = #"{"op":"poseStack","entity":"hero","sequence":"shot","stack":{"layers":[{"clip":"Bend","inTick":10,"outTick":50,"trimFrom":5.5,"trimTo":42,"blendIn":5,"blendOut":10,"loop":false,"muted":false}]}}"#
+        try send(set)
+        let query = #"{"op":"poseStack","entity":"hero","sequence":"shot"}"#
+        let prior = try send(query).at("/result/layers")
+        try send(set.replacingOccurrences(of: "\"outTick\":50", with: "\"outTick\":61"), ok: false)
+        try send(set.replacingOccurrences(of: "\"trimTo\":42", with: "\"trimTo\":80"), ok: false)
+        try send(set.replacingOccurrences(of: "\"blendIn\":5", with: "\"blendIn\":35"), ok: false)
+        try send(set.replacingOccurrences(of: "\"muted\"", with: "\"muteed\""), ok: false)
+        try send(#"{"op":"save","path":"strips.scene.json"}"#)
+        try send(#"{"op":"reset","terrain":false}"#)
+        try send(#"{"op":"load","path":"strips.scene.json"}"#)
+        let reply = try send(query)
+        XCTAssertEqual(try reply.at("/result/layers"), prior)
+        XCTAssertEqual(try reply.at("/result/layers/0/loop"), .bool(false))
+        XCTAssertEqual(try reply.at("/result/layers/0/trimFrom")?.number, 5.5)
+        XCTAssertEqual(try reply.at("/result/layers/0/outTick")?.number, 50)
+    }
+
     func testSchemasDescribeNestedPoseObjects() throws {
         let server = MCPServer(session: session)
         _ = try server.execute(Data(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}"#.utf8))
@@ -95,6 +137,11 @@ final class PoseCommandTests: XCTestCase {
         let clip = try fields("poseClip")
         XCTAssertNotNil(try? clip.at("/clip/properties/joints/items/properties/rotation/items/properties/keys"))
         let stack = try fields("poseStack")
+        for name in ["inTick", "outTick", "blendIn", "blendOut"] {
+            XCTAssertEqual(try stack.at("/stack/properties/layers/items/properties/\(name)/type"), .string("integer"))
+        }
+        XCTAssertEqual(try stack.at("/stack/properties/layers/items/properties/trimTo/type"), .string("number"))
+        XCTAssertEqual(try stack.at("/stack/properties/layers/items/properties/muted/type"), .string("boolean"))
         XCTAssertEqual(try stack.at("/stack/properties/constraints/items/properties/kind/enum"),
                        .array(PoseConstraintKind.allCases.map { .string($0.rawValue) }))
         XCTAssertEqual(try stack.at("/stack/properties/constraints/items/properties/target/properties/offset/type"), .string("array"))

@@ -84,7 +84,7 @@ A clip's name must not clash with an imported clip on the same model. Joints dri
 2. **Joint keys**, in order: at most one track per joint.
    - An `override` track replaces only its keyed channels.
    - An `additive` track turns, moves and scales on top of the pose below.
-3. **Reach tracks** from the sequence. They are unchanged.
+3. **Reach tracks** from the sequence, using the sequence's fractional tick for reach weight.
 4. **Constraints**, in order, each blended by its `influence` curve.
 
 When an entity has its own stack and also a stack in the active sequence, the entity's stack runs first.
@@ -96,6 +96,31 @@ Limits:
 - 32 constraints.
 
 Sequence stack keys lie within the sequence's duration.
+
+### Clip strips
+
+Open **Layers** in Studio pose mode. A new strip starts at the playhead and spans one source pass, limited by the end of the sequence. Each row on the ruler shows a layer and its fades. The engine applies the rows from top to bottom. Drag the middle of a strip to move it, including its source origin and weight keys. Drag an edge or type **In** and **Out** to change which owner ticks are visible while keeping the retained frames aligned. Each drag is one undo step.
+
+Click or drag the sequence ruler to preview a tick. **To playhead** places an entire strip there. Use **Source in** and **Source out** to choose part of the clip without changing the library. Adjust **Speed** or **Offset s** to retime or slip that section. Duplicate, mute and reorder strips to compare takes. To crossfade two override strips, overlap them and set **Fade in** on the later layer. Leave the earlier one at full weight through the overlap. Fading both also reveals the base pose.
+
+The diamonds key weight, influence and path offset at the current owner tick. Auto-key uses that same clock. A first key at tick 37 creates a single key at 37. Use the diamond again at another tick to begin interpolating between values.
+
+Use the same fields in `poseStack` for entities or sequences. This example uses the arm in [RiggedArm.jsonl](../Examples/RiggedArm.jsonl). The second strip fades a shorter interval of Curl over the first one, then gives control back. Read the stack before replacing it so you keep unrelated tracks and constraints.
+
+```json
+{"op":"poseStack","entity":"Arm","sequence":"Flex","stack":{"layers":[{"clip":"Curl","inTick":20,"outTick":80,"loop":false},{"clip":"Curl","inTick":40,"outTick":70,"trimFrom":25,"trimTo":55,"blendIn":6,"blendOut":6,"loop":false}]}}
+```
+
+| Fields | Meaning |
+| --- | --- |
+| `inTick`, `outTick` | First and last active ticks, both inclusive. Supply both integers with in < out. Outside that window the layer contributes nothing. Omit both for the legacy unbounded behavior. |
+| `start`, `speed`, `offset` | Source time origin on the owner's clock, multiplier (−16…16), and offset in seconds. Origin defaults to `inTick` for a strip or zero otherwise. An explicit `start` alone never gates a layer. |
+| `trimFrom`, `trimTo` | Source ticks, including fractions. Defaults are zero and the clip duration. Keep at least 0.000001 tick. Before wrapping or clamping, the source tick is `trimFrom + (tick - origin) * speed + 60 * offset`. To reverse a one-shot, use negative speed and offset by the retained length in seconds. |
+| `loop` | Missing means true, independently on clip and layer. Both must allow looping to wrap at the trimmed end. With looping off, playback holds the nearest end of the trim inside the active window. |
+| `blendIn`, `blendOut` | Nonnegative integer fade lengths, default zero. Their sum must fit between the two owner bounds. Each ramp runs linearly between zero at its edge and one at its inner end, multiplying the weight curve before the mask and blend mode. |
+| `muted` | True skips this layer and preserves its settings. |
+
+During shutter sampling, the world and sequence clocks include the presentation fraction. Bounds, fades, clip time, joint curves, weights, constraint influence and path offsets all use that time, including when the renderer chooses the nearer integer tick and the fraction is negative.
 
 ### Constraints
 

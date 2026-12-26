@@ -38,7 +38,7 @@ struct PoseConstraintPanel: View {
                     if changing { editor.beginGesture() } else { editor.finishGesture() }
                 }.controlSize(.small).accessibilityLabel("Influence")
                 Text(String(format: "%.2f", value)).font(.system(size: 11, design: .monospaced)).frame(width: 36)
-                WeightKey(keyed: (c.influence?.keys.count ?? 0) > 1, hint: "Key the influence at the playhead") { editor.setConstraintInfluence(i, value, key: true) }
+                WeightKey(keyed: editor.hasStackKey(c.influence), hint: "Key the influence at the playhead") { editor.setConstraintInfluence(i, value, key: true) }
             }
             switch c.kind {
             case .chain:
@@ -137,7 +137,7 @@ struct PoseConstraintPanel: View {
                         if changing { editor.beginGesture() } else { editor.finishGesture() }
                     }.controlSize(.small).accessibilityLabel("Path offset")
                     Text(String(format: "%.2f", off)).font(.system(size: 11, design: .monospaced)).frame(width: 36)
-                    WeightKey(keyed: (c.offset?.keys.count ?? 0) > 1, hint: "Key the path offset at the playhead") { editor.setConstraintOffset(i, off, key: true) }
+                    WeightKey(keyed: editor.hasStackKey(c.offset), hint: "Key the path offset at the playhead") { editor.setConstraintOffset(i, off, key: true) }
                 }
                 HStack {
                     Toggle("Follow curve", isOn: Binding(get: { c.followCurve != false }, set: { on in editor.updatePoseConstraint(i, "Follow curve") { $0.followCurve = on ? nil : false } }))
