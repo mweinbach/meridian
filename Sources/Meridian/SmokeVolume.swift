@@ -21,8 +21,14 @@ public enum SmokeEmitterShape: String, Codable, CaseIterable, Sendable {
 /// via `Entity.smokeVolume`. The entity's world transform and `scale` define the oriented
 /// bounding box `[-0.5, 0.5]^3 * scale`. Optional fields are omitted from saved JSON when `nil`.
 public struct SmokeVolume: Codable, Equatable, Sendable {
-    public static let axisRange: ClosedRange<Int> = 8...128
-    public static let maximumCells = 1_048_576
+    public static let axisRange: ClosedRange<Int> = 8...256
+    public static let maximumCells = 4_194_304
+    /// Two full-size domains, including any smaller grids sharing the scene.
+    public static let maximumSceneCells = 2 * maximumCells
+    /// Work of one full-size pressure projection at the default 32 iterations.
+    public static let maximumPressureUpdates = maximumCells * 32
+    static let legacyMaximumCells = 1_048_576
+    static let legacyMaximumAxis = 128
     public static let maximumActiveVolumes = 8
     public static let buoyancyRange: ClosedRange<Float> = -50...50
     public static let smokeWeightRange: ClosedRange<Float> = -50...50
@@ -43,7 +49,7 @@ public struct SmokeVolume: Codable, Equatable, Sendable {
     public static let noiseScaleRange: ClosedRange<Float> = 0.05...64
     public static let dragStrengthRange: ClosedRange<Float> = 0...100
 
-    /// Grid resolution `[nx, ny, nz]`. Each axis `8...128`, total `<= 1_048_576`.
+    /// Grid resolution `[nx, ny, nz]`. See axisRange, maximumCells and maximumPressureUpdates.
     public var resolution: [Int]
     public var kind: SmokeVolumeKind
     /// Upward buoyancy acceleration per unit temperature in domain-local `+Y` (`-50...50`).
@@ -245,15 +251,46 @@ public struct SmokeVolume: Codable, Equatable, Sendable {
     public var nx: Int { resolution.count == 3 ? resolution[0] : 0 }
     public var ny: Int { resolution.count == 3 ? resolution[1] : 0 }
     public var nz: Int { resolution.count == 3 ? resolution[2] : 0 }
-    public var cellCount: Int { nx * ny * nz }
+    public var cellCount: Int {
+        guard Self.validAxes(nx, ny, nz) else { return 0 }
+        return nx * ny * nz
+    }
+
+    static func validAxes(_ x: Int, _ y: Int, _ z: Int) -> Bool {
+        axisRange.contains(x) && axisRange.contains(y) && axisRange.contains(z)
+    }
+
+    static func validGrid(_ x: Int, _ y: Int, _ z: Int) -> Bool {
+        validAxes(x, y, z) && x * y * z <= maximumCells
+    }
+
+    /// Dense solver array payload, excluding packed render snapshots and cache I/O.
+    public var solverBytes: Int {
+        let cells = cellCount
+        guard cells > 0 else { return 0 }
+        let faces = 3 * cells + nx * ny + nx * nz + ny * nz
+        return (7 * cells + 2 * faces) * MemoryLayout<Float>.stride + cells
+    }
+
+    public var maximumPressureIterations: Int {
+        min(Self.pressureIterationsRange.upperBound, Self.maximumPressureUpdates / max(1, cellCount))
+    }
+
+    public var isHighResolution: Bool {
+        Self.isHighResolution(nx, ny, nz)
+    }
+
+    static func isHighResolution(_ x: Int, _ y: Int, _ z: Int) -> Bool {
+        max(x, y, z) > legacyMaximumAxis || (validAxes(x, y, z) && x * y * z > legacyMaximumCells)
+    }
 
     public var fault: String? {
         guard resolution.count == 3 else {
             return "smokeVolume resolution must have 3 integers [nx, ny, nz]"
         }
         let (x, y, z) = (resolution[0], resolution[1], resolution[2])
-        guard Self.axisRange.contains(x), Self.axisRange.contains(y), Self.axisRange.contains(z) else {
-            return "smokeVolume resolution \(resolution) has an axis outside 8...128"
+        guard Self.validAxes(x, y, z) else {
+            return "smokeVolume resolution \(resolution) has an axis outside \(Self.axisRange)"
         }
         let total = Int64(x) * Int64(y) * Int64(z)
         guard total <= Int64(Self.maximumCells) else {
@@ -291,6 +328,9 @@ public struct SmokeVolume: Codable, Equatable, Sendable {
         }
         guard Self.pressureIterationsRange.contains(pressureIterations) else {
             return "smokeVolume pressureIterations is \(pressureIterations); expected 8...120"
+        }
+        guard pressureIterations <= maximumPressureIterations else {
+            return "smokeVolume resolution \(resolution) allows at most \(maximumPressureIterations) pressureIterations per tick"
         }
         for i in 0..<3 {
             guard color[i].isFinite && (0...1).contains(color[i]) else {
@@ -347,6 +387,21 @@ public struct SmokeVolume: Codable, Equatable, Sendable {
             }
         }
         return nil
+    }
+
+    /// Run after individual validation, before an edit or restore can allocate live grids.
+    /// Existing scenes containing only old-style resolutions retain their original behavior.
+    struct SceneBudget {
+        private var cells = 0
+        private var extended = false
+
+        mutating func include(_ volume: SmokeVolume, for id: String) throws {
+            cells += volume.cellCount
+            extended = extended || volume.isHighResolution
+            if extended && cells > SmokeVolume.maximumSceneCells {
+                throw SceneError.invalidEntity(id, reason: "high-resolution smoke scenes allow \(SmokeVolume.maximumSceneCells) cells across all smokeVolume domains; reduce resolution or remove a domain")
+            }
+        }
     }
 
     public func validate(for entityID: String) throws {
@@ -472,6 +527,9 @@ public struct SmokeEmitter: Codable, Equatable, Sendable {
 public struct SmokeVolumeReport: Codable, Equatable, Sendable {
     public let name: String
     public let resolution: [Int]
+    /// Available for high-resolution domains even before their first allocation.
+    public let estimatedSolverBytes: Int?
+    public let maximumPressureIterations: Int?
     public let totalDensity: Double
     public let totalMass: Double
     public let totalFuel: Double
@@ -492,6 +550,9 @@ public struct SmokeVolumeReport: Codable, Equatable, Sendable {
     ) {
         self.name = name
         self.resolution = resolution
+        let domain = SmokeVolume(resolution: resolution)
+        self.estimatedSolverBytes = domain.isHighResolution ? domain.solverBytes : nil
+        self.maximumPressureIterations = domain.isHighResolution ? domain.maximumPressureIterations : nil
         self.totalDensity = totalDensity
         self.totalMass = totalMass
         self.totalFuel = totalFuel
@@ -639,6 +700,8 @@ public struct RenderVolume: Sendable, Equatable {
     public var localToWorld: VolumeMatrix
     /// Nominal domain resolution (used for raymarch voxel step size).
     public let nx, ny, nz: Int
+    /// Bound CPU and GPU ray work alike while retaining the original cap on legacy grids.
+    let marchStepLimit: Int
     /// Actual packed texture dimensions (1x1x1 when only static ambient fog is present).
     public var textureNX: Int { storage.gridNX }
     public var textureNY: Int { storage.gridNY }
@@ -674,6 +737,7 @@ public struct RenderVolume: Sendable, Equatable {
         self.worldToLocal = worldToLocal
         self.localToWorld = localToWorld
         self.nx = nx; self.ny = ny; self.nz = nz
+        self.marchStepLimit = SmokeVolume.isHighResolution(nx, ny, nz) ? 512 : 256
         self.color = color
         self.densityScale = densityScale
         self.anisotropy = anisotropy

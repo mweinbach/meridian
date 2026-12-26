@@ -859,6 +859,14 @@ public final class Game {
     // Keep relationship checks, deformation caches and rigid state in
     // separate call frames. No simulation cache changes until validation.
     private func validateReplacement(_ entity: Entity, replacing old: Entity?) throws {
+        // Any two valid grids fit. Check larger scenes only when the grid size changes.
+        if let domain = entity.smokeVolume, domain.resolution != old?.smokeVolume?.resolution, smokeVolumeCount >= 2 {
+            var budget = SmokeVolume.SceneBudget()
+            for other in entities.values where other.id != entity.id {
+                if let volume = other.smokeVolume { try budget.include(volume, for: entity.id) }
+            }
+            try budget.include(domain, for: entity.id)
+        }
         guard entity.resolved(in: entities, models: assets.models) != nil else {
             throw SceneError.invalidEntity(entity.id, reason: entity.hierarchyFault(in: entities, models: assets.models))
         }
@@ -2008,10 +2016,14 @@ public final class Game {
         }
         for id in restored.keys.sorted() { try library.validatePoseReferences(restored[id]!, in: restored) }
         for id in restored.keys.sorted() { try restored[id]!.camera?.validate(on: restored[id]!, in: restored) }
+        var smokeBudget = SmokeVolume.SceneBudget()
         for id in restored.keys.sorted() {
             let entity = restored[id]!
             try entity.forceField?.validate(for: id)
-            try entity.smokeVolume?.validate(for: id)
+            if let volume = entity.smokeVolume {
+                try volume.validate(for: id)
+                try smokeBudget.include(volume, for: id)
+            }
             try entity.smokeEmitter?.validate(for: id)
             try entity.particles?.validate(for: id)
             try entity.particles?.validateAssets(for: id, in: library)

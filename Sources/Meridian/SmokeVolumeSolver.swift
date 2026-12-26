@@ -233,20 +233,17 @@ struct SmokeGridState: Sendable {
     var density: [Float]    // nx * ny * nz
     var temperature: [Float]
     var fuel: [Float]
-    var pressure: [Float]
-    var divergence: [Float]
     var solid: [UInt8]
 
-    // Reusable scratch buffers to keep per-tick stepping allocation-free.
-    var uTmp: [Float]
-    var vTmp: [Float]
-    var wTmp: [Float]
-    var sTmp: [Float]
-    var sAux: [Float]
-    var fx: [Float]
-    var fy: [Float]
-    var fz: [Float]
-    var curlMag: [Float]
+    // Only the live solver needs these. Playback, sampling and checkpoint decoding
+    // keep the carried fields above and allocate scratch on the next simulation step.
+    private var pressure: [Float] = []
+    private var divergence: [Float] = []
+    private var uTmp: [Float] = []
+    private var vTmp: [Float] = []
+    private var wTmp: [Float] = []
+    private var sTmp: [Float] = []
+    private var sAux: [Float] = []
 
     var stepTick: Int = 0
     var revision: UInt64 = 0
@@ -270,18 +267,33 @@ struct SmokeGridState: Sendable {
         density = [Float](repeating: 0, count: cells)
         temperature = [Float](repeating: 0, count: cells)
         fuel = [Float](repeating: 0, count: cells)
-        pressure = [Float](repeating: 0, count: cells)
-        divergence = [Float](repeating: 0, count: cells)
         solid = [UInt8](repeating: 0, count: cells)
-        uTmp = [Float](repeating: 0, count: uCount)
-        vTmp = [Float](repeating: 0, count: vCount)
-        wTmp = [Float](repeating: 0, count: wCount)
-        sTmp = [Float](repeating: 0, count: cells)
-        sAux = [Float](repeating: 0, count: cells)
-        fx = [Float](repeating: 0, count: cells)
-        fy = [Float](repeating: 0, count: cells)
-        fz = [Float](repeating: 0, count: cells)
-        curlMag = [Float](repeating: 0, count: cells)
+    }
+
+    /// Lossy bakes retain the last exact key frame while the live solver advances.
+    /// Scratch and render textures are overwritten before their next use.
+    func checkpointState() -> Self {
+        var copy = self
+        copy.pressure = []
+        copy.divergence = []
+        copy.uTmp = []
+        copy.vTmp = []
+        copy.wTmp = []
+        copy.sTmp = []
+        copy.sAux = []
+        copy.cachedPacked = nil
+        return copy
+    }
+
+    private mutating func prepareScratch() {
+        guard pressure.isEmpty else { return }
+        pressure = [Float](repeating: 0, count: cellCount)
+        divergence = [Float](repeating: 0, count: cellCount)
+        uTmp = [Float](repeating: 0, count: u.count)
+        vTmp = [Float](repeating: 0, count: v.count)
+        wTmp = [Float](repeating: 0, count: w.count)
+        sTmp = [Float](repeating: 0, count: cellCount)
+        sAux = [Float](repeating: 0, count: cellCount)
     }
 
     var cellCount: Int { nx * ny * nz }
@@ -361,6 +373,8 @@ struct SmokeGridState: Sendable {
             obstacles: obstacles, terrain: terrain,
             origin: origin, stepX: stepX, stepY: stepY, stepZ: stepZ, parallel: parallel
         )
+
+        if hasActiveContent || !emitters.isEmpty { prepareScratch() }
 
         // 2. Advect velocity (semi-Lagrangian) and scalars (clamped MacCormack) using current divergence-free velocity.
         if hasActiveContent {
@@ -1058,15 +1072,17 @@ struct SmokeGridState: Sendable {
         let halfInvDz = 0.5 * invDz
         let coeff = strength * h * dt
 
-        // Pass 1: store curl in (fx, fy, fz) and magnitude in curlMag.
+        // Advection has finished reading the previous velocities. Their staggered
+        // buffers each fit a cell-centered field. Reuse them for curl and the
+        // pressure buffer (cleared before projection) for its magnitude.
         u.withUnsafeBufferPointer { uIn in
             v.withUnsafeBufferPointer { vIn in
                 w.withUnsafeBufferPointer { wIn in
                     solid.withUnsafeBufferPointer { sIn in
-                        fx.withUnsafeMutableBufferPointer { fxBuf in
-                            fy.withUnsafeMutableBufferPointer { fyBuf in
-                                fz.withUnsafeMutableBufferPointer { fzBuf in
-                                    curlMag.withUnsafeMutableBufferPointer { mBuf in
+                        uTmp.withUnsafeMutableBufferPointer { fxBuf in
+                            vTmp.withUnsafeMutableBufferPointer { fyBuf in
+                                wTmp.withUnsafeMutableBufferPointer { fzBuf in
+                                    pressure.withUnsafeMutableBufferPointer { mBuf in
                                         nonisolated(unsafe) let up = uIn.baseAddress!
                                         nonisolated(unsafe) let vp = vIn.baseAddress!
                                         nonisolated(unsafe) let wp = wIn.baseAddress!
@@ -1130,11 +1146,11 @@ struct SmokeGridState: Sendable {
             }
         }
 
-        // Pass 2: replace (fx, fy, fz) with dt * vorticity * h * (N x curl) into (sTmp, sAux, divergence) scratch.
-        fx.withUnsafeBufferPointer { cxIn in
-            fy.withUnsafeBufferPointer { cyIn in
-                fz.withUnsafeBufferPointer { czIn in
-                    curlMag.withUnsafeBufferPointer { mIn in
+        // Pass 2: write dt * vorticity * h * (N x curl) into scalar scratch.
+        uTmp.withUnsafeBufferPointer { cxIn in
+            vTmp.withUnsafeBufferPointer { cyIn in
+                wTmp.withUnsafeBufferPointer { czIn in
+                    pressure.withUnsafeBufferPointer { mIn in
                         sTmp.withUnsafeMutableBufferPointer { axOut in
                             sAux.withUnsafeMutableBufferPointer { ayOut in
                                 divergence.withUnsafeMutableBufferPointer { azOut in
@@ -1209,9 +1225,9 @@ struct SmokeGridState: Sendable {
             v.withUnsafeBufferPointer { vIn in
                 w.withUnsafeBufferPointer { wIn in
                     solid.withUnsafeBufferPointer { sIn in
-                        fx.withUnsafeMutableBufferPointer { fxBuf in
-                            fy.withUnsafeMutableBufferPointer { fyBuf in
-                                fz.withUnsafeMutableBufferPointer { fzBuf in
+                        uTmp.withUnsafeMutableBufferPointer { fxBuf in
+                            vTmp.withUnsafeMutableBufferPointer { fyBuf in
+                                wTmp.withUnsafeMutableBufferPointer { fzBuf in
                                     nonisolated(unsafe) let up = uIn.baseAddress!
                                     nonisolated(unsafe) let vp = vIn.baseAddress!
                                     nonisolated(unsafe) let wp = wIn.baseAddress!
@@ -1260,7 +1276,7 @@ struct SmokeGridState: Sendable {
             }
         }
         Self.gatherCellImpulseToFaces(
-            u: &u, v: &v, w: &w, ax: fx, ay: fy, az: fz,
+            u: &u, v: &v, w: &w, ax: uTmp, ay: vTmp, az: wTmp,
             nx: nx, ny: ny, nz: nz, parallel: parallel
         )
     }
@@ -1509,6 +1525,28 @@ struct SmokeGridState: Sendable {
         return totalCnt > 0 ? Float((totalSq / Double(totalCnt)).squareRoot()) : 0
     }
 
+    // A dense pressure solve spends most of its time far outside a small plume.
+    // Find the support of the right-hand side once on large grids only.
+    private func pressureRegion() -> (x: Range<Int>, y: Range<Int>, z: Range<Int>) {
+        guard cellCount > SmokeVolume.legacyMaximumCells else { return (0..<nx, 0..<ny, 0..<nz) }
+        var x0 = nx, y0 = ny, z0 = nz
+        var x1 = 0, y1 = 0, z1 = 0
+        divergence.withUnsafeBufferPointer { values in
+            for k in 0..<nz {
+                for j in 0..<ny {
+                    let row = (k * ny + j) * nx
+                    for i in 0..<nx where values[row + i] != 0 {
+                        x0 = min(x0, i); x1 = max(x1, i + 1)
+                        y0 = min(y0, j); y1 = max(y1, j + 1)
+                        z0 = min(z0, k); z1 = max(z1, k + 1)
+                    }
+                }
+            }
+        }
+        guard x1 > 0 else { return (0..<0, 0..<0, 0..<0) }
+        return (x0..<x1, y0..<y1, z0..<z1)
+    }
+
     private mutating func projectPressure(
         iterations: Int, invDx: Float, invDy: Float, invDz: Float,
         openBounds: Bool, closedFloor: Bool, parallel: Bool
@@ -1528,6 +1566,8 @@ struct SmokeGridState: Sendable {
         pressure.withUnsafeMutableBufferPointer { buf in
             buf.update(repeating: 0)
         }
+        let region = pressureRegion()
+        guard !region.x.isEmpty else { return }
 
         // Red-Black Gauss-Seidel SOR: each color writes only parity-matching cells
         // and reads only opposite-parity cells, so parallel Z-slices are race-free
@@ -1538,16 +1578,24 @@ struct SmokeGridState: Sendable {
                     nonisolated(unsafe) let dp = divIn.baseAddress!
                     nonisolated(unsafe) let sp = sIn.baseAddress!
                     nonisolated(unsafe) let pp = pBuf.baseAddress!
-                    for _ in 0..<iterations {
+                    for iteration in 0..<iterations {
                         for color in 0..<2 {
-                            Self.parallelSlices(nz, parallel: parallel) { zRange in
-                                for k in zRange {
+                            // Pressure starts at zero. Opposite-parity neighbors can
+                            // propagate a nonzero value by at most one cell per color.
+                            let reach = iteration * 2 + color
+                            let x0 = max(0, region.x.lowerBound - reach)
+                            let x1 = min(nx, region.x.upperBound + reach)
+                            let y0 = max(0, region.y.lowerBound - reach)
+                            let y1 = min(ny, region.y.upperBound + reach)
+                            let z0 = max(0, region.z.lowerBound - reach)
+                            let z1 = min(nz, region.z.upperBound + reach)
+                            Self.parallelSlices(z1 - z0, parallel: parallel) { zRange in
+                                for k in (zRange.lowerBound + z0)..<(zRange.upperBound + z0) {
                                     let ck = k * strideZ
-                                    for j in 0..<ny {
+                                    for j in y0..<y1 {
                                         let row = ck + j * nx
-                                        let start = (j + k + color) & 1
-                                        var i = start
-                                        while i < nx {
+                                        var i = x0 + ((x0 + j + k + color) & 1)
+                                        while i < x1 {
                                             let idx = row + i
                                             if sp[idx] == 0 {
                                                 var sum: Float = -dp[idx]

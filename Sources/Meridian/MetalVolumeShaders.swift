@@ -11,7 +11,7 @@ struct VolumeParamsGPU: BitwiseCopyable, Sendable {
     var albedoAndScale: V4   // (r, g, b, densityScale)
     var tintAndEmit: V4      // (tint.r, tint.g, tint.b, emissionStrength)
     var tempAndAmbient: V4   // (minK, maxK, anisotropy, ambientDensity)
-    var noiseAndFlags: V4    // (noiseAmount, noiseScale, hasGrid, 0)
+    var noiseAndFlags: V4    // (noiseAmount, noiseScale, hasGrid, marchStepLimit)
 
     static let zero = VolumeParamsGPU(
         w2l0: .zero, w2l1: .zero, w2l2: .zero, gridAndStep: .zero,
@@ -35,7 +35,7 @@ struct VolumeParamsGPU: BitwiseCopyable, Sendable {
         albedoAndScale = V4(vol.color.x, vol.color.y, vol.color.z, vol.densityScale)
         tintAndEmit = V4(vol.blackbodyTint.x, vol.blackbodyTint.y, vol.blackbodyTint.z, vol.emissionStrength)
         tempAndAmbient = V4(vol.minKelvin, vol.maxKelvin, vol.anisotropy, vol.ambientDensity)
-        noiseAndFlags = V4(vol.noiseAmount, vol.noiseScale, hasGrid ? 1.0 : 0.0, 0.0)
+        noiseAndFlags = V4(vol.noiseAmount, vol.noiseScale, hasGrid ? 1.0 : 0.0, Float(vol.marchStepLimit))
     }
 }
 
@@ -478,8 +478,9 @@ float4 volMarchOne(constant VolumeParams &v, texture3d<float> tex,
     float span = tExit - tEnter;
     float ds = v.gridAndStep.w / voxelRate;
     int steps = int(ceil(span / max(1e-5f, ds)));
-    if (steps > 256) {
-        steps = 256;
+    int maxSteps = int(v.noiseAndFlags.w);
+    if (steps > maxSteps) {
+        steps = maxSteps;
         ds = span / float(steps);
     }
     if (steps <= 0) return float4(0.0f, 0.0f, 0.0f, 1.0f);

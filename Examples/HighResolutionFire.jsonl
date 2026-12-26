@@ -1,0 +1,9 @@
+{"op":"reset","terrain":false}
+{"op":"put","name":"plume","mesh":"cube","position":[0,2,0],"scale":[4,4,4]}
+{"op":"setSmokeVolume","name":"plume","resolution":[192,80,69],"kind":"fireAndSmoke","pressureIterations":8}
+{"op":"put","name":"source","mesh":"sphere","position":[1.5,2,0],"scale":[0.5,0.5,0.5],"hidden":true}
+{"op":"setSmokeEmitter","name":"source","density":2,"temperature":3,"fuel":2,"noise":0,"rate":24}
+{"op":"step","ticks":1}
+{"op":"smokeReport","name":"plume"}
+{"op":"smokeSample","name":"plume","points":[[1.5,2,0],[2.01,2,0]]}
+{"op":"exportSmokeVDB","name":"plume","path":"plume.vdb"}

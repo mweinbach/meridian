@@ -20,7 +20,6 @@ struct SoftwareVolumes: Sendable {
     let skyDown: V3
     let lights: [SoftwareVolumeLight]
 
-    private static let maxSteps = 256
     private static let shadowSteps = 8
     private static let receiverShadowSteps = 16
     private static let receiverShadowOpticalDepthCap: Float = 5.30
@@ -383,8 +382,8 @@ struct SoftwareVolumes: Sendable {
         let span = tExit - tEnter
         var ds = vol.stepSize / voxelRate
         var steps = Int(ceilf(span / max(1e-5, ds)))
-        if steps > Self.maxSteps {
-            steps = Self.maxSteps
+        if steps > vol.marchStepLimit {
+            steps = vol.marchStepLimit
             ds = span / Float(steps)
         }
         guard steps > 0 else { return (.zero, 1.0) }

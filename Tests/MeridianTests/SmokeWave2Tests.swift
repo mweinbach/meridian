@@ -217,6 +217,37 @@ final class SmokeWave2Tests: XCTestCase {
         XCTAssertEqual(lhs.w.map(\.bitPattern), rhs.w.map(\.bitPattern), file: file, line: line)
     }
 
+    func testSmokeCacheLongAxisResumeAndTornCheckpoint() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // Non-cubic, odd dimensions exercise all three extended MAC face lengths.
+        let game = try makeFireAndSmokeGame(resolution: [161, 13, 11])
+        let whole = dir.appendingPathComponent("whole.mcache")
+        let partial = dir.appendingPathComponent("partial.mcache")
+        let torn = dir.appendingPathComponent("torn.mcache")
+        try SimulationCache.bake(game, source: SimulationCacheSource(), frames: 4, to: whole)
+        try SimulationCache.bake(game, source: SimulationCacheSource(), frames: 3, to: partial)
+        let mid = try SimulationCacheReader(url: partial)
+        XCTAssertEqual(mid.smokeCheckpoint?.frame, 2)
+        try Data(contentsOf: partial).prefix(Int(mid.validEnd)).write(to: torn)
+        XCTAssertNil(try SimulationCacheReader(url: torn).smokeCheckpoint)
+        let reference = try SimulationCacheReader(url: whole)
+        for url in [partial, torn] {
+            let report = try SimulationCache.bake(game, source: SimulationCacheSource(), frames: 4, to: url)
+            XCTAssertEqual(report.resumedAt, 3)
+            let reader = try SimulationCacheReader(url: url)
+            XCTAssertEqual(try reference.columns(at: 3), try reader.columns(at: 3))
+            let expected = try XCTUnwrap(reference.readSmokeCheckpoint(for: 3, matching: game)?["smoke"])
+            let actual = try XCTUnwrap(reader.readSmokeCheckpoint(for: 3, matching: game)?["smoke"])
+            assertSmokeStateBitEqual(expected, actual)
+            let player = try SimulationCachePlayer(url: url, scene: game)
+            let midGrid = try XCTUnwrap(try player.present(at: 2.5).smokeStates["smoke"])
+            XCTAssertEqual(midGrid.nx, 161)
+            XCTAssertEqual(midGrid.u.count, 162 * 13 * 11)
+            XCTAssertGreaterThan(midGrid.fuel.max() ?? 0, 0)
+        }
+    }
+
     func testSmokeCacheResumeMatchesUninterruptedBitForBit() throws {
         let dir = try tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -907,6 +938,33 @@ final class SmokeWave2Tests: XCTestCase {
         }
         XCTAssertEqual(i, b.count, "Parser must consume the entire VDB file")
         return (uuid, grids)
+    }
+
+    func testOpenVDBLongAxesAndPartialLeaves() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let game = Game(seed: 5, terrain: false)
+        var domain = Entity(id: "wide", mesh: "cube", position: .zero)
+        domain.smokeVolume = SmokeVolume(resolution: [255, 17, 9], kind: .fireAndSmoke)
+        try game.upsert(domain)
+        var state = SmokeGridState(nx: 255, ny: 17, nz: 9)
+        let last = state.cellCount - 1
+        state.density[127] = 1.25
+        state.density[128] = 2.5
+        state.temperature[last] = 3.75
+        state.fuel[last] = 4.5
+        state.hasActiveContent = true
+        game.smokeStates["wide"] = state
+        let url = dir.appendingPathComponent("wide.vdb")
+        let report = try game.exportSmokeVDB(entity: "wide", to: url)
+        XCTAssertEqual(report.resolution, [255, 17, 9])
+        XCTAssertEqual(report.activeVoxels, 4)
+        let grids = try parseOpenVDB(Data(contentsOf: url)).grids
+        guard grids.count == 3 else { return XCTFail("Expected density, temperature and fuel") }
+        XCTAssertEqual(grids[0].voxels[SIMD3<Int32>(127, 0, 0)], 1.25)
+        XCTAssertEqual(grids[0].voxels[SIMD3<Int32>(128, 0, 0)], 2.5)
+        XCTAssertEqual(grids[1].voxels[SIMD3<Int32>(254, 16, 8)], 3.75)
+        XCTAssertEqual(grids[2].voxels[SIMD3<Int32>(254, 16, 8)], 4.5)
     }
 
     func testOpenVDBv224ExportAndUsdVol() throws {
