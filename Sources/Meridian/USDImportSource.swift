@@ -1,74 +1,23 @@
 import Foundation
 
-/// A parsed root layer and the files its asset paths can reach: siblings on
+/// A composed stage and the files its asset paths can reach: siblings on
 /// disk for `.usda`, archive members for `.usdz`.
 struct USDSource {
     let layer: USDLayer
-    private let folder: URL?
-    private let members: [String: Data]
-    private let base: String
+    let assets: USDAssets
+    private(set) var layouts: [String: USDUDIM] = [:]
+    /// A material-local copy supplies packed bytes to the existing texture
+    /// validation, channel packing and file registration paths.
+    var packedMaps: [String: Data] = [:]
+    var grid = ""
     /// Converts authored stage space into Meridian's Y-up metres.
     let stage: USDAffine
     let metersPerUnit: Double
     let time: Double
 
     init(url: URL, convertBinary: Bool = true) throws {
-        let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        if data.starts(with: [0x50, 0x4b, 3, 4]) {
-            let entries = try USDZip.entries(data)
-            guard let root = entries.first else { throw USDError("The .usdz archive is empty") }
-            var members: [String: Data] = [:]
-            for entry in entries {
-                members[entry.name] = entry.data
-                let normalized = entry.name.split(separator: "/").filter { $0 != "." }.joined(separator: "/")
-                if members[normalized] == nil { members[normalized] = entry.data }
-            }
-            self.members = members
-            let normalizedRoot = root.name.split(separator: "/").filter { $0 != "." }.joined(separator: "/")
-            base = normalizedRoot.split(separator: "/").dropLast().joined(separator: "/")
-            folder = nil
-            let otherBinaryLayers = entries.dropFirst().contains { entry in
-                let ext = (entry.name as NSString).pathExtension.lowercased()
-                return ["usd", "usdc", "usda"].contains(ext) && USDImportBinary.isBinary(entry.data)
-            }
-            let rootIsBinary = USDImportBinary.isBinary(root.data) || root.name.lowercased().hasSuffix(".usdc")
-            let rootData: Data
-            if rootIsBinary || otherBinaryLayers {
-                let usdLayers: [(path: String, data: Data)] = entries.compactMap { entry in
-                    let ext = (entry.name as NSString).pathExtension.lowercased()
-                    guard ["usd", "usdc", "usda"].contains(ext) else { return nil }
-                    return (entry.name, entry.data)
-                }
-                let rootExt = (root.name as NSString).pathExtension.lowercased()
-                rootData = try USDImportBinary.convertToUSDA(
-                    root.data, label: "\(url.lastPathComponent)/\(root.name)",
-                    fileExtension: rootExt.isEmpty ? "usdc" : rootExt,
-                    allowConversion: convertBinary,
-                    stagedLayers: otherBinaryLayers ? usdLayers : [],
-                    rootRelativePath: otherBinaryLayers ? root.name : nil,
-                    flatten: otherBinaryLayers
-                )
-            } else {
-                rootData = root.data
-            }
-            layer = try USDParser.parse(rootData)
-        } else {
-            members = [:]
-            base = ""
-            folder = url.deletingLastPathComponent()
-            let layerData: Data
-            if USDImportBinary.isBinary(data) {
-                let ext = url.pathExtension.lowercased()
-                layerData = try USDImportBinary.convertToUSDA(
-                    data, label: url.lastPathComponent,
-                    fileExtension: ext.isEmpty ? "usdc" : ext,
-                    allowConversion: convertBinary
-                )
-            } else {
-                layerData = data
-            }
-            layer = try USDParser.parse(layerData)
-        }
+        assets = try USDAssets(url)
+        layer = try USDComposition(assets: assets, convertBinary: convertBinary).stage()
         let meters = layer.metadata["metersPerUnit"]?.number ?? 0.01
         guard meters.isFinite, meters > 0 else { throw USDError("metersPerUnit must be positive") }
         metersPerUnit = meters
@@ -79,26 +28,12 @@ struct USDSource {
         default: throw USDError("upAxis must be Y or Z")
         }
         time = layer.metadata["startTimeCode"]?.number ?? 0
+        for material in layer.index.values where material.type == "Material" {
+            if let layout = USDUDIM(material, source: self) { layouts[material.path] = layout }
+        }
     }
 
-    /// Bytes for an authored asset path, relative to the root layer.
-    func asset(_ path: String) -> Data? {
-        guard !path.isEmpty, !path.contains("<UDIM>"), !path.contains(":") else { return nil }
-        var parts = (path.hasPrefix("/") ? [] : base.split(separator: "/").map(String.init))
-        for part in path.split(separator: "/") {
-            switch part {
-            case ".": continue
-            case "..": guard !parts.isEmpty else { return nil }; parts.removeLast()
-            default: parts.append(String(part))
-            }
-        }
-        let relative = parts.joined(separator: "/")
-        if let folder {
-            guard !path.hasPrefix("/") else { return nil }
-            return try? Data(contentsOf: folder.appendingPathComponent(relative), options: .mappedIfSafe)
-        }
-        return members[relative]
-    }
+    func asset(_ path: String) -> Data? { packedMaps[path] ?? assets.read(path) }
 
     func value(_ prim: USDPrim, _ name: String) -> USDValue? {
         prim.attributes[name]?.value(at: time)

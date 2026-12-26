@@ -199,6 +199,71 @@ final class GLTFTests: XCTestCase {
         XCTAssertThrowsError(try Model(data: data.dropLast(), baseURL: root))
     }
 
+    func testGLBIndependentUVSetsAndTransformsKeepSpatialEmissionAndORM() throws {
+        var f = Fixture()
+        let p = f.floats([0,0,0, 1,0,0, 0,1,0], "VEC3", 3)
+        let primary = f.floats([0,0, 1,0, 0,1], "VEC2", 3)
+        let mirror = f.floats([1,0, 0,0, 1,1], "VEC2", 3)
+        let image = try Texture2D(width: 2, height: 1, pixels: [V4(1,0,0,1), V4(0,1,1,1)]).png()
+        let view = f.view(image)
+        f.document["images"] = [["bufferView": view, "mimeType": "image/png"] as Object]
+        f.document["textures"] = [["source": 0]]
+        let moved: Object = ["index": 0, "extensions": ["KHR_texture_transform": ["offset": [0.5, 0]]]]
+        let second: Object = ["index": 0, "texCoord": 1]
+        let pbr: Object = ["baseColorTexture": ["index": 0], "metallicRoughnessTexture": moved]
+        let material: Object = ["pbrMetallicRoughness": pbr, "occlusionTexture": ["index": 0],
+                                "emissiveTexture": second, "emissiveFactor": [1, 0.5, 1],
+                                "extensions": ["KHR_materials_clearcoat": ["clearcoatFactor": 1, "clearcoatTexture": second] as Object]]
+        f.document["materials"] = [material]
+        f.document["extensionsUsed"] = ["KHR_texture_transform", "KHR_materials_clearcoat"]
+        var attributes = ["POSITION": p, "TEXCOORD_0": primary, "TEXCOORD_1": mirror]
+        f.document["meshes"] = [["primitives": [["attributes": attributes, "material": 0] as Object]]]
+        let model = try Model(data: f.encode(glb: true), baseURL: root)
+        let part = try XCTUnwrap(model.parts.first)
+        let m = part.material
+        XCTAssertEqual(m.emission, V3(1, 0.5, 1))
+        let albedo = try XCTUnwrap(m.albedo)
+        let emission = try XCTUnwrap(m.emissionMap)
+        let orm = try XCTUnwrap(m.orm)
+        let coat = try XCTUnwrap(m.clearcoatMap)
+        let corners = part.mesh.indices.map { part.mesh.vertices[Int($0)].uv }
+        func sample(_ u: Float) -> V2 {
+            corners[0] * (0.875 - u) + corners[1] * u + corners[2] * 0.125
+        }
+        for u: Float in [0.25, 0.75] {
+            let uv = sample(u)
+            let red: Float = u < 0.5 ? 1 : 0
+            XCTAssertEqual(albedo.sample(uv, lod: 0).x, red, accuracy: 0.04)
+            XCTAssertEqual(emission.sample(uv, lod: 0).x, 1 - red, accuracy: 0.04)
+            XCTAssertEqual(orm.sample(uv, lod: 0).x, red, accuracy: 0.04)
+            XCTAssertEqual(orm.sample(uv, lod: 0).y, red, accuracy: 0.04)
+            XCTAssertEqual(orm.sample(uv, lod: 0).z, red, accuracy: 0.04)
+            XCTAssertEqual(coat.sample(uv, lod: 0).x, 1 - red, accuracy: 0.04)
+        }
+        attributes["TEXCOORD_1"] = nil
+        f.document["meshes"] = [["primitives": [["attributes": attributes, "material": 0] as Object]]]
+        XCTAssertThrowsError(try Model(data: f.encode(glb: true), baseURL: root)) {
+            XCTAssertTrue("\($0)".contains("TEXCOORD_1"), "\($0)")
+        }
+
+        // The transform's texCoord overrides the TextureInfo, including
+        // when the untransformed accessor is absent. Emission is the only
+        // input with a distinct transform here.
+        let shifted: Object = ["index": 0, "texCoord": 7,
+                               "extensions": ["KHR_texture_transform": ["offset": [0.5, 0], "texCoord": 0] as Object]]
+        let lit: Object = ["pbrMetallicRoughness": ["baseColorTexture": ["index": 0]],
+                           "emissiveTexture": shifted, "emissiveFactor": [1, 1, 1]]
+        f.document["materials"] = [lit]
+        let transformed = try Model(data: f.encode(glb: true), baseURL: root)
+        let g = try XCTUnwrap(transformed.parts.first)
+        let map = try XCTUnwrap(g.material.emissionMap)
+        let uv = g.mesh.indices.map { g.mesh.vertices[Int($0)].uv }
+        let a = uv[0] * 0.625 + uv[1] * 0.25 + uv[2] * 0.125
+        let b = uv[0] * 0.125 + uv[1] * 0.75 + uv[2] * 0.125
+        XCTAssertEqual(map.sample(a, lod: 0).x, 0, accuracy: 0.04)
+        XCTAssertEqual(map.sample(b, lod: 0).x, 1, accuracy: 0.04)
+    }
+
     func testSparseMorphAndExternalResourceBoundary() throws {
         let dir = root.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)

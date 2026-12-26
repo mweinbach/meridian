@@ -1,0 +1,17 @@
+#usda 1.0
+(
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def PointInstancer "Stand" {
+    rel prototypes = [</Stand/Panel>]
+    int[] protoIndices = [0,0]
+    point3f[] positions = [(-1,0,0),(1,0,0)]
+    float3[] scales = [(1,1,1),(1,1.5,1)]
+
+    def Xform "Panel" (
+        prepend references = @./asset.usda@</Prop>
+        variants = { string finish = "red" }
+    ) {}
+}

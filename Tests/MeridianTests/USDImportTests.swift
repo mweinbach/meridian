@@ -325,7 +325,7 @@ final class USDImportTests: XCTestCase {
         XCTAssertTrue(game.entities.isEmpty)
     }
 
-    func testParserReadsMetadataSamplesAndComposedArcsAsWarnings() throws {
+    func testParserRetainsMetadataSamplesArcsAndVariants() throws {
         let layer = try USDParser.parse(Data("""
         #usda 1.0
         (
@@ -353,8 +353,9 @@ final class USDImportTests: XCTestCase {
         XCTAssertEqual(a.attributes["tags"]?.value, .list([.string("a"), .string("b")]))
         XCTAssertEqual(a.relationships["targets"], ["/A", "/B"])
         XCTAssertNil(layer.index["/Proto"])
-        XCTAssertTrue(layer.warnings.contains { $0.contains("references") })
-        XCTAssertTrue(layer.warnings.contains { $0.contains("variant") })
+        XCTAssertEqual(a.arcs["references"]?.first?.arcs, [USDArc(file: "other.usda", target: "/B")])
+        XCTAssertEqual(a.variants["look"]?["red"]?.attributes["c"]?.value, .number(1))
+        XCTAssertEqual(layer.warnings, [])
         XCTAssertThrowsError(try USDParser.parse(Data("#usda 1.0\ndef Xform \"A\" {".utf8)))
         for truncated in ["def Xform \"A\" { variantSet \"v\" = ", "def Xform \"A\" ( doc = ", "def Mesh \"M\" { int[] a = [1, 2",
                           "def Xform \"A\" { float3 v.timeSamples = { 0: (1, 2", "(\n customData = { int n = "] {
