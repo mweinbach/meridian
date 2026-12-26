@@ -117,8 +117,9 @@ final class GarmentTests: XCTestCase {
         let edge = V3(0.025, 0.89, 0)
         let tip = edge + V3(0, 0, 0.18)
         let guide = Entity(id: "tip", position: .zero)
-        let fabric = WearableContacts(guide, game: game, reach: 0.5, solids: false, surfaces: layers)
-        let held = fabric.project(tip, from: edge + V3(0, 0, 0.23), padding: 0.002)
+        let start = edge + V3(0, 0, 0.23)
+        let fabric = WearableContacts(guide, game: game, reach: length(start), solids: false, surfaces: layers)
+        let held = fabric.project(tip, from: start, padding: 0.002)
         XCTAssertGreaterThan(held.z, 0.198)
         XCTAssertEqual(fabric.project(V3(0.3, 0.9, 0.2), from: V3(0.3, 0.9, 0.2), padding: 0.002),
                        V3(0.3, 0.9, 0.2))
