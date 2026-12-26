@@ -149,6 +149,8 @@ extension AgentSession {
             let page = entries.dropFirst(offset).prefix(limit).map { JSON.object(["line": .integer($0.line), "command": $0.command]) }
             return JSON.object(["total": .integer(entries.count), "offset": .integer(offset), "lines": .array(page)])
         case "assetInfo": return try assetInfo(a.string("name"))
+        case "libraryEntities", "linkAsset", "assetLinks", "refreshAsset", "relinkAsset", "makeAssetUnique":
+            return try libraryOperation(op, a)
         case "importAsset":
             _ = try project()
             let source = try workspaceURL(a.string("source"))

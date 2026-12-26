@@ -25,6 +25,7 @@ struct ToolIndex {
 
     /// Operations that only read. Agents can run these without asking.
     static let readOnly: Set<String> = [
+        "libraryEntities", "assetLinks",
         find, "schema", "projectOverview", "projectFiles", "sceneGraph", "inspect", "world", "presented", "assetInfo", "readScript",
         "workBoard", "animatable", "acousticPath", "acoustics", "basinReport", "basinSample", "bodyReport", "cacheSample", "cacheStatus",
         "cast", "castRay", "castShape", "clothReport", "fontInfo", "colliderReport", "deformableReport", "findPath", "fluidContact", "formNodes",

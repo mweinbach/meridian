@@ -88,7 +88,11 @@ extension Game {
             if try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true { files.append(path) }
         }
         try JSONEncoder().encode(files.sorted()).write(to: stage.appendingPathComponent("resources.json"), options: .withoutOverwriting)
-        try save().write(to: stage.appendingPathComponent("main.scene.json"), options: .withoutOverwriting)
+        // Deployment uses the resolved meshes, materials and cached files.
+        // A runtime package never needs or consults authoring sources.
+        var entry = try snapshot(startingWith: playback)
+        entry.assetLinks = nil
+        try Self.encode(entry).write(to: stage.appendingPathComponent("main.scene.json"), options: .withoutOverwriting)
         try manager.moveItem(at: stage, to: destination)
     }
 }

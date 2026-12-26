@@ -1234,6 +1234,7 @@ enum StudioError: LocalizedError {
                 try game.setAvatar(avatar)
             }
             game.renameEntityInCollections(id, to: replacement)
+            game.moveAssetLink(from: id, to: replacement)
             guard game.remove(id) else { throw SceneError.invalidEntity(id, reason: "is still used by the avatar, the mission, a trigger, a joint, a deformable pin, a sequence, a loop, a pose constraint or a camera focus; remove that use first") }
             if let mission {
                 var steps = mission.steps
