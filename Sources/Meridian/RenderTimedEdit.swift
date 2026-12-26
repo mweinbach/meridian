@@ -182,7 +182,7 @@ public final class TimedEdit {
             var outW = uniformOutput ? settings.width : settings.renderWidth
             var outH = uniformOutput ? settings.height : settings.renderHeight
             var pixels: [V3]?
-            var contributions: [(data: PassFrame, weight: Float)] = []
+            var contributions = [EditPassLayer]()
             for layer in active {
                 let span = timeline.allSpans[layer.clip]
                 if span.clip.video != nil {
@@ -191,6 +191,9 @@ public final class TimedEdit {
                                                 assetRoot: assetRoot, outputSize: uniformOutput)
                     if pixels == nil { pixels = [V3](repeating: .zero, count: outW * outH) }
                     span.composite(image, weight: layer.weight, into: &pixels!)
+                    if !passSource.needed.isEmpty {
+                        contributions.append(.init(nil, Float(layer.weight), track: span.videoTrack))
+                    }
                     renders += 1
                     continue
                 }
@@ -204,7 +207,9 @@ public final class TimedEdit {
                 let seed = RenderTimed.seed(frame: frame, sample: i, count: times.count, time: layer.tick)
                 var (image, data) = try passSource.render(renderScene, game: game, renderer: renderer, seed: seed,
                                                           clip: layer.clip, grade: clipGrade, split: split ? spp : nil)
-                if !passSource.needed.isEmpty, let data { contributions.append((data, Float(layer.weight))) }
+                if !passSource.needed.isEmpty {
+                    contributions.append(.init(data, Float(layer.weight), track: span.videoTrack))
+                }
                 if let clipGrade {
                     image = try Compositor.applyForJob(clipGrade, to: image, settings: settings,
                                                        passes: data, frameIndex: gradeIdx, assetRoot: assetRoot)

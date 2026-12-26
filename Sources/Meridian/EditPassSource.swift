@@ -3,7 +3,20 @@ import Foundation
 /// An edit pose can be shared by two adjacent shutter windows.
 struct EditPicture {
     let image: HDRFrame
-    var layers: [(data: PassFrame, weight: Float)] = []
+    var layers: [EditPassLayer] = []
+}
+
+/// Movie footage has no geometry, but still covers the tracks below it.
+struct EditPassLayer {
+    let data: PassFrame?
+    let weight: Float
+    let track: EditVideoClip?
+
+    init(_ data: PassFrame?, _ weight: Float, track: EditVideoClip? = nil) {
+        self.data = data
+        self.weight = weight
+        self.track = track
+    }
 }
 
 /// Trace the very same camera, pose and seed that produced each clip's beauty.

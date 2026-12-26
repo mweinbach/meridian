@@ -56,19 +56,26 @@ extension EditTimeline.Span {
             for i in pixels.indices { pixels[i] += image.pixels[i] * gain }
             return
         }
-        let w = image.width, h = image.height
-        let scale = Double(track.scale ?? 1)
-        let left = Double(w) * (Double(track.position?[0] ?? 0.5) - scale / 2)
-        let top = Double(h) * (Double(track.position?[1] ?? 0.5) - scale / 2)
         let keep = 1 - Float(weight)
+        track.forEachPixel(width: image.width, height: image.height) { dst, src in
+            pixels[dst] = pixels[dst] * keep + image.pixels[src] * gain
+        }
+    }
+}
+
+extension EditVideoClip {
+    /// The picture and every auxiliary channel use the same pixel centers and crop.
+    func forEachPixel(width w: Int, height h: Int, _ visit: (Int, Int) -> Void) {
+        let scale = Double(self.scale ?? 1)
+        let left = Double(w) * (Double(position?[0] ?? 0.5) - scale / 2)
+        let top = Double(h) * (Double(position?[1] ?? 0.5) - scale / 2)
         for y in 0..<h {
             let sy = Int(floor((Double(y) + 0.5 - top) / scale))
             guard (0..<h).contains(sy) else { continue }
             for x in 0..<w {
                 let sx = Int(floor((Double(x) + 0.5 - left) / scale))
                 guard (0..<w).contains(sx) else { continue }
-                let i = y * w + x
-                pixels[i] = pixels[i] * keep + image.pixels[sy * w + sx] * gain
+                visit(y * w + x, sy * w + sx)
             }
         }
     }

@@ -264,13 +264,16 @@ public final class EditPlayer {
         let outW = anyClipGraded ? settings.width : settings.renderWidth
         let outH = anyClipGraded ? settings.height : settings.renderHeight
         var pixels = [V3](repeating: .zero, count: outW * outH)
-        var contributions = [(data: PassFrame, weight: Float)]()
+        var contributions = [EditPassLayer]()
         for entry in resolved {
             let layer = entry.layer, span = timeline.allSpans[layer.clip]
             guard let game = entry.game else {
                 let image = try media.frame(span, at: layer.sourceTick, settings: settings, grade: entry.clipGrade,
                                             frameIndex: frameIdx, assetRoot: assetRoot, outputSize: anyClipGraded)
                 span.composite(image, weight: layer.weight, into: &pixels)
+                if !passes.needed.isEmpty {
+                    contributions.append(.init(nil, Float(layer.weight), track: span.videoTrack))
+                }
                 continue
             }
             if fresh { game.forgetLighting() }
@@ -278,7 +281,9 @@ public final class EditPlayer {
             var (image, data) = try passes.render(renderScene, game: game, renderer: renderer,
                                                   seed: FrameRenderer.seed(tick: layer.tick), clip: layer.clip,
                                                   grade: entry.clipGrade)
-            if !passes.needed.isEmpty, let data { contributions.append((data, Float(layer.weight))) }
+            if !passes.needed.isEmpty {
+                contributions.append(.init(data, Float(layer.weight), track: span.videoTrack))
+            }
             if let clipGrade = entry.clipGrade {
                 image = try Compositor.applyIfActive(clipGrade, to: image, settings: settings,
                                                      passes: data, frameIndex: frameIdx, assetRoot: assetRoot)

@@ -11,7 +11,7 @@ final class CompositeGraphTests: XCTestCase {
         var a = PassFrame(width: 4, height: 2), b = a
         a.albedo = Array(repeating: V3(1, 0, 0), count: 8)
         b.albedo = Array(repeating: V3(0, 1, 0), count: 8)
-        exposure.add([(a, 0.25), (b, 0.75)], weight: 1)
+        exposure.add([.init(a, 0.25), .init(b, 0.75)], weight: 1)
         XCTAssertNil(exposure.finish())
         let settings = try RenderSettings(width: 4, height: 2)
         let result = try exposure.grade(beauty, settings: settings, frameIndex: 0, assetRoot: nil)

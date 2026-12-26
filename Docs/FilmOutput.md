@@ -73,6 +73,8 @@ With `--shutter-samples N`, frames instead open at their exact times (2.5 ticks 
 
 ### Resuming a sequence
 
+Meridian checks the contents of external LUTs and EXR images used by the active compositor graph, including grades on independent picture tracks. Replacing an image at the same path invalidates the affected render. Disconnected draft nodes do not require files.
+
 Keep the hidden `.meridian-resume` directory beside the numbered PNGs or EXRs. It holds one JSON receipt per frame. A retry skips a frame only when its job settings, renderer, starting scene, referenced assets, grades, simulation caches and frame index match and the beauty and every requested pass still match their recorded SHA-256 hashes. Rendering a subset with the same sampling schedule or changing the job label leaves matching frames reusable. The simulation still steps through skipped frames.
 
 Changing the camera, lighting, size, pass list or encoding causes Meridian to render its own stale frames again. A missing or truncated pass makes the whole frame due. Meridian stages the complete frame set, saves the receipt atomically and renames each output into place. If installation stops between files, a retry checks the old and new hashes before repairing the set. It leaves sidecars no longer requested alone.
@@ -436,6 +438,7 @@ Each frame contains RGB and the requested channels. Set `passFiles` to true for 
 
 - Every contributing camera is sampled at the same source time as its picture, including retiming, dissolve tails and all shutter poses. The shutter closes at cuts. The whole-tick renderer uses the overlap of each tick with the shutter. The sub-tick renderer gives each stratified sample equal weight. `passSamples` splits the ray budget over those poses with at least one ray per pose.
 - Object coverage combines by entity ID. Cryptomatte keeps the four greatest accumulated coverages, breaking ties by unsigned ID. Repeated names across shots denote the same entity. The manifest includes names from both shots. During a fade to black coverage falls with the picture. A halfway dissolve between two solid objects gives each 0.5 coverage.
+- Independent tracks position, scale and crop passes with the picture. Opacity and fades reduce the contribution of lower tracks at each covered pixel. Footage covers lower tracks even though it carries no simulated geometry. Motion vectors scale with the inset.
 - Depth, normal, position, UV and motion keep the nearest visible surface at each pixel, with the first contribution winning ties. A single Z channel cannot encode two cameras. For independent surfaces use `"shot": "*"` and `{shot}` in the output. Motion uses the same clip’s previous pose, with zero motion for an incoming clip without history.
 - Albedo, emission, lighting and scalar passes integrate with the picture weights. A fade leaves the missing share black. Shot display exposure adjusts PNG beauty and movies only. Auxiliary data stays in its original units. Master masks evaluate object and depth together per contribution, independently of the one surface selected for export.
 

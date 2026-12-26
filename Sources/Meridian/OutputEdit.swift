@@ -130,7 +130,7 @@ public enum RenderEdit {
             let gain = display ? exp2f(player.exposure(clip: span.index)) : 1
             let out = gain == 1 ? image : HDRFrame(width: image.width, height: image.height, pixels: image.pixels.map { $0 * gain })
             var picture = EditPicture(image: out)
-            if !source.needed.isEmpty, let passes { picture.layers = [(data: passes, weight: 1)] }
+            if !source.needed.isEmpty, let passes { picture.layers = [.init(passes, 1)] }
             return (picture, graded)
         }
         return raw.map { entry in
@@ -144,11 +144,12 @@ public enum RenderEdit {
         let w = stills.first?.image.width ?? settings.renderWidth
         let h = stills.first?.image.height ?? settings.renderHeight
         var pixels = [V3](repeating: .zero, count: w * h)
-        var contributions = [(data: PassFrame, weight: Float)]()
+        var contributions = [EditPassLayer]()
         for layer in layers where layer.weight > 0 {
             let image = stills[layer.clip].image
-            if let data = stills[layer.clip].layers.first?.data { contributions.append((data, Float(layer.weight))) }
-            timeline.allSpans[layer.clip].composite(image, weight: layer.weight, into: &pixels)
+            let span = timeline.allSpans[layer.clip]
+            contributions.append(.init(stills[layer.clip].layers.first?.data, Float(layer.weight), track: span.videoTrack))
+            span.composite(image, weight: layer.weight, into: &pixels)
         }
         return EditPicture(image: HDRFrame(width: w, height: h, pixels: pixels), layers: contributions)
     }

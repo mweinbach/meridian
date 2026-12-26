@@ -126,6 +126,80 @@ final class EditPassTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(saved.channels["R"])[center], 0.25 * (1 + share), accuracy: 0.001)
     }
 
+    func testIndependentTrackPassesFollowPositionScaleAndOcclusion() throws {
+        let root = try folder(), game = try stage()
+        let bottom = EditClip(sequence: "scene", shot: "A")
+        let upper = EditClip(sequence: "scene", shot: "B")
+        let master = CompositeStack(layers: [
+            CompositeLayer(mask: CompositeMask(objects: ["far"], depth: .init(near: 4, far: 6)),
+                           kind: .exposure(.init(stops: 1)))
+        ])
+        let inset = EditVideoClip(clip: upper, at: 0, position: [0.625, 0.5], scale: 0.5)
+        try game.setEdit(Edit(clips: [bottom], grade: master, videoTracks: [inset]), named: "cut")
+        let inside = center + 4, outside = center - 6
+        let player = try EditPlayer(game, edit: "cut")
+        let settings = try RenderSettings(width: 32, height: 18)
+        let preview = try player.picture(probe, settings: settings, display: false)
+        XCTAssertEqual(preview.pixels[inside].x, 0.5, accuracy: 0.001)
+        XCTAssertEqual(preview.pixels[center].x, 0.25, accuracy: 0.001)
+        for timed in [false, true] {
+            let name = timed ? "timed" : "stepped"
+            var item = job(name + ".####.exr")
+            if timed { item.shutterSamples = 2; item.shutter = 180 }
+            _ = try RenderSequence.render(item.plan(), base: root, live: game, renderer: probe)
+            let result = try read(name + ".0003.exr", in: root).extractCompositeInputs()
+            let far = result.passes.coverage(of: "far"), near = result.passes.coverage(of: "near")
+            XCTAssertEqual(far[inside], 1)
+            XCTAssertEqual(near[inside], 0)
+            XCTAssertEqual(result.passes.depth[inside], 7, accuracy: 0.01)
+            XCTAssertEqual(result.frame.pixels[inside].x, 0.5, accuracy: 0.001)
+            XCTAssertEqual(far[center], 0)
+            XCTAssertEqual(near[center], 0)
+            XCTAssertEqual(result.passes.depth[center], PassFrame.background)
+            XCTAssertEqual(near[outside], 1)
+            XCTAssertEqual(result.passes.depth[outside], 2, accuracy: 0.01)
+        }
+    }
+
+    func testIndependentTrackOpacityAttenuatesUnderlyingPasses() throws {
+        let root = try folder(), game = try stage()
+        let bottom = EditClip(sequence: "scene", shot: "A")
+        let upper = EditClip(sequence: "scene", shot: "B")
+        for opacity: Float in [1, 0.25] {
+            let video = EditVideoClip(clip: upper, at: 0, opacity: opacity)
+            try game.setEdit(Edit(clips: [bottom], videoTracks: [video]), named: "cut")
+            let item = job("over.####.exr")
+            _ = try RenderSequence.render(item.plan(), base: root, live: game, renderer: probe)
+            let result = try read("over.0003.exr", in: root).extractCompositeInputs()
+            XCTAssertEqual(result.passes.coverage(of: "near")[center], 1 - opacity)
+            XCTAssertEqual(result.passes.coverage(of: "far")[center], opacity)
+            XCTAssertEqual(result.passes.depth[center], opacity == 1 ? 7 : 2, accuracy: 0.01)
+        }
+    }
+
+    func testTrackMotionAndLightingUseVisiblePicturePixels() throws {
+        var base = PassFrame(width: 4, height: 2)
+        base.depth = Array(repeating: 8, count: 8)
+        base.motion = Array(repeating: V2(1, 0), count: 8)
+        base.albedo = Array(repeating: V3(repeating: 1), count: 8)
+        var top = base
+        top.depth = Array(repeating: 3, count: 8)
+        top.motion = Array(repeating: V2(4, -2), count: 8)
+        top.albedo = (0..<8).map { V3(Float($0), 0, 0) }
+        let inset = EditVideoClip(clip: EditClip(sequence: "inset"), at: 0, position: [0.75, 0.25], scale: 0.5)
+        let film = EditVideoClip(clip: EditClip(video: "plate"), at: 0, track: 2)
+        var exposure = EditPassExposure(master: nil, requested: [.albedo, .motion, .depth])
+        exposure.add([.init(base, 1), .init(top, 0.5, track: inset), .init(nil, 0.5, track: film)], weight: 1)
+        let result = try XCTUnwrap(exposure.finish())
+        XCTAssertEqual(result.albedo[0], V3(repeating: 0.5))
+        // Inset pixels 2 and 3 sample source pixels 5 and 7. The movie covers half of each.
+        XCTAssertEqual(result.albedo[2], V3(1.5, 0.25, 0.25))
+        XCTAssertEqual(result.albedo[3], V3(2, 0.25, 0.25))
+        XCTAssertEqual(result.motion[2], V2(2, -1))
+        XCTAssertEqual(result.motion[0], V2(1, 0))
+        XCTAssertEqual(result.depth, [8, 8, 3, 3, 8, 8, 8, 8])
+    }
+
     func testMaskIntersectionUsesMatchingSourceAndTheWholeShutter() throws {
         let settings = try RenderSettings(width: 16, height: 16)
         let input = HDRFrame(width: 16, height: 16, pixels: Array(repeating: V3(repeating: 1), count: 256))
@@ -143,8 +217,8 @@ final class EditPassTests: XCTestCase {
                                  (CompositeMask(objects: ["hero"], depth: ramp), 1)] {
             let grade = CompositeStack(layers: [CompositeLayer(mask: mask, kind: .exposure(ExposureGrade(stops: 1)))])
             var frame = EditPassExposure(master: grade)
-            frame.add([(a, 0.5), (b, 0.5)], weight: 1)
-            frame.add([(b, 1)], weight: 1)
+            frame.add([.init(a, 0.5), .init(b, 0.5)], weight: 1)
+            frame.add([.init(b, 1)], weight: 1)
             XCTAssertNil(frame.finish())
             let result = try frame.grade(input, settings: settings, frameIndex: 0, assetRoot: nil)
             XCTAssertEqual(result.pixels[0].x, expected, accuracy: 0.00001)
@@ -163,7 +237,7 @@ final class EditPassTests: XCTestCase {
             return p
         }
         for id: UInt32 in [4, 2, 3, 1, 7, 7] {
-            data.add([(sample(id, id == 7 ? 2 : 8), 0.75)], weight: 1)
+            data.add([.init(sample(id, id == 7 ? 2 : 8), 0.75)], weight: 1)
         }
         let result = try XCTUnwrap(data.finish())
         XCTAssertEqual(result.matte.map(\.id), [7, 1, 2, 3])
