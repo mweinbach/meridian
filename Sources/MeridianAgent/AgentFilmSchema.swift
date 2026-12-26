@@ -79,7 +79,9 @@ extension MCPServer {
             return ["type": .string("object"), "additionalProperties": .bool(false), "properties": .object([
                 "rate": .object(number(1, 16, integer: true)), "substeps": .object(number(1, 16, integer: true)),
                 "velocityIterations": .object(number(1, 64, integer: true)), "positionIterations": .object(number(1, 48, integer: true)),
-                "liquidIterations": .object(knob), "fabricSubsteps": .object(knob)])]
+                "liquidIterations": .object(knob), "fabricSubsteps": .object(knob),
+                "deformableSubsteps": .object(number(1, 64, integer: true)),
+                "deformableBudget": .object(number(1, 6400, integer: true))])]
         default: return nil
         }
     }

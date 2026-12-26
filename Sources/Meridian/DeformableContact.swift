@@ -1,5 +1,44 @@
 import Foundation
 
+/// Consecutive mesh particles usually share a patch. Grouping 16 swept
+/// boxes per leaf keeps the index small and refits it without another sort.
+/// Restore particle order after traversal for the Gauss-Seidel solve.
+struct DeformableParticleTree {
+    private static let blockSize = 16
+    private var tree = BoundsTree()
+    private var lows = [D3](), highs = [D3]()
+    private var count = 0
+
+    mutating func update(_ old: [D3], _ current: [D3]) {
+        count = current.count
+        let blocks = (count + Self.blockSize - 1) / Self.blockSize
+        if lows.count != blocks {
+            lows = [D3](repeating: .zero, count: blocks)
+            highs = [D3](repeating: .zero, count: blocks)
+        }
+        for block in 0..<blocks {
+            let first = block * Self.blockSize
+            var low = current[first], high = low
+            for i in first..<min(count, first + Self.blockSize) {
+                low = pointwiseMin(low, pointwiseMin(old[i], current[i]))
+                high = pointwiseMax(high, pointwiseMax(old[i], current[i]))
+            }
+            lows[block] = low
+            highs[block] = high
+        }
+        if tree.items.count == blocks { tree.refit(low: lows, high: highs) }
+        else { tree = BoundsTree(low: lows, high: highs) }
+    }
+
+    func query(_ low: D3, _ high: D3, into indices: inout [Int]) {
+        tree.overlapping(low, high) { block in
+            let first = block * Self.blockSize
+            indices.append(contentsOf: first..<min(count, first + Self.blockSize))
+        }
+        indices.sort()
+    }
+}
+
 /// One collider near a deformable for one tick: its shape, and the path it
 /// took to where the rigid step left it, so that each substep sees it where
 /// it was at that moment.
@@ -92,7 +131,7 @@ extension DeformableSolver {
     /// speeds are known.
     mutating func collide(_ frame: inout DeformableFrame, h: Double) {
         let skin = settings.resolvedThickness, own = settings.resolvedFriction, n = x.count
-        let trackFaces = rig.kind != .rope && !triangles.isEmpty && !frame.colliders.isEmpty
+        let trackFaces = (rig.kind == .rope || !triangles.isEmpty) && !frame.colliders.isEmpty
         if trackFaces && faceColliderStamp.count != n {
             faceColliderStamp = [UInt32](repeating: 0, count: n)
             faceColliderGen = 0
@@ -107,15 +146,33 @@ extension DeformableSolver {
             baseGen = faceColliderGen
             faceColliderGen &+= need
         }
+        let indexed = n >= 1024 && frame.colliders.count >= 4
+        if indexed { particleTree.update(prior, x) }
+        var candidates = [Int]()
         for c in frame.colliders.indices {
             let collider = frame.colliders[c], body = collider.body
             let mu = (own * collider.friction).squareRoot(), carried = collider.linear * h
             let near = collider.reach + skin, surface = body.triangleSurface
             let taker = collider.mass.map { frame.masses[$0] }
             let stamp = (baseGen &+ UInt32(c) &+ 1) == 0 ? 1 : (baseGen &+ UInt32(c) &+ 1)
-            for i in 0..<n where weight[i] > 0 {
+            if indexed {
+                candidates.removeAll(keepingCapacity: true)
+                let pad = D3(repeating: skin + h * collider.angular.norm * collider.reach)
+                let extent = body.extent + pad
+                let other = body.position - carried
+                let low = pointwiseMin(body.position, other) - extent
+                let high = pointwiseMax(body.position, other) + extent
+                particleTree.query(low, high, into: &candidates)
+            }
+            let visits = indexed ? candidates.count : n
+            particleVisits += visits
+            for k in 0..<visits {
+                let i = indexed ? candidates[k] : k
+                guard weight[i] > 0 else { continue }
                 if let exempt = collider.exempt, i < exempt.count, exempt[i] { continue }
-                let p = x[i], start = prior[i] + carried, move = p - start
+                let p = x[i]
+                let start = collider.angular == .zero ? prior[i] + carried : Self.carried(prior[i], by: collider, h: h)
+                let move = p - start
                 let moved = move.norm, offset = p - body.position, far = near + moved
                 guard (offset * offset).sum() <= far * far else { continue }
                 let found = surface.map { body.meshTouch($0, from: start, to: p, skin: skin) }

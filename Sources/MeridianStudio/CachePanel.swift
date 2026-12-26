@@ -83,7 +83,10 @@ struct CachePanel: View {
 
     private func quality(_ quality: SimulationQuality?) -> String {
         guard let quality, !quality.isExact else { return "scene quality" }
-        return "rate \(quality.rate ?? 1)×"
+        var summary = "rate \(quality.rate ?? 1)×"
+        if let steps = quality.deformableSubsteps { summary += ", \(steps) deformable steps" }
+        if let budget = quality.deformableBudget { summary += ", \(budget)k budget" }
+        return summary
     }
 }
 
@@ -100,6 +103,9 @@ struct CacheQualityFields: View {
             knob("Position iterations", \.positionIterations, 1...96, fallback: 10)
             knob("Liquid iterations", \.liquidIterations, 1...32, fallback: 4)
             knob("Fabric substeps", \.fabricSubsteps, 1...8, fallback: 2)
+            knob("Deformable substeps", \.deformableSubsteps, Deformable.substepRange, fallback: 8)
+            knob("Deformable budget", \.deformableBudget, 1...6400, fallback: 500, suffix: "k particle steps")
+                .help("Per interacting group per tick. Each body gets at least one substep.")
             if let problem {
                 Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(Ink.gold)
             }

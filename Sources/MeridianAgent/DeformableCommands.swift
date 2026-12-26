@@ -29,6 +29,7 @@ extension Catalog {
 
     static let deformableCommands: [String: Operation] = [
         "clothBody": Operation("Make an entity's mesh a cloth of any shape: a particle at each vertex, held together along the edges and resisting folds across them. It collides with every collider and with terrain, pushes dynamic bodies, and takes the wind. The entity needs a single mesh (cube, sphere, an OBJ or a shape) and no body. Fields given change an existing cloth; its particles stay where they are unless the mesh or the entity's place changes. Read deformableReport.", required: ["name"], deformableMaterial.merging([
+            "particleBudget": "maximum particles including tears, 1...100000, default 20000",
             "name": "entity ID", "density": "kilograms per square meter, 0.0001...1e5, default 0.3",
             "plasticYield": "strain threshold |L - L0| / L0 above which permanent deformation begins, 0...2; null keeps the cloth purely elastic",
             "plasticRate": "fraction of excess strain absorbed into rest lengths each 60 Hz tick, 0...1, default 0.25 when plasticYield is set",
@@ -47,6 +48,7 @@ extension Catalog {
             "endAttach": "true ties the last particle to endTo, a dynamic body, both ways"
         ]) { a, _ in a }),
         "softBody": Operation("Make an entity's closed mesh a soft solid: a jelly that squashes, bulges and recovers. Its surface is held like a cloth, the volume it encloses is kept, and the whole is drawn back to its rest shape. The mesh must be closed, with every edge shared by two triangles. Read deformableReport.", required: ["name"], deformableMaterial.merging([
+            "particleBudget": "maximum welded particles, 1...100000, default 20000",
             "name": "entity ID", "density": "kilograms per cubic meter, 0.0001...1e5, default 400",
             "stiffness": "how much of the way back to its rest shape it goes each tick, 0...1, default 0.25. Low wobbles, high is firm; ignored while shapeCompliance is set",
             "shapeCompliance": "XPBD shape-matching compliance in meters per newton, 0...1e6; when set, replaces stiffness with mass- and substep-independent shape matching",
@@ -92,6 +94,7 @@ extension Catalog {
         case "tearStrain": shape = number(0.01, 10)
         case "stiffness", "plasticRate": shape = number(0, 1)
         case "length": shape = number(1e-6, 8e5)
+        case "particleBudget": shape = integer(1, Deformable.maximumParticles)
         case "substeps": shape = integer(Deformable.substepRange.lowerBound, Deformable.substepRange.upperBound)
         case "segments": shape = ["type": .string("integer"), "minimum": .integer(1), "maximum": .integer(2048)]
         case "sides": shape = integer(3, 32)

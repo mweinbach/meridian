@@ -95,6 +95,21 @@ final class DeformableEditorTests: XCTestCase {
         XCTAssertNil(editor.entity?.deformable?.collisions, "on is the default")
     }
 
+    @MainActor func testDenseConversionSetsAnEditableParticleBudgetAndUndoesAsOneEdit() throws {
+        let editor = try Self.stage(segments: 141)
+        XCTAssertNil(editor.setDeformableKind(.cloth))
+        XCTAssertEqual(editor.entity?.deformable?.particleBudget, 20_164)
+        let field = DeformableRules.particleBudget
+        XCTAssertNotNil(editor.setDeformableField(field, 20_163))
+        XCTAssertNotNil(editor.setDeformableField(field, 21_000.5))
+        XCTAssertNil(editor.setDeformableField(field, 25_000))
+        XCTAssertEqual(editor.entity?.deformable?.particleBudget, 25_000)
+        editor.undo()
+        XCTAssertEqual(editor.entity?.deformable?.particleBudget, 20_164)
+        editor.undo()
+        XCTAssertNil(editor.entity?.deformable)
+    }
+
     @MainActor func testTheReportCountsParticlesConstraintsAndPins() throws {
         let editor = try Self.stage()
         editor.setDeformableKind(.cloth)

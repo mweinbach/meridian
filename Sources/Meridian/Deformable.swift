@@ -39,6 +39,8 @@ public struct Deformable: Codable, Equatable, Sendable {
     public var windResponse: Double?
     /// Solver steps per 60 Hz tick.
     public var substeps: Int?
+    /// Maximum welded particles, including cloth splits. Dense meshes opt in explicitly.
+    public var particleBudget: Int?
     /// False leaves the world out: no colliders, terrain or bodies.
     public var collisions: Bool?
     /// Particles against the body's own triangles, or a rope's own segments.
@@ -68,7 +70,7 @@ public struct Deformable: Codable, Equatable, Sendable {
                 rope: DeformableRope? = nil, shapeCompliance: Double? = nil, wobbleDamping: Double? = nil,
                 rollResistance: Double? = nil, slideGrip: Double? = nil, collideOthers: Bool? = nil,
                 plasticYield: Double? = nil, plasticRate: Double? = nil, plasticLimit: Double? = nil,
-                tearStrain: Double? = nil) {
+                tearStrain: Double? = nil, particleBudget: Int? = nil) {
         self.kind = kind
         self.density = density
         self.thickness = thickness
@@ -86,6 +88,7 @@ public struct Deformable: Codable, Equatable, Sendable {
         self.gravity = gravity
         self.windResponse = windResponse
         self.substeps = substeps
+        self.particleBudget = particleBudget
         self.collisions = collisions
         self.selfCollision = selfCollision
         self.collideOthers = collideOthers
@@ -97,7 +100,7 @@ public struct Deformable: Codable, Equatable, Sendable {
         self.rope = rope
     }
 
-    public static let substepRange = 1...64, maximumParticles = 20_000, maximumPins = 64
+    public static let substepRange = 1...64, defaultParticleBudget = 20_000, maximumParticles = 100_000, maximumPins = 64
 
     var resolvedDensity: Double { density ?? (kind == .cloth ? 0.3 : (kind == .rope ? 0.1 : 400)) }
     var resolvedThickness: Double { thickness ?? (kind == .rope ? 0.02 : 0.01) }
@@ -106,6 +109,7 @@ public struct Deformable: Codable, Equatable, Sendable {
     var resolvedStiffness: Double { stiffness ?? 0.25 }
     var resolvedDamping: Double { damping ?? (kind == .cloth ? 0.6 : 0.3) }
     var resolvedFriction: Double { friction ?? 0.5 }
+    var resolvedParticleBudget: Int { particleBudget ?? Self.defaultParticleBudget }
     var resolvedSubsteps: Int { substeps ?? 8 }
     var resolvedPlasticRate: Double { plasticRate ?? 0.25 }
     var resolvedPlasticLimit: Double { plasticLimit ?? 0.5 }
@@ -119,6 +123,7 @@ public struct Deformable: Codable, Equatable, Sendable {
               within(friction, 0...4), within(gravity, -10...10), within(windResponse, 0...10),
               within(plasticYield, 0...2), within(plasticRate, 0...1), within(plasticLimit, 0...5),
               within(tearStrain, 0.01...10),
+              (1...Self.maximumParticles).contains(resolvedParticleBudget),
               substeps.map(Self.substepRange.contains) ?? true,
               (pins?.count ?? 0) <= Self.maximumPins, pins?.allSatisfy(\.isValid) != false else { return false }
         // Options of another kind are refused, so a typo cannot silently do nothing.
@@ -127,7 +132,7 @@ public struct Deformable: Codable, Equatable, Sendable {
                              || slideGrip != nil) { return false }
         if kind == .rope && (plasticYield != nil || plasticRate != nil || plasticLimit != nil) { return false }
         if kind == .soft && tearStrain != nil { return false }
-        return kind == .rope ? rope?.isValid == true : rope == nil
+        return kind == .rope ? rope?.isValid == true && particleBudget == nil : rope == nil
     }
 
     /// Changes that keep the particles: the material, not the topology.
@@ -261,7 +266,7 @@ public struct DeformableState: Codable, Equatable, Sendable {
         }
         let stretchCount: Int, bendCount: Int, particleCount: Int
         if let splits {
-            guard !splits.isEmpty, rig.count + splits.count <= Deformable.maximumParticles,
+            guard !splits.isEmpty, rig.count + splits.count <= rig.particleBudget,
                   let topology = DeformableTopology.replay(rig, splits: splits) else { return false }
             stretchCount = topology.stretch.count
             bendCount = topology.bend.count

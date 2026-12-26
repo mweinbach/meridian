@@ -36,14 +36,16 @@ enum DeformableRules {
 
         func value(_ settings: Deformable) -> Double? {
             if let path { return settings[keyPath: path] }
-            return settings.substeps.map(Double.init)
+            return (key == "particleBudget" ? settings.particleBudget : settings.substeps).map(Double.init)
         }
 
         func setting(_ settings: Deformable, to value: Double?) -> Deformable {
             var next = settings
             // A value equal to the default is stored as absent, so the saved scene stays small.
             let stored = (clearAtDefault && value == defaults(settings.kind)) ? nil : value
-            if let path { next[keyPath: path] = stored } else { next.substeps = stored.map { Int($0) } }
+            if let path { next[keyPath: path] = stored }
+            else if key == "particleBudget" { next.particleBudget = stored.map { Int($0) } }
+            else { next.substeps = stored.map { Int($0) } }
             return next
         }
     }
@@ -89,6 +91,11 @@ enum DeformableRules {
                                range: -10...10, whole: false, defaults: { _ in 1 }, path: \.gravity) }
     static var wind: Field { Field(key: "wind", label: "Wind response · ×", help: "Multiple of the wind's force. 0 also removes air drag.",
                             range: 0...10, whole: false, defaults: { _ in 1 }, path: \.windResponse) }
+    static var particleBudget: Field {
+        Field(key: "particleBudget", label: "Particle budget", help: "Maximum welded particles including tears. Dense meshes can be slow in live play.",
+              range: 1...Double(Deformable.maximumParticles), whole: true,
+              defaults: { _ in Double(Deformable.defaultParticleBudget) }, path: nil)
+    }
     static var substeps: Field { Field(key: "substeps", label: "Substeps per tick", help: "Solver steps in each 60 Hz tick. More holds shape better and costs more.",
                                 range: 1...64, whole: true, defaults: { _ in 8 }, path: nil) }
     static var shapeCompliance: Field { Field(key: "shapeCompliance", label: "Shape give · m/N", help: "Mass- and substep-independent XPBD shape compliance. Replaces firmness while enabled.",
@@ -121,6 +128,7 @@ enum DeformableRules {
         var list = [density(kind), thickness(kind), stretch, bend]
         if kind == .soft { list += [firmness, pressure, volumeGive] }
         list += [damping, friction, gravity, wind, substeps]
+        if kind != .rope { list.append(particleBudget) }
         return list
     }
 
@@ -129,7 +137,10 @@ enum DeformableRules {
         guard value.isFinite, field.range.contains(value) else {
             return "\(field.label.components(separatedBy: " · ").first ?? field.label) takes \(shown(field.range.lowerBound)) to \(shown(field.range.upperBound))."
         }
-        if field.whole && value.rounded() != value { return "Substeps is a whole number from 1 to 64." }
+        if field.whole && value.rounded() != value {
+            let label = field.key == "substeps" ? "Substeps" : field.label
+            return "\(label) is a whole number from \(Int(field.range.lowerBound)) to \(Int(field.range.upperBound))."
+        }
         return nil
     }
 
@@ -163,6 +174,7 @@ enum DeformableRules {
             settings.volumeCompliance = nil
         }
         if kind == .rope {
+            settings.particleBudget = nil
             settings.plasticYield = nil
             settings.plasticRate = nil
             settings.plasticLimit = nil
@@ -195,7 +207,7 @@ enum DeformableRules {
         case .noMesh: return "A \(thing) is made from a single mesh. A model with parts or bones cannot be one."
         case .noTriangles: return "This mesh has no triangle with any area to make a \(thing) from."
         case .tooManyParticles(let n):
-            return "This mesh has \(n.formatted()) distinct points; a \(thing) takes at most \(Deformable.maximumParticles.formatted()). Use a simpler mesh."
+            return "This mesh has \(n.formatted()) distinct points. Raise the particle budget or use a simpler mesh (maximum \(Deformable.maximumParticles.formatted()))."
         case .open:
             return "A soft body needs a closed mesh that encloses a volume, and this one has holes or loose edges. Use cloth for an open mesh."
         case .pinOutOfRange: return "A pin holds a point the mesh no longer has. Release that pin first."

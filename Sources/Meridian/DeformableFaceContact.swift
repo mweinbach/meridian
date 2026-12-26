@@ -24,7 +24,7 @@ struct DeformableFaceStrike {
     let key: DeformableFaceKey
 }
 
-private struct FaceHit {
+struct FaceHit {
     let u, v, w: Double
     /// Unit vector pointing from the rigid body toward the triangle.
     let normal: D3
@@ -38,15 +38,12 @@ private struct FaceHit {
 }
 
 extension DeformableSolver {
-    /// Deterministic triangle-vs-rigid-body collision pass for cloth and soft bodies.
-    /// Runs in `(deformableID, rigidID, triIndex)` order (`advanceDeformables` visits
-    /// deformables sorted by ID, and `frame.colliders` is sorted by entity ID).
-    /// Covers spheres, capsules, oriented boxes (all 8 corners and triangle edges),
-    /// cylinders, convex hulls, and compound hulls, for both static/kinematic and
-    /// dynamic rigid bodies. Zero overhead for ropes or scenes with no colliders.
+    /// Link interiors and cloth / soft faces share the weighted projection,
+    /// impulse exchange and Coulomb friction path. Visit in collider and element order.
     mutating func collideFaces(_ frame: inout DeformableFrame, h: Double, stampBase: UInt32) {
-        guard rig.kind != .rope, !triangles.isEmpty, !frame.colliders.isEmpty else { return }
-        let triCount = triangles.count / 3
+        let rope = rig.kind == .rope
+        let triCount = rope ? stretch.count : triangles.count / 3
+        guard triCount > 0, !frame.colliders.isEmpty else { return }
         let skin = settings.resolvedThickness
         let own = settings.resolvedFriction
         let isSoft = rig.kind == .soft
@@ -74,7 +71,6 @@ extension DeformableSolver {
         for c in frame.colliders.indices {
             let collider = frame.colliders[c]
             let body = collider.body
-            if body.triangleSurface != nil { continue }
             let ext = body.extent
             let linMove = (collider.linear * h).absolute
             let angPad = collider.angular.norm * h * collider.reach
@@ -89,9 +85,8 @@ extension DeformableSolver {
         }
         guard !active.isEmpty else { return }
 
-        // Build a triangle bounds tree only for dense meshes hit by several colliders;
-        // otherwise scan triangles directly in ascending `triIndex` order.
-        let useTree = triCount > 512 && active.count >= 4
+        // Sort once, then refit the nodes to the moving triangles each substep.
+        let useTree = !rope && triCount > 512 && active.count >= 4
         var tree: BoundsTree?
         var candidates = [Int]()
         if useTree {
@@ -106,7 +101,12 @@ extension DeformableSolver {
                 faceLows[ti] = pointwiseMin(pointwiseMin(pa, pb), pc)
                 faceHighs[ti] = pointwiseMax(pointwiseMax(pa, pb), pc)
             }
-            tree = BoundsTree(low: faceLows, high: faceHighs)
+            if faceTree.items.count == triCount {
+                faceTree.refit(low: faceLows, high: faceHighs)
+            } else {
+                faceTree = BoundsTree(low: faceLows, high: faceHighs)
+            }
+            tree = faceTree
             candidates.reserveCapacity(64)
         }
 
@@ -129,16 +129,19 @@ extension DeformableSolver {
             let cStamp = (stampBase &+ UInt32(cIndex) &+ 1) == 0 ? 1 : (stampBase &+ UInt32(cIndex) &+ 1)
 
             func processTriangle(_ ti: Int) {
+                faceVisits += 1
                 let k = ti * 3
-                let ia = Int(t[k])
-                let ib = Int(t[k + 1])
-                let ic = Int(t[k + 2])
+                if rope && !brokenStretch.isEmpty && brokenStretch[ti] { return }
+                let ia = rope ? ti : Int(t[k])
+                let ib = rope ? ti + 1 : Int(t[k + 1])
+                // A link uses just the first two barycentric weights.
+                let ic = rope ? ib : Int(t[k + 2])
                 // When all three vertices were already resolved against this exact convex
                 // collider in the particle pass, skip redundant face/edge double-counting.
                 let hitA = faceColliderStamp[ia] == cStamp
                 let hitB = faceColliderStamp[ib] == cStamp
                 let hitC = faceColliderStamp[ic] == cStamp
-                if hitA && hitB && hitC {
+                if hitA && hitB && hitC && body.triangleSurface == nil {
                     return
                 }
                 if let exempt {
@@ -156,43 +159,52 @@ extension DeformableSolver {
                 let tHigh = pointwiseMax(pointwiseMax(pa, pb), pc)
                 if tHigh.x < cLow.x || tHigh.y < cLow.y || tHigh.z < cLow.z { return }
 
-                let e1 = pb - pa
-                let e2 = pc - pa
-                let cross = e1.crossed(with: e2)
-                let area2 = cross.norm
-                guard area2 > 1e-12 else { return }
-                let unitN = cross / area2
-
-                // Outward-facing normal toward the rigid body (`-facing` pushes triangle away).
-                let qa = ia < prior.count ? prior[ia] : pa
-                let qb = ib < prior.count ? prior[ib] : pb
-                let qc = ic < prior.count ? prior[ic] : pc
-                let priorCross = (qb - qa).crossed(with: qc - qa)
-                let priorRef = priorCross.norm > 1e-12 ? priorCross : cross
-                let facing: D3
-                if isSoft {
-                    // Closed soft bodies are guaranteed outward-wound by `DeformableRig`.
-                    facing = unitN
-                } else {
-                    let centerSide = ((priorCenter - qa) * priorRef).sum()
-                    if abs(centerSide) > 1e-6 {
-                        facing = centerSide >= 0 ? unitN : -unitN
-                    } else {
-                        let curSide = ((body.position - pa) * unitN).sum()
-                        facing = curSide >= 0 ? unitN : -unitN
-                    }
-                }
-
                 hits.removeAll(keepingCapacity: true)
-                Self.detectTriangleRigid(
-                    pa: pa, pb: pb, pc: pc,
-                    hitA: hitA, hitB: hitB, hitC: hitC,
-                    qa: qa, priorRef: priorRef,
-                    facing: facing, isSoft: isSoft,
-                    body: body, collider: collider, h: h,
-                    skin: skin, maxPen: maxPen,
-                    into: &hits
-                )
+                if let mesh = body.triangleSurface {
+                    Self.meshHits(mesh, collider: collider, h: h, skin: skin,
+                                  start: (prior[ia], prior[ib], prior[ic]), end: (pa, pb, pc), rope: rope, into: &hits)
+                } else if rope {
+                    if let hit = Self.linkHit(collider, h: h, skin: skin, from: prior[ia], prior[ib], to: pa, pb) {
+                        hits.append(hit)
+                    }
+                } else {
+                    let e1 = pb - pa
+                    let e2 = pc - pa
+                    let cross = e1.crossed(with: e2)
+                    let area2 = cross.norm
+                    guard area2 > 1e-12 else { return }
+                    let unitN = cross / area2
+
+                    // Outward-facing normal toward the rigid body (`-facing` pushes triangle away).
+                    let qa = ia < prior.count ? prior[ia] : pa
+                    let qb = ib < prior.count ? prior[ib] : pb
+                    let qc = ic < prior.count ? prior[ic] : pc
+                    let priorCross = (qb - qa).crossed(with: qc - qa)
+                    let priorRef = priorCross.norm > 1e-12 ? priorCross : cross
+                    let facing: D3
+                    if isSoft {
+                        // Closed soft bodies are guaranteed outward-wound by `DeformableRig`.
+                        facing = unitN
+                    } else {
+                        let centerSide = ((priorCenter - qa) * priorRef).sum()
+                        if abs(centerSide) > 1e-6 {
+                            facing = centerSide >= 0 ? unitN : -unitN
+                        } else {
+                            let curSide = ((body.position - pa) * unitN).sum()
+                            facing = curSide >= 0 ? unitN : -unitN
+                        }
+                    }
+
+                    Self.detectTriangleRigid(
+                        pa: pa, pb: pb, pc: pc,
+                        hitA: hitA, hitB: hitB, hitC: hitC,
+                        qa: qa, priorRef: priorRef,
+                        facing: facing, isSoft: isSoft,
+                        body: body, collider: collider, h: h,
+                        skin: skin, maxPen: maxPen,
+                        into: &hits
+                    )
+                }
                 guard !hits.isEmpty else { return }
 
                 let wa = weight[ia]
@@ -253,9 +265,9 @@ extension DeformableSolver {
                         x[ib] += db
                         x[ic] += dc
                         if mu > 0 {
-                            let dispA = x[ia] - qa
-                            let dispB = x[ib] - qb
-                            let dispC = x[ic] - qc
+                            let dispA = x[ia] - prior[ia]
+                            let dispB = x[ib] - prior[ib]
+                            let dispC = x[ic] - prior[ic]
                             let triDisp = dispA * hit.u + dispB * hit.v + dispC * hit.w
                             var slide = triDisp - surfVel * h
                             slide -= hit.normal * (slide * hit.normal).sum()
@@ -312,17 +324,17 @@ extension DeformableSolver {
                     press = -closing / denom
                     v[ia] = freeA + strike.normal * (press * strike.u * wa)
                     v[ib] = freeB + strike.normal * (press * strike.v * wb)
-                    v[ic] = freeC + strike.normal * (press * strike.w * wc)
+                    if ic != ib { v[ic] = freeC + strike.normal * (press * strike.w * wc) }
                     frame.masses[m].take(strike.normal * -press, at: strike.arm)
                 } else {
                     v[ia] = freeA
                     v[ib] = freeB
-                    v[ic] = freeC
+                    if ic != ib { v[ic] = freeC }
                 }
             } else {
                 v[ia] = freeA
                 v[ib] = freeB
-                v[ic] = freeC
+                if ic != ib { v[ic] = freeC }
             }
             if let existing = faceRubIndex[strike.key] {
                 faceRubs[existing] = (strike, faceRubs[existing].press + press)
@@ -456,7 +468,7 @@ extension DeformableSolver {
         ))
     }
 
-    private static func closestSegmentTriangle(
+    static func closestSegmentTriangle(
         _ s0: D3, _ s1: D3,
         _ pa: D3, _ pb: D3, _ pc: D3,
         facing: D3

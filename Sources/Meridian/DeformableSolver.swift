@@ -38,6 +38,12 @@ struct DeformableTether {
     let length: Double
     /// Set once the rope between them has been pulled straight this tick.
     var taut = false
+    /// Ordered support points sampled from the saved links each tick.
+    struct Guide {
+        let point: D3
+        let collider: Int
+    }
+    var guides = [Guide]()
 }
 
 /// Everything one tick reads from the world, sampled once on the game thread.
@@ -89,6 +95,10 @@ struct DeformableSolver {
     var faceRubs = [(strike: DeformableFaceStrike, press: Double)]()
     var faceRubIndex = [DeformableFaceKey: Int]()
     /// Scratch storage for triangle broadphase on dense deformables.
+    var faceTree = BoundsTree()
+    var particleTree = DeformableParticleTree()
+    /// Broad-phase work counts for offline profiling and regression tests.
+    var faceVisits = 0, particleVisits = 0
     var faceLows = [D3](), faceHighs = [D3]()
     /// Per-collider particle hit stamps for the current substep (populated in `collide`).
     var faceColliderStamp = [UInt32](), faceColliderGen: UInt32 = 0
@@ -212,6 +222,7 @@ struct DeformableSolver {
         }
         for tie in frame.attachments where tie.carried { weight[tie.particle] = 0 }
         prior = x
+        if !frame.tethers.isEmpty { routeTethers(&frame) }
         for _ in 0..<4 { for i in frame.tethers.indices { limit(&frame, i) } }
         blow(frame)
         sampleGround(frame)

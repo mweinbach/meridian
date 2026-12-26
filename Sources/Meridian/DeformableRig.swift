@@ -11,7 +11,10 @@ public enum DeformableFault: Error, Equatable, Sendable {
         case .noMesh: return "A cloth or a soft body needs a single mesh: a built-in, an OBJ or a shape, not a model."
         case .noTriangles: return "The mesh has no triangle with an area."
         case .tooManyParticles(let n):
-            return "The mesh has \(n) distinct vertices; a deformable takes at most \(Deformable.maximumParticles). Decimate it first."
+            if n > Deformable.maximumParticles {
+                return "The mesh has \(n) distinct vertices. Reduce it to \(Deformable.maximumParticles) or fewer."
+            }
+            return "The mesh has \(n) distinct vertices; raise particleBudget to at least \(n) (maximum \(Deformable.maximumParticles)) or simplify the mesh."
         case .open: return "A soft body needs a closed mesh: every edge shared by exactly two triangles, enclosing a volume."
         case .pinOutOfRange(let i): return "Pin vertex \(i) is not a vertex of the mesh or a particle of the rope."
         case .pinnedTwice(let i): return "Vertex \(i) is pinned by more than one pin."
@@ -37,6 +40,7 @@ struct DeformableRig: Sendable {
         var rest: Double
     }
     let kind: Deformable.Kind
+    let particleBudget: Int
     /// Rest places in the entity's axes at its world scale.
     let rest: [D3]
     let inverseMass: [Double]
@@ -78,7 +82,8 @@ struct DeformableRig: Sendable {
     /// A cloth or a soft body from the triangles of a mesh.
     init(_ settings: Deformable, mesh: Mesh, scale: V3) throws(DeformableFault) {
         let (welded, map) = Self.weld(mesh)
-        guard welded.count <= Deformable.maximumParticles else { throw .tooManyParticles(welded.count) }
+        particleBudget = settings.resolvedParticleBudget
+        guard welded.count <= particleBudget else { throw .tooManyParticles(welded.count) }
         let size = D3(scale)
         let rest = welded.map { D3($0) * size }
         var triangles = [Int32](), sourceTriangles = [Int32](), stretch = [Link](), bend = [Link]()
@@ -163,6 +168,7 @@ struct DeformableRig: Sendable {
     /// A rope: particles evenly along the path, each tied to the next and,
     /// to resist bending, to the one after.
     init(rope settings: Deformable, path: DeformableRope, scale: V3) {
+        particleBudget = path.segments + 1
         let size = D3(scale), corners = path.points.map { $0 * size }
         var lengths = [0.0]
         for (a, b) in zip(corners, corners.dropFirst()) { lengths.append(lengths.last! + (b - a).norm) }

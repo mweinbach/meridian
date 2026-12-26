@@ -110,6 +110,10 @@ Before and after, at 24 fps with a 180° shutter, are described under Measuremen
 - **The other knobs.** `substeps`, `velocityIterations`, `positionIterations`, `liquidIterations` and `fabricSubsteps` replace the scene's solver work separately.
 - **Liquids.** A scene's liquid may author 1…6 substeps and 1…8 iterations. Offline, a tank may run up to 96 substeps and 32 iterations (`liquidIterations` 1…32); saved scenes keep the authored limits.
 
+For general cloth, soft bodies and ropes the offline quality object takes two optional integers. `deformableSubsteps` (1…64) requests an absolute number of steps per tick. It is independent of `rate` so old bakes retain their authored deformable work. `deformableBudget` (1…6400) limits work in **thousands of particle integrations per tick** for each independent body or interacting group. The solver divides by the current particle count, rounds down, and always runs at least one shared substep. A budget below one pass still runs one pass. Contact density, memory and wall time can vary at the same budget. Both fields participate in cache identity.
+
+For example, a bake with `"quality":{"deformableSubsteps":8,"deformableBudget":50}` requests eight substeps. A 20,736-particle sheet gets two (41,472 integrations per tick). Studio exposes both settings in Offline quality. See [the dense bake fixture](../Examples/DeformableOffline.jsonl).
+
 Authored timing stays at 60 Hz. Keys, cues, sequence ticks, triggers and audio still advance once per tick, and the cache still holds one frame per tick. Quality applies only to the bake's own copy of the scene. It is not saved, gameplay never sees it, and a cache baked with it is never used as a stand-in for live play.
 
 ## Playing caches in game
