@@ -75,13 +75,14 @@ extension Entity {
         return child
     }
 
-    func resolved(in entities: [String: Entity], models: [String: Model] = [:], clock: PoseClock? = nil) -> Entity? {
-        var first = self
+    func resolved(in entities: [String: Entity], models: [String: Model] = [:], clock: PoseClock? = nil,
+                  localPoses: [String: Entity]? = nil) -> Entity? {
+        var first = localPoses?[id] ?? self
         clock?.place(&first)
         guard parent != nil else { return joint == nil ? first : nil }
         var path: [Entity] = [first]
         while let key = path.last?.parent {
-            guard path.count < 64, var ancestor = entities[key] else { return nil }
+            guard path.count < 64, var ancestor = localPoses?[key] ?? entities[key] else { return nil }
             clock?.place(&ancestor)
             path.append(ancestor)
         }

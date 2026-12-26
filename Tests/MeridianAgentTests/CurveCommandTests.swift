@@ -125,6 +125,30 @@ final class CurveCommandTests: XCTestCase {
         try send(#"{"op":"remove","name":"crate"}"#)
     }
 
+    func testAgentCanKeyAndReleaseACollider() throws {
+        try scene()
+        try send(#"{"op":"put","name":"ball","body":"dynamic","position":[0,3,0]}"#)
+        let target = #""sequence":"shot","target":"entity:ball""#
+        try send(#"{"op":"trackKey",\#(target),"path":"position","tick":0,"value":[0,3,0]}"#, ok: false)
+        try send(#"{"op":"trackKey",\#(target),"path":"physics.kinematic","tick":0,"value":1}"#)
+        try send(#"{"op":"trackKey",\#(target),"path":"physics.kinematic","tick":2,"value":0}"#)
+        try send(#"{"op":"trackKey",\#(target),"path":"position","tick":0,"value":[0,3,0],"interpolation":"linear"}"#)
+        try send(#"{"op":"trackKey",\#(target),"path":"position","tick":2,"value":[1,3,0]}"#)
+        try send(#"{"op":"director","action":"play","name":"shot"}"#)
+        try send(#"{"op":"step","ticks":3}"#)
+        let ball = try XCTUnwrap(session.game.worldEntity("ball"))
+        XCTAssertEqual(ball.position.x, 1.5, accuracy: 1e-6)
+        XCTAssertEqual(ball.velocity.x, 30, accuracy: 1e-6)
+        XCTAssertEqual(session.game.presentedEntity("ball")?.position, ball.position)
+    }
+
+    func testKeyedCollidersExample() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let script = try String(contentsOf: root.appendingPathComponent("Examples/KeyedColliders.jsonl"), encoding: .utf8)
+        for command in script.split(separator: "\n") { try send(String(command)) }
+    }
+
     func testConvertTrackAndMCPSchema() throws {
         try scene()
         try send(#"{"op":"cutscene","name":"walk","timeline":{"duration":60,"cameras":[{"tick":0,"position":[0,2,6]},{"tick":60,"position":[2,2,6]}],"actors":{"crate":[{"tick":0,"position":[0,1,0]},{"tick":60,"position":[3,1,0],"yaw":1}]}}}"#)

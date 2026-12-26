@@ -1,0 +1,16 @@
+{"op":"reset","terrain":false}
+{"op":"put","name":"Parcel","mesh":"cube","position":[0,3,0],"body":"dynamic","mass":2}
+{"op":"cutscene","name":"Throw","timeline":{"duration":60,"cameras":[{"tick":0,"position":[2,4,8]}]}}
+{"op":"trackKey","sequence":"Throw","target":"entity:Parcel","path":"physics.kinematic","tick":0,"value":1}
+{"op":"trackKey","sequence":"Throw","target":"entity:Parcel","path":"physics.kinematic","tick":12,"value":0}
+{"op":"trackKey","sequence":"Throw","target":"entity:Parcel","path":"position","tick":0,"value":[0,3,0],"interpolation":"linear"}
+{"op":"trackKey","sequence":"Throw","target":"entity:Parcel","path":"position","tick":12,"value":[2,3,0],"interpolation":"linear"}
+{"op":"director","action":"play","name":"Throw"}
+{"op":"step","ticks":12}
+{"op":"assert","path":"/entities/Parcel/position/0","min":1.99999,"max":2.00001}
+{"op":"assert","path":"/entities/Parcel/velocity/0","min":9.99999,"max":10.00001}
+{"op":"step","ticks":1}
+{"op":"assert","path":"/entities/Parcel/position/0","min":2.16665,"max":2.16668}
+{"op":"assert","path":"/entities/Parcel/position/1","max":2.99999}
+{"op":"world","name":"Parcel"}
+{"op":"presented","name":"Parcel"}

@@ -15,7 +15,7 @@ extension Catalog {
         "ragdoll": "actor whose ragdoll becomes a pose clip", "clip": "pose clip name, default <actor>.baked",
         "fit": "keyFit for the transform tracks: bezier (default), linear or tick for one key per tick",
         "tolerance": "poseTolerance for the ragdoll clip's key reduction",
-        "release": "default true: make the baked bodies non-simulating and key the clip"
+        "release": "true (default) removes baked colliders; false keeps rigid bodies and joints, keys physics.kinematic for the take and returns them to simulation on its final tick"
     ])
 }
 
