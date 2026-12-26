@@ -65,6 +65,124 @@ extension DeformableSolver {
         return body.inverseMass + (lever * body.inverseInertia(lever)).sum()
     }
 
+    /// Rebuild contact points in link order. A path through these supports
+    /// can be taut even when the straight distance between holders is short.
+    /// No wrap history is needed to resume a saved rope.
+    func routeTethers(_ frame: inout DeformableFrame) {
+        let skin = settings.resolvedThickness
+        let margin = skin + min(0.1 * skin, 0.002)
+        func particle(_ e: DeformableTether.End) -> Int {
+            switch e {
+            case .pin(let i): return frame.pins[i].particle
+            case .attachment(let i): return frame.attachments[i].particle
+            }
+        }
+        for k in frame.tethers.indices {
+            let tether = frame.tethers[k]
+            frame.tethers[k].guides.removeAll(keepingCapacity: false)
+            guard settings.collisions != false, !frame.colliders.isEmpty else { continue }
+            let first = particle(tether.a), last = particle(tether.b)
+            var guides = [DeformableTether.Guide]()
+            var hits = [FaceHit]()
+            for i in first..<last {
+                let a = x[i], b = x[i + 1]
+                var best: (hit: FaceHit, collider: Int)?
+                for j in frame.colliders.indices {
+                    let obstacle = frame.colliders[j]
+                    if let mask = obstacle.exempt, i + 1 < mask.count, mask[i] || mask[i + 1] { continue }
+                    let reach = obstacle.body.extent + D3(repeating: margin)
+                    let center = obstacle.body.position
+                    if (pointwiseMin(a, b) - center - reach).max() > 0 ||
+                        (center - pointwiseMax(a, b) - reach).max() > 0 { continue }
+                    hits.removeAll(keepingCapacity: true)
+                    if let mesh = obstacle.body.triangleSurface {
+                        Self.meshHits(mesh, collider: obstacle, h: 0, skin: margin,
+                                      start: (a, b, b), end: (a, b, b), rope: true, into: &hits)
+                    } else if let hit = Self.linkHit(obstacle, h: 0, skin: margin, from: a, b, to: a, b) {
+                        hits.append(hit)
+                    }
+                    for hit in hits where hit.depth > (best?.hit.depth ?? 0) { best = (hit, j) }
+                }
+                guard let best else { continue }
+                let hit = best.hit
+                let point = hit.onTriangle + hit.normal * (hit.depth + skin - margin)
+                if let previous = guides.last, (previous.point - point).norm < 1e-6 { continue }
+                if (point - x[first]).norm < 1e-6 || (point - x[last]).norm < 1e-6 { continue }
+                guides.append(.init(point: point, collider: best.collider))
+            }
+            frame.tethers[k].guides = guides
+        }
+    }
+
+    private struct RoutedConstraint {
+        var length = 0.0, inverse = 0.0, parting = 0.0
+        var loads = [(index: Int, force: D3, torque: D3)]()
+    }
+
+    /// The negative gradient of path length is one tangent at each end and
+    /// the difference of adjacent tangents at a guide. Sum contributions on
+    /// the same body before computing effective mass, including their torque.
+    private func routedConstraint(_ tether: DeformableTether, _ frame: DeformableFrame,
+                                  starts: [D3] = []) -> RoutedConstraint {
+        let a = end(frame, tether.a), b = end(frame, tether.b)
+        var route = RoutedConstraint()
+        var points = [a.point]
+        for guide in tether.guides {
+            let collider = frame.colliders[guide.collider]
+            var p = guide.point
+            if let m = collider.mass {
+                let mass = frame.masses[m]
+                p += mass.shift + mass.turn.crossed(with: p - mass.body.position)
+            }
+            points.append(p)
+        }
+        points.append(b.point)
+        var incoming = D3.zero
+        for i in points.indices {
+            var outgoing = D3.zero
+            if i + 1 < points.count {
+                let d = points[i + 1] - points[i], distance = d.norm
+                route.length += distance
+                if distance > 1e-10 { outgoing = d / distance }
+            }
+            let pull = outgoing - incoming
+            incoming = outgoing
+            let slot: Int?
+            if i == 0 || i == points.count - 1 {
+                let side = i == 0 ? tether.a : tether.b
+                switch side {
+                case .pin(let k):
+                    if !starts.isEmpty {
+                        let speed = (frame.pins[k].target - starts[k]) / Game.timeStep
+                        route.parting -= (speed * pull).sum()
+                    }
+                    slot = nil
+                case .attachment(let k): slot = frame.attachments[k].mass
+                }
+            } else {
+                let support = frame.colliders[tether.guides[i - 1].collider]
+                slot = support.mass
+                if slot == nil { route.parting -= (support.velocity(at: points[i]) * pull).sum() }
+            }
+            guard let slot else { continue }
+            let arm = points[i] - frame.masses[slot].body.position
+            let torque = arm.crossed(with: pull)
+            if let j = route.loads.firstIndex(where: { $0.index == slot }) {
+                route.loads[j].force += pull
+                route.loads[j].torque += torque
+            } else {
+                route.loads.append((slot, pull, torque))
+            }
+        }
+        for load in route.loads {
+            let m = frame.masses[load.index]
+            route.inverse += m.body.inverseMass * (load.force * load.force).sum()
+            route.inverse += (load.torque * m.body.inverseInertia(load.torque)).sum()
+            route.parting -= (load.force * (m.linear + m.ahead) + load.torque * m.angular).sum()
+        }
+        return route
+    }
+
     /// Hold two holders of a rope no further apart than the rope between
     /// them, where the tick ends. The distance a body is moved is an error
     /// of where the rigid step left it, to be made up over the next tick,
@@ -72,6 +190,22 @@ extension DeformableSolver {
     /// moment ago would push a swinging load along its path.
     func limit(_ frame: inout DeformableFrame, _ index: Int) {
         let tether = frame.tethers[index]
+        if !tether.guides.isEmpty {
+            let path = routedConstraint(tether, frame)
+            if path.length > tether.length * (1 - 5e-4) - 1e-4 { frame.tethers[index].taut = true }
+            guard path.length > tether.length, path.inverse > 1e-12 else { return }
+            let correction = (path.length - tether.length) / path.inverse
+            for load in path.loads {
+                let i = load.index, body = frame.masses[i].body
+                let shift = load.force * (body.inverseMass * correction)
+                let turn = body.inverseInertia(load.torque * correction)
+                frame.masses[i].shift += shift
+                frame.masses[i].turn += turn
+                frame.masses[i].kick += shift / Game.timeStep
+                frame.masses[i].twist += turn / Game.timeStep
+            }
+            return
+        }
         let a = end(frame, tether.a), b = end(frame, tether.b)
         let d = b.point - a.point, length = d.norm
         // Straight to within a hair counts as taut, or a load hanging still
@@ -111,6 +245,21 @@ extension DeformableSolver {
         }
         for _ in 0..<4 {
             for tether in frame.tethers where tether.taut {
+                if !tether.guides.isEmpty {
+                    let path = routedConstraint(tether, frame, starts: starts)
+                    var parting = path.parting
+                    for load in path.loads {
+                        parting -= (load.force * linear[load.index] + load.torque * angular[load.index]).sum()
+                    }
+                    guard parting > 0, path.inverse > 1e-12 else { continue }
+                    let impulse = parting / path.inverse
+                    for load in path.loads {
+                        let i = load.index, body = frame.masses[i].body
+                        linear[i] += load.force * (body.inverseMass * impulse)
+                        angular[i] += body.inverseInertia(load.torque * impulse)
+                    }
+                    continue
+                }
                 let a = end(frame, tether.a), b = end(frame, tether.b)
                 let d = b.point - a.point, length = d.norm
                 guard length > 1e-9 else { continue }

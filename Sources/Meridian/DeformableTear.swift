@@ -38,7 +38,7 @@ struct DeformableTopology: Sendable {
     /// Reconstruct a torn topology from saved splits, returning `nil` on any
     /// out-of-range, unsorted, empty or non-separating split.
     static func replay(_ rig: DeformableRig, splits: [DeformableSplit]) -> DeformableTopology? {
-        guard rig.kind == .cloth, rig.count + splits.count <= Deformable.maximumParticles else { return nil }
+        guard rig.kind == .cloth, rig.count + splits.count <= rig.particleBudget else { return nil }
         let triCount = rig.triangles.count / 3
         var topo = DeformableTopology(rig: rig)
         var incidence = [[Int]](repeating: [], count: rig.count)
@@ -208,7 +208,7 @@ extension DeformableSolver {
     }
 
     private mutating func tearCloth(limit: Double) {
-        guard x.count < Deformable.maximumParticles else { return }
+        guard x.count < rig.particleBudget else { return }
         var candidates = [(index: Int, strain: Double)]()
         for k in stretch.indices {
             let link = stretch[k]
@@ -259,7 +259,7 @@ extension DeformableSolver {
         var performed = 0
 
         for item in candidates {
-            if performed >= Self.maxSplitsPerSubstep || topo.particleCount >= Deformable.maximumParticles { break }
+            if performed >= Self.maxSplitsPerSubstep || topo.particleCount >= rig.particleBudget { break }
             let link = stretch[item.index]
             let u = Int(link.a), v = Int(link.b)
             if splitVertices.contains(u) || splitVertices.contains(v) { continue }

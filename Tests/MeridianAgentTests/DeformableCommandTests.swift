@@ -31,6 +31,18 @@ final class DeformableCommandTests: XCTestCase {
         try XCTUnwrap(value.at(path)?.number, path, file: file, line: line)
     }
 
+    func testParticleBudgetIsAuthoredValidatedAndCanBeCleared() throws {
+        try send(#"{"op":"put","name":"cover","position":[0,1,0]}"#)
+        try send(#"{"op":"clothBody","name":"cover","particleBudget":100001}"#, error: "particleBudget")
+        try send(#"{"op":"clothBody","name":"cover","particleBudget":7}"#, error: "particleBudget")
+        let made = try send(#"{"op":"clothBody","name":"cover","particleBudget":30000}"#)
+        XCTAssertEqual(try number(made, "/settings/particleBudget"), 30_000)
+        let replay = try send(#"{"op":"deformableReport","name":"cover"}"#)
+        XCTAssertEqual(try number(replay, "/state/particles"), 8)
+        let reset = try send(#"{"op":"clothBody","name":"cover","particleBudget":null}"#)
+        XCTAssertNil(try reset.at("/settings/particleBudget"))
+    }
+
     func testClothBodyMakesAMeshAClothPinsItAndReportsItsState() throws {
         try send(#"{"op":"shape","name":"sheet","kind":"plane","radius":1,"height":2,"segments":12}"#)
         try send(#"{"op":"put","name":"flag","mesh":"sheet","position":[0,3,0]}"#)

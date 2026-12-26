@@ -91,7 +91,7 @@ struct ColliderIndex {
         nodes[index].next = nodes.count
     }
 
-    func visit(_ game: Game, low: D3, high: D3, _ body: (Entity) -> Void) {
+    func visit(_ game: Game, low: D3, high: D3, sweep: Double = 0, _ body: (Entity) -> Void) {
         func intersects(_ a: D3, _ b: D3) -> Bool {
             a.x <= high.x && b.x >= low.x && a.y <= high.y && b.y >= low.y && a.z <= high.z && b.z >= low.z
         }
@@ -102,7 +102,7 @@ struct ColliderIndex {
             for j in node.range where intersects(fixed[j].low, fixed[j].high) { body(fixed[j].entity) }
             i += 1
         }
-        if let posed {
+        if let posed, sweep == 0 {
             for proxy in posed where intersects(proxy.low,proxy.high) { body(proxy.entity) }
             return
         }
@@ -110,7 +110,13 @@ struct ColliderIndex {
             guard let entity = game.worldEntity(id) else { continue }
             var r = D3(repeating: D3(entity.scale).norm * 0.5)
             if let collider = game.colliderShape(of: entity) { r = D3(repeating: collider.half.norm + collider.center.norm) }
-            if intersects(entity.position - r, entity.position + r) { body(entity) }
+            // A fast moving post can have cleared the entire query at
+            // both ends of the tick. Its bounding sphere covers rotation.
+            let travel = sweep > 0 ? Physics.inheritedMotion(entity, in: game.entities).linear * sweep : .zero
+            let start = entity.position - travel
+            if intersects(pointwiseMin(entity.position, start) - r, pointwiseMax(entity.position, start) + r) {
+                body(entity)
+            }
         }
     }
 }
