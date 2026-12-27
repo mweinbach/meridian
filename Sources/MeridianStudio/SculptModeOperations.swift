@@ -472,6 +472,7 @@ extension Editor {
 
     /// Show a filter or transform on the sculpt without keeping it.
     func previewSculpt(_ action: SculptAction) {
+        if sculptBench?.detailRecovery != nil { endSculptPreview(apply: false) }
         guard let mode = sculptMode, let bench = sculptBench, bench.session == nil else { return }
         if bench.preview == nil { bench.preview = game.sculpt(mode.name) }
         guard var surface = bench.preview else { return }
@@ -493,6 +494,14 @@ extension Editor {
             return
         }
         bench.preview = nil
+        if bench.detailRecovery != nil {
+            objectWillChange.send()
+            bench.detailRecovery = nil
+            if let mode = sculptMode {
+                do { try bench.setTints(mask: mode.showMask, groups: mode.showGroups) }
+                catch { report(error) }
+            }
+        }
         syncSculptBench()
         if apply, let action { sculptEdit(label, action) }
         invalidate()

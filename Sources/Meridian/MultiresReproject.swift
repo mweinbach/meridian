@@ -79,9 +79,9 @@ struct MultiresReprojectTarget: Sendable {
     /// True when a triangle belongs to a face touching a sharp/creased edge or split normal.
     let triSharp: [Bool]
 
-    init(sculpt: Sculpt) {
+    init(sculpt: Sculpt, smoothPatches: Bool = true) {
         let n = sculpt.vertexCount, m = sculpt.faceCount, top = sculpt.topology
-        let positions = sculpt.positions
+        let positions = (0..<n).map { sculpt.position($0) }
         var triangles: [SIMD3<Int32>] = []
         var triFace: [Int32] = [], triIsQuad: [Bool] = [], triMeanEdge: [Float] = []
         triangles.reserveCapacity(sculpt.triangleCount)
@@ -109,7 +109,7 @@ struct MultiresReprojectTarget: Sendable {
         }
         let tree = SurfaceTree(positions: positions, triangles: triangles)
         let vNorms = (0..<n).map { sculpt.normal($0) }
-        let limits = Self.sculptLimitPositions(sculpt, positions: positions)
+        let limits = smoothPatches ? Self.sculptLimitPositions(sculpt, positions: positions) : []
         self.init(tree: tree, vertexNormals: vNorms, sculpt: sculpt, polyMesh: nil,
                   triFace: triFace, triIsQuad: triIsQuad, triMeanEdge: triMeanEdge,
                   limitPositions: limits, triSharp: [])
@@ -516,8 +516,10 @@ extension MultiresSculpt {
         return try reproject(target: MultiresReprojectTarget(mesh: source), options: options)
     }
 
-    private mutating func reproject(target: MultiresReprojectTarget,
-                                    options: MultiresReprojectOptions) throws -> MultiresReprojectReport {
+    mutating func reproject(target: MultiresReprojectTarget,
+                            options: MultiresReprojectOptions,
+                            recovery: MultiresRecoveryOptions? = nil,
+                            inspectMatches: ((SculptArray<UInt8>) -> Void)? = nil) throws -> MultiresReprojectReport {
         let clock = ContinuousClock(), started = clock.now
         guard target.diagonal > 0, !target.tree.triangles.isEmpty else {
             throw ModelingError("The reprojection source has no visible extent")
@@ -576,10 +578,11 @@ extension MultiresSculpt {
                 }
             }
 
+            let pinned = try recovery.map { try recoveryPins(at: k, options: $0) }
             // Project each vertex independently in parallel.
             let deltas = SculptArray<V3>(count: n, .zero)
             let matched = SculptArray<UInt8>(count: n, 0)
-            let isCoarse = k <= 1
+            let isCoarse = k <= 1 || recovery?.maxDistance != nil
             sculptParallel((n + 511) / 512, grain: 4) { block in
                 for v in (block * 512)..<min(n, (block + 1) * 512) {
                     let nv = normals[v]
@@ -588,14 +591,17 @@ extension MultiresSculpt {
                     let e = edgeLens[v]
                     let reach = isCoarse ? globalReach : min(globalReach, max(e * 4.0, globalReach * 0.15))
                     guard let hit = target.match(point: p, normal: nv, reach: reach, minDot: minDot) else { continue }
-                    let goal = target.surfacePoint(for: hit, targetEdgeLength: e)
-                    deltas.base[v] = (goal - p) * blend
+                    // The checkpoint is the artist's actual displaced surface. Sampling
+                    // its limit patch again would round off isolated high-frequency edits.
+                    let goal = recovery == nil ? target.surfacePoint(for: hit, targetEdgeLength: e) : hit.position
+                    if pinned?[v] != 1 { deltas.base[v] = (goal - p) * blend }
                     matched.base[v] = 1
                 }
             }
 
             // Fill missed vertices from their matched 1-ring neighbors, up to 3 passes.
-            for pass in 0..<3 {
+            // New cuts and unmatched shells must not inherit a neighboring surface's detail.
+            for pass in 0..<(recovery == nil ? 3 : 0) {
                 let snap = SculptArray<V3>(count: n, .zero)
                 snap.base.update(from: deltas.base, count: n)
                 let snapHit = SculptArray<UInt8>(count: n, 0)
@@ -702,9 +708,7 @@ extension MultiresSculpt {
             }
 
             // Build displaced positions for level k and record tangent-space displacement.
-            let projected = SculptPages<V4>(count: n, padding: .zero) { v in
-                V4(smooth[v].xyz + deltas[v], 0)
-            }
+            let projected = multiresProjectedPositions(smooth, deltas: deltas)
             if k == 0 {
                 var pos = workingCage.positions
                 let map = hierarchy.sculptToCage
@@ -719,6 +723,7 @@ extension MultiresSculpt {
             prevPos = projected
 
             if k == endLevel {
+                inspectMatches?(matched)
                 var hitCount = 0, missCount = 0, clampCount = 0
                 for v in 0..<n {
                     if matched[v] == 1 { hitCount += 1 } else { missCount += 1 }

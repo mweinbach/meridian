@@ -79,6 +79,50 @@ final class MultiresCommandTests: XCTestCase {
         XCTAssertEqual(session.game.multires("clay")?.key, original.key)
     }
 
+    func testMultiresRecoveryPreviewUndoAndLegacyCheckpointAfterReopen() throws {
+        try send(#"{"op":"shape","name":"retopo","kind":"box"}"#)
+        try send(#"{"op":"multiresCreate","name":"clay","shape":"retopo","levels":2}"#)
+        try send(#"{"op":"multiresLevel","name":"clay","level":1}"#)
+        let saved = try XCTUnwrap(session.game.multires("clay")).key
+        try send(#"{"op":"sculptDynamicTopology","name":"clay","enabled":true,"topologyCheckpoint":"before"}"#)
+        try send(#"{"op":"multiresRecover","name":"clay","checkpoint":"before"}"#, ok: false)
+        try send(#"{"op":"sculptDynamicTopology","name":"clay","enabled":false}"#)
+        try send(#"{"op":"sculptCheckpoint","name":"clay","checkpoint":"plain"}"#)
+        _ = try session.game.writeSculpts(assetRoot: root)
+        let converted = try session.game.save()
+        session = try AgentSession(workspace: root)
+        try session.game.load(converted, assetRoot: root)
+        let edited = try XCTUnwrap(session.game.sculpt("clay")).key
+        try send(#"{"op":"multiresRecover","name":"clay","checkpoint":"plain"}"#, ok: false)
+        try send(#"{"op":"multiresRecover","name":"clay","checkpoint":"before","levels":0}"#, ok: false)
+        try send(#"{"op":"multiresRecover","name":"clay","checkpoint":"before","shape":"missing"}"#, ok: false)
+        let trial = try send(#"{"op":"multiresRecover","name":"clay","checkpoint":"before","shape":"retopo","levels":2,"maxDistance":0.4,"previewOnly":true}"#)
+        XCTAssertEqual(try trial.at("/previewOnly"), .bool(true))
+        XCTAssertEqual(try number(trial, "/recovery/sourceLevel"), 2)
+        XCTAssertGreaterThan(try number(trial, "/recovery/projected"), 0)
+        XCTAssertNotNil(try trial.at("/recovery/sourceMaxError"))
+        XCTAssertNil(session.game.multires("clay"))
+        XCTAssertEqual(session.game.sculpt("clay")?.key, edited)
+        let applied = try send(#"{"op":"multiresRecover","name":"clay","checkpoint":"before","shape":"retopo","levels":2,"maxDistance":0.4}"#)
+        XCTAssertEqual(try applied.at("/recovery"), try trial.at("/recovery"))
+        XCTAssertEqual(try number(applied, "/undoable"), 1)
+        let key = try XCTUnwrap(session.game.multires("clay")).key
+        try send(#"{"op":"sculptUndo","name":"clay"}"#)
+        XCTAssertEqual(session.game.sculpt("clay")?.key, edited)
+        XCTAssertNil(session.game.multires("clay"))
+        try send(#"{"op":"sculptRedo","name":"clay"}"#)
+        XCTAssertEqual(session.game.multires("clay")?.key, key)
+        _ = try session.game.writeSculpts(assetRoot: root)
+        let rebuilt = try session.game.save()
+        session = try AgentSession(workspace: root)
+        try session.game.load(rebuilt, assetRoot: root)
+        XCTAssertEqual(session.game.multires("clay")?.key, key)
+        XCTAssertEqual(session.game.sculptCheckpointNames("clay"), ["before", "plain"])
+        try send(#"{"op":"sculptRestore","name":"clay","checkpoint":"before"}"#)
+        XCTAssertEqual(session.game.multires("clay")?.key, saved)
+        XCTAssertEqual(session.game.multires("clay")?.activeLevel, 1)
+    }
+
     func testTopologyCommandsAtDifferentActiveLevels() throws {
         try send(#"{"op":"shape","name":"cage","kind":"box","edits":[{"kind":"unwrap"}]}"#)
         try send(#"{"op":"multiresCreate","name":"clay","shape":"cage","levels":2}"#)
