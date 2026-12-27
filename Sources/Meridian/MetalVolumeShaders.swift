@@ -11,7 +11,7 @@ struct VolumeParamsGPU: BitwiseCopyable, Sendable {
     var albedoAndScale: V4   // (r, g, b, densityScale)
     var tintAndEmit: V4      // (tint.r, tint.g, tint.b, emissionStrength)
     var tempAndAmbient: V4   // (minK, maxK, anisotropy, ambientDensity)
-    var noiseAndFlags: V4    // (noiseAmount, noiseScale, hasGrid, marchStepLimit)
+    var noiseAndFlags: V4    // (noiseAmount, noiseScale, 0 fog / 1 dense / 2 bricks, marchStepLimit)
 
     static let zero = VolumeParamsGPU(
         w2l0: .zero, w2l1: .zero, w2l2: .zero, gridAndStep: .zero,
@@ -70,7 +70,8 @@ struct VolumeBatchGPU: BitwiseCopyable, Sendable {
 final class MetalVolumeCache {
     private struct Entry {
         let revision: UInt64
-        let nx, ny, nz: Int
+        weak var storage: RenderVolumeStorage?
+        let sparse: Bool
         let texture: any MTLTexture
     }
 
@@ -135,19 +136,24 @@ final class MetalVolumeCache {
         for i in 0..<count {
             let vol = volumes[i]
             let hasGrid = vol.storage.gridNX > 1 || vol.storage.gridNY > 1 || vol.storage.gridNZ > 1 || vol.revision != 0
-            batch.set(i, VolumeParamsGPU(vol, hasGrid: hasGrid))
+            var params = VolumeParamsGPU(vol, hasGrid: hasGrid)
+            batch.set(i, params)
             guard hasGrid else { continue }
             seen.insert(vol.id)
-            let nx = vol.storage.gridNX, ny = vol.storage.gridNY, nz = vol.storage.gridNZ
-            if let existing = entries[vol.id],
-               existing.revision == vol.revision,
-               existing.nx == nx, existing.ny == ny, existing.nz == nz {
-                textures[i] = existing.texture
-                continue
+            // A seek or reset can reuse a revision with different grid contents.
+            if entries[vol.id]?.storage !== vol.storage || entries[vol.id]?.revision != vol.revision {
+                let atlas = SmokeBrickAtlas(vol.storage)
+                let tex = try make3DTexture(device: device, nx: atlas?.width ?? vol.storage.gridNX,
+                                           ny: atlas?.height ?? vol.storage.gridNY, nz: atlas?.depth ?? vol.storage.gridNZ,
+                                           data: atlas?.data ?? vol.storage.data)
+                entries[vol.id] = Entry(revision: vol.revision, storage: vol.storage, sparse: atlas != nil, texture: tex)
             }
-            let tex = try make3DTexture(device: device, nx: nx, ny: ny, nz: nz, data: vol.storage.data)
-            entries[vol.id] = Entry(revision: vol.revision, nx: nx, ny: ny, nz: nz, texture: tex)
-            textures[i] = tex
+            let entry = entries[vol.id]!
+            if entry.sparse {
+                params.noiseAndFlags.z = 2
+                batch.set(i, params)
+            }
+            textures[i] = entry.texture
         }
         if entries.count != seen.count {
             entries = entries.filter { seen.contains($0.key) }
@@ -393,11 +399,28 @@ float2 volIntersectBox(float3 o, float3 invD) {
     float3 tmax = max(t0, t1);
     return float2(max(tmin.x, max(tmin.y, tmin.z)), min(tmax.x, min(tmax.y, tmax.z)));
 }
+// Page table and 10^3 halo tiles share a single texture. Use the nominal
+// grid for all distances so dense and sparse marching have the same phase.
+float3 volAtlasUVW(constant VolumeParams &v, texture3d<float> tex, float3 uvw) {
+    uint3 dims = (uint3(v.gridAndStep.xyz) + 7u) / 8u;
+    float3 p = uvw * v.gridAndStep.xyz;
+    uint3 b = min(uint3(max(float3(0.0f), p)) / 8u, dims - 1u);
+    uint w = tex.get_width(), h = tex.get_height(), plane = w * h;
+    uint index = (b.z * dims.y + b.y) * dims.x + b.x;
+    uint2 entry = uint2(tex.read(uint3(index % w, (index / w) % h, index / plane)).rg);
+    if (entry.x == 0u) return float3(-1.0f);
+    uint slot = entry.x - 1u + entry.y * 1024u;
+    uint header = (dims.x * dims.y * dims.z + plane - 1u) / plane;
+    uint3 tile = uint3(slot % (w / 10u), (slot / (w / 10u)) % (h / 10u), slot / (plane / 100u));
+    float3 base = float3(tile * 10u + uint3(1u, 1u, header + 1u));
+    return (base + (p - float3(b * 8u))) / float3(w, h, tex.get_depth());
+}
 float2 volSample(constant VolumeParams &v, texture3d<float> tex, sampler s, float3 uvw) {
     if (any(uvw < 0.0f) || any(uvw > 1.0f)) return float2(0.0f);
     float2 dt = float2(0.0f);
     if (v.noiseAndFlags.z > 0.5f) {
-        dt = max(float2(0.0f), tex.sample(s, uvw, level(0.0f)).rg);
+        float3 coord = v.noiseAndFlags.z > 1.5f ? volAtlasUVW(v, tex, uvw) : uvw;
+        if (coord.x >= 0.0f) dt = max(float2(0.0f), tex.sample(s, coord, level(0.0f)).rg);
     }
     float amb = v.tempAndAmbient.w;
     if (amb > 0.0f) {
@@ -470,7 +493,7 @@ float3 volBlackbody(float temp, float minK, float maxK, float strength, float3 t
 }
 float4 volMarchOne(constant VolumeParams &v, texture3d<float> tex,
                    float3 origin, float3 dir, float tEnter, float tExit,
-                   float jitter, constant Frame &f, float3 skyUp, float3 skyDown) {
+                   float jitter, float fullSpan, constant Frame &f, float3 skyUp, float3 skyDown) {
     constexpr sampler volSampler(coord::normalized, address::clamp_to_edge, filter::linear);
     float3 oL = volTransformPoint(v, origin);
     float3 dL = volTransformVector(v, dir);
@@ -479,11 +502,14 @@ float4 volMarchOne(constant VolumeParams &v, texture3d<float> tex,
     float ds = v.gridAndStep.w / voxelRate;
     int steps = int(ceil(span / max(1e-5f, ds)));
     int maxSteps = int(v.noiseAndFlags.w);
+    bool fullSteps = fullSpan > 0.0f;
+    if (fullSteps) maxSteps = max(1, int(float(maxSteps) * span / fullSpan));
     if (steps > maxSteps) {
         steps = maxSteps;
         ds = span / float(steps);
     }
     if (steps <= 0) return float4(0.0f, 0.0f, 0.0f, 1.0f);
+    if (fullSteps) ds = span / float(steps);
 
     float densScale = v.albedoAndScale.w;
     float3 albedo = v.albedoAndScale.rgb;
@@ -510,9 +536,27 @@ float4 volMarchOne(constant VolumeParams &v, texture3d<float> tex,
 
     for (int i = 0; i < steps; ++i) {
         if (t >= tExit || trans < 1e-3f) break;
-        float stepLen = min(ds, tExit - t);
+        float stepLen = fullSteps ? ds : min(ds, tExit - t);
         float3 uvw = oL + dL * t;
-        float2 dt = volSample(v, tex, volSampler, uvw);
+        float2 dt;
+        if (v.noiseAndFlags.z > 1.5f && v.tempAndAmbient.w == 0.0f) {
+            float3 coord = volAtlasUVW(v, tex, saturate(uvw));
+            if (coord.x < 0.0f) {
+                // Visit the first regular sample at or immediately before
+                // the next brick boundary. A parallel axis has no crossing.
+                float3 p = saturate(uvw) * v.gridAndStep.xyz;
+                float3 delta = dL * v.gridAndStep.xyz * ds;
+                float3 edge = (floor(p / 8.0f) + step(float3(0.0f), delta)) * 8.0f;
+                float3 reach = select((edge - p) / delta, float3(1e6f), abs(delta) < 1e-8f);
+                int skip = clamp(int(min(512.0f, min(reach.x, min(reach.y, reach.z)))), 1, steps - i);
+                i += skip - 1;
+                t += ds * float(skip);
+                continue;
+            }
+            dt = max(float2(0.0f), tex.sample(volSampler, coord, level(0.0f)).rg);
+        } else {
+            dt = volSample(v, tex, volSampler, uvw);
+        }
         float sigmaT = dt.x * densScale;
         bool hasEmit = emitStr > 0.0f && dt.y > 0.04f;
         if (sigmaT > 1e-4f || hasEmit) {
@@ -616,12 +660,32 @@ float4 integrateVolumes(float3 origin, float3 dir, float tMin, float tMax, float
     float3 skyDown = max(float3(0.02f), skyUp * float3(0.45f, 0.44f, 0.40f));
     float3 accum = float3(0.0f);
     float trans = 1.0f;
-    for (uint h = 0u; h < hitCount; ++h) {
+    // Co-extensive media share an optical path, independent of entity order.
+    float start = hitEnter[0];
+    for (uint segment = 0u; segment < hitCount * 2u; ++segment) {
         if (trans < 1e-3f) break;
-        uint vi = hitIdx[h];
-        float4 r = volMarchOne(batch.items[vi], textures[vi], origin, dir, hitEnter[h], hitExit[h], jitter, f, skyUp, skyDown);
-        accum += r.rgb * trans;
-        trans *= r.a;
+        float end = tMax;
+        uint activeCount = 0u;
+        for (uint h = 0u; h < hitCount; ++h) {
+            if (hitEnter[h] > start) end = min(end, hitEnter[h]);
+            else if (hitExit[h] > start) { end = min(end, hitExit[h]); ++activeCount; }
+        }
+        if (end <= start) break;
+        float3 light = float3(0.0f);
+        float tr = 1.0f;
+        for (uint h = 0u; h < hitCount; ++h) {
+            if (hitEnter[h] > start || hitExit[h] <= start) continue;
+            uint vi = hitIdx[h];
+            float fullSpan = hitCount > 1u ? hitExit[h] - hitEnter[h] : 0.0f;
+            float4 r = volMarchOne(batch.items[vi], textures[vi], origin, dir, start, end, jitter, fullSpan, f, skyUp, skyDown);
+            float invEscape = activeCount > 1u && r.a <= 0.9999f ? -log(max(1e-8f, r.a)) / (1.0f - r.a) : 1.0f;
+            light += r.rgb * invEscape;
+            tr *= r.a;
+        }
+        if (activeCount > 1u && tr <= 0.9999f) light *= (1.0f - tr) / -log(max(1e-8f, tr));
+        accum += light * trans;
+        trans *= tr;
+        start = end;
     }
     return float4(accum, trans);
 }

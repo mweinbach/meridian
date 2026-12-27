@@ -131,7 +131,9 @@ extension Game {
                 time: now,
                 parallel: parallel && !smokeForceSingleThreaded
             )
-            smokeStates[id] = state
+            // Retain velocity and tick for a later restart. Once the last
+            // plume dies, the large projection and transport scratch can go.
+            smokeStates[id] = state.hasActiveContent ? state : state.checkpointState()
         }
     }
 
@@ -213,6 +215,11 @@ extension Game {
             ))
         }
         return result
+    }
+
+    /// Last transport pass without reducing the whole grid for the inspector.
+    public func smokeBrickReport(_ id: String) -> SmokeBrickReport? {
+        smokeStates[id]?.transportReport
     }
 
     /// Return diagnostic statistics for a named `SmokeVolume` entity.

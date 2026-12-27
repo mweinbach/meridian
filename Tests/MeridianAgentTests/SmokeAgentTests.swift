@@ -104,6 +104,28 @@ final class SmokeAgentTests: XCTestCase {
         XCTAssertFalse(try run(session, #"{"op":"smokeReport","name":"dom"}"#).ok)
     }
 
+    func testFireLightingAndVDBSequenceExport() throws {
+        let session = try AgentSession(workspace: workspace)
+        XCTAssertTrue(try run(session, #"{"op":"reset","terrain":false}"#).ok)
+        XCTAssertTrue(try run(session, #"{"op":"put","name":"dom","mesh":"cube","position":[0,0,0]}"#).ok)
+        XCTAssertTrue(try run(session, #"{"op":"setSmokeVolume","name":"dom","kind":"fire","fireLighting":"live","resolution":[8,8,8]}"#).ok)
+        XCTAssertEqual(session.game.entities["dom"]?.smokeVolume?.fireLighting, .live)
+        XCTAssertFalse(try run(session, #"{"op":"setSmokeVolume","name":"dom","fireLighting":"unknown"}"#).ok)
+        XCTAssertEqual(session.game.entities["dom"]?.smokeVolume?.fireLighting, .live)
+        XCTAssertTrue(try run(session, #"{"op":"setSmokeVolume","name":"dom","fireLighting":"offline"}"#).ok)
+        XCTAssertFalse(try run(session, #"{"op":"exportSmokeVDBSequence","name":"dom","path":"bad","firstTick":0,"lastTick":1}"#).ok)
+        XCTAssertFalse(try run(session, #"{"op":"exportSmokeVDBSequence","name":"dom","path":"../outside","firstTick":0,"lastTick":1}"#).ok)
+
+        let cache = workspace.appendingPathComponent("source.mcache")
+        try SimulationCache.bake(session.game, source: SimulationCacheSource(), frames: 3, to: cache)
+        let export = try run(session, #"{"op":"exportSmokeVDBSequence","name":"dom","path":"fields","cache":"source.mcache","firstTick":0,"lastTick":2,"every":2}"#)
+        XCTAssertTrue(export.ok)
+        XCTAssertEqual(try export.body.at("/result/frames"), .integer(2))
+        XCTAssertEqual(try export.body.at("/result/manifest"), .string("fields/manifest.json"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: workspace.appendingPathComponent("fields/manifest.json").path))
+        XCTAssertEqual(session.game.tick, 0)
+    }
+
     func testMCPSchemasAndReadOnlyAnnotations() throws {
         let session = try AgentSession(workspace: workspace)
         let server = MCPServer(session: session)
@@ -112,7 +134,7 @@ final class SmokeAgentTests: XCTestCase {
         let json = try JSONDecoder().decode(JSON.self, from: response)
         guard case .array(let tools) = try json.at("/result/tools") else { return XCTFail("Missing tools") }
 
-        for name in ["setSmokeVolume", "clearSmokeVolume", "setSmokeEmitter", "clearSmokeEmitter", "smokeReport", "smokeSample", "exportSmokeVDB"] {
+        for name in ["setSmokeVolume", "clearSmokeVolume", "setSmokeEmitter", "clearSmokeEmitter", "smokeReport", "smokeSample", "exportSmokeVDB", "exportSmokeVDBSequence"] {
             let tool = try XCTUnwrap(tools.first { try $0.at("/name") == .string(name) }, "Missing MCP tool \(name)")
             let ro = (name == "smokeReport" || name == "smokeSample")
             if name == "setSmokeVolume" {

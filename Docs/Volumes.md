@@ -22,6 +22,32 @@ Use the default `32x32x32` for layout and timing. For an offline bake, put extra
 
 Use a simulation bake for long shots. The solver reuses the previous velocity planes after advection for vorticity and force fields. Above 1,048,576 cells the pressure solve skips cells beyond the reach of its current red-black iteration. This saves work on localized plumes. A fully active domain can still require a full sweep each iteration. Ordinary grids keep their original pressure sweeps.
 
+### Sparse scalar transport
+
+Domains with at least 32,768 cells index density, temperature and fuel in
+8×8×8 bricks. The two MacCormack passes visit occupied bricks and their
+26 neighbors. Fast backtraces can pull donors from outside that halo, so
+the work list also includes destinations whose previous face velocities
+can cross it. Empty donors contribute zero. When at least half the cells
+need work, a dense pass uses the same CPU interpolation and clamping.
+
+The correction scratch is one Float per scheduled cell, shared across all
+three fields. The forward pass borrows divergence storage. Carried planes,
+MAC faces, solids, diffusion and pressure stay row-major. The scene and
+pressure budgets above apply even to a narrow plume. Empty domains retain
+their velocity for a restart and shed solver scratch. Checkpoints store no
+topology. The next tick rebuilds it directly from the restored values.
+
+After the second active tick, `smokeReport.scalarWork` and the running Studio
+inspector show occupancy, transport work including the halo and correction
+scratch. The solver memory figure is still a conservative allocation budget.
+Metal renderers use a paged RG16F atlas when it fits in less space than the
+dense texture. The first slices index 8³ tiles with one filtered border voxel
+on each face. Empty pages skip straight to a brick boundary on primary
+marchers without ambient fog. Fog noise, dense grids and portable CPU
+sampling remain supported. Metal accelerates rendering. Simulation and
+cache continuation use the same 60 Hz CPU reference on every platform.
+
 ## Solver Pipeline
 
 Each 60 Hz tick runs deterministically on a MAC staggered grid (`u`, `v`, `w` faces; cell-centered `density`, `temperature`, `fuel`, `pressure`, `divergence`, `solid`). Parallel sweeps split across fixed Z-slice blocks with no race conditions, yielding identical bytes on 1 and N threads.
@@ -40,6 +66,26 @@ Live `(density, temperature)` fields are packed to IEEE-754 RG16F on a `RenderVo
 ## Rendering
 
 All five renderers (Software raster, Metal raster, Metal 4 raster, CPU path tracer, and Metal path tracer) share the same Henyey-Greenstein phase function, physical blackbody emission curve (Kelvin to linear Rec.709 RGB with smooth fade to zero below threshold), 3D fBM fog noise, short secondary shadow march toward the sun (8 steps), sky ambient fill with upward self-occlusion, and up to 4 nearest local point lights. Rasterizers clamp each ray to scene depth before compositing with premultiplied alpha over the HDR buffer (so bloom and tone mapping catch bright fire cores).
+
+### Fire light and overlapping domains
+
+Use **Fire lighting** in the Smoke domain inspector or set `fireLighting`
+on `setSmokeVolume`. The default `off` retains direct visible emission.
+`live` integrates hot voxels into one power-weighted point light per
+domain. `offline` splits the local XZ footprint into four bins and emits
+up to four lights. Both use the visible flame's temperature curve, tint,
+emission strength and voxel volume. These are approximate local lights.
+They use the ordinary surface lighting, shadow and linking paths, with
+the same limitations on occlusion as other point lights. All 32 authored
+slots have priority. If fewer than four slots remain, offline uses one
+light when possible. No lights are added to the saved scene.
+
+Rays crossing more than one domain split at their box boundaries and mix
+optical depths and source terms over each common interval. This uses a
+homogeneous approximation within each interval. The per-domain step cap
+is divided by interval length, with at least one sample per interval.
+With eight intersecting domains there are at most 15 nonempty intervals.
+Receiver shadows include all intersecting smoke along the light segment.
 
 ### Volumetric Shadows onto Opaque Geometry
 
@@ -61,6 +107,33 @@ Setting `dragStrength` (`0...100`) on a `SmokeVolume` couples the plume back ont
 `Game.exportSmokeVDB(entity:to:)` writes a pure-Foundation, uncompressed OpenVDB **file format version 224** `.vdb` file (little-endian, `COMPRESS_NONE`, library version `10.0`, deterministic 36-character ASCII UUID derived from grid contents, valid `gridPos`/`blockPos`/`endPos` stream offsets, and `Tree_float_5_4_3` hierarchy). It exports `density`, `temperature`, and (when combustion is enabled or any voxel is non-zero) `fuel`. Completely empty `8x8x8` leaf nodes are omitted. Standalone `.vdb` exports store a world-space `AffineMap` 4x4 row-vector matrix placing cell-centered voxel `(i, j, k)` at its exact world-space center inside `[-0.5, 0.5]^3 * scale`. If a domain has no live grid yet, static `ambientDensity` is sampled when non-zero; otherwise valid 0-leaf grids are written.
 
 When `USDExportOptions.exportVolumes` is `true` (the default), `Game.exportUSD(_:)` writes a companion `<name>.vdb` beside the `.usda` (or embedded inside `.usdz`) for each enabled domain with active content or ambient density, and emits a `UsdVol` `def Volume` prim with `rel field:*` relationships and `def OpenVDBAsset` children referencing `@./<name>.vdb@`. Companion `UsdVol` `.vdb` files use an entity-local `[-0.5, 0.5]^3` `AffineMap` so the `Volume` prim's `xformOp:transform` places the grid without double-transforming.
+
+### Numbered OpenVDB sequences
+
+Select a domain in Studio, open **Export VDB sequence** and enter first
+tick, last tick and interval. Read the open sequence's bake, or uncheck
+the bake option to simulate on a copy. Choose a new destination folder.
+The agent accepts either a bake or an authored sequence.
+
+```jsonl
+{"op":"exportSmokeVDBSequence","name":"fireDomain","path":"shot-fields","cache":"scene.mcache","firstTick":0,"lastTick":120,"every":2}
+{"op":"exportSmokeVDBSequence","name":"fireDomain","path":"take-fields","sequence":"take","firstTick":12,"lastTick":72,"every":1}
+```
+
+Ticks are inclusive at 60 Hz. Tick zero is the bake start or sequence
+start. The first example writes 61 files for 30 fps. A bake must match
+the scene and cover the entire requested range. For a direct sequence
+export, simulation still advances every intervening tick. The live
+playhead and undo history are unchanged. Each frame is written before
+encoding the next. Choose a short range first to estimate disk use.
+
+Import `smoke.000000.vdb` as a numbered sequence. Each file includes
+`density`, `temperature` and `fuel`, even when empty. `manifest.json`
+records the source, optional cache key, 60 Hz timing and each tick's
+relative file, byte and voxel counts, resolution and voxel-to-world
+matrix. Voxel centers follow the presented domain transform. Camera
+movement and changes in the plume's active bounds never recenter it.
+An existing directory, stale bake or incomplete write fails the export.
 
 ## `SmokeVolume` Fields
 
@@ -87,6 +160,7 @@ Optional fields are omitted from saved JSON when `nil`.
 | `densityScale` | `Float` | `0.01...100` | `4.0` | Extinction multiplier in 1/m |
 | `anisotropy` | `Float` | `-0.9...0.9` | `0.35` | Henyey-Greenstein `g` |
 | `emissionStrength` | `Float` | `0...500` | `12.0` | Blackbody fire brightness multiplier |
+| `fireLighting` | `String?` | `off`, `live`, `offline` | `off` | Approximate nearby surface lighting with one or up to four points |
 | `blackbodyTint` | `[Float]?` | 3 floats in `0...10` / `null` | `[1, 1, 1]` | Linear RGB tint on fire emission |
 | `temperatureRange` | `[Float]?` | `[minK, maxK]` in `100...20000`, `maxK > minK` | `[800, 3200]` | Maps normalized temperature `0...1` to Kelvin |
 | `stepSize` | `Float?` | `0.25...4.0` / `null` | `0.75` | Raymarch step in voxels. Up to 256 steps for legacy grids and 512 for high-resolution grids. |

@@ -1727,7 +1727,9 @@ public final class Game {
             }
         }
         let activeAreas = areaLights.isEmpty ? [SceneAreaLight]() : SceneAreaLight.active(areaLights, to: camera.position)
-        let activeLights = PointLight.active(environment.lights, to: camera.position)
+        let volumes = smokeVolumeCount > 0 ? buildRenderVolumes(eye: camera.position, collectionFilter: collectionFilter) : []
+        let authoredLights = PointLight.active(environment.lights, to: camera.position)
+        let activeLights = addingFireLights(to: authoredLights, volumes: volumes, eye: camera.position)
         let resolvedLinks: (pointBits: [UInt32], areaBits: [UInt32])
         if !particleBatches.isEmpty {
             let baseCount = draws.count
@@ -1783,7 +1785,7 @@ public final class Game {
         }
         if player != nil && avatar == nil && !cutscenes.isEmpty { frame.residentTextures = Traveler.cinematicTextures }
         else { frame.residentTextures = actorMaps }
-        if smokeVolumeCount > 0 { frame.volumes = buildRenderVolumes(eye: camera.position, collectionFilter: collectionFilter) }
+        frame.volumes = volumes
         if !particleBatches.isEmpty { frame.particles = particleBatches }
         return frame
     }
