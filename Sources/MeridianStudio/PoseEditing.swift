@@ -34,6 +34,7 @@ extension Editor {
             let track = stack.bakes[take].joints[i]
             return has(track.rotation, track.translation, track.scale)
         }
+        if stack.controlRig?.group(containing: joint)?.sample(at: tick) != nil { return true }
         return stack.joints?.first { $0.joint == joint }.map { has($0.rotation, $0.translation, $0.scale) } ?? false
     }
 

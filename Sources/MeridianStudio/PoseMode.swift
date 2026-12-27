@@ -25,6 +25,7 @@ struct IKTool: Equatable {
 
 /// What the pointer is doing in pose mode between down and up.
 enum PosePress: Equatable {
+    case goal(CharacterPart, pole: Bool, from: V3, start: V2)
     case marquee(start: V2, end: V2)
     /// Pressed on a bone; a drag past a few pixels starts the tool on it.
     case bone(String, start: V2)
@@ -60,7 +61,12 @@ extension Editor {
 
     /// Pose mode, or nil once its entity left the scene, lost its rig or Play began.
     var posed: PoseMode? {
-        guard let mode = poseMode, !playing, rigModel(mode.entity) != nil else { return nil }
+        guard var mode = poseMode, !playing, rigModel(mode.entity) != nil else { return nil }
+        if let controls = poseStack(mode.target, of: mode.entity)?.controlRig {
+            mode.bones = mode.bones.filter { controls.group(containing: $0)?.canPick != false }
+            if let name = mode.active, !mode.bones.contains(name) { mode.active = mode.bones.sorted().first }
+            if let name = mode.hover, controls.group(containing: name)?.canPick == false { mode.hover = nil }
+        }
         return mode
     }
 
@@ -116,7 +122,9 @@ extension Editor {
     /// Every joint of the posed entity as the viewport shows it.
     func presentedRig() -> BoneRig? {
         guard let mode = posed, let joints = try? presented.game.joints(of: mode.entity), !joints.isEmpty else { return nil }
-        return BoneRig(joints)
+        var rig = BoneRig(joints)
+        rig.groups = activeControls
+        return rig
     }
 
     /// The posed entity's world orientation: the axes of model space.
@@ -129,6 +137,8 @@ extension Editor {
 
     func selectBones(_ names: [String], mode select: SelectMode, active: String? = nil) {
         guard var mode = poseMode else { return }
+        let controls = activeControls
+        let names = names.filter { controls?.group(containing: $0)?.canPick != false }
         let chosen = Set(names)
         switch select {
         case .replace: mode.bones = chosen
@@ -145,6 +155,7 @@ extension Editor {
     /// Click a bone: replace, Shift adds or makes active (or drops the active one), Command toggles.
     func clickBone(_ name: String?, mode select: SelectMode) {
         guard var mode = poseMode else { return }
+        if let name, activeControls?.group(containing: name)?.canPick == false { return }
         guard let name else { if select == .replace { mode.bones = []; mode.active = nil; poseMode = mode }; return }
         switch select {
         case .replace: mode.bones = [name]; mode.active = name

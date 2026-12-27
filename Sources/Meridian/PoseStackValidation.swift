@@ -13,6 +13,9 @@ extension Assets {
         let model = models[entity.mesh], scene = model?.scene, rig = scene?.rig
         if stack.posesJoints && rig == nil { throw fail("layers, joint keys and joint constraints need a skinned model") }
         let range = span ?? -Curve.tickLimit...Curve.tickLimit
+        if let controls = stack.controlRig, let rig {
+            try controls.validate(on: rig, span: range)
+        }
         guard stack.bakes.count <= PoseStack.maximumBakes else { throw fail("at most \(PoseStack.maximumBakes) pose takes") }
         for (index, bake) in stack.bakes.enumerated() {
             guard bake.from >= 0, bake.from <= bake.to, bake.to <= 1_000_000_000,

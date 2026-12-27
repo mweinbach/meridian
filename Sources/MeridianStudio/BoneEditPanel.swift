@@ -29,6 +29,10 @@ struct BoneEditPanel: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         GroupPanel("Tools", "hammer") { tools(mode, skeleton: skeleton) }
+                        Button("Pose and map character controls") {
+                            editor.leaveBoneEdit()
+                            editor.enterPoseMode()
+                        }.help("Finish rest edits and open the character picker in Pose mode")
                         if let active = mode.active, let index = skeleton.index(of: active) {
                             GroupPanel("Active joint", "smallcircle.filled.circle") {
                                 jointFields(mode, skeleton: skeleton, index: index)

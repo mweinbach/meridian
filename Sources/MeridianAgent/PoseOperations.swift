@@ -24,6 +24,7 @@ extension AgentSession {
             let id = try a.string("prop")
             try game.removePropHandoff(on: id, in: a.string("sequence"), keepKeys: a.bool("keepKeys", default: false))
             return changed(["prop": id])
+        case "controlRig", "controlKey", "removeControlKey": return try controlOperation(op, a)
         case "poseClip":
             let name = try a.string("name")
             guard let value = a.fields["clip"] else {

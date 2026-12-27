@@ -28,6 +28,33 @@ final class PoseCommandTests: XCTestCase {
         try send(#"{"op":"cutscene","name":"shot","timeline":{"duration":60,"cameras":[{"tick":0,"position":[0,1.5,4]}]}}"#)
     }
 
+    func testCharacterControlsValidateMatchAndRoundTripThroughPoseStack() throws {
+        try scene()
+        let actor = #""entity":"hero","sequence":"shot""#
+        let arm = #"["mixamorig:RightArm","mixamorig:RightForeArm","mixamorig:RightHand"]"#
+        try send(#"{"op":"controlRig",\#(actor),"action":"setup","groups":[{"part":"rightArm","joints":["noJoint"]}]}"#, ok: false)
+        try send(#"{"op":"controlRig",\#(actor),"action":"setup","groups":[{"part":"rightArm","joints":\#(arm),"visble":true}]}"#, ok: false)
+        try send(#"{"op":"controlRig",\#(actor),"action":"setup","groups":[{"part":"rightArm","joints":\#(arm)}]}"#)
+        let ik = try send(#"{"op":"controlKey",\#(actor),"part":"rightArm","mode":"ik","tick":12}"#)
+        XCTAssertNotNil(try ik.at("/result/goal/pole"))
+        try send(#"{"op":"controlKey",\#(actor),"part":"rightArm","mode":"ik","tick":18,"pole":[1,0,1],"target":[0.4,1.2,0.15]}"#)
+        let state = try send(#"{"op":"controlRig",\#(actor),"tick":18}"#)
+        XCTAssertEqual(try state.at("/result/groups/0/mode"), .string("ik"))
+        let stack = try send(#"{"op":"poseStack",\#(actor)}"#)
+        let payload = try XCTUnwrap(stack.at("/result"))
+        let encoded = String(decoding: try JSONEncoder().encode(payload), as: UTF8.self)
+        try send(#"{"op":"poseStack",\#(actor),"stack":\#(encoded)}"#)
+        try send(#"{"op":"controlKey",\#(actor),"part":"rightArm","mode":"fk","tick":19}"#)
+        try send(#"{"op":"controlKey",\#(actor),"part":"rightArm","mode":"fk","tick":20,"joint":"mixamorig:RightForeArm","rotation":[0,0.5,0]}"#)
+        try send(#"{"op":"controlKey",\#(actor),"part":"rightArm","mode":"ik","tick":61}"#, ok: false)
+        try send(#"{"op":"removeControlKey",\#(actor),"part":"rightArm","tick":20}"#)
+        try send(#"{"op":"removeControlKey",\#(actor),"part":"rightArm","tick":19}"#)
+        XCTAssertEqual(try send(#"{"op":"poseStack",\#(actor)}"#).at("/result"), payload)
+        try send(#"{"op":"controlRig",\#(actor),"action":"remove"}"#)
+        let cleared = try send(#"{"op":"poseStack",\#(actor)}"#)
+        XCTAssertNil(try? cleared.at("/result/controlRig"))
+    }
+
     private let bend = #"{"model":"courier","duration":60,"joints":[{"joint":"mixamorig:RightForeArm","rotation":[{"keys":[{"tick":0,"value":0,"interpolation":"linear"},{"tick":60,"value":0,"interpolation":"linear"}]},{"keys":[{"tick":0,"value":0,"interpolation":"linear"},{"tick":60,"value":1.2,"interpolation":"linear"}]},{"keys":[{"tick":0,"value":0,"interpolation":"linear"},{"tick":60,"value":0,"interpolation":"linear"}]}]}]}"#
 
     func testClipKeysQueriesAndTools() throws {

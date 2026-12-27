@@ -1,5 +1,7 @@
 # Rigging
 
+After binding a skeleton or importing a skinned character, open [Character controls](CharacterControls.md) to map joints, plant a hand or foot, and switch between IK and FK at the playhead.
+
 A shape modelled in Meridian can be given a skeleton, weights and shape keys, and from then on it is a skinned model like an imported one. Pose clips, pose stacks, constraints, retargeting, sequences, export and the renderers have no separate path for it. Four things make that up:
 
 - **Skeletons** are scene assets (`Game.skeletons`, saved as `skeletons`): named joints with a parent, a rest transform, an optional tail and optional rotation limits.

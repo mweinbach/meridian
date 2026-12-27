@@ -1,13 +1,14 @@
 import Foundation
 
 extension PoseStack {
-    private enum CodingKeys: CodingKey { case layers, joints, constraints, bake, bakes }
+    private enum CodingKeys: CodingKey { case layers, joints, constraints, bake, bakes, controlRig }
 
     public init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         layers = try fields.decodeIfPresent([PoseLayer].self, forKey: .layers)
         joints = try fields.decodeIfPresent([JointTrack].self, forKey: .joints)
         constraints = try fields.decodeIfPresent([PoseConstraint].self, forKey: .constraints)
+        controlRig = try fields.decodeIfPresent(CharacterRig.self, forKey: .controlRig)
         let old = try fields.decodeIfPresent(PoseBake.self, forKey: .bake)
         let list = try fields.decodeIfPresent([PoseBake].self, forKey: .bakes)
         guard old == nil || list == nil else {
@@ -21,6 +22,7 @@ extension PoseStack {
         try fields.encodeIfPresent(layers, forKey: .layers)
         try fields.encodeIfPresent(joints, forKey: .joints)
         try fields.encodeIfPresent(constraints, forKey: .constraints)
+        try fields.encodeIfPresent(controlRig, forKey: .controlRig)
         if bakes.count == 1, bakes[0].title == "Bake" {
             try fields.encode(bakes[0], forKey: .bake)
         } else if !bakes.isEmpty {

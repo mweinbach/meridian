@@ -70,8 +70,9 @@ struct BoneOutliner: View {
                                 editBoneRow(row, mode: editing).id(row.name)
                             }
                         } else if let rig {
-                            ForEach(rows(rig), id: \.name) { row in
+                            ForEach(rows(rig).filter { rig.groups?.group(containing: $0.name)?.visible != false }, id: \.name) { row in
                                 boneRow(row, rig: rig, mode: mode).id(row.name)
+                                    .disabled(rig.groups?.group(containing: row.name)?.selectable == false)
                             }
                         }
                     }.padding(.horizontal, 7).padding(.vertical, 8)

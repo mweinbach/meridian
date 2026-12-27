@@ -118,6 +118,14 @@ extension PoseClock {
         sample.driverJoints = driverJoints
         var changed = !keys.isEmpty || !driverJoints.isEmpty
         for (stack, tick, sequenceName) in stacks {
+            if let rig = stack.controlRig {
+                for group in rig.groups {
+                    if let key = group.sample(at: tick) {
+                        sample.controls.append(CharacterControlSample(part: group.part, joints: group.joints, key: key))
+                        changed = true
+                    }
+                }
+            }
             for layer in stack.layers ?? [] {
                 guard let evaluated = layer.sample(at: tick) else { continue }
                 sample.layers.append(evaluated)
@@ -240,6 +248,11 @@ extension PoseClock {
                 changed = true
             }
             if sequenceName == nil { sample.worldConstraintCount = sample.constraints.count }
+        }
+        // A planted hand on the world stack also sees torso motion authored by the shot.
+        if sample.controls.count > 1 {
+            let order = CharacterPart.allCases
+            sample.controls.sort { order.firstIndex(of: $0.part)! < order.firstIndex(of: $1.part)! }
         }
         return changed || base != nil ? sample : nil
     }

@@ -79,6 +79,7 @@ extension AgentSession {
             "poseClip", "poseStack", "jointKey", "capturePose", "convertClip", "importBVH", "bakePose", "mirrorClip", "editClip", "faceMap", "faceTake",
             "removePoseBake", "poseTake", "editPoseStrip", "setConstraintInverse", "switchSpace", "setDriver", "removeDriver",
             "propHandoff", "removePropHandoff",
+            "controlRig", "controlKey", "removeControlKey",
             "setCollection", "removeCollection",
             "shapeRename", "shapeRemove", "shapeDependencies", "shapeModifiers", "geometryEdit", "geometryInfo",
             "sketchEdit", "sketchInfo",

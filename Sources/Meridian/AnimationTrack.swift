@@ -47,6 +47,7 @@ struct PoseSample: Hashable, Sendable {
     var worldConstraintCount = 0
     var worldBake: [JointSample] = []
     var sequenceBake: [JointSample] = []
+    var controls: [CharacterControlSample] = []
     var ragdoll: RagdollSample?
     /// Shape key values set on the entity, in name order.
     var shapeKeys: [ShapeKeySample] = []
@@ -233,7 +234,7 @@ extension Model {
             // and constraints skip as fixed. It only turns and moves a rest
             // transform, so the components can be recovered without loss.
             if !sample.layers.isEmpty || !sample.keys.isEmpty || !sample.driverJoints.isEmpty || !sample.constraints.isEmpty
-                || !sample.worldBake.isEmpty || !sample.sequenceBake.isEmpty {
+                || !sample.worldBake.isEmpty || !sample.sequenceBake.isEmpty || !sample.controls.isEmpty {
                 for n in local.indices where local[n].matrix != nil && scene.poses[n].matrix == nil {
                     local[n].setLocal(local[n].transform)
                 }
@@ -266,6 +267,18 @@ extension Model {
             }
             try solve(sample.constraints.prefix(sample.worldConstraintCount), with: sample.worldBake)
             try solve(sample.constraints.dropFirst(sample.worldConstraintCount), with: sample.sequenceBake)
+        }
+        if !sample.controls.isEmpty {
+            // A take owns only its keyed joints. Keep the rest of the control rig live.
+            let owned = Set((sample.worldBake + sample.sequenceBake).map(\.joint))
+            for control in sample.controls {
+                let saved = control.joints.compactMap { name -> Int? in
+                    guard owned.contains(name), let rig = scene.rig, let link = rig.byName[name] else { return nil }
+                    return rig.links[link].node
+                }.map { ($0, local[$0]) }
+                try scene.apply(control, to: &local)
+                for (node, pose) in saved { local[node] = pose }
+            }
         }
         scene.apply(sample.shapeKeys, to: &local)
         if let ragdoll = sample.ragdoll { scene.apply(ragdoll, to: &local) }
