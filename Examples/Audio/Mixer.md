@@ -19,7 +19,9 @@ Effect state continues across clip ends, cuts and silence up to the exact record
 
 ## Portable export
 
-The same player supplies preview, both movie writers and stereo 48 kHz float WAV. Export streams to a temporary neighbour of the destination. A failed or cancelled render leaves an existing file alone. RIFF limits a single WAV to just under 4 GiB. Optional ranges count stereo sample frames, half-open, with full preroll for the filter history.
+The same player supplies preview, both movie writers and stereo 48 kHz float WAV. Full mixes and stems end at the picture boundary rounded to the nearest audio sample. A single frame at 25 fps includes 1,920 stereo sample frames, even though it spans only two whole simulation ticks. Edits ending between picture frames keep their original tick duration.
+
+Export streams to a temporary neighbour of the destination. A failed or cancelled render leaves an existing file alone. RIFF limits a single WAV to just under 4 GiB. Optional ranges count stereo sample frames, half-open, with full preroll for the filter history.
 
 ~~~swift
 let game = Game(terrain: false)
@@ -31,4 +33,4 @@ try EditAudioExport.write(cut, game: game, to: voiceURL, stem: "Dialogue")
 try EditAudioExport.write(cut, game: game, to: rangeURL, frames: 2_000..<8_000)
 ~~~
 
-For multiple outputs in one pass, call sound() once at each player tick, read stem(_:) for each desired bus and then call step(). Use the unquantized floats for metering and leave headroom when converting stems to integer PCM.
+For live metering, call `sound()` once at each player tick, read `stem(_:)` for each desired bus and then call `step()`. Use `EditAudioExport.write` for delivery so each file includes exactly the required part of the last block. Leave headroom when converting stems to integer PCM.

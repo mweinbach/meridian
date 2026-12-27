@@ -357,7 +357,7 @@ public final class EditPlayer {
     public func busMeter(_ name: String) -> EditAudioMeter? { mixer?.meter(name) }
 
     /// Post-insert, post-fader and post-mute/solo, before the master.
-    /// Read after sound() and before advancing the player.
+    /// Read after sound() or soundtrackTail() and before advancing the player.
     public func stem(_ name: String) -> [Float]? {
         guard renderedSound != nil else { return nil }
         return mixer?.stem(name)
@@ -373,8 +373,8 @@ public final class EditPlayer {
             checkpoints.removeAll()
             mixer?.restore(nil, at: 0)
         }
-        if let renderedSound { return renderedSound }
         if finished { return [Float](repeating: 0, count: EditAudioMixer.framesPerTick * 2) }
+        if let renderedSound { return renderedSound }
         if let mixer, mixer.needsHistory, mixer.nextTick != tick {
             // A picture-only step or skip did not consume the preceding audio.
             try position(to: tick)
@@ -427,8 +427,10 @@ public final class EditPlayer {
     /// samples. Continue the authored bed for that slice without simulating
     /// another pose or starting any new game voices.
     package func soundtrackTail() -> [Float] {
+        if let renderedSound { return renderedSound }
         var buffer = Array(repeating: Float.zero, count: 1600)
         mixTracks(into: &buffer)
+        renderedSound = buffer
         return buffer
     }
 

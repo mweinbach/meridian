@@ -1,7 +1,7 @@
 import Foundation
 
 /// Portable, bounded-memory WAV bounce. Float stems retain headroom above
-/// unity. The full mix is exactly what sound() supplies to the movie writers.
+/// unity. The full mix uses the same blocks and final partial block as movie export.
 public enum EditAudioExport {
     /// A nil stem selects the master. The half-open range counts 48 kHz
     /// stereo sample frames. Mix preroll before trimming, including on a
@@ -13,7 +13,7 @@ public enum EditAudioExport {
         if let stem, edit.audioMix?.buses.contains(where: { $0.name == stem }) != true {
             throw TrackError("No stem named \(stem) in this edit")
         }
-        let block = EditAudioMixer.framesPerTick, length = player.duration * block
+        let length = EditFrameGrid(player.edit.pictureRate).sample(at: player.duration)
         let range = frames ?? 0..<length
         guard url.isFileURL, !range.isEmpty, range.lowerBound >= 0, range.upperBound <= length else {
             throw TrackError("WAV needs a file URL and a nonempty sample range inside the edit")
@@ -40,10 +40,9 @@ public enum EditAudioExport {
         _ = try file.seekToEnd()
         let block = EditAudioMixer.framesPerTick
         var data = Data(capacity: 64 * 1024)
-        while player.tick * block < range.upperBound {
+        for offset in stride(from: 0, to: range.upperBound, by: block) {
             guard !cancelled() else { throw CancellationError() }
-            let offset = player.tick * block
-            let master = try player.sound()
+            let master = player.finished ? player.soundtrackTail() : try player.sound()
             if offset + block > range.lowerBound {
                 let samples: [Float]
                 if let stem {
@@ -66,7 +65,7 @@ public enum EditAudioExport {
                     data.removeAll(keepingCapacity: true)
                 }
             }
-            try player.step()
+            if offset + block < range.upperBound { try player.step() }
         }
         if !data.isEmpty { try file.write(contentsOf: data) }
         try file.synchronize()

@@ -210,6 +210,45 @@ final class EditAudioMixTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(player.stem(mix.defaultBus)).first, 4)
     }
 
+    func testOneFrameWAVMatchesPictureOutAtEveryRate() throws {
+        let game = try stage()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        for rate in PictureRate.choices {
+            let ticks = EditFrameGrid(rate).tick(1)
+            var edit = cut([EditAudioClip(audio: "line", start: 0, loop: true)], length: ticks, mix: nil)
+            edit.pictureRate = rate
+            let url = directory.appendingPathComponent("\(rate.numerator).wav")
+            let count = rate.sample(1)
+            XCTAssertEqual(try EditAudioExport.write(edit, game: game, to: url), count, "\(rate)")
+            let wave = try AudioClip(wave: Data(contentsOf: url))
+            XCTAssertEqual(wave.frames.count, count, "\(rate)")
+            XCTAssertEqual(wave.frames.last, V2(0.5, 0.25), "\(rate)")
+            XCTAssertThrowsError(try EditAudioExport.write(edit, game: game, to: url, frames: 0..<(count + 1)))
+        }
+    }
+
+    func testWAVTailRetainsDelayedStemAndMasterGain() throws {
+        let game = try stage()
+        let mix = EditAudioMix(buses: [.init("Voice", delayTicks: 2)], defaultBus: "Voice",
+                               master: .init("Master", gain: 0.5))
+        var edit = cut([EditAudioClip(audio: "line", start: 0)], length: 2, mix: mix)
+        edit.pictureRate = PictureRate(25)
+        // The entire audible signal is in the 320 samples after the last simulation tick.
+        for stem: String? in [nil, "Voice"] {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
+            defer { try? FileManager.default.removeItem(at: url) }
+            let range = stem == nil ? 0..<1920 : 1600..<1920
+            XCTAssertEqual(try EditAudioExport.write(edit, game: game, to: url, stem: stem, frames: range), range.count)
+            let wave = try AudioClip(wave: Data(contentsOf: url))
+            XCTAssertEqual(wave.frames.count, range.count)
+            XCTAssertTrue(wave.frames.dropLast(320).allSatisfy { $0 == .zero })
+            let expected = stem == nil ? V2(0.25, 0.125) : V2(0.5, 0.25)
+            XCTAssertTrue(wave.frames.suffix(320).allSatisfy { $0 == expected })
+        }
+    }
+
     func testSampleAccurateMasterAndStemWAVWithPrerollAndCancellation() throws {
         let game = try stage()
         let tracks = [
