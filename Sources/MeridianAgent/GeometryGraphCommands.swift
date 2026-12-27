@@ -18,7 +18,8 @@ extension Catalog {
 
     static let geometryGuide = "geometry kind requires {nodes,output,groups?}. nodes maps names to {kind,inputs?,values?,selector?,group?,position?}. "
         + "inputs maps port names to source node names. values maps number ports to literals. output names one mesh node. "
-        + "Use geometryInfo for types and defaults, geometryEdit for changes and put.mesh to place the result. Kinds: "
+        + "instance retains shared geometry. Connect realize before polygon edits or mesh export. "
+        + "Use geometryInfo for types, defaults and per-shape storage, geometryEdit for changes and put.mesh to place the result. Kinds: "
         + GeometryKind.allCases.map(\.rawValue).joined(separator: ", ")
 
     static func geometryParameter(_ name: String, _ description: String, operation: String) -> JSON? {
@@ -69,11 +70,14 @@ extension AgentSession {
         }
         struct Report: Encodable {
             let geometry: GeometryGraph
-            let topology: PolyStats
+            let topology: PolyStats?
+            let storage: GeometryStorage?
             let users: [String]
         }
         guard let graph = try editedShape(name).geometry else { throw Fault("\(name) has no live geometry graph") }
-        return Report(geometry: graph, topology: PolyStats(try game.shapePolygons(name)), users: game.meshUsers(of: name))
+        let storage = game.geometryStorage(name)
+        let topology = storage == nil ? PolyStats(try game.shapePolygons(name)) : nil
+        return Report(geometry: graph, topology: topology, storage: storage, users: game.meshUsers(of: name))
     }
 
     func geometryEdit(_ a: Arguments) throws -> any Encodable {

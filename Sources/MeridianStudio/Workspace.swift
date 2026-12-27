@@ -402,6 +402,7 @@ private struct Outliner: View {
                     Menu("Geometry Nodes") {
                         Button("Raised Block") { editor.createGeometry(.raisedBlock, name: "Raised Block") }
                         Button("Scattered Grove") { editor.createGeometry(.orchard, name: "Grove") }
+                        Button("Instanced Forest") { editor.createGeometry(.evergreenField, name: "Forest") }
                     }
                     Divider()
                     Button("Hanging Cloth") { editor.create("cloth") }

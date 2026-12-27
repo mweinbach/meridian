@@ -1085,6 +1085,7 @@ enum StudioError: LocalizedError {
     }
 
     func meshSize(_ key: String) -> Float {
+        if let surface = game.geometryStorage(key) { return surface.radius }
         if let mesh = game.mesh(key) { return mesh.radius }
         return game.model(key)?.parts.lazy.map(\.mesh.radius).max() ?? 1
     }

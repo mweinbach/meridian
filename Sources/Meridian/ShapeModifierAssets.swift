@@ -92,6 +92,9 @@ extension Assets {
 
     /// The polygon mesh behind a shape, with every input resolved.
     func shapePolygons(_ key: String, upTo: Int? = nil) throws -> PolyMesh {
+        if instanceShapes[key]?.requiresRealize == true {
+            throw ModelingError("Connect a realize node before using \(key) as a polygon source or modifier operand")
+        }
         guard let recipe = shapes[key] else { throw SceneError.missingAsset(key) }
         return try recipe.polygons(start: shapeStart(recipe), inputs: shapeInputs(recipe), upTo: upTo)
     }
@@ -139,7 +142,11 @@ extension Game {
     /// The polygon mesh of a shape after its first `upTo` edits (default all),
     /// with boolean operands, model parts and textures resolved from the scene.
     public func shapePolygons(_ key: String, upTo: Int? = nil) throws -> PolyMesh {
-        try assets.shapePolygons(key, upTo: upTo)
+        if assets.instanceShapes[key] != nil, let graph = assets.shapes[key]?.geometry {
+            guard upTo == nil || upTo == 0 else { throw ModelingError("Live instances have no polygon stack") }
+            return try graph.evaluateOutput().realized(atTick: tick)
+        }
+        return try assets.shapePolygons(key, upTo: upTo)
     }
 
     /// Shapes that read `key` through a source, operand or texture, directly or not, in build order.
@@ -169,6 +176,7 @@ extension Game {
         }
         var updated = assets
         updated.shapes[key] = nil
+        updated.instanceShapes[key] = nil
         updated.meshes[key] = nil
         updated.models[key] = nil
         updated.renderMeshes[key] = nil
@@ -192,13 +200,14 @@ extension Game {
     public func renameShape(_ key: String, to name: String) throws {
         guard let recipe = assets.shapes[key] else { throw ModelingError("No shape named \(key)") }
         guard name != key else { return }
-        guard !name.isEmpty, assets.meshes[name] == nil, assets.models[name] == nil, assets.textures[name] == nil,
+        guard !name.isEmpty, assets.meshes[name] == nil, assets.instanceShapes[name] == nil, assets.models[name] == nil, assets.textures[name] == nil,
               assets.sounds[name] == nil, assets.files[name] == nil, assets.grooms[name] == nil, assets.probes[name] == nil else {
             throw ModelingError("An asset named \(name) already exists")
         }
         let saved = assets
         var updated = assets
         updated.shapes[name] = recipe
+        updated.instanceShapes[name] = updated.instanceShapes[key]
         updated.meshes[name] = updated.meshes[key]
         updated.models[name] = updated.models[key]
         for reader in ShapeDependencies.dependants(of: key, in: assets.shapes) where assets.shapes[reader]!.dependencies.contains(key) {
@@ -239,6 +248,7 @@ extension Game {
             throw error
         }
         assets.shapes[key] = nil
+        assets.instanceShapes[key] = nil
         assets.meshes[key] = nil
         assets.models[key] = nil
         assets.renderMeshes[key] = nil

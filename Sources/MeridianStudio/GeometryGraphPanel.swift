@@ -105,7 +105,7 @@ struct GeometryGraphPanel: View {
 
     private var addMenu: some View {
         Menu {
-            ForEach([GeometrySocket.mesh, .points, .selection, .number], id: \.rawValue) { type in
+            ForEach([GeometrySocket.mesh, .points, .selection, .number, .field, .color, .mask, .motion], id: \.rawValue) { type in
                 Menu(type.rawValue.capitalized) {
                     ForEach(GeometryKind.allCases.filter { allowed($0) && $0.output == type }, id: \.rawValue) { kind in
                         Button(kind.rawValue) { state.add(kind) }
@@ -138,7 +138,11 @@ struct GeometryGraphPanel: View {
                     Text("Click an output circle, then a matching input. Drag headers to move nodes.")
                 }
                 Spacer()
-                if let mesh = editor.game.mesh(state.key) {
+                if let storage = editor.game.geometryStorage(state.key) {
+                    Text("\(storage.instances) instances · \(storage.storedTriangles) source triangles · \(storage.drawnTriangles) drawn")
+                        .monospacedDigit()
+                        .help("\(storage.meshBytes) mesh bytes · \(storage.placementBytes) placement bytes")
+                } else if let mesh = editor.game.mesh(state.key) {
                     Text("\(mesh.indices.count / 3) triangles · \(editor.game.meshUsers(of: state.key).count) live users")
                         .monospacedDigit()
                 }
