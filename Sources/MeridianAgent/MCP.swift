@@ -321,6 +321,10 @@ public final class MCPServer {
         case "garment": return schema(Catalog.garment, name: name, nullable: true, description: description)
         case "clothCollisions": shape["type"] = .string("boolean")
         case "contactLayer": shape = number(0, 15, integer: true)
+        case "contactResponse": return schema(Catalog.contactResponse, name: name, nullable: true, description: description)
+        case "clearance" where operation == "contactResponse": shape = number(0, 0.02)
+        case "friction" where operation == "contactResponse": shape = number(0, 2)
+        case "impulseLimit" where operation == "contactResponse": shape = number(0, 0.25)
         case "openSeam": shape = number(-Double(Float.pi), Double(Float.pi))
         case "parts", "rigidParts":
             shape = ["type": .string("array"), "minItems": .integer(name == "parts" ? 1 : 0), "uniqueItems": .bool(true),

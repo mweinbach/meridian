@@ -266,6 +266,7 @@ public final class Game {
     var clothGrids: [String: ClothGrid] = [:]
     var clothMeshes: [String: Mesh] = [:]
     var garments = GarmentRuntime()
+    var wearableReports = [String: WearableContactReport]()
     var liquidIDs: [String]?
     var liquidStates: [String: LiquidState] = [:]
     var liquidMeshes: [String: [LiquidSurface.Quality: Mesh]] = [:]
@@ -986,6 +987,7 @@ public final class Game {
         if meshChanged || old?.hair != entity.hair { resetHair(entity.id) }
         if meshChanged || old?.cloth != entity.cloth { rebindCloth(from: old, to: entity) }
         if meshChanged || old?.garment != entity.garment || old?.retarget != entity.retarget {
+            wearableReports[entity.id] = nil
             garments.reset(entity.id)
         }
         refreshDeformable(entity, replacing: old)
@@ -1244,9 +1246,12 @@ public final class Game {
                                                slideVelocities: slideVelocities) : nil
         if liquids { advanceBasins() }
         let water = FabricWaterCache(pending: pending)
-        let layers = updateGarments(water: water)
+        let wearables = WearableFrame(couple: coupleBodies)
+        let layers = updateGarments(water: water, frame: wearables)
+        wearables.captureSheets(in: self)
         updateCloth(overlap: overlap, water: water)
-        updateHair(layers: layers)
+        updateHair(layers: layers, frame: wearables)
+        wearables.commit(to: self)
         if let pending { liquidStates[pending.id] = pending.task.finish() }
         advanceDeformables(coupleBodies: coupleBodies)
         if smokeVolumeCount > 0 { advanceSmokeVolumes() }
@@ -2338,6 +2343,7 @@ public final class Game {
         groomLevels.removeAll()
         clothMotion = snapshot.clothMotion ?? [:]
         garments = GarmentRuntime(motion: snapshot.garmentMotion ?? [:])
+        wearableReports.removeAll()
         liquidIDs = nil
         liquidStates = snapshot.liquidStates ?? [:]
         liquidMeshes.removeAll()

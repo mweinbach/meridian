@@ -2,7 +2,7 @@ import Foundation
 
 /// Coulomb slip measured in the moving surface's frame. Limit the tangential
 /// displacement by the normal correction, including static friction at rest.
-private func slip(_ travel: V3, normal: V3, limit: Float) -> V3 {
+func fabricSlip(_ travel: V3, normal: V3, limit: Float) -> V3 {
     let tangent = travel - normal * dot(travel, normal)
     let distance = length(tangent)
     return distance > limit ? tangent * (limit / distance) : tangent
@@ -15,7 +15,7 @@ extension ClothMotion.Particle {
         guard depth > 0 else { return }
         let normal = push / depth
         let travel = point - prior - surfaceStep
-        point = projected - slip(travel, normal: normal, limit: friction * depth)
+        point = projected - fabricSlip(travel, normal: normal, limit: friction * depth)
         // Inelastic contact. Depenetrating a sheet that starts inside a
         // collider must not launch it on the following Verlet prediction.
         prior += normal * (dot(travel, normal) + depth)
@@ -149,7 +149,7 @@ extension FabricGrid {
         let sum = weight[i] + weight[a] * wa * wa + weight[b] * wb * wb + weight[c] * wc * wc
         guard sum > 0 else { return }
         let travel = normal * distance - oldDelta
-        let slide = slip(travel, normal: normal, limit: material.friction * depth)
+        let slide = fabricSlip(travel, normal: normal, limit: material.friction * depth)
         let change = (normal * (depth * sign) - slide) / sum
         points[i].point += change * weight[i]
         points[a].point -= change * (weight[a] * wa)

@@ -3,6 +3,97 @@ import XCTest
 @testable import Meridian
 
 final class GarmentTests: XCTestCase {
+    func testWetCoatOverShirtPreservesPinsAndResumesFromRandomCacheSeek() throws {
+        let model = tube(), game = Game(terrain: false)
+        game.register(model: model, as: actor.mesh)
+        game.environment.weather = Weather(wind: V3(0.5, 0, 1.5), rain: 1, wetness: 1)
+        var shirt = Entity(id: "zShirt", mesh: actor.mesh, position: .zero)
+        shirt.garment = settings
+        var coat = Entity(id: "aCoat", mesh: actor.mesh, position: .zero)
+        coat.garment = settings
+        coat.garment?.contactLayer = 1
+        coat.garment?.fabric = .wool
+        coat.garment?.contactResponse = WearableResponse(clearance: 0.004)
+        try game.upsert(coat)
+        try game.upsert(shirt)
+        try game.modelShape(ShapeRecipe(kind: "hair", radius: 0.1, height: 0.4,
+                                       thickness: 0.01, segments: 4), as: "fringe")
+        var locks = Entity(id: "fringe", mesh: "fringe", position: D3(0, 1.1, 0.16))
+        locks.hair = HairSettings(clothCollisions: true, contactResponse: .init())
+        try game.upsert(locks)
+        try game.modelShape(ShapeRecipe(kind: "plane", radius: 0.15, height: 0.3, segments: 4), as: "collar")
+        var panel = Entity(id: "collar", mesh: "collar", position: D3(0, 1.05, 0.2),
+                           velocity: D3(0.08, 0, 0), pitch: .pi / 2)
+        panel.cloth = ClothSettings(collisions: false, fabric: FabricSettings(substeps: 3))
+        try game.upsert(panel)
+        let initial = try game.fork()
+        game.step()
+        let first = try XCTUnwrap(game.wearableContacts(for: coat.id))
+        XCTAssertGreaterThan(first.fabric, 0)
+        XCTAssertNil(game.wearableContacts(for: shirt.id))
+        let wet = try XCTUnwrap(game.garments.motion[coat.id])
+        XCTAssertGreaterThan(wet.saturation, 0.95)
+        XCTAssertTrue(wet.particles.prefix(GarmentRig.columns).allSatisfy { $0.offset == .zero && $0.velocity == .zero })
+        let hem = GarmentRig.columns * GarmentRig.spans
+        let lining = try XCTUnwrap(game.garments.motion[shirt.id])
+        XCTAssertGreaterThan(length(wet.particles[hem].offset - lining.particles[hem].offset), 0.0005)
+
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            .appendingPathComponent("layered.\(SimulationCache.fileExtension)")
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let source = SimulationCacheSource()
+        try SimulationCache.bake(initial, source: source, frames: 10, to: file, options: .init(keyInterval: 3))
+        let player = try SimulationCachePlayer(url: file, scene: initial)
+        let end = try player.seek(9).save()
+        let resumed = try player.seek(4).fork()
+        resumed.step(ticks: 5)
+        game.step(ticks: 8)
+        XCTAssertEqual(try game.save(), end)
+        XCTAssertEqual(try resumed.save(), end)
+        XCTAssertEqual(game.wearableContacts(for: coat.id), resumed.wearableContacts(for: coat.id))
+        XCTAssertNotNil(game.wearableContacts(for: locks.id))
+        XCTAssertEqual(game.wearableContacts(for: locks.id), resumed.wearableContacts(for: locks.id))
+
+        let saved = try game.save(), restored = Game(terrain: false)
+        restored.register(model: model, as: actor.mesh)
+        try restored.load(saved)
+        XCTAssertNil(restored.wearableContacts(for: coat.id))
+        game.step(ticks: 8)
+        restored.step(ticks: 8)
+        XCTAssertEqual(try game.save(), try restored.save())
+    }
+
+    func testScarfHitsSuspendedLanternAndStaysWithinItsImpulseBudget() throws {
+        let game = Game(terrain: false), model = tube()
+        game.register(model: model, as: actor.mesh)
+        var scarf = Entity(id: "scarf", mesh: actor.mesh, position: .zero)
+        scarf.garment = settings
+        scarf.garment?.collisions = true
+        scarf.garment?.contactResponse = WearableResponse(impulseLimit: 0.0001)
+        let scarfSettings = try XCTUnwrap(scarf.garment)
+        try game.upsert(scarf)
+        let lamp = Entity(id: "lantern", position: D3(0, 0.825, 0.258), scale: V3(0.12, 0.08, 0.08),
+                          velocity: D3(0, 0, -0.7), body: Body(mass: 0.18))
+        try game.upsert(lamp)
+        try game.setJoint(DistanceJoint(a: lamp.id, anchorB: lamp.position + D3(0, 0.4, 0), length: 0.4), named: "wire")
+        let copy = try game.fork()
+        var transferred = 0.0
+        for _ in 0..<36 {
+            game.step()
+            let report = try XCTUnwrap(game.wearableContacts(for: scarf.id))
+            transferred += report.impulse
+            XCTAssertLessThanOrEqual(report.impulse, 0.000100001)
+            let bob = try XCTUnwrap(game.entities[lamp.id])
+            XCTAssertLessThan(bob.velocity.norm, 3)
+            XCTAssertLessThan(length(bob.body?.angularVelocity ?? .zero), 20)
+            let cage = try XCTUnwrap(game.garments.motion[scarf.id])
+            XCTAssertTrue(cage.valid(for: scarfSettings))
+        }
+        XCTAssertGreaterThan(transferred, 0)
+        copy.step(ticks: 36)
+        XCTAssertEqual(try game.save(), try copy.save())
+    }
+
     private let actor = Entity(id: "coat", mesh: "person", position: D3(1e12, 0, -1e12))
     private let settings = GarmentSettings(parts: [0, 1], pinY: 1, hemY: 0.8)
 

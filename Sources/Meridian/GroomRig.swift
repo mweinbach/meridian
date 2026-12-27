@@ -32,9 +32,12 @@ public struct HairSettings: Codable, Equatable, Sendable {
     public var stiffness, damping, gravity, windResponse: Float
     public var capsules: [HairCapsule]
     public var collisions, clothCollisions: Bool
+    /// Applies to free guides only. Nil keeps legacy projection.
+    public var contactResponse: WearableResponse?
 
     public init(stiffness: Float = 0.52, damping: Float = 0.18, gravity: Float = 1, windResponse: Float = 1,
-                capsules: [HairCapsule] = [], collisions: Bool = false, clothCollisions: Bool = false) {
+                capsules: [HairCapsule] = [], collisions: Bool = false, clothCollisions: Bool = false,
+                contactResponse: WearableResponse? = nil) {
         self.stiffness = stiffness
         self.damping = damping
         self.gravity = gravity
@@ -42,6 +45,7 @@ public struct HairSettings: Codable, Equatable, Sendable {
         self.capsules = capsules
         self.collisions = collisions
         self.clothCollisions = clothCollisions
+        self.contactResponse = contactResponse
     }
 
     public init(from decoder: Decoder) throws {
@@ -54,11 +58,13 @@ public struct HairSettings: Codable, Equatable, Sendable {
         capsules = try c.decodeIfPresent([HairCapsule].self, forKey: .capsules) ?? capsules
         collisions = try c.decodeIfPresent(Bool.self, forKey: .collisions) ?? collisions
         clothCollisions = try c.decodeIfPresent(Bool.self, forKey: .clothCollisions) ?? clothCollisions
+        contactResponse = try c.decodeIfPresent(WearableResponse.self, forKey: .contactResponse)
     }
 
     var isValid: Bool {
         (0...1).contains(stiffness) && (0...1).contains(damping) && (0...4).contains(gravity)
-            && (0...4).contains(windResponse) && capsules.count <= 16 && capsules.allSatisfy(\.isValid)
+            && (0...4).contains(windResponse) && contactResponse?.isValid != false
+            && capsules.count <= 16 && capsules.allSatisfy(\.isValid)
     }
 }
 

@@ -203,17 +203,90 @@ to the second skeleton and places a drape and hair on the moving actor.
   and `hair.collisions` for solid props and terrain. See
   [runtime hair contacts](Grooming.md#runtime-contacts).
 
+## Swept contacts
+
+In Studio, enable **Swept contacts** in **Cage and contacts** or in the groom's
+**Guide physics** section. Scene settings accept the same optional object
+inside either `garment` or `hair`.
+
+```json
+"contactResponse": {"clearance": 0.002, "friction": 1, "impulseLimit": 0.04}
+```
+
+Omission keeps the original projection. An empty object enables the values
+above. **World collisions** gates solids, terrain and prop feedback. The
+garment's layer, self-contact switch, groom fabric switch and authored body
+capsules still determine which other surfaces participate. Fit joint
+capsules on each garment first. Set a shirt to layer 0, a coat to 1 and
+loose trim to 2. Solve order uses layer and then ID. Each outer layer yields
+to lower ones. Guides yield to the solved cages and sheets. Anatomical
+volumes take precedence in a squeeze, subject to pin, length and travel
+limits. Equal-layer garments and separate guides do not repel each other.
+
+* **Gap** adds 0–20 mm in world space beyond contact thickness. A seam
+  cut, a joint capsule and a larger travel allowance can help in tight poses.
+* **Friction** multiplies the material pair's sliding resistance from 0 to 2.
+  Zero allows slip. Travel is measured relative to the moving surface.
+  A fully saturated garment contributes 50% more friction and carries its
+  wet mass. Hair uses the local weather and divides a nominal 45 g dry mass
+  among mobile knots, independent of render detail.
+* **mN·s / tick** limits the sum of prop impulses from one wearer in one
+  step. The editor displays 40 for a JSON value of 0.04 N·s. Zero gives
+  one-way contacts. A dynamic prop shares another
+  0.25 N·s ceiling across all fixtures and wearers, with up to 1 m/s and
+  8 rad/s of added speed per step. Linear and angular velocity feed the next
+  rigid solve. Position repairs do not generate an impulse. Triggers are
+  ignored, prescribed bodies cannot be pushed, and pre-roll leaves rigid
+  motion alone. Garments and guides do not drive the character or sheets.
+
+The inspector and `game.wearableContacts(for: id)` show the last tick.
+Contact counts include repeated constraint visits. The peak is the largest
+requested correction before travel limits. `impulse` sums the actual
+impulse magnitudes. `limited` counts hits whose impulse was reduced.
+`truncated` counts candidate or sweep limits reached. Reports clear on
+restore. The prior posed joint capsules, cage velocities, wetness, guide
+history and prop motion travel with ordinary saves and simulation caches.
+
+### Small visual check
+
+Run `swift run -c release meridian run Examples/LayeredWearables.jsonl`
+from the repository root. The script uses the bundled retargeted character
+and three scaled copies of its fitted band as a shirt, coat and open scarf.
+The wire holds a lightweight lantern in front of the free edge. For a
+software comparison, append the following lines to a temporary copy of
+the recipe in the same workspace. These commands write two small images.
+
+```jsonl
+{"op":"render","width":640,"height":420,"backend":"software","png":"wearable-12.png"}
+{"op":"step","ticks":24}
+{"op":"render","width":640,"height":420,"backend":"software","png":"wearable-36.png"}
+```
+
+Check the moving pin line, the locks over the collar and the free edge as
+the lantern swings through. Replay with the scarf impulse limit set to zero
+to isolate its effect on the lantern. The [guide contact controls](Grooming.md#runtime-contacts)
+work on attached guides with the same scene settings.
+
 ## Limits and tests
 
-Contact is one-way and sampled at cage controls. Each wearer considers
-up to 16 nearby solid props and eight nearby fabric surfaces per tick.
-The solver checks nonlocal vertices against faces, not every rendered
+Legacy contacts are one-way and sampled at cage controls. Each wearer
+considers up to 16 nearby solid props and eight fabric surfaces per tick.
+Swept contacts add up to three probes per span and up to eight angular
+intervals for spinning props. A swept hierarchy limits queries to 48 face
+candidates per sheet and sample with 12 relative advancement steps and
+an endpoint check per face. Rigid sweeps use the end pose and inherited velocity. A teleport or
+an abrupt velocity change within a tick can violate that approximation.
+The response uses one representative velocity contact per free sample.
+Extremely dense folds can exhaust the budget. Inspect the query counters.
+The solver checks nonlocal controls against faces without testing every rendered
 edge pair. Thin details, very fast folds and a badly intersecting base
 pose can still clip. Use joint capsules for the animated body and keep
 enough driver samples across the panel. The seam cannot represent several
 disconnected tails on one driver.
 
-Run `swift test -j 2 --filter GarmentTests` for seams, turns, weather,
+Run `swift test -j 2 --filter WearableResponseTests` for thin props, friction,
+moving collars, dense grooms and momentum. Run
+`swift test -j 2 --filter GarmentTests` for seams, turns, weather,
 clip blending, retargeting and deterministic continuation. Run
 `swift test -j 2 --filter 'FabricWaterTests|FabricDomainTests'` for
 immersion, material response, mixed fluids and drying. The full Breakwater

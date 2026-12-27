@@ -8,6 +8,7 @@ struct WearableSurface {
     let travel: [V3]
     let padding: Float
     let layer: Int
+    let friction: Float
 
     func project(_ p: V3, from old: V3, skin: Float) -> V3 {
         let gap = skin + padding
@@ -27,17 +28,19 @@ struct WearableSurface {
 
     let maxTravel: Float
 
-    init(origin: D3, positions: [V3], travel: [V3], faces: [SIMD3<Int32>], padding: Float, layer: Int = 0) {
+    init(origin: D3, positions: [V3], travel: [V3], faces: [SIMD3<Int32>], padding: Float, layer: Int = 0,
+         friction: Float = 0.5) {
         self.origin = origin
         tree = SurfaceTree(positions: positions, triangles: faces)
         self.travel = travel
         maxTravel = travel.reduce(Float.zero) { max($0, length($1)) }
         self.padding = padding
         self.layer = layer
+        self.friction = friction
     }
 }
 
-/// Immutable inputs to one fixed tick. Resolve in world metres, with the
+/// Geometry for one fixed tick. Resolve in world metres, with the
 /// wearer as floating origin. No render meshes, camera state or contact cache.
 struct WearableContacts {
     let origin: D3
@@ -46,23 +49,31 @@ struct WearableContacts {
     let ground: TerrainStream?
     let props: [RigidBody]
     let surfaces: [WearableSurface]
+    let solve: WearableSolve?
 
-    init(_ entity: Entity, game: Game, reach: Float, solids: Bool, surfaces: [WearableSurface]) {
+    init(_ entity: Entity, game: Game, reach: Float, solids: Bool, surfaces: [WearableSurface],
+         response: WearableResponse? = nil, frame: WearableFrame = WearableFrame()) {
         let center = entity.position
         origin = center
         basis = Basis(entity)
         scale = entity.scale
         ground = solids ? game.terrain : nil
-        let radius = Double(reach) + 0.025
+        let radius = Double(reach) + 0.025 + Double(response?.clearance ?? 0)
         let range = D3(repeating: radius)
-        self.surfaces = Array(surfaces.lazy.filter { sheet in
+        let candidates = surfaces.lazy.filter { sheet in
             guard let box = sheet.tree.bounds else { return false }
-            let shift = sheet.origin - center, r = radius + Double(sheet.padding)
+            let movement = response == nil ? 0 : sheet.maxTravel
+            let shift = sheet.origin - center, r = radius + Double(sheet.padding + movement)
             return (shift + D3(box.low)).max() <= r && (shift + D3(box.high)).min() >= -r
-        }.prefix(8))
+        }
+        // Under the sheet budget favour the outer layers in solve order.
+        let sheets = response == nil ? Array(candidates.prefix(8)) : candidates.sorted { $0.layer < $1.layer }
+        let active = Array(sheets.suffix(8))
+        self.surfaces = active
         var nearby = [RigidBody]()
         if solids {
-            game.collisionIndex.visit(game, low: center - range, high: center + range) { e in
+            let dt = response == nil ? 0 : Game.timeStep
+            game.collisionIndex.visit(game, low: center - range, high: center + range, sweep: dt) { e in
                 guard e.id != entity.id, e.body?.kind != .trigger, e.cloth == nil else { return }
                 if e.id == entity.parent && e.garment != nil { return }
                 let motion = Physics.inheritedMotion(e, in: game.entities)
@@ -74,11 +85,27 @@ struct WearableContacts {
                 nearby.append(body)
             }
             nearby.sort { a, b in
+                if dt > 0 {
+                    func separation(_ prop: RigidBody) -> Double {
+                        let step = prop.motion.linear * dt
+                        let t = min(1, max(0, prop.position.projected(on: step) / max(1e-20, step.projected(on: step))))
+                        return (prop.position - step * t).norm - prop.half.norm
+                    }
+                    let x = separation(a), y = separation(b)
+                    return x == y ? a.id < b.id : x < y
+                }
                 let x = (a.position.absolute - a.extent).max(), y = (b.position.absolute - b.extent).max()
                 return x == y ? a.id < b.id : x < y
             }
         }
-        props = Array(nearby.prefix(16))
+        let selected = Array(nearby.prefix(16))
+        props = selected
+        if let response {
+            let solver = WearableSolve(response, entity: entity, game: game, frame: frame,
+                                        props: selected, surfaces: active)
+            solver.report.truncated = max(0, nearby.count - 16) + max(0, sheets.count - 8)
+            solve = solver
+        } else { solve = nil }
     }
 
     func project(_ point: V3, from previous: V3, padding: Float) -> V3 {
@@ -119,7 +146,7 @@ struct WearableContacts {
 extension Game {
     /// The fixed sheet solver stores world-aligned points relative to its
     /// carrier. Read the solved grid directly, before any hem or camera LOD.
-    func appendSheetSurfaces(to surfaces: inout [WearableSurface]) {
+    func appendSheetSurfaces(to surfaces: inout [WearableSurface], starts: [String: [V3]]? = nil) {
         for id in clothIDs ?? [] {
             guard let sheet = presentedEntity(id), let state = clothMotion[id], let grid = clothGrids[id] else { continue }
             let side = grid.side
@@ -133,9 +160,17 @@ extension Game {
                 }
             }
             let gap = sheet.cloth?.fabric.map { 0.5 * $0.thickness } ?? grid.padding
+            let motion: [V3]
+            if let starts {
+                if let prior = starts[id], prior.count == state.particles.count {
+                    motion = prior.indices.map { state.particles[$0].point - prior[$0] }
+                } else {
+                    motion = [V3](repeating: .zero, count: state.particles.count)
+                }
+            } else { motion = state.particles.map { $0.point - $0.prior } }
             surfaces.append(WearableSurface(origin: sheet.position, positions: state.particles.map(\.point),
-                                            travel: state.particles.map { $0.point - $0.prior }, faces: faces,
-                                            padding: gap))
+                                            travel: motion, faces: faces,
+                                            padding: gap, friction: sheet.cloth?.fabric?.friction ?? 0.5))
         }
     }
 }
