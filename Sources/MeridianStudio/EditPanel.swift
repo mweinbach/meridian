@@ -67,6 +67,7 @@ struct EditPanel: View {
                 ForEach(editor.game.edits.keys.sorted(), id: \.self) { name in Button(name) { editor.openEditNamed(name) } }
                 Divider()
                 Button("New Edit from Shots", action: editor.newEdit).disabled(editor.sequence == nil)
+                Button("Import OpenTimelineIO…", action: editor.importOpenTimelineIO)
             } label: { Text(editor.shots.edit ?? "None").lineLimit(1) }.menuStyle(.borderlessButton).fixedSize()
             if let name = editor.shots.edit {
                 Entry(value: name, numeric: false) { editor.renameEdit(name, to: $0) }.frame(width: 90, height: 22).padding(.horizontal, 6).well()
@@ -112,6 +113,7 @@ struct EditPanel: View {
                 }.disabled(editor.activeShot == nil)
                 Menu {
                     Button("Export EDL…") { editor.exportEdit(otio: false) }
+                    Button("Export EDL from Rendered Reference…") { editor.exportEdit(otio: false, reference: true) }
                     Button("Export OpenTimelineIO…") { editor.exportEdit(otio: true) }
                     Divider()
                     Button("Delete Edit", role: .destructive, action: editor.deleteEdit)

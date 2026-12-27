@@ -203,7 +203,7 @@ Each `videoTracks` entry holds a `clip`, an independent record start `at` and a 
 
 On Apple platforms, AVFoundation selects the first video stream by presentation time and decodes the first audio stream if present. Source ticks count from the start of the video stream. Trims, fades and retiming apply to linked sound, resampled into the same 48 kHz stereo mix as the sequences. Speed changes alter pitch. Picture opacity and sound gain are independent. Decode uses SDR sRGB into scene-linear RGB and honors the movie's preferred orientation. Frames fill the edit raster. Simulation-only depth, motion and object mattes are unavailable for movie clips.
 
-Use the edit as the source of a PNG/EXR render or movie job to keep the composite. Animatics intentionally hold each clip's middle picture. Sequence-only EDL and OTIO conform reject these edits instead of dropping footage or lanes. From Swift use `game.editTimeline(name)` or `edit.timeline(game.cutscenes, videos: game.videos)` to resolve media. `EditPlayer.seek(to:)` moves silently. Studio keeps up to six recent simulation checkpoints with mixer and speed-ramp state, spaced two seconds apart and just after clip starts. Cold seeks and evicted ranges may still require replay from the start of an active simulation.
+Use the edit as the source of a PNG/EXR render or movie job to keep the composite. Animatics intentionally hold each clip's middle picture. Use [multitrack OTIO](EditExchange.md) to conform movies and independent picture lanes or a reference EDL for a supplied flattened render. From Swift use `game.editTimeline(name)` or `edit.timeline(game.cutscenes, videos: game.videos)` to resolve media. `EditPlayer.seek(to:)` moves silently. Studio keeps up to six recent simulation checkpoints with mixer and speed-ramp state, spaced two seconds apart and just after clip starts. Cold seeks and evicted ranges may still require replay from the start of an active simulation.
 
 Sound keeps playing across cuts. Each clip runs its own mix, which is warmed for 30 ticks before the clip starts, so reverb and looping emitters are already running at the first frame. Dissolves cross-fade at equal power. A hard cut overlaps the outgoing sound for one tick so the join never clicks. Fades ramp the sound with the picture.
 
@@ -266,7 +266,7 @@ The same items are available as flags. `--shot` renders one shot of `--sequence`
 
 - Source timecode counts frames from the start of each render, handles included. Record timecode starts at 01:00:00:00, non-drop.
 - The EDL uses the `AX` reel with `* FROM CLIP NAME` and `* SOURCE FILE` comments. Dissolves use `D` events and fades dissolve from or to `BL`. Constant speeds use `M2` motion events. The EDL describes picture only.
-- The OTIO timeline has one video track. Clips reference an `ExternalReference` for movies or an `ImageSequenceReference` for frame patterns. Dissolves and fades are `SMPTE_Dissolve` transitions; a fade dissolves to or from a gap. `metadata.meridian` on each clip names its sequence and shot.
+- OTIO puts the primary cut on V1 and stacks placed pictures above it. The writer uses ExternalReference for movies and ImageSequenceReference for frame patterns. Fades and dissolves use SMPTE dissolve transitions. [Import and relink](EditExchange.md) describes the supported subset and the settings preserved in Meridian metadata.
 
 The scene clock runs at 60 Hz. Studio stores frame `n` at the nearest tick to `n × 60 / fps`, rounding halves away from zero. Compute **absolute boundaries** before subtracting them. Adding a rounded one-frame tick count repeatedly would make the cut drift.
 
@@ -332,6 +332,7 @@ Then import `.meridian/shots/cut-a.otio` with `renders/{shot}/{shot}.####.exr` m
 | `edit` | Set or remove a named edit. |
 | `sampleEdit` | Clips on the record timeline, and what is on screen and in the mix at a tick. |
 | `exportEdit` | Write a CMX 3600 EDL or OpenTimelineIO file. |
+| `importEdit` | Read a project-relative OTIO timeline into a named edit. |
 | `renderJob` | Render shots, edits, animatics and contact sheets with the fields above. |
 
 ## API for hosts

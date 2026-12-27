@@ -167,6 +167,13 @@ final class EditVideoTests: XCTestCase {
         let reopened = Game(seed: 9, terrain: false)
         try reopened.load(saved, assetRoot: root)
         XCTAssertEqual(reopened.edits["rushes"], cut)
+        let conform = EditConform(title: "rushes", fps: 60)
+        let exchange = try EditExport.exchange(cut, game: reopened, assetRoot: root, conform: conform, format: .otio)
+        XCTAssertEqual(exchange.frames, 10)
+        XCTAssertEqual(exchange.events, 3)
+        let imported = try EditImport.otio(exchange.data, game: reopened, assetRoot: root)
+        XCTAssertEqual(imported.edit, cut)
+        XCTAssertTrue(String(decoding: exchange.data, as: UTF8.self).contains(movie.absoluteString))
         let player = try EditPlayer(reopened, edit: "rushes")
         XCTAssertEqual(player.duration, 10)
         let unexpected = FrameRenderer(name: "no simulated sources", indirect: false) { _, _, _ in
@@ -225,6 +232,8 @@ final class EditVideoTests: XCTestCase {
         let printed = try encoded.picture(unexpected, settings: settings, display: false)
         XCTAssertGreaterThan(printed.pixels[9 * 32 + 24].z, printed.pixels[9 * 32 + 24].x)
         try FileManager.default.removeItem(at: movie)
+        XCTAssertThrowsError(try EditExport.otio(cut, game: reopened, assetRoot: root, conform: conform))
+        XCTAssertThrowsError(try EditImport.otio(exchange.data, game: reopened, assetRoot: root))
         XCTAssertThrowsError(try Game(terrain: false).load(saved, assetRoot: root)) { error in
             XCTAssertTrue(String(describing: error).contains("rush.mov"))
         }

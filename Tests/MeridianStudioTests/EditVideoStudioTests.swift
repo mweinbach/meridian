@@ -4,6 +4,26 @@ import Meridian
 @testable import MeridianStudio
 
 final class EditVideoStudioTests: XCTestCase {
+    @MainActor func testImportCreatesOneUndoableCutWithoutReplacingTheOpenEdit() throws {
+        let editor = try ShotFixture.editor()
+        let cut = Edit(clips: [EditClip(sequence: "scene", start: 0, end: 60)], fps: 30,
+                       videoTracks: [.init(clip: EditClip(sequence: "scene", start: 4, end: 34), at: 50, track: 3)])
+        try editor.game.setEdit(cut, named: "cut")
+        editor.openEditNamed("cut")
+        XCTAssertThrowsError(try editor.importOTIO(Data("{}".utf8)))
+        XCTAssertEqual(editor.shots.edit, "cut")
+        XCTAssertNil(editor.game.edits["cut 2"])
+        let file = try EditExport.otio(cut, sequences: editor.game.cutscenes, conform: EditConform(title: "cut", fps: 30))
+        try editor.importOTIO(file)
+        XCTAssertEqual(editor.shots.edit, "cut 2")
+        XCTAssertEqual(editor.openEdit, cut)
+        editor.undo()
+        XCTAssertNil(editor.game.edits["cut 2"])
+        XCTAssertEqual(editor.game.edits["cut"], cut)
+        editor.redo()
+        XCTAssertEqual(editor.game.edits["cut 2"], cut)
+    }
+
     @MainActor func testLayerAtPlayheadMixedPreviewAndUndo() throws {
         let editor = try ShotFixture.editor()
         let base = EditClip(sequence: "scene", start: 0, end: 90)

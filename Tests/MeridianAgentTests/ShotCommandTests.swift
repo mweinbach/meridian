@@ -85,6 +85,32 @@ final class ShotCommandTests: XCTestCase {
         try send(#"{"op":"shotReport","sequence":"scene","shot":"nope"}"#, ok: false)
     }
 
+    func testMultitrackEditExchangeReportsUpperOutAndImportsAtomically() throws {
+        try send(#"{"op":"createProject","path":"Film"}"#)
+        try stage()
+        try send(#"{"op":"edit","name":"split","edit":{"fps":30,"handles":0,"clips":[{"sequence":"scene","shot":"wide"}],"videoTracks":[{"at":90,"track":3,"opacity":0.5,"clip":{"sequence":"scene","shot":"close"}}]}}"#)
+        let result = try send(#"{"op":"exportEdit","name":"split","path":"split.otio"}"#)
+        XCTAssertEqual(try result.at("/events"), .integer(2))
+        XCTAssertEqual(try result.at("/frames"), .integer(75))
+        XCTAssertNotNil(try result.at("/warnings/0"))
+        let project = root.appendingPathComponent("Film")
+        try send(#"{"op":"exportEdit","name":"split","path":"split.edl"}"#, ok: false)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: project.appendingPathComponent("split.edl").path))
+        try send(#"{"op":"importEdit","name":"copy","path":"split.otio"}"#)
+        let original = try XCTUnwrap(session.game.edits["split"])
+        XCTAssertEqual(session.game.edits["copy"], original)
+        try send(#"{"op":"importEdit","name":"copy","path":"split.otio"}"#, ok: false)
+        try send(#"{"op":"importEdit","name":"copy","path":"../split.otio","replace":true}"#, ok: false)
+        let url = project.appendingPathComponent("split.otio")
+        let data = try Data(contentsOf: url)
+        try Data(#"{"OTIO_SCHEMA":"Timeline.1","tracks":null}"#.utf8).write(to: url)
+        try send(#"{"op":"importEdit","name":"copy","path":"split.otio","replace":true}"#, ok: false)
+        XCTAssertEqual(session.game.edits["copy"], original)
+        try data.write(to: url)
+        try send(#"{"op":"importEdit","name":"copy","path":"split.otio","replace":true}"#)
+        XCTAssertEqual(session.game.edits["copy"], original)
+    }
+
     /// Exercise the agent's asset registration, edit decoding and file output.
     private func exportAudioCut() throws -> URL {
         try send(#"{"op":"createProject","path":"Film"}"#)

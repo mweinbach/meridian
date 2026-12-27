@@ -45,14 +45,18 @@ public enum EditExport {
     /// must land on the frame grid so the conform matches the render exactly.
     public static func events(_ edit: Edit, sequences: [String: Cutscene], conform: EditConform) throws -> [ConformEvent] {
         guard edit.videoTracks?.isEmpty != false, !edit.clips.contains(where: { $0.video != nil }) else {
-            throw TrackError("This conform supports sequence cuts only. Render the edit to include movies and independent picture tracks.")
+            throw TrackError("CMX supports one sequence cut. Use OpenTimelineIO for movies and independent tracks, or supply a rendered reference for a flattened EDL.")
         }
-        let fps = conform.fps
-        guard [24, 25, 30, 60].contains(fps) else { throw TrackError("fps must be 24, 25, 30 or 60") }
         var cut = edit
-        cut.fps = fps
+        cut.fps = conform.fps
         let timeline = try cut.timeline(sequences)
-        let grid = EditFrameGrid(fps)
+        return try pictureEvents(timeline, sequences: sequences, conform: conform, moviePaths: [:])
+    }
+
+    static func pictureEvents(_ timeline: EditTimeline, sequences: [String: Cutscene],
+                              conform: EditConform, moviePaths: [String: String]) throws -> [ConformEvent] {
+        let fps = conform.fps
+        let grid = try exchangeGrid(fps)
         func frames(_ ticks: Int, _ what: @autoclosure () -> String) throws -> Int {
             guard let value = grid.boundary(ticks) else {
                 throw TrackError("\(what()) is \(ticks) ticks, between frames at \(fps) fps; snap to the nearest frame (\(grid.tick(grid.frame(ticks))) ticks)")
@@ -61,16 +65,26 @@ public enum EditExport {
         }
         guard (0...216_000).contains(conform.handles) else { throw TrackError("handles must be 0...216000 ticks") }
         _ = try frames(conform.handles, "handles")
-        let first = conform.sequenceMedia ? conform.firstFrame : 0
-        let events = try timeline.spans.map { span in
+        if conform.sequenceMedia, !(0...9_999_999).contains(conform.firstFrame) {
+            throw TrackError("firstFrame must be 0...9999999")
+        }
+        let events = try timeline.allSpans.map { span in
             let label = "clip \(span.index + 1) (\(span.clip.label))"
-            guard let sequence = sequences[span.clip.sequence] else { throw TrackError("\(label): no sequence") }
             let media: Range<Int>
-            if let name = span.clip.shot, let shot = sequence.shot(named: name) {
-                media = grid.padded(shot, handles: conform.handles, duration: sequence.duration)
-            } else { media = 0..<sequence.duration }
-            let path = RenderJobItem(output: conform.media)
-                .naming(sequence: span.clip.sequence, shot: span.clip.shot ?? span.clip.sequence, edit: conform.title).output
+            let path: String
+            if let key = span.clip.video {
+                guard let url = moviePaths[key] else { throw TrackError("\(label): missing video file '\(key)'") }
+                path = url
+                media = 0..<span.sequenceDuration
+            } else {
+                guard let sequence = sequences[span.clip.sequence] else { throw TrackError("\(label): no sequence") }
+                if let name = span.clip.shot, let shot = sequence.shot(named: name) {
+                    media = grid.padded(shot, handles: conform.handles, duration: sequence.duration)
+                } else { media = 0..<sequence.duration }
+                path = RenderJobItem(output: conform.media)
+                    .naming(sequence: span.clip.sequence, shot: span.clip.shot ?? span.clip.sequence, edit: conform.title).output
+            }
+            let first = span.clip.video == nil && conform.sequenceMedia ? conform.firstFrame : 0
             let mediaStart = try frames(media.lowerBound, "\(label) media start")
             let mediaEnd = grid.boundary(media.upperBound) ?? (media.upperBound * fps + 59) / 60
             let sourceIn = try frames(span.source.lowerBound, "\(label) in point") - mediaStart + first
@@ -159,19 +173,21 @@ public enum EditExport {
     /// Resolve scene keys at the project root, independently of the export
     /// directory. Audio registered only in memory has no file to link.
     public static func otio(_ edit: Edit, game: Game, assetRoot: URL, conform: EditConform) throws -> Data {
-        try otio(edit, sequences: game.cutscenes, conform: conform) { key in
-            guard let sound = game.sound(key) else { return nil }
-            let url = try game.assets.files[key].map { try SceneAsset.resolve($0.path, root: assetRoot) }
-            return (sound, url)
-        }
+        try exchange(edit, game: game, assetRoot: assetRoot, conform: conform, format: .otio).data
     }
 
-    /// An OpenTimelineIO timeline with one video track. Dissolves and fades
+    /// An OpenTimelineIO timeline with rendered sources. Dissolves and fades
     /// are SMPTE dissolve transitions; a fade dissolves to or from a gap.
     public static func otio(_ edit: Edit, sequences: [String: Cutscene], conform: EditConform,
                             audioSource: (String) throws -> (clip: AudioClip, url: URL?)? = { _ in nil }) throws -> Data {
-        let events = try self.events(edit, sequences: sequences, conform: conform)
+        try EditOTIO(edit, sequences: sequences, conform: conform).write(audioSource: audioSource).data
+    }
+}
+
+extension EditOTIO {
+    func write(audioSource: (String) throws -> (clip: AudioClip, url: URL?)?) throws -> EditExchangeFile {
         let fps = Double(conform.fps)
+        var warnings = self.warnings
         // Audio is sample-accurate. Preserve subframe offsets and trims.
         func audioRange(_ start: Double, _ duration: Double) -> [String: Any] {
             func sample(_ seconds: Double) -> [String: Any] {
@@ -196,7 +212,17 @@ public enum EditExport {
              "in_offset": time(inOffset), "out_offset": time(outOffset), "metadata": ["meridian": ["kind": kind]]]
         }
         func reference(_ e: ConformEvent) -> [String: Any] {
-            let available = range(e.mediaStart, e.mediaFrames)
+            var available = range(e.mediaStart, e.mediaFrames)
+            if let key = timeline.allSpans[e.clip].clip.video {
+                // The last video sample can end between project frames.
+                // Do not advertise a rounded-up extra handle for a real file.
+                let duration = timeline.allSpans[e.clip].sequenceDuration
+                if EditFrameGrid(conform.fps).boundary(duration) == nil {
+                    available["duration"] = ["OTIO_SCHEMA": "RationalTime.1", "rate": 60, "value": duration]
+                }
+                return ["OTIO_SCHEMA": "ExternalReference.1", "name": key, "target_url": e.path,
+                        "available_range": available, "available_image_bounds": NSNull(), "metadata": ["meridian": ["video": key]]]
+            }
             let url = URL(fileURLWithPath: e.path)
             guard conform.sequenceMedia, let digits = RenderJobPlan.digits(e.path),
                   let hashes = e.path.range(of: String(repeating: "#", count: digits)) else {
@@ -211,15 +237,18 @@ public enum EditExport {
                     "missing_frame_policy": "error", "available_range": available, "available_image_bounds": NSNull(),
                     "metadata": [String: Any]()]
         }
-        var children = [[String: Any]]()
-        for (i, e) in events.enumerated() {
-            if let d = e.dissolve, i > 0 { children.append(transition(0, d, "dissolve")) }
-            else if let f = e.fadeIn {
-                children.append(gap())
-                children.append(transition(0, f, "fadeIn"))
-            }
+        func pictureClip(_ e: ConformEvent) throws -> [String: Any] {
             var clip = item("Clip.2", e.name)
             var meta: [String: Any] = ["sequence": e.sequence, "shot": e.shot ?? NSNull(), "clip": e.clip + 1]
+            let span = timeline.allSpans[e.clip]
+            meta["settings"] = try Self.object(span.clip)
+            if let key = span.clip.video { meta["video"] = key }
+            else { meta["renderPath"] = e.path }
+            if let placement = span.videoTrack {
+                var transform = try Self.object(placement)
+                transform["clip"] = nil
+                meta["placement"] = transform
+            }
             // OTIO lays clips out using source_range.duration, without
             // applying the speed effect. Keep the true media out for relinking.
             clip["source_range"] = range(e.sourceIn, e.recordOut - e.recordIn)
@@ -243,41 +272,74 @@ public enum EditExport {
                     "metadata": ["meridian": ["speedCurve": encoded]]
                 ] as [String: Any]]
             }
-            children.append(clip)
-            if let f = e.fadeOut {
-                children.append(transition(f, 0, "fadeOut"))
-                children.append(gap())
-            }
+            return clip
         }
-        var track = item("Track.1", "V1")
-        track["kind"] = "Video"
-        track["source_range"] = NSNull()
-        track["children"] = children
-        var tracks: [[String: Any]] = [track]
-        if let audio = edit.audioTracks, !audio.isEmpty, let last = events.last {
-            let end = Double(last.recordOut) / fps
-            let editDuration = EditFrameGrid(conform.fps).tick(last.recordOut)
+        func embeddedSound(_ event: ConformEvent) -> Bool {
+            let clip = timeline.allSpans[event.clip].clip
+            guard let key = clip.video, clip.gain != 0 else { return false }
+            return videos[key]?.hasAudio == true
+        }
+        func picture(_ events: [ConformEvent], linked: Bool = false) throws -> [[String: Any]] {
+            var children = [[String: Any]]()
+            var cursor = 0
+            for e in events {
+                if e.recordIn > cursor {
+                    var space = gap()
+                    space["source_range"] = range(0, e.recordIn - cursor)
+                    children.append(space)
+                }
+                cursor = e.recordOut
+                if let d = e.dissolve { children.append(transition(0, d, "dissolve")) }
+                else if let f = e.fadeIn {
+                    children.append(gap())
+                    children.append(transition(0, f, "fadeIn"))
+                }
+                if linked && !embeddedSound(e) {
+                    var silence = gap()
+                    silence["source_range"] = range(0, e.recordOut - e.recordIn)
+                    children.append(silence)
+                } else {
+                    children.append(try pictureClip(e))
+                }
+                if let f = e.fadeOut {
+                    children.append(transition(f, 0, "fadeOut"))
+                    children.append(gap())
+                }
+            }
+            return children
+        }
+        var tracks = [[String: Any]]()
+        let lanes = pictureLanes
+        for (i, lane) in lanes.enumerated() {
+            var track = item("Track.1", "V\(i + 1)")
+            track["kind"] = "Video"
+            track["source_range"] = NSNull()
+            track["children"] = try picture(lane)
+            tracks.append(track)
+        }
+        for (i, lane) in lanes.enumerated() where lane.contains(where: embeddedSound) {
+            var track = item("Track.1", "V\(i + 1) sound")
+            track["kind"] = "Audio"
+            track["metadata"] = ["meridian": ["linkedPicture": i + 1]]
+            track["source_range"] = NSNull()
+            track["children"] = try picture(lane, linked: true)
+            tracks.append(track)
+        }
+        if let audio = edit.audioTracks, !audio.isEmpty {
+            let end = Double(frames) / fps
+            let editDuration = timeline.duration
             // A track is sequential. Fill silence with gaps and put simultaneous
             // sounds on separate tracks, reusing a lane once it is free.
             var lanes = [(end: Double, children: [[String: Any]])]()
-            for (index, a) in audio.enumerated().sorted(by: { $0.element.start < $1.element.start }) {
-                let start = Double(a.start) / 60
-                guard start < end else { continue }
+            for (index, a) in audio.enumerated().sorted(by: { ($0.element.start, $0.offset) < ($1.element.start, $1.offset) }) {
                 let source = try audioSource(a.audio)
-                let trim = a.trimStart ?? 0
-                let length: Double
-                if let clip = source?.clip {
-                    length = EditAudioMixer.effectiveDuration(a, clip: clip, trim: trim, editDuration: editDuration) / 60
-                } else if let ticks = a.duration, a.loop != true {
-                    length = Double(ticks) / 60
-                } else {
-                    throw TrackError("Audio \(a.audio) needs its source to resolve duration or looping")
+                if source?.url == nil { warnings.append("Audio \(a.audio) has no file link. Relink the missing reference in the receiving editor.") }
+                let resolved = try OTIOAudio(a, source: source?.clip, pictureTicks: editDuration, pictureSeconds: end)
+                guard !resolved.passes.isEmpty else {
+                    warnings.append("Audio \(a.label) has no audible samples. Only the Meridian settings retain it.")
+                    continue
                 }
-                let period = source?.clip.duration ?? (trim + length)
-                var offset = a.loop == true ? trim.truncatingRemainder(dividingBy: period) : trim
-                let audible = min(length, end - start, a.loop == true ? length : period - offset)
-                guard audible > 0 else { continue }
-                var remaining = audible
+                let start = resolved.start
                 let lane = lanes.firstIndex { $0.end <= start + 1e-10 } ?? lanes.count
                 if lane == lanes.count { lanes.append((0, [])) }
                 if start > lanes[lane].end + 1e-10 {
@@ -295,24 +357,18 @@ public enum EditExport {
                     ref["OTIO_SCHEMA"] = "ExternalReference.1"
                     ref["target_url"] = url.absoluteString
                 }
-                if source != nil { ref["available_range"] = audioRange(0, period) }
+                if source != nil { ref["available_range"] = audioRange(0, resolved.period) }
                 // OTIO has no portable loop flag. Each pass is a real trimmed
                 // clip, including a short final pass at the picture out point.
-                while remaining > 1e-10 {
-                    guard lanes[lane].children.count < 100_000 else {
-                        throw TrackError("Audio \(a.audio) has too many loop iterations for OTIO; render a longer source")
-                    }
-                    let duration = min(remaining, period - offset)
+                for pass in resolved.passes {
                     var sound = item("Clip.2", a.label)
                     sound["metadata"] = ["meridian": meta]
-                    sound["source_range"] = audioRange(offset, duration)
+                    sound["source_range"] = audioRange(pass.offset, pass.duration)
                     sound["media_references"] = ["DEFAULT_MEDIA": ref]
                     sound["active_media_reference_key"] = "DEFAULT_MEDIA"
                     lanes[lane].children.append(sound)
-                    remaining -= duration
-                    offset = 0
                 }
-                lanes[lane].end = start + audible
+                lanes[lane].end = resolved.end
             }
             for (i, lane) in lanes.enumerated() {
                 var sound = item("Track.1", "A\(i + 1)")
@@ -325,9 +381,16 @@ public enum EditExport {
         var stack = item("Stack.1", "tracks")
         stack["source_range"] = NSNull()
         stack["children"] = tracks
-        let timeline: [String: Any] = ["OTIO_SCHEMA": "Timeline.1", "name": conform.title,
-                                       "metadata": ["meridian": ["fps": conform.fps, "handles": conform.handles]],
-                                       "global_start_time": time(3600 * conform.fps), "tracks": stack]
-        return try JSONSerialization.data(withJSONObject: timeline, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+        var meta: [String: Any] = ["fps": conform.fps, "handles": conform.handles, "warnings": warnings]
+        if edit.fps == nil { meta["defaultFPS"] = true }
+        if edit.handles == nil { meta["defaultHandles"] = true }
+        if conform.sequenceMedia { meta["firstFrame"] = conform.firstFrame }
+        if let grade = edit.grade { meta["grade"] = try Self.object(grade) }
+        if let overlays = edit.overlays { meta["overlays"] = try overlays.map(Self.object) }
+        if let audio = edit.audioTracks { meta["audioTracks"] = try audio.map(Self.object) }
+        let document: [String: Any] = ["OTIO_SCHEMA": "Timeline.1", "name": conform.title,
+                                       "metadata": ["meridian": meta], "global_start_time": time(3600 * conform.fps), "tracks": stack]
+        let data = try JSONSerialization.data(withJSONObject: document, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+        return EditExchangeFile(data: data, events: events.count, frames: frames, warnings: warnings)
     }
 }
