@@ -71,7 +71,7 @@ struct SoftwareSurface {
     var tangent: V3 = .zero
 
     init(_ material: Material, _ n: V3, _ uv: SoftwareUV, facing: Float = 1, skin: V4 = .zero, factors: V4? = nil) {
-        let sample = material.shader?.sample(uv: uv.uv, facing: facing, roughness: material.roughness, metallic: material.metallic)
+        let sample = material.shader?.liveSample(uv: uv.uv, facing: facing, roughness: material.roughness, metallic: material.metallic)
         base = sample.map { material.color * $0.tint } ?? material.color
         normal = n
         geometric = n

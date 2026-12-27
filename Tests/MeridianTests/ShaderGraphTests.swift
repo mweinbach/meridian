@@ -50,7 +50,7 @@ final class ShaderGraphTests: XCTestCase {
         reject(["p": TextureNode("add", ["a":"gone"])])
         reject([:], ["base":"a"])
         reject(Dictionary(uniqueKeysWithValues: (0...ShaderGraph.maxNodes).map { ("v\($0)", TextureNode("scalar")) }))
-        reject(Dictionary(uniqueKeysWithValues: (0...ShaderGraph.maxTextures).map {
+        reject(Dictionary(uniqueKeysWithValues: (0...ShaderGraph.maxImages).map {
             ("map\($0)", TextureNode("image", ["texture": .text("image\($0)")]))
         }))
         let damaged = Data(#"{"shaderGraph":{"nodes":{"x":{"kind":"invert","x":"x"}},"outputs":{}}}"#.utf8)
@@ -122,10 +122,18 @@ final class ShaderGraphTests: XCTestCase {
                 "image": TextureNode("image", ["texture": "white"]),
                 "finish": TextureNode("tint", ["a":"paint", "b":"image"]),
                 "facing": TextureNode("facing"), "pattern": TextureNode("checker", ["frequency":4]),
-                "grain": TextureNode("multiply", ["a":"facing", "b":"pattern"])
-            ], outputs: ["color":"finish", "roughness":"grain"])
+                "grain": TextureNode("multiply", ["a":"facing", "b":"pattern"]),
+                "wet": TextureNode("noise", ["frequency": 3]),
+                "coat": TextureNode("maximum", ["a":"grain", "b":"wet"]),
+                "scale": TextureNode("scalar", ["value":0.002]),
+                "rain": TextureNode("multiply", ["a":"wet", "b":"scale"])
+            ], outputs: ["color":"finish", "roughness":"coat", "bump":"rain", "emission":"finish"], bakeSize: 64)
             var m = Material()
-            m.shader = try XCTUnwrap(look.shader(textures: ["white":white]))
+            let program = try XCTUnwrap(look.shader(textures: ["white":white]))
+            program.resolve(into: &m, emissionStrength: 0.2)
+            XCTAssertNotNil(m.shader)
+            XCTAssertNotNil(m.normalMap)
+            XCTAssertNotNil(m.emissionMap)
             let item = Draw(mesh: mesh, material: m, offset: -V3(eye))
             var scene = RenderScene(camera: camera, draws: [item], sunColor: .zero, fogDensity: 0)
             scene.imageLighting = lighting

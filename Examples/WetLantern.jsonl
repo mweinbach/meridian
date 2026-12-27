@@ -1,0 +1,18 @@
+{"op":"material","action":"set","name":"WetLantern","color":[1,1,1],"ior":1.48,"thinWalled":true,"clearcoat":0.8,"clearcoatRoughness":0.045,"emissionStrength":3,"shaderGraph":{"bakeSize":256,"nodes":{"uv":{"kind":"mapping","scale":[3,1],"offset":[0,0]},"rain":{"kind":"noise","uv":"uv","frequency":12},"low":{"kind":"scalar","value":0.58},"high":{"kind":"scalar","value":0.78},"drops":{"kind":"smoothstep","low":"low","high":"high","x":"rain"},"wet":{"kind":"scalar","value":0.09},"dry":{"kind":"scalar","value":0.27},"finish":{"kind":"blend","a":"dry","b":"wet","factor":"drops"},"honey":{"kind":"color","value":[0.88,0.48,0.12]},"ice":{"kind":"color","value":[0.32,0.59,0.77]},"glass":{"kind":"mix","a":"honey","b":"ice","factor":"drops"},"film":{"kind":"scalar","value":0.0018},"bead":{"kind":"multiply","a":"drops","b":"film"},"frost":{"kind":"scalar","value":0.6},"clear":{"kind":"scalar","value":0.25},"tr":{"kind":"blend","a":"frost","b":"clear","factor":"drops"},"body":{"kind":"scalar","value":0.93},"pulse":{"kind":"scalar","value":1},"hot":{"kind":"color","value":[1,0.23,0.022]},"flute":{"kind":"wave","frequency":12},"dim":{"kind":"scalar","value":0.52},"bright":{"kind":"scalar","value":1},"rib":{"kind":"blend","a":"dim","b":"bright","factor":"flute"},"fire":{"kind":"multiply","a":"pulse","b":"rib"},"glow":{"kind":"scaleColor","color":"hot","strength":"fire"},"depth":{"kind":"scalar","value":0.003},"relief":{"kind":"multiply","a":"drops","b":"depth"}},"outputs":{"color":"glass","roughness":"finish","emission":"glow","bump":"bead","displacement":"relief","transmission":"tr","opacity":"body"}}}
+{"op":"material","action":"shaderInfo","name":"WetLantern"}
+{"op":"material","action":"set","name":"OxidizedBrass","color":[0.24,0.11,0.045],"metallic":0.84,"roughness":0.28}
+{"op":"put","name":"Lantern","mesh":"sphere","position":[0,1.12,-3],"scale":[0.44,0.73,0.44],"visualMaterial":"WetLantern"}
+{"op":"put","name":"Foot","mesh":"cube","position":[0,0.42,-3],"scale":[0.95,0.19,0.95],"visualMaterial":"OxidizedBrass"}
+{"op":"put","name":"Hood","mesh":"cube","position":[0,1.81,-3],"scale":[1.04,0.16,1.04],"visualMaterial":"OxidizedBrass"}
+{"op":"put","name":"Cap","mesh":"sphere","position":[0,1.9,-3],"scale":[0.28,0.15,0.28],"visualMaterial":"OxidizedBrass"}
+{"op":"put","name":"Left guard","mesh":"cube","position":[-0.36,1.12,-2.81],"scale":[0.046,1.37,0.046],"visualMaterial":"OxidizedBrass"}
+{"op":"put","name":"Right guard","mesh":"cube","position":[0.36,1.12,-2.81],"scale":[0.046,1.37,0.046],"visualMaterial":"OxidizedBrass"}
+{"op":"put","name":"Stone","mesh":"cube","position":[0,0.2,-3],"scale":[3,0.24,2],"color":[0.08,0.11,0.13],"roughness":0.2}
+{"op":"camera","position":[0,1.12,-0.9],"yaw":0,"pitch":0,"fovY":1.08}
+{"op":"render","width":320,"height":240,"png":"@renders/WetLantern.png"}
+{"op":"material","action":"set","name":"WetLantern","shaderInputs":{"uv":{"offset":[0,0.04]},"pulse":{"value":0.7}}}
+{"op":"camera","position":[0.16,1.18,-1.65],"yaw":0,"pitch":0,"fovY":0.74}
+{"op":"render","width":320,"height":240,"png":"@renders/WetLantern-close.png"}
+{"op":"render","width":192,"height":144,"samples":8,"bounces":3,"png":"@renders/WetLantern-path.png"}
+{"op":"save"}
+{"op":"assert","path":"/visualMaterials/WetLantern/shaderGraph/outputs/emission","equals":"glow"}

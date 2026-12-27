@@ -38,6 +38,7 @@ public extension Game {
                 let mesh = Mesh(deforming: volume.mesh, vertices: vertices)
                 parts = [draw(entity, mesh: mesh, material: volume.material, part: 0, eye: root.position)]
             }
+            parts = parts.map { $0.portableDraw() }
             if bakeBlend { parts = parts.map { BoxBlendBake.baked($0)?.draw ?? $0 } }
             if let cellSize {
                 parts = try parts.map { draw in
@@ -70,6 +71,7 @@ final class GLBWriter {
     private var meshes: [Object] = [], nodes: [Object] = []
     private var materials: [Object] = [], images: [Object] = []
     private var imageIndex: [ImageKey: Int] = [:]
+    private var coverage = [[ObjectIdentifier?]: Texture2D]()
     private var extensionsUsed: Set<String> = []
     private var scaled: [ObjectIdentifier: (Texture2D, Float)] = [:]
 
@@ -116,12 +118,17 @@ final class GLBWriter {
 
     private func material(_ m: Material, name: String) -> Int {
         let c = m.color
-        let blended = m.alphaCutoff == 0 && (m.opacity ?? 1) < 1
+        let blended = m.alphaCutoff == 0 && ((m.opacity ?? 1) < 1 || m.opacityMap != nil)
         let alpha: Float = blended ? (m.opacity ?? 1) : 1
         var pbr: Object = ["baseColorFactor": [saturate(c.x), saturate(c.y), saturate(c.z), alpha],
                            "metallicFactor": m.metallic, "roughnessFactor": m.roughness]
         var surface: Object = ["name": name, "doubleSided": true]
-        if let map = m.albedo { pbr["baseColorTexture"] = image(map, sRGB: true) }
+        if blended, let mask = m.opacityMap {
+            let key: [ObjectIdentifier?] = [m.albedo.map(ObjectIdentifier.init), ObjectIdentifier(mask)]
+            let packed = coverage[key] ?? ShaderPacking.alpha(m.albedo, mask)
+            coverage[key] = packed
+            pbr["baseColorTexture"] = image(packed, sRGB: true)
+        } else if let map = m.albedo { pbr["baseColorTexture"] = image(map, sRGB: true) }
         if let map = m.normalMap { surface["normalTexture"] = image(map) }
         if let map = m.orm {
             let texture = image(map)
@@ -189,9 +196,11 @@ final class GLBWriter {
                 extensionsUsed.insert("KHR_materials_sheen")
                 extensions["KHR_materials_sheen"] = sheen
             }
-            if let tr = m.transmission {
+            if m.transmission != nil || m.transmissionMap != nil {
                 extensionsUsed.insert("KHR_materials_transmission")
-                extensions["KHR_materials_transmission"] = ["transmissionFactor": tr]
+                var layer: Object = ["transmissionFactor": m.transmission ?? 1]
+                if let map = m.transmissionMap { layer["transmissionTexture"] = image(map) }
+                extensions["KHR_materials_transmission"] = layer
             }
             if m.attenuationColor != nil || m.attenuationDistance != nil || m.thinWalled != nil {
                 var vol: Object = [:]

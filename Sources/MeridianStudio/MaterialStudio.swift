@@ -50,11 +50,25 @@ import SwiftUI
                 let d2 = x * x + y * y
                 let coverage = min(1, max(0, (1 - sqrtf(d2)) * Float(size) * 0.5 + 0.5))
                 guard coverage > 0 else { continue }
-                let n = V3(x, y, sqrtf(max(0, 1 - min(1, d2))))
+                var n = V3(x, y, sqrtf(max(0, 1 - min(1, d2))))
                 var base = m.color
                 let u = atan2f(n.x, n.z) / (2 * .pi) + 0.5, v = acosf(max(-1, min(1, n.y))) / .pi
                 let graph = shader?.sample(uv: V2(u,v), facing: n.z, roughness: m.roughness, metallic: m.metallic)
-                if let graph { base *= graph.tint }
+                if let graph {
+                    base *= graph.tint
+                    if graph.normal != V3(0, 0, 1) || graph.bump != 0 {
+                        let tangent = normalized(V3(n.z, 0, -n.x))
+                        var slope = V2(graph.normal.x, graph.normal.y) / max(0.001, graph.normal.z)
+                        if let shader, m.shaderGraph?.outputs["bump"] != nil {
+                            let h: Float = 1 / Float(size)
+                            func height(_ du: Float, _ dv: Float) -> Float {
+                                shader.sample(uv: V2(u + du, v + dv), facing: n.z, roughness: 1, metallic: 1).bump
+                            }
+                            slope -= V2(height(h, 0) - height(-h, 0), height(0, h) - height(0, -h)) / (2 * h)
+                        }
+                        n = normalized(n + tangent * slope.x + cross(n, tangent) * slope.y)
+                    }
+                }
                 let r = max(0.045, graph?.roughness ?? m.roughness)
                 let metal = graph?.metallic ?? m.metallic
                 if let level {
@@ -66,7 +80,9 @@ import SwiftUI
                 let iorF0 = ((ior - 1) / (ior + 1)) * ((ior - 1) / (ior + 1)) * (m.specular ?? 1)
                 let specTint = m.specularTint ?? V3(repeating: 1)
                 let dielF0 = V3(min(1, iorF0 * specTint.x), min(1, iorF0 * specTint.y), min(1, iorF0 * specTint.z))
-                let tr = (m.transmission ?? 0) * (1 - metal)
+                let hasTransmission = m.shaderGraph?.outputs["transmission"] != nil
+                let mask: Float = hasTransmission ? (graph?.transmission ?? 0) : 1
+                let tr = (m.transmission ?? (hasTransmission ? 1 : 0)) * mask * (1 - metal)
                 let coat = m.clearcoat ?? 0, coatR = max(0.03, m.clearcoatRoughness ?? 0.03)
                 let sheen = m.sheen ?? 0, sheenColor = (m.sheenTint ?? V3(repeating: 1)) * sheen
                 let sss = (m.subsurface ?? 0) * (1 - metal)
@@ -127,10 +143,15 @@ import SwiftUI
                 let sheenEnv = sheen > 0 ? sheenColor * (0.65 * grazing) : .zero
                 let transEnv = tr > 0 ? base * (m.attenuationColor ?? V3(repeating: 1)) * (0.55 * tr) : .zero
                 var c = lobe(keyLight, 3.2) + lobe(fill, 0.8) + diffuse * sky * 0.55 + f0 * blur * (1 + 1.2 * (1 - r)) + coatEnv + sheenEnv + transEnv + m.emission
+                if let graph, m.shaderGraph?.outputs["emission"] != nil {
+                    let tint = m.emission == .zero ? V3(repeating: 1) : m.emission
+                    c -= m.emission
+                    c += tint * graph.emission * (m.emissionStrength ?? 1)
+                }
                 // Extended Reinhard on luminance, white point 4: keeps hue and saturation, so gold reads as gold.
                 let luminance = max(1e-5, dot(c, V3(0.2126, 0.7152, 0.0722)))
                 c = c * ((1 + luminance / 16) / (1 + luminance))
-                let alpha = coverage * (glass ? 0.75 : (1 - 0.25 * tr)) * (m.opacity ?? 1)
+                let alpha = saturate(coverage * (glass ? 0.75 : (1 - 0.25 * tr)) * (m.opacity ?? 1) * (graph?.opacity ?? 1))
                 let o = (py * size + px) * 4
                 for i in 0..<3 {
                     let lin = max(0, min(1, c[i]))

@@ -64,6 +64,8 @@ final class Program {
         gl.uniformInt(gl.location(program, "orm"), 2)
         gl.uniformInt(gl.location(program, "shadowMap"), 3)
         gl.uniformInt(gl.location(program, "reflectionColor"), 4)
+        // Reflection and emission are read by disjoint programs.
+        gl.uniformInt(gl.location(program, "surfaceEmission"), 4)
         gl.uniformInt(gl.location(program, "opaqueColor"), 5)
         gl.uniformInt(gl.location(program, "contactDepth"), 5)
         gl.uniformInt(gl.location(program, "opaqueDepth"), 6)

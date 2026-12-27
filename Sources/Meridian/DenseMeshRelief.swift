@@ -100,7 +100,7 @@ extension DenseMeshRecipe {
 
 /// Keep hard edges split in the normal field. At duplicate positions along
 /// chart edges a single averaged displacement prevents geometric cracks.
-private struct ChartBoundary {
+struct ChartBoundary {
     let candidates: [UInt32]
 
     init(_ points: [Vertex], _ triangles: [UInt32]) {

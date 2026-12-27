@@ -266,6 +266,7 @@ public enum ShadingModel: String, Codable, Sendable, CaseIterable {
 
 public struct Material: Sendable {
     public var shader: ShaderProgram?
+    var shaderRelief: ShaderRelief?
     public var color: V3
     public var metallic, roughness: Float
     public var emission: V3
@@ -518,8 +519,15 @@ public struct Draw: Sendable {
 
     public init(mesh: Mesh, material: Material, offset: V3, scale: V3 = V3(repeating: 1), yaw: Float = 0,
                 lightMask: UInt32 = .max) {
-        self.mesh = mesh
-        self.material = material
+        if let relief = material.shaderRelief {
+            self.mesh = relief.displaced(mesh)
+            var resolved = material
+            resolved.shaderRelief = nil // Replacing or exporting this draw must not displace twice.
+            self.material = resolved
+        } else {
+            self.mesh = mesh
+            self.material = material
+        }
         self.offset = offset
         self.scale = scale
         self.yaw = yaw

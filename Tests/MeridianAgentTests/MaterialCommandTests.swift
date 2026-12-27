@@ -97,6 +97,29 @@ final class MaterialCommandTests: XCTestCase {
         XCTAssertEqual(try look("Lamp").roughness, 0.25)
     }
 
+    func testAdvancedShaderGraphPortableGLBAndAtomicEdits() throws {
+        try call(#"{"op":"material","action":"set","name":"Wet","shaderGraph":{"bakeSize":64,"nodes":{"light":{"kind":"color","value":[1,0.25,0.125]},"wet":{"kind":"scalar","value":0.5},"angle":{"kind":"facing"},"drops":{"kind":"noise","frequency":5}},"outputs":{"color":"light","emission":"light","bump":"drops","opacity":"wet","transmission":"wet","roughness":"angle"}}}"#)
+        try call(#"{"op":"put","name":"Lamp","mesh":"sphere","visualMaterial":"Wet"}"#)
+        let report = try call(#"{"op":"material","action":"shaderInfo","name":"Wet"}"#)
+        guard case .array(let notes) = report else { return XCTFail("Expected capability diagnostics") }
+        XCTAssertGreaterThan(notes.count, 1)
+        try call(#"{"op":"material","action":"set","name":"Wet","shaderInputs":{"wet":{"value":0.75},"drops":{"uv":"light"}}}"#, ok: false)
+        let old = try call(#"{"op":"material","action":"get","name":"Wet"}"#)
+        XCTAssertEqual(try old.at("/shaderGraph/nodes/wet/value"), .real(0.5))
+        try call(#"{"op":"material","action":"set","name":"Wet","shaderInputs":{"drops":{"frequency":3}}}"#)
+        let updated = try call(#"{"op":"material","action":"get","name":"Wet"}"#)
+        XCTAssertEqual(try updated.at("/shaderGraph/bakeSize"), .integer(64))
+        let portable = try look("Lamp")
+        XCTAssertNotNil(portable.albedo)
+        XCTAssertNotNil(portable.normalMap)
+        XCTAssertNotNil(portable.emissionMap)
+        XCTAssertNotNil(portable.orm)
+        XCTAssertNotNil(portable.opacityMap)
+        XCTAssertNotNil(portable.transmissionMap)
+        XCTAssertGreaterThan(portable.emission.x, 0)
+        XCTAssertNil(portable.shader)
+    }
+
     func testShaderGraphAgentRoundTripAndAtomicInputEdits() throws {
         try call(#"{"op":"material","action":"set","name":"Panel","shaderGraph":{"nodes":{"bands":{"kind":"wave","frequency":6},"r":{"kind":"scalar","value":0.1},"finish":{"kind":"add","a":"bands","b":"r"}},"outputs":{"roughness":"finish"}}}"#)
         try call(#"{"op":"put","name":"Part","visualMaterial":"Panel"}"#)
