@@ -494,6 +494,7 @@ public struct Material: Sendable {
 }
 
 public struct Draw: Sendable {
+    var geometryGroup: GeometryDrawGroup?
     public let mesh: Mesh
     public let material: Material
     /// Translation relative to the camera, never a global float coordinate.
@@ -530,6 +531,7 @@ public struct Draw: Sendable {
         draw.irradiance = irradiance
         draw.object = object
         draw.display = display
+        draw.geometryGroup = geometryGroup
         return draw
     }
 

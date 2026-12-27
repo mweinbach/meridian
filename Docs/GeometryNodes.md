@@ -55,10 +55,39 @@ The geometry field contains nodes (an object keyed by unique names), output (the
 | join | Combine meshes a and b as independent components, preserving UVs, face parts and edge flags. No coincident vertices are welded. |
 | group, input, parameter | Call a named group using group and value. A definition with an input node also takes mesh. input reads that mesh and parameter reads value. Each definition has its own nodes and output. Calls, including calls from other groups, reference the same root groups dictionary. |
 
-The node editor operates on a shared mesh in local space. Scatter makes point positions. Instance realizes copies as independent polygon shells during evaluation, so later polygon operations, picking, baking and export see every copy. Copies are not separate entities or hardware draw instances. Use multiple put calls with the same mesh key when independent entity transforms are needed. Joins preserve part indices without assigning a new visual material.
+## Live forest and railing
+
+Choose **Add → Geometry Nodes → Instanced Forest** in Studio. This builds a 64 × 64 field of seeded, tinted cones that share one mesh. The graph's status bar reports placements and triangles. Hover the counts for bytes. Change Sites or Height, undo and redo, then save and reopen. For an editable crop, reduce Sites to four rows before baking. The game also checks the combined authored scene before accepting a change, with caps of 16,384 placements and 16,777,216 drawn instance triangles across all owners.
+
+In Studio start with a box. Add **Points → curvePoints** and **Mesh → instance**. Connect the box to `mesh` and the curve to `points`. To build a moving railing in a scratch scene, the same graph can be authored through the existing commands.
+
+~~~jsonl
+{"op":"shape","name":"rail","kind":"geometry","geometry":{"nodes":{"post":{"kind":"box","values":{"radius":0.05,"height":1.7}},"path":{"kind":"curvePoints","values":{"count":40}},"height":{"kind":"ramp","values":{"start":0.7,"end":1.4}},"turn":{"kind":"randomField","values":{"seed":42,"low":-0.2,"high":0.2}},"paint":{"kind":"tint","values":{"r":0.15,"g":0.5,"endG":0.3,"endB":0.15}},"middle":{"kind":"interval","values":{"low":0.1,"high":0.9}},"bob":{"kind":"wave","values":{"amplitude":0.2,"hz":1,"cycles":1}},"line":{"kind":"instance","inputs":{"mesh":"post","points":"path","size":"height","rotation":"turn","color":"paint","mask":"middle","motion":"bob"}}},"output":"line"}}
+{"op":"put","name":"Railing","mesh":"rail","position":[0,1,-8]}
+{"op":"geometryInfo","name":"rail"}
+{"op":"geometryEdit","name":"rail","nodes":{"snapshot":{"kind":"realize","inputs":{"mesh":"line"},"values":{"tick":15}}},"output":"snapshot"}
+{"op":"geometryEdit","name":"rail","output":"line"}
+~~~
+
+Play the scene with **line** selected as output. The first three operations keep one source and 32 placements. The snapshot freezes the vertical wave a quarter second in, and selecting **line** restores animation. All nodes, literals and wires participate in ordinary save, reopen and undo.
+
+| Output | How to use it |
+| --- | --- |
+| curvePoints → points | Supply the four local points A, B, C, D of a cubic Bézier using ax, ay, az through dx, dy, dz. B and C are handles. The count includes both endpoints, sampled by arc length. |
+| ramp, randomField → field | Ramp interpolates start to end at the original index divided by count minus one, with a singleton at zero. randomField samples low to high from seed and original index. Connect to size (positive scale multiplier) or rotation (additional Y radians). |
+| tint → color | Interpolate linear RGB from r,g,b to endR,endG,endB. Connect an optional field to factor, clamped to 0…1. Defaults to the point parameter. The result multiplies the entity's base color. |
+| interval → mask | Keep points whose factor lies within low…high, endpoints included. The default factor is the point parameter. A seed or mask change on one field leaves the other streams intact. Empty selections report an error. |
+| wave → motion | Sine displacement in local Y, with amplitude in metres, hz in turns/second, cycles along the distribution and initial phase in radians. The game samples its saved 60 Hz tick. Scrubbing never advances a generator. |
+| realize → mesh | Build independent polygon components at tick (default zero). UVs, parts, sharp edges, seams and creases survive. A material tint only lives on the placements and is discarded with the live attributes. |
+
+Instance, join and group calls retain shared sources. The status line and geometryInfo's storage report count prototype triangles once, plus transform records and total drawn triangles. Ordinary meshes still report topology. The game stores no flattened mesh for a live instance shape. Each placement keeps the entity's ownership, light linking and material. Raster visibility uses each placement's bounds. Compatible draws share indexed Metal submissions and the other passes render ordinary transforms of the same source.
+
+Use realize before polygon tools, modifiers or mesh export. Graph evaluate, shapePolygons and Bake to Mesh request bounded topology snapshots. Original recipes that connected an unadorned instance directly to polygon tools keep their bounded, implicit conversion. Point attributes require an explicit realize to avoid accidental loss. Live instancing supports translation, yaw and uniform per-point scale. When local rotation varies, keep the entity level with equal X and Z scale. Use separate primitive colliders for a large forest. Deformers, fracture and mesh colliders need a realized surface.
+
+For a 4,096-tree memory check, connect a 16-segment cone to instance.mesh and a 64 by 64 grid to instance.points. Inspect storage in geometryInfo. The source mesh and its 4,096 placements fit, while realize refuses the expanded topology before copying any vertices.
 
 ## Limits and errors
 
 A recipe may contain 128 nodes total across the root and at most 16 group definitions. Connections and group calls must be acyclic, including disconnected branches. Inputs must match the socket type. Misspelled names and ports, invalid ranges, non-finite numbers, fractional counts, missing mandatory wires and non-mesh outputs fail with modeling errors. Only the output branch allocates geometry, so geometry-dependent errors in an unused branch appear when connected.
 
-Each evaluated mesh has a 65,536 triangle cap. Expansion, including calls, is limited to 512 evaluated nodes, 262,144 intermediate triangles and 16,384 intermediate points. A single point generator can emit at most 4,096 sites. Growth operations check predicted counts before expanding; conservative estimates may reject an operation even when its final selection is small. Ordinary polygon stack and scene limits still apply afterward.
+Each polygon result, including a snapshot, has a 65,536 triangle cap. A live output allows up to 4,096 placements and 4,194,304 drawn triangles. Expansion, including calls, is limited to 512 evaluated nodes, 262,144 intermediate polygon triangles, 16,384 intermediate points and 16,384 intermediate placements. A single point generator can emit up to 4,096 sites. Growth operations check predicted counts before expanding. Ordinary polygon stack and scene limits still apply afterward.

@@ -52,6 +52,7 @@ struct Assets {
     }
     var grooms: [String: BoundGroom] = [:]
     var shapes: [String: ShapeRecipe] = [:]
+    var instanceShapes: [String: GeometrySurface] = [:]
     /// Sculpted surfaces by name; each also has a file and a mesh under the same name.
     var sculpts: [String: Sculpt] = [:]
     /// Multiresolution sculpt hierarchies by name; each active level is also in `sculpts` and `meshes`.
@@ -118,6 +119,7 @@ struct Assets {
     }
 
     mutating func clearShapes() {
+        instanceShapes.removeAll()
         for key in shapes.keys {
             if shapes[key]?.preserveModel == true { models[key] = nil }
             meshes[key] = nil
@@ -235,7 +237,11 @@ struct Assets {
                 throw fail(id, "wallThickness \(thickness) m must be less than half the smallest scale, \(entity.scale.min() * 0.5) m")
             }
         }
-        guard meshes[entity.mesh] != nil || models[entity.mesh] != nil else { throw SceneError.missingAsset(entity.mesh) }
+        if let surface = instanceShapes[entity.mesh] {
+            try surface.validate(entity)
+        } else if meshes[entity.mesh] == nil && models[entity.mesh] == nil {
+            throw SceneError.missingAsset(entity.mesh)
+        }
         if let emitter = entity.audio {
             if let reason = emitter.fault { throw fail(id, reason) }
             guard sounds[emitter.clip] != nil else { throw SceneError.missingAsset(emitter.clip) }

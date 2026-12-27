@@ -52,6 +52,7 @@ struct Surface {
     float3 normal;
     float2 uv;
     half4 liquid;
+    float3 tint [[flat]];
 };
 struct Screen {
     float4 clip [[position]];
@@ -89,7 +90,9 @@ float4 cameraClip(float3 p, constant Frame &f) {
     float depth = cameraW(f.forward.w, f) * ((f.sun.w - z) / (f.sun.w - f.forward.w));
     return float4(dot(p, f.right.xyz) / f.right.w, dot(p, f.up.xyz) / f.up.w, depth, cameraW(z, f));
 }
-vertex Screen shadowVertex(VertexIn v [[stage_in]], constant Frame &f [[buffer(1)]], constant Object &o [[buffer(2)]]) {
+vertex Screen shadowVertex(VertexIn v [[stage_in]], constant Frame &f [[buffer(1)]],
+                           constant Object *objects [[buffer(2)]], uint iid [[instance_id]]) {
+    constant Object &o = objects[iid];
     float3 p = o.offset.xyz + yaw(v.position * o.scale.xyz, o.offset.w, o.scale.w);
     // Glass never casts a shadow. Its cutout depth pass uses the eye.
     if (o.material.x == glassKind) return {cameraClip(p,f),v.uv};
@@ -175,11 +178,13 @@ float sunlight(float3 p, float3 normal, constant Frame &f, depth2d<float> map, d
     return mix(0.25f * lit, farLit, smoothstep(0.82f, 1.0f, edge));
 }
 
-vertex Surface geometry(VertexIn v [[stage_in]], constant Frame &f [[buffer(1)]], constant Object &o [[buffer(2)]]) {
+vertex Surface geometry(VertexIn v [[stage_in]], constant Frame &f [[buffer(1)]],
+                        constant Object *objects [[buffer(2)]], uint iid [[instance_id]]) {
+    constant Object &o = objects[iid];
     float3 p = o.offset.xyz + yaw(v.position * o.scale.xyz, o.offset.w, o.scale.w);
     // Lake vertices carry signed bathymetry in normal.y; preserve it through interpolation.
     float3 n = o.material.x == waterKind ? v.normal : yaw(unit(v.normal * o.inverseScale.xyz), o.offset.w, o.scale.w);
-    return {cameraClip(p,f), p, n, v.uv, half4(v.liquid * float4(100,1,32,32))};
+    return {cameraClip(p,f), p, n, v.uv, half4(v.liquid * float4(100,1,32,32)), o.color.xyz};
 }
 vertex Screen fullscreen(uint id [[vertex_id]]) {
     float2 p = float2(id == 1 ? 3 : -1, id == 2 ? 3 : -1);
@@ -978,7 +983,7 @@ constant VolumeBatch &volumeBatch [[buffer(6)]], array<texture3d<float>, 8> volu
     BoxSteps steps = {dfdx(in.relative) * spot.axes, dfdy(in.relative) * spot.axes};
 
 """ : forked ? """
-    Surface in = {fork.clip, fork.relative, fork.normal, fork.uv, fork.liquid};
+    Surface in = {fork.clip, fork.relative, fork.normal, fork.uv, fork.liquid, o.color.xyz};
     ForkSteps steps = forkSteps(fork);
 
 """ : "")    if (f.effects.y > 0 && in.relative.y + f.effects.x < 0) discard_fragment();
@@ -1004,7 +1009,7 @@ constant VolumeBatch &volumeBatch [[buffer(6)]], array<texture3d<float>, 8> volu
     }
     GraphSurface graph = evaluateGraph(sgCode, sgImage0, sgImage1, sgImage2, sgImage3, in.uv, dot(n,v), o.emission.w, o.color.w);
     float metalness = saturate(graph.metal * factors.b);
-    Finish s = {o.color.xyz * graph.tint * texel.rgb, n, float3(0.04f), graph.rough * factors.g, saturate(factors.r),
+    Finish s = {in.tint * graph.tint * texel.rgb, n, float3(0.04f), graph.rough * factors.g, saturate(factors.r),
                 o.material.x, saturate(factors.a), float3(0)};
     float visibility = sunlight(in.relative, n, f, shadowMap, wideShadow,
                                 s.kind == skinKind ? s.mask : 0.0f, s.kind == eyeKind);

@@ -28,11 +28,26 @@ public extension ShapeRecipe {
 
 extension Assets {
     mutating func buildSurface(_ recipe: ShapeRecipe, as key: String) throws {
+        instanceShapes[key] = nil
         guard recipe.preserveModel == true else {
             guard recipe.unwrapParts == nil, recipe.unwrapOptions == nil else {
                 throw ModelingError("A model UV layout needs preserveModel")
             }
-            meshes[key] = try recipe.buildWithMultires(start: shapeStart(recipe), inputs: shapeInputs(recipe))
+            if let graph = recipe.geometry, recipe.edits?.isEmpty != false, recipe.retopology == nil {
+                try recipe.validatePolygonStack()
+                let inputs = try shapeInputs(recipe)
+                _ = try recipe.generatedPolygons(inputs)
+                switch try graph.evaluateOutput() {
+                case .instances(let batches):
+                    instanceShapes[key] = try GeometrySurface(batches, smoothing: recipe.smoothing)
+                    meshes[key] = nil
+                case .mesh(let mesh):
+                    let final = try recipe.modeled(.polygons(mesh), inputs: inputs, upTo: 0)
+                    meshes[key] = try final.mesh(smoothingAngle: recipe.smoothing ?? .pi / 6)
+                }
+            } else {
+                meshes[key] = try recipe.buildWithMultires(start: shapeStart(recipe), inputs: shapeInputs(recipe))
+            }
             return
         }
         guard recipe.kind == "mesh", let name = recipe.source, let model = models[name],

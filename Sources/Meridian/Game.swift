@@ -411,7 +411,7 @@ public final class Game {
         }
         return ids.sorted()
     }
-    public var meshNames: [String] { (Array(assets.meshes.keys) + assets.models.keys).sorted() }
+    public var meshNames: [String] { (Array(assets.meshes.keys) + assets.models.keys + assets.instanceShapes.keys).sorted() }
     public var shapes: [String: ShapeRecipe] { assets.shapes }
 
     public func mesh(_ key: String) -> Mesh? { assets.meshes[key] }
@@ -442,6 +442,12 @@ public final class Game {
         }
         var updated = assets
         try updated.build(recipe, as: key)
+        if let surface = updated.instanceShapes[key] {
+            try updated.checkGeometryBudget(entities)
+            for entity in entities.values.filter({ $0.mesh == key }).sorted(by: { $0.id < $1.id }) {
+                try surface.validate(entity)
+            }
+        }
         try updated.prepareVibrations(in: entities, materials: physicalMaterials)
         // Colliders built from this shape, or from shapes that read it, must still build from the new geometry.
         let rebuilt = [key] + ShapeDependencies.dependants(of: key, in: updated.shapes)
@@ -663,6 +669,7 @@ public final class Game {
         updated.meshes[key] = mesh
         updated.models[key] = model
         updated.shapes[key] = nil
+        updated.instanceShapes[key] = nil
         updated.files[key] = nil
         guard (try? updated.rebuildDependants(of: key)) != nil,
               (try? updated.prepareVibrations(in: entities, materials: physicalMaterials)) != nil else { return false }
@@ -805,6 +812,7 @@ public final class Game {
     public func upsert(_ entity: Entity) throws {
         let entity = try resolvingMaterial(on: entity, library: physicalMaterials)
         try assets.validate(entity)
+        if assets.instanceShapes[entity.mesh] != nil { try assets.checkGeometryBudget(entities, replacing: entity) }
         try assets.validatePoseReferences(entity, in: entities)
         try validateCamera(entity)
         try entity.forceField?.validate(for: entity.id)
@@ -1461,6 +1469,10 @@ public final class Game {
             if let drawn = deformableDraw(entity, soft, material: material, eye: eye) { output.append(drawn) }
             return
         }
+        if let surface = assets.instanceShapes[entity.mesh] {
+            appendGeometry(surface, for: entity, material: material, eye: eye, to: &output)
+            return
+        }
         let rest = shapeMesh(for: entity.mesh, forRender: forRender) ?? assets.meshes[entity.mesh]!
         let mesh: Mesh
         if entity.cloth != nil { mesh = clothMesh(entity, rest: rest) }
@@ -2086,6 +2098,7 @@ public final class Game {
                 throw SceneError.invalidEntity(entity.id, reason: "appears twice in the saved scene")
             }
         }
+        try library.checkGeometryBudget(restored)
         if let links = snapshot.assetLinks {
             guard Set(links.values.map(\.id)).count == links.count,
                   links.allSatisfy({ name, link in

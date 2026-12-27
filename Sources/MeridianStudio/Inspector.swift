@@ -430,7 +430,13 @@ struct Inspector: View {
     }
 
     @ViewBuilder private func geometryPanel(_ item: Entity) -> some View {
-        if !item.isFluid, let mesh = editor.game.mesh(item.mesh) {
+        if let storage = editor.game.geometryStorage(item.mesh), let recipe = editor.game.shapes[item.mesh] {
+            GroupPanel("Geometry", "square.3.layers.3d") {
+                Text("\(storage.instances.formatted()) instances · \(storage.prototypes) shared sources").foregroundStyle(Ink.muted)
+                ShapeFields(editor: editor, key: item.mesh, recipe: recipe)
+                Text("Use Realize before polygon edits or mesh export.").font(.caption).foregroundStyle(.secondary)
+            }
+        } else if !item.isFluid, let mesh = editor.game.mesh(item.mesh) {
             GroupPanel("Geometry", "square.3.layers.3d") {
                 HStack {
                     Text("\((mesh.indexCount / 3).formatted()) triangles").foregroundStyle(Ink.muted)

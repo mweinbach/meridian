@@ -33,6 +33,17 @@ extension Editor {
 }
 
 extension GeometryGraph {
+    static let evergreenField = GeometryGraph(nodes: [
+        "Pine": GeometryNode(.cone, values: ["radius": 0.55, "height": 2.4, "segments": 16]),
+        "Root": GeometryNode(.transform, inputs: ["mesh": "Pine"], values: ["y": 1.2]),
+        "Sites": GeometryNode(.grid, values: ["columns": 64, "rows": 64, "spacing": 2]),
+        "Height": GeometryNode(.randomField, values: ["seed": 601, "low": 0.7, "high": 1.4]),
+        "Needles": GeometryNode(.tint, inputs: ["factor": "Height"],
+                                values: ["r": 0.36, "g": 0.59, "b": 0.18, "endR": 0.05, "endG": 0.24, "endB": 0.12]),
+        "Forest": GeometryNode(.instance, inputs: ["mesh": "Root", "points": "Sites", "size": "Height", "color": "Needles"],
+                               values: ["yaw": 3.14, "seed": 72])
+    ], output: "Forest")
+
     static let raisedBlock = GeometryGraph(nodes: [
         "Block": GeometryNode(.box), "Top": GeometryNode(.normal),
         "Lift": GeometryNode(.extrude, inputs: ["mesh": "Block", "selection": "Top"], values: ["amount": 0.35]),
