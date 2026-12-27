@@ -399,6 +399,10 @@ public final class Game {
     var jointMeshes: [String: (axis: V3, mesh: Mesh)] = [:]
     public internal(set) var routes: [String: ActorRoute] = [:]
     public internal(set) var triggers: [String: TriggerBinding] = [:]
+    /// Gameplay components step alongside trigger bindings. Visits are transient diagnostics.
+    public internal(set) var logic: [String: LogicComponent] = [:]
+    public internal(set) var logicTrace: [LogicVisit] = []
+
     public internal(set) var slides: [String: SlidePlayback] = [:]
     public private(set) var brokenJoints: [String] = []
     /// Stable ID order; compare across ticks to detect player entry and exit.
@@ -825,6 +829,7 @@ public final class Game {
            !interiorMat.isEmpty, VisualMaterial.named(interiorMat, library: assets.materials) == nil {
             throw SceneError.missingAsset(interiorMat)
         }
+        if !logic.isEmpty { try validateLogicOwner(entity) }
         if triggers[entity.id] != nil && entity.body?.kind != .trigger {
             throw SceneError.invalidEntity(entity.id, reason: "has a trigger binding, so its body must stay a trigger; clear the binding first")
         }
@@ -1028,6 +1033,7 @@ public final class Game {
         if let avatar, removed.contains(avatar.entity) { return false }
         guard mission?.references(anyOf: removed) != true,
               !triggers.contains(where: { !removed.contains($0.key) && $0.value.references(removed) }),
+              !logicReferences(removed),
               !joints.values.contains(where: { removed.contains($0.a) || $0.b.map(removed.contains) == true }),
               !mechanismsReference(removed), !deformablesReference(removed),
               !cutscenes.values.contains(where: { $0.references(anyOf: removed) }),
@@ -1057,6 +1063,7 @@ public final class Game {
             physicsWorld.forget(key)
             routes[key] = nil
             triggers[key] = nil
+            logic[key] = nil
             slides[key] = nil
             entities[key] = nil
             assetLinks[key] = nil
@@ -1805,6 +1812,7 @@ public final class Game {
         let replay: ReplayState?
         let routes: [String: ActorRoute]?
         let triggers: [String: TriggerBinding]?
+        let logic: [String: LogicComponent]?
         let slides: [String: SlidePlayback]?
         var deformableStates: [String: DeformableState]? = nil
         var animations: [String: SceneLoop]? = nil
@@ -1888,7 +1896,8 @@ public final class Game {
                                 joints: joints.isEmpty ? nil : joints, physicsRest: physicsRest.isEmpty ? nil : physicsRest,
                                 physicsCache: physicsWorld.saved(for: joints, mechanisms: mechanisms),
                                 replay: replay, routes: routes.isEmpty ? nil : routes,
-                                triggers: triggers.isEmpty ? nil : triggers, slides: slides.isEmpty ? nil : slides,
+                                triggers: triggers.isEmpty ? nil : triggers, logic: logic.isEmpty ? nil : logic,
+                                slides: slides.isEmpty ? nil : slides,
                                 deformableStates: deformables.states.isEmpty ? nil : deformables.states,
                                 animations: animations.isEmpty ? nil : animations,
                                 drivers: drivers?.isEmpty == false ? drivers : nil,
@@ -2215,6 +2224,7 @@ public final class Game {
         for (id, binding) in snapshot.triggers ?? [:] {
             try binding.validate(id, in: restored, shots: shots, assets: library)
         }
+        try validateLogic(snapshot.logic, in: restored, shots: shots, assets: library)
         for (id, slide) in snapshot.slides ?? [:] { try slide.validate(id, in: restored) }
         if let current = snapshot.playback {
             guard let shot = shots[current.name], (0..<shot.duration).contains(current.tick)
@@ -2298,6 +2308,8 @@ public final class Game {
         replay = snapshot.replay
         routes = snapshot.routes ?? [:]
         triggers = snapshot.triggers ?? [:]
+        logic = snapshot.logic ?? [:]
+        logicTrace.removeAll()
         slides = snapshot.slides ?? [:]
         joints = snapshot.joints ?? [:]
         mechanisms = Mechanisms(joints: snapshot.bodyJoints ?? [:], couplings: snapshot.couplings ?? [:],

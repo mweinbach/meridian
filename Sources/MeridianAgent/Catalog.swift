@@ -98,6 +98,8 @@ struct Catalog: Encodable {
     let spotCone = Catalog.cone
     let triggerBinding = Catalog.triggerInput
     let triggerAction = Catalog.triggerAction
+    let logicGraph = Catalog.logicGraph
+    let logicNode = Catalog.logicNode
     let slide = Catalog.slideInput
     let missionStep = Catalog.step
     let terrainEdit = Catalog.edit
@@ -350,6 +352,10 @@ struct Catalog: Encodable {
         "trigger": Operation("Set actions on a trigger body. Clear the binding with null.", required: ["name", "binding"], [
             "name": "trigger volume ID", "binding": "enter, exit and once settings or null"
         ]),
+        "logic": Operation("Validate and replace a named gameplay graph on an entity. Resets only this component. Inspect /logic and /logicTrace during play.", required: ["name", "graph"], [
+            "name": "Owner entity ID. Player events require body trigger",
+            "graph": "logicGraph or null to detach the component"
+        ]),
         "slide": Operation("Move a kinematic root to a world point. A null destination stops it.", required: ["name", "to"], [
             "name": "object ID", "to": "world position or null", "duration": "duration in ticks, default 60"
         ]),
@@ -401,7 +407,7 @@ struct Catalog: Encodable {
             "title": "nonblank mission name, up to \(Mission.maximumTitleLength) characters; required for nonempty steps",
             "steps": "ordered array of up to \(Mission.maximumSteps) missionStep objects; [] clears the mission"
         ]),
-        "interact": Operation("Skip a skippable cutscene or complete the current manual objective. Returns updated missionStatus."),
+        "interact": Operation("Skip a skippable cutscene, or queue interact on overlapping gameplay graphs and attempt the current manual objective. Returns missionStatus. Step to fire queued nodes."),
         "respawn": Operation("Return to the latest checkpoint or mission start without losing progress. Returns missionStatus."),
         "restartMission": Operation("Restore mission visibility and starting pose, and reset progress without rewinding the world. Returns missionStatus."),
         "step": Operation("Apply constant input at 60 Hz. Returns tick, camera, viewMode, player, missionStatus, playerTriggers and latest body contacts {a,b,normal,point,impulse,trigger}. Normal points from b to a; empty b means terrain. Point is world-space; impulse is normal magnitude, zero for triggers.", [

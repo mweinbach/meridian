@@ -468,6 +468,7 @@ struct Inspector: View {
         MappingPanel(editor: editor, mapping: item.uv ?? UVMapping())
         if item.fracture == nil && item.cloth == nil && item.deformable == nil && !item.isFluid { physics(item) }
         if item.body?.kind == .trigger { TriggerPanel(editor: editor, volume: item.id) }
+        LogicPanel(editor: editor, owner: item.id)
         if JointPanel.shows(item, in: editor.game) {
             JointPanel(editor: editor, item: item)
         }

@@ -103,7 +103,8 @@ extension Game {
                 e.id == avatar?.entity || cutscenes.values.contains(where: {
                     $0.actors?[e.id] != nil || $0.clips?[e.id] != nil || $0.reaches?[e.id] != nil
                 }) ||
-                triggers.values.contains(where: { $0.enter?.slide?.target == e.id || $0.exit?.slide?.target == e.id }) {
+                triggers.values.contains(where: { $0.enter?.slide?.target == e.id || $0.exit?.slide?.target == e.id }) ||
+                logic.values.contains(where: { $0.graph.moves(e.id) }) {
                 return false
             }
             node = e.parent.flatMap { entities[$0] }

@@ -428,6 +428,7 @@ extension Game {
         if let avatar, removed.contains(avatar.entity) { return false }
         guard mission?.references(anyOf: removed) != true,
               !triggers.contains(where: { !removed.contains($0.key) && $0.value.references(removed) }),
+              !logicReferences(removed),
               !joints.values.contains(where: { removed.contains($0.a) || $0.b.map(removed.contains) == true }),
               !mechanismsReference(removed), !deformablesReference(removed),
               !cutscenes.values.contains(where: { $0.references(anyOf: removed) }),

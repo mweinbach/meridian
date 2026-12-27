@@ -1228,6 +1228,11 @@ enum StudioError: LocalizedError {
                 let next = binding.renaming(id, to: replacement)
                 if name == id || next != binding { try game.setTrigger(next, on: name == id ? replacement : name) }
             }
+            for (owner, component) in game.logic {
+                let next = component.graph.renaming(id, to: replacement)
+                if owner == id { try game.setLogic(nil, on: owner) }
+                if owner == id || next != component.graph { try game.setLogic(next, on: owner == id ? replacement : owner) }
+            }
             if let route = game.routes[id], route.status == .moving, let end = route.path.points.last {
                 try game.navigate(replacement, to: end, speed: route.speed, yawOffset: route.yawOffset,
                                   walkClip: route.walkClip, idleClip: route.idleClip)
