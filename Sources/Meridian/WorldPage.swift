@@ -12,6 +12,7 @@ struct WorldPage: Sendable {
         let color: V3
         let metallic, roughness: Float
         let albedo, normal, orm: ObjectIdentifier?
+        let forked: Bool
 
         init(_ material: Material) {
             color = material.color
@@ -20,6 +21,7 @@ struct WorldPage: Sendable {
             albedo = material.albedo.map(ObjectIdentifier.init)
             normal = material.normalMap.map(ObjectIdentifier.init)
             orm = material.orm.map(ObjectIdentifier.init)
+            forked = material.forked
         }
     }
 

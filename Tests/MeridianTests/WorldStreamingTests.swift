@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import Meridian
+@_spi(MeridianShaders) @testable import Meridian
 
 final class WorldStreamingTests: XCTestCase {
     private func prop(_ id: String, _ position: D3, mesh: String = "cube") -> Entity {
@@ -73,6 +73,32 @@ final class WorldStreamingTests: XCTestCase {
         XCTAssertEqual(turn.objects, 1)
         XCTAssertTrue(turn.cells.contains { $0.state == .retained })
         XCTAssertEqual(turn.evictions, 0)
+    }
+
+    func testSharedTextureBatchesKeepForkedUVsSeparate() throws {
+        let game = Game(terrain: false)
+        try game.setWorldStreaming(WorldStreaming())
+        let texture = try Texture2D(width: 2, height: 1, pixels: [V4(1, 0, 0, 1), V4(0, 1, 0, 1)])
+        let plain = Material(albedo: texture)
+        var forked = plain
+        forked.forked = true
+        let cube = Mesh.cube()
+        var vertices = cube.vertices
+        vertices[0].fork = try XCTUnwrap(Vertex.Fork(difference: V2(0.5, 0), weight: 0.5))
+        let branch = Mesh(vertices: vertices, indices: cube.indices)
+        game.register(model: Model(parts: [.init(mesh: cube, material: plain)]), as: "plain")
+        game.register(model: Model(parts: [.init(mesh: branch, material: forked)]), as: "branch")
+        try game.upsert(prop("a", D3(0, 0, -8), mesh: "plain"))
+        try game.upsert(prop("b", D3(1, 0, -8), mesh: "branch"))
+        try game.upsert(prop("c", D3(2, 0, -8), mesh: "plain"))
+
+        let frame = try settle(game, at: 0)
+        XCTAssertEqual(frame.cells.map(\.state), [.detail])
+        XCTAssertEqual(frame.draws, 2)
+        let draws = game.scene(aspect: 1).allDraws
+        XCTAssertEqual(draws.first { !$0.material.forked }?.mesh.indexCount, 2 * cube.indexCount)
+        let branchDraw = try XCTUnwrap(draws.first { $0.material.forked })
+        XCTAssertEqual(branchDraw.mesh.vertices.map(\.fork), vertices.map(\.fork))
     }
 
     func testVisibleNearestFirstUnderBothBudgetsAndNoOversizeSubmission() throws {
