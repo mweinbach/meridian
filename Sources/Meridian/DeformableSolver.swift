@@ -3,7 +3,7 @@ import Foundation
 /// A dynamic rigid body that a deformable touches or is tied to, as the
 /// rigid step left it at the end of the tick. The solver moves a copy of it
 /// with its real mass and reports what it took to do so; the game turns
-/// that into an impulse. The rigid solver alone moves the body.
+/// that into an impulse. Only swept contact can trim already integrated travel.
 struct DeformableMass {
     let id: String
     let body: RigidBody
@@ -14,6 +14,18 @@ struct DeformableMass {
     var shift = D3.zero, turn = D3.zero
     /// The change of velocity all of it comes to, in m/s and rad/s.
     var kick = D3.zero, twist = D3.zero
+    /// Positional share of a fast impact, independent of the attachment solve.
+    var sweepShift = D3.zero
+
+    /// Only undo normal travel that actually occurred. In particular a
+    /// static overlap cannot move a dynamic body through its other supports.
+    mutating func reconcile(_ depth: Double, normal: D3, motion: D3, skin: Double) -> Double {
+        let travel = (motion * normal).sum()
+        guard travel > skin * 0.5, depth > 0 else { return depth }
+        let clip = min(travel, depth)
+        sweepShift -= normal * clip
+        return depth - clip
+    }
     /// How many particles touched it in the substep before this one.
     var crowd = 0
 }
@@ -77,7 +89,8 @@ struct DeformableSolver {
     var weight = [Double]()
     /// Terrain under each particle at the start of the tick, as a plane.
     var floor = [(point: D3, normal: D3)?]()
-    var hash = DeformableHash()
+    var contactWork = DeformableContactWork()
+    var contactIndex = DeformableContactIndex()
     var scratch = [D3]()
     /// What each particle touched this tick: nothing, a dynamic body by its
     /// place in the frame's masses, or the world (and more than one thing).
@@ -204,6 +217,7 @@ struct DeformableSolver {
     }
 
     mutating func beginTick(_ frame: inout DeformableFrame, steps: Int) -> TickContext {
+        contactWork = DeformableContactWork()
         let n = x.count, h = Game.timeStep / Double(steps)
         weight = inverseMass
         touched = [Int32](repeating: Self.untouched, count: n)
@@ -258,6 +272,13 @@ struct DeformableSolver {
             prior[pin.particle] = x[pin.particle]
             x[pin.particle] = context.starts[k] + (pin.target - context.starts[k]) * (Double(step) / Double(steps))
         }
+        if step > 1 {
+            // Only the remaining slices feel a kick from an earlier impact.
+            for i in frame.masses.indices where frame.masses[i].sweepShift != .zero {
+                let change = frame.masses[i].kick * h
+                frame.masses[i].sweepShift += change
+            }
+        }
         for i in frame.colliders.indices { frame.colliders[i].place(back, masses: frame.masses) }
         for tie in frame.attachments where tie.carried {
             prior[tie.particle] = x[tie.particle]
@@ -289,7 +310,10 @@ struct DeformableSolver {
     mutating func endTick(_ frame: inout DeformableFrame, starts: [D3]) {
         // The body is where the rigid step put it, not where the ties
         // wanted it: the last link takes up the difference, out of sight.
-        for tie in frame.attachments { x[tie.particle] = frame.masses[tie.mass].body.position + tie.arm }
+        for tie in frame.attachments {
+            let owner = frame.masses[tie.mass]
+            x[tie.particle] = owner.body.position + owner.sweepShift + tie.arm
+        }
         rub(&frame)
         rubFaces(&frame)
         if rig.kind == .soft { calmWobble(&frame) }

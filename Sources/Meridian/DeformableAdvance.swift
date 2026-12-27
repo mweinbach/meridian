@@ -33,7 +33,25 @@ extension Game {
             for v in state.velocities { fastest = max(fastest, (v * v).sum()) }
             let grav = abs(physics.gravity * (settings.gravity ?? 1))
             let pad = settings.resolvedThickness + (fastest.squareRoot() + grav * dt) * dt + 0.05
-            boxes.append(DeformablePairContact.bounds(of: state.points, pad: pad))
+            let box = DeformablePairContact.bounds(of: state.points)
+            var low = box.low, high = box.high
+            // Prescribed targets can cross a sleeping neighbour with no
+            // velocity in the saved particle state.
+            if let pins = settings.pins {
+                let basis = Basis(world)
+                for pin in pins {
+                    let anchor = pin.to.flatMap { deformableAnchor(of: $0, joint: pin.joint) }
+                    for (k, vertex) in pin.vertices.enumerated() {
+                        guard let i = rig.particle(ofVertex: vertex) else { continue }
+                        let target = pinTarget(pin, k, anchor, fallback: state.points[i],
+                                               rest: world.position + basis.rotate(rig.rest[i]))
+                        low = pointwiseMin(low, target)
+                        high = pointwiseMax(high, target)
+                    }
+                }
+            }
+            let extent = D3(repeating: pad)
+            boxes.append(DeformablePairContact.Bounds(low: low - extent, high: high + extent))
         }
         var parent = Array(0..<paired.count)
         func find(_ x: Int) -> Int {
@@ -141,7 +159,7 @@ extension Game {
         let h = Self.timeStep / Double(commonSteps)
         for step in 1...commonSteps {
             for i in entries.indices { solvers[i].predictAndSolve(&frames[i], step: step, context: contexts[i]) }
-            DeformablePairContact.resolve(&solvers, hash: &deformables.pairHash)
+            DeformablePairContact.resolve(&solvers)
             for i in entries.indices { solvers[i].collideAndSeparate(&frames[i], h: h) }
             for i in entries.indices { solvers[i].finishSubstep(&frames[i], h: h, steps: commonSteps) }
         }
@@ -155,14 +173,19 @@ extension Game {
     private func finalizeDeformable(_ id: String, state initial: DeformableState, solver: DeformableSolver,
                                     frame: DeformableFrame, digest: UInt64, couple: Bool) {
         var state = initial
+        deformables.contactWork[id] = solver.contactWork
         let weight = frame.gravity.norm * Self.timeStep * 0.05
         var loud = solver.topologyChanged || solver.plasticChanged
-        for mass in frame.masses where mass.kick != .zero || mass.twist != .zero {
+        for mass in frame.masses where mass.kick != .zero || mass.twist != .zero || mass.sweepShift != .zero {
             if mass.kick.norm > weight || mass.twist.norm * mass.body.half.norm > weight { loud = true }
             guard couple, let entity = entities[mass.id] else { continue }
             let velocity = entity.velocity + mass.kick
             let angular = D3(entity.body?.angularVelocity ?? .zero) + mass.twist
             guard velocity.inWorld, angular.inWorld else { continue }
+            if mass.sweepShift != .zero {
+                let position = entity.position + mass.sweepShift
+                if position.inWorld { carry(mass.id) { $0.position = position } }
+            }
             setMotion(mass.id, velocity: velocity, angular: V3(angular))
         }
         state.points = solver.x
@@ -191,6 +214,13 @@ extension Game {
             state.asleep = digest
         }
         deformables.store(state, for: id)
+    }
+
+    private func pinTarget(_ pin: DeformablePin, _ k: Int, _ anchor: DeformableAnchor?,
+                           fallback: D3, rest: D3) -> D3 {
+        if pin.to == nil { return rest }
+        guard let anchor, let offsets = pin.offsets, k < offsets.count else { return fallback }
+        return anchor.world(offsets[k])
     }
 
     /// Everything one tick of one deformable reads from the world.
@@ -236,9 +266,10 @@ extension Game {
             let slot = pin.attach == true ? pin.to.flatMap { dynamicOwner(of: $0) }.flatMap(mass) : nil
             for (k, vertex) in pin.vertices.enumerated() {
                 guard let particle = rig.particle(ofVertex: vertex), seen.insert(particle).inserted else { continue }
-                var target = state.points[particle]
-                if pin.to == nil { target = world.position + basis.rotate(rig.rest[particle]) }
-                else if let anchor, let offsets = pin.offsets, k < offsets.count { target = anchor.world(offsets[k]) }
+                let target = pinTarget(pin, k, anchor, fallback: state.points[particle],
+                                       rest: world.position + basis.rotate(rig.rest[particle]))
+                low = pointwiseMin(low, target)
+                high = pointwiseMax(high, target)
                 if let slot {
                     held.append((particle, .attachment(frame.attachments.count)))
                     frame.attachments.append(DeformableAttachment(particle: particle, mass: slot,
