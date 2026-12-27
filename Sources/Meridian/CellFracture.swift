@@ -287,6 +287,8 @@ public struct CellFractureTrigger: Codable, Equatable, Sendable {
     public var bondStrength: Double?
     /// Optional glue bond torque strength in N·m/m²; multiplied by bond area (m²) for `Joint.breakTorque`.
     public var bondTorque: Double?
+    /// Optional progressive response for every shared cut face.
+    public var bondMaterial: BondMaterial?
     /// Optional prefix for spawned shard entity IDs (default: source entity ID).
     public var prefix: String?
 
@@ -296,6 +298,7 @@ public struct CellFractureTrigger: Codable, Equatable, Sendable {
         density: Float? = nil,
         bondStrength: Double? = nil,
         bondTorque: Double? = nil,
+        bondMaterial: BondMaterial? = nil,
         prefix: String? = nil
     ) {
         self.options = options
@@ -303,10 +306,12 @@ public struct CellFractureTrigger: Codable, Equatable, Sendable {
         self.density = density
         self.bondStrength = bondStrength
         self.bondTorque = bondTorque
+        self.bondMaterial = bondMaterial
         self.prefix = prefix
     }
 
     public func validate(for entityID: String) throws {
+        try bondMaterial?.validateGlue(entityID, strength: bondStrength, torque: bondTorque)
         do {
             try options.validate()
         } catch {

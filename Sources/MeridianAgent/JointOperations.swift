@@ -12,6 +12,7 @@ struct JointReport: Encodable {
     let joints: [String: JointState]
     let couplings: [String: CouplingState]
     let broken: [String]
+    let unsupportedFragments: [String]
 }
 
 private extension Arguments {
@@ -57,7 +58,7 @@ extension AgentSession {
             }
             let worst = named == nil ? game.jointError : (joints[named!]?.error ?? 0, joints[named!]?.angularError ?? 0)
             return JointReport(tick: game.tick, error: worst.0, angularError: worst.1, joints: joints, couplings: couplings,
-                               broken: game.brokenJoints)
+                               broken: game.brokenJoints, unsupportedFragments: game.unsupportedFragments)
         case "ragdoll": return try ragdoll(a)
         default:
             let name = try a.string("model")
@@ -69,6 +70,13 @@ extension AgentSession {
 
     private func bodyJoint(_ a: Arguments) throws -> any Encodable {
         let name = try a.string("name"), given = a.given(besides: "name")
+        if given.contains("cutBond") || given.contains("resetBond") {
+            guard given.count == 1 else { throw Fault("cutBond or resetBond takes only name") }
+            guard let key = given.first, try a.bool(key, default: false) else { throw Fault("Use true for cutBond or resetBond") }
+            if key == "cutBond" { try game.cutBond(named: name) }
+            else { try game.resetBond(named: name) }
+            return changed(game.jointState(named: name))
+        }
         if try a.bool("remove", default: false) {
             guard given == ["remove"] else { throw Fault("remove takes only name") }
             guard game.bodyJoints[name] != nil else { throw Fault("No joint named \(name)", code: "notFound") }
@@ -112,6 +120,7 @@ extension AgentSession {
         if let drive = a.fields["drive"] { joint.drive = drive == .null ? nil : try Catalog.decodeJoint(drive, at: "drive") }
         joint.breakForce = try a.nullable("breakForce", keeping: joint.breakForce)
         joint.breakTorque = try a.nullable("breakTorque", keeping: joint.breakTorque)
+        joint.bond = try a.fluidPatch("bond", joint.bond, schema: Catalog.bondMaterial)
         joint.collideConnected = try a.bool("collideConnected", default: joint.collideConnected)
         try game.setBodyJoint(joint, named: name)
         return changed(BodyJointInfo(name: name, joint: joint, state: game.jointState(named: name)))

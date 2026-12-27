@@ -9,6 +9,7 @@ extension Editor {
         density: Float? = nil,
         bondStrength: Double? = nil,
         bondTorque: Double? = nil,
+        bondMaterial: BondMaterial? = nil,
         keepSource: Bool = false,
         dynamic: Bool = true
     ) -> (result: CellFractureEntityResult?, error: String?) {
@@ -23,6 +24,7 @@ extension Editor {
                 density: density,
                 bondStrength: bondStrength,
                 bondTorque: bondTorque,
+                bondMaterial: bondMaterial,
                 keepSource: keepSource,
                 dynamic: dynamic
             )
@@ -65,6 +67,7 @@ struct CellFracturePanel: View {
     @State private var density: Double = 1000
     @State private var bondStrength: Double = 0
     @State private var bondTorque: Double = 0
+    @State private var bondMaterial: BondMaterial?
     @State private var dynamicShards: Bool = true
     @State private var keepSource: Bool = false
     @State private var threshold: Double = 10
@@ -96,6 +99,7 @@ struct CellFracturePanel: View {
         syncedID = item.id
         status = nil
         isError = false
+        bondMaterial = item.cellFracture?.bondMaterial
         guard let trigger = item.cellFracture else { return }
         count = trigger.options.count
         seed = Int(trigger.options.seed)
@@ -116,7 +120,9 @@ struct CellFracturePanel: View {
             threshold: max(1e-6, threshold),
             density: Float(density),
             bondStrength: bondStrength > 0 ? bondStrength : nil,
-            bondTorque: bondTorque > 0 ? bondTorque : nil
+            bondTorque: bondTorque > 0 ? bondTorque : nil,
+            bondMaterial: bondMaterial,
+            prefix: item.cellFracture?.prefix
         )
         if let err = editor.setCellFracture(trigger, coalesce: coalesce) {
             status = err
@@ -171,6 +177,13 @@ struct CellFracturePanel: View {
                 pushTriggerIfEnabled(coalesce: "bondTorque")
             }.help("Glue torque strength (0 = unlimited). Multiplied by shared cut-face area for Joint.breakTorque.")
 
+            if bondStrength > 0 || bondTorque > 0 || bondMaterial != nil {
+                BondMaterialFields(material: bondMaterial) { next in
+                    bondMaterial = next
+                    pushTriggerIfEnabled(coalesce: "bondMaterial")
+                }
+            }
+
             Toggle("Dynamic shards", isOn: $dynamicShards)
             Toggle("Keep source", isOn: $keepSource)
 
@@ -180,6 +193,7 @@ struct CellFracturePanel: View {
                     density: Float(density),
                     bondStrength: bondStrength > 0 ? bondStrength : nil,
                     bondTorque: bondTorque > 0 ? bondTorque : nil,
+                    bondMaterial: bondMaterial,
                     keepSource: keepSource,
                     dynamic: dynamicShards
                 )
@@ -207,7 +221,8 @@ struct CellFracturePanel: View {
                             threshold: max(1e-6, threshold),
                             density: Float(density),
                             bondStrength: bondStrength > 0 ? bondStrength : nil,
-                            bondTorque: bondTorque > 0 ? bondTorque : nil
+                            bondTorque: bondTorque > 0 ? bondTorque : nil,
+                            bondMaterial: bondMaterial
                         )
                         if let err = editor.setCellFracture(trigger) {
                             status = err; isError = true

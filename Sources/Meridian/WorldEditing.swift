@@ -141,7 +141,11 @@ extension Game {
         guard DamageReport.valid(radius: radius, energy: energy), let ray = viewCamera.clippedRay(uv, aspect) else {
             throw WorldEditError.invalidImpact
         }
-        guard hasFractures, let hit = surfaceHit(uv: uv, aspect: aspect), entities[hit.id]?.fracture != nil else {
+        guard hasFractures, let hit = surfaceHit(uv: uv, aspect: aspect),
+              entities[hit.id]?.fracture != nil || mechanisms.bondNames.contains(where: {
+                  guard let link = mechanisms.joints[$0], !link.separated else { return false }
+                  return link.a == hit.id || link.b == hit.id
+              }) else {
             return DamageReport()
         }
         if let terrain {

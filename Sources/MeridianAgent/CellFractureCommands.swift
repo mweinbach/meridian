@@ -41,6 +41,7 @@ extension Catalog {
                 "prefix": "shard entity ID prefix, default is the source entity ID (<prefix>_shard_000, ...)",
                 "density": "shard density in kg/m³, 0.001...1e6, default 1000",
                 "bondStrength": "optional glue bond stress in N/m² (Pa); Joint.breakForce = bondStrength * area",
+                "bondMaterial": "progressive glue material as for bodyJoint.bond, needs bondStrength or bondTorque",
                 "bondTorque": "optional glue bond torque strength in N·m/m²; Joint.breakTorque = bondTorque * area",
                 "keepSource": "keep the original source entity instead of removing it, default false",
                 "dynamic": "spawn dynamic rigid bodies (true, default) or kinematic hull colliders (false)"
@@ -54,6 +55,7 @@ extension Catalog {
                 "threshold": "collision impact impulse threshold in N·s (> 0), default 5",
                 "density": "shard density in kg/m³, 0.001...1e6, default 1000",
                 "bondStrength": "optional glue bond stress in N/m² (Pa); null clears",
+                "bondMaterial": "progressive glue material as for bodyJoint.bond, null clears",
                 "bondTorque": "optional glue bond torque strength in N·m/m²; null clears",
                 "prefix": "optional shard entity ID prefix; null clears"
             ]) { a, _ in a }
@@ -161,6 +163,7 @@ extension Catalog {
         case "backend": shape = choices(["software", "metal"])
         case "density": shape = num(0.001, 1e6)
         case "bondStrength", "bondTorque": shape = num(0.0001, 1e15, nullable: true)
+        case "bondMaterial": return nil // Shared nested schema in jointParameter.
         case "threshold": shape = num(1e-12, 1e15)
         case "keepSource", "dynamic", "affectRigid", "affectDeformable", "enabled": shape = ["type": .string("boolean")]
         case "prefix": shape = nullableString()
@@ -426,6 +429,7 @@ extension AgentSession {
             density: density,
             bondStrength: bondStrength,
             bondTorque: bondTorque,
+            bondMaterial: try a.patch("bondMaterial", nil, schema: Catalog.bondMaterial),
             keepSource: keepSource,
             dynamic: dynamic
         )
@@ -435,6 +439,7 @@ extension AgentSession {
         let name = try a.string("name")
         guard var entity = game.entities[name] else { throw Fault("No entity named \(name)", code: "notFound") }
         var trigger = entity.cellFracture ?? CellFractureTrigger()
+        trigger.bondMaterial = try a.fluidPatch("bondMaterial", trigger.bondMaterial, schema: Catalog.bondMaterial)
         trigger.options = try parseFractureOptions(a, base: trigger.options)
         if a.fields["threshold"] != nil {
             trigger.threshold = try a.double("threshold", default: trigger.threshold, in: 1e-12...1e15)

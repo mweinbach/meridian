@@ -39,7 +39,7 @@ final class PhysicsMemory {
             if authored != game.bodyJoints { authored = game.bodyJoints }
             return
         }
-        for name in game.brokenJoints where broken[name] == nil { broken[name] = game.tick }
+        for name in game.brokenJoints where broken[name] == nil && game.bodyJoints[name] == nil { broken[name] = game.tick }
     }
 
     /// Joints of the entity that were in the scene before Play and are gone now.

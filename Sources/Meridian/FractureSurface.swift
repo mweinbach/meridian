@@ -45,6 +45,55 @@ final class FractureCache {
 }
 
 extension Game {
+    /// Project the masonry fissure pattern into a box beam's two broad
+    /// faces. The ID fixes the branches. Only irreversible wear grows them.
+    /// Shaped Voronoi pieces already expose their authored cut-face materials.
+    func crackedMembers() -> [String: [String]] {
+        var members = [String: [String]]()
+        for name in mechanisms.bondNames.sorted() {
+            guard let link = mechanisms.joints[name], let wear = link.bondDamage,
+                  wear.failed || wear.damage > 0.001 else { continue }
+            for id in link.endpoints where entities[id]?.mesh == "cube" {
+                members[id, default: []].append(name)
+            }
+        }
+        return members
+    }
+
+    func appendBondCracks(_ names: [String], on entity: Entity, eye: D3, to output: inout [Draw]) {
+        let scale = entity.visualScale
+        let axis = scale.x < scale.y && scale.x < scale.z ? 0 : scale.y < scale.z ? 1 : 2
+        let u = (axis + 1) % 3, v = (axis + 2) % 3
+        let span = min(scale[u], scale[v]) * 0.66
+        var marks = MeshBuilder(vertices: 180, triangles: 90)
+        for name in names {
+            guard let link = mechanisms.joints[name], let history = link.bondDamage else { continue }
+            let severity = history.failed ? 1 : Float(history.damage)
+            let anchor = link.a == entity.id ? link.frameA.position : link.frameB.position
+            var centre = V3(anchor)
+            for i in [u, v] {
+                let bound = (scale[i] - span) * 0.5
+                centre[i] = max(-bound, min(bound, centre[i]))
+            }
+            var across = V3.zero, rise = V3.zero
+            across[u] = span / scale[u]
+            rise[v] = span / scale[v]
+            let salt = name.utf8.reduce(0) { ($0 &* 31 &+ Int($1)) & 0xffff }
+            for sign: Float in [-1, 1] {
+                var origin = centre / scale
+                origin[axis] = sign * (0.5 + min(0.003, 0.0005 / scale[axis]))
+                let up = rise * sign
+                marks.cracks(salt, stress: min(1, severity * 2), origin: origin - (across + up) * 0.5,
+                              right: across, up: up)
+            }
+        }
+        guard !marks.indices.isEmpty else { return }
+        var beam = entity
+        beam.uv = nil
+        let mortar = Material(color: entity.color * 0.08, roughness: 1, albedo: MasonryFinish.maps.albedo)
+        output.append(draw(beam, mesh: marks.build(), material: mortar, part: 1, eye: eye))
+    }
+
     func fractureDraws(for entity: Entity, material: Material, eye: D3) -> [Draw] {
         let geometry = fractureCache.geometry(for: entity)
         guard let face = geometry.face else { return [] }

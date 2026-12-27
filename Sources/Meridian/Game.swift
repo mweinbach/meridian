@@ -230,7 +230,7 @@ public final class Game {
     private var variants: [String: [Int: MeshVariant]] = [:]
     var modelingStage = ModelingStage()
     private var wallCount = 0
-    public var hasFractures: Bool { wallCount > 0 }
+    public var hasFractures: Bool { wallCount > 0 || !mechanisms.bondNames.isEmpty }
     var cellFractureCount = 0
     var forceFieldCount = 0
     var areaLightCount = 0
@@ -1148,6 +1148,7 @@ public final class Game {
             }
             physicsWorld.forceFields = rigidFields
             if smokeVolumeCount > 0 { applySmokeDragToRigidBodies(ids: ids) }
+            physicsWorld.mechanism.bondPeaks.removeAll(keepingCapacity: true)
             if !physicsSleeping {
                 if ids.contains(where: { entities[$0]?.body != nil }) {
                     let beds = breakerBeds, basins = physicsBasins(), surfaces = contactSurfaces()
@@ -1161,12 +1162,16 @@ public final class Game {
                     if !reactions.isEmpty { applyBasinReactions(reactions) }
                     for key in brokenJoints { joints[key] = nil; jointMeshes[key] = nil }
                     if !brokenJoints.isEmpty, !mechanisms.joints.isEmpty { retireMechanisms(brokenJoints) }
-                    if hasFractures && !contacts.isEmpty { resolveImpacts(contacts) }
+                    if wallCount > 0 && !contacts.isEmpty { resolveImpacts(contacts) }
                     if cellFractureCount > 0 && !contacts.isEmpty { resolveCellFractureImpacts(contacts) }
                 } else {
                     contacts.removeAll(keepingCapacity: true)
                     physicsSleeping = true
                 }
+            }
+            if !mechanisms.bondNames.isEmpty {
+                let failures = advanceBonds()
+                brokenJoints.append(contentsOf: failures)
             }
             if !physicsWorld.forceFields.isEmpty { physicsWorld.forceFields.removeAll(keepingCapacity: true) }
             // Preserve the accepted sweep through its final tick for the
@@ -1590,6 +1595,7 @@ public final class Game {
             if let map, knownMaps.insert(ObjectIdentifier(map)).inserted { actorMaps.append(map) }
         }
         let collectionFilter = collectionVisibilityFilter(forRender: forRender, soloCollection: soloCollection)
+        let cracks = crackedMembers()
         for id in orderedIDs {
             guard var entity = entities[id] else { continue }
             if let cinematic, entity.hidden != true {
@@ -1644,6 +1650,9 @@ public final class Game {
             }
             appendDraws(for: entity, eye: camera.position, fovY: camera.fovY,
                         liquidQuality: liquidQuality, basinFilm: basinFilm, forRender: forRender, to: &draws)
+            if let names = cracks[id] {
+                appendBondCracks(names, on: entity, eye: camera.position, to: &draws)
+            }
         }
         if let slot = avatarSlot {
             let actor = self.draws(for: slot.entity, eye: camera.position, fovY: camera.fovY,

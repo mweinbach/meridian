@@ -3,7 +3,8 @@ import Meridian
 extension MCPServer {
     /// Input shapes for joint, coupling and ragdoll operations and their nested axis objects.
     func jointParameter(_ name: String, operation: String) -> [String: JSON]? {
-        guard Catalog.jointCommands[operation] != nil || Catalog.jointSchemas[operation] != nil else { return nil }
+        let cellGlue = name == "bondMaterial" && (operation == "fractureEntity" || operation == "setCellFracture")
+        guard cellGlue || Catalog.jointCommands[operation] != nil || Catalog.jointSchemas[operation] != nil else { return nil }
         func number(_ low: Double, _ high: Double, nullable: Bool = false) -> [String: JSON] {
             ["type": nullable ? .array([.string("number"), .string("null")]) : .string("number"), "minimum": .real(low), "maximum": .real(high)]
         }
@@ -17,13 +18,18 @@ extension MCPServer {
             return shape
         }
         let modes = Ragdoll.Mode.allCases.map(\.rawValue)
+        if cellGlue { return object("bondMaterial", nullable: true) }
         if let child = Catalog.jointNesting[operation]?[name] {
             if child == "ragdollBone" {
                 return ["type": .string("array"), "items": .object(object(child)), "minItems": .integer(1), "maxItems": .integer(256)]
             }
-            return object(child, nullable: operation == "jointAxis" || (operation == "bodyJoint" && name == "drive"))
+            return object(child, nullable: operation == "jointAxis" || (operation == "bodyJoint" && (name == "drive" || name == "bond")))
         }
         switch (operation, name) {
+        case ("bondMaterial", "yieldPoint"), ("bondMaterial", "endurance"), ("bondMaterial", "yieldTravel"): return number(0, 1)
+        case ("bondMaterial", "impactEnergy"): return number(0.0001, 1e15)
+        case ("bondMaterial", _): return number(0, 60)
+        case (_, "cutBond"), (_, "resetBond"): return ["type": .string("boolean")]
         case ("bodyJoint", "kind"): return choices(Joint.Kind.allCases.map(\.rawValue))
         case ("ragdollBone", "kind"): return choices(["coneTwist", "hinge", "ball", "fixed"])
         case ("coupling", "kind"): return choices(JointCoupling.Kind.allCases.map(\.rawValue))

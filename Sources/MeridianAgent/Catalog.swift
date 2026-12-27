@@ -386,7 +386,7 @@ struct Catalog: Encodable {
         "constraint": Operation("Connect two bodies or tether a body to a world point. Inspect /joints and /brokenJoints.", required: ["name", "link"], [
             "name": "unique joint name", "link": "distanceJoint object or null to disconnect"
         ]),
-        "damage": Operation("Damage walls around a world point. Returns affected IDs and count released as dynamic debris.", required: ["position", "radius", "energy"],
+        "damage": Operation("Damage walls and stage local progressive bond pulses around a world point. Returns affected IDs and count released as debris. Step to redistribute bond loads, then inspect jointReport.", required: ["position", "radius", "energy"],
                             Catalog.damageFields.merging(["position": "[x,y,z] world coordinates"]) { _, new in new }),
         "impact": Operation("Damage at the visible surface under a screen point. Default radius 1, energy 2. Returns affected IDs and count released; a miss affects nothing.",
                             Catalog.damageFields.merging(Catalog.screen) { _, new in new }),

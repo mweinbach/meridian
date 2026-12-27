@@ -79,6 +79,8 @@ extension Game {
     ///   - density: Shard density in kg/m³ (0.001...1e6, default 1000).
     ///   - bondStrength: Optional glue bond strength in N/m² (Pa). `Joint.breakForce = bondStrength * area` (clamped to `0.0001...1e15` N).
     ///   - bondTorque: Optional glue bond torque strength in N·m/m². `Joint.breakTorque = bondTorque * area` (clamped to `0.0001...1e15` N·m).
+    ///   - bondMaterial: Progressive failure of the shared faces. For a replaced dynamic
+    ///     body the shards share its mass, including when margin removes volume.
     ///   - keepSource: When `false` (default), removes the original source entity after spawning shards.
     ///   - dynamic: When `true` (default), spawns dynamic rigid bodies with convex hull colliders; otherwise kinematic convex hull colliders.
     @discardableResult
@@ -89,10 +91,12 @@ extension Game {
         density: Float? = nil,
         bondStrength: Double? = nil,
         bondTorque: Double? = nil,
+        bondMaterial: BondMaterial? = nil,
         keepSource: Bool = false,
         dynamic: Bool = true
     ) throws -> CellFractureEntityResult {
         try options.validate()
+        try bondMaterial?.validateGlue(id, strength: bondStrength, torque: bondTorque)
         let resolvedDensity = density ?? 1000
         guard resolvedDensity.isFinite && CellFractureTrigger.densityRange.contains(resolvedDensity) else {
             throw SceneError.invalidEntity(id, reason: "fracture density must be in 0.001...1e6 kg/m³")
@@ -187,6 +191,9 @@ extension Game {
         let inherited = inheritedFractureMotion(source: source, world: world)
         let worldRotation = world.rotation
         let worldPos = world.position
+        let replacingBody = dynamic && !keepSource && bondMaterial != nil && source.body?.kind == .dynamic
+        let parentBody = replacingBody ? rigidBody(world) : nil
+        let masses = try result.partition(id, mass: parentBody?.material.mass, density: resolvedDensity)
 
         // Prepare per-part materials if an interior material or multi-part source is used.
         let partMaterials = buildShardPartMaterials(
@@ -261,7 +268,7 @@ extension Game {
                 }
 
                 if dynamic {
-                    let mass = Float(min(1e6, max(0.001, Double(resolvedDensity) * shard.volume)))
+                    let mass = masses[shard.index]
                     var body = Body(
                         kind: .dynamic,
                         mass: mass,
@@ -291,6 +298,7 @@ extension Game {
         var insertedEntities: [String] = []
         var insertedJoints: [String] = []
         do {
+            try parentBody?.transferMotion(to: &shardEntities, in: self)
             for entity in shardEntities {
                 try upsert(entity)
                 insertedEntities.append(entity.id)
@@ -309,6 +317,7 @@ extension Game {
                         joint.breakTorque = min(1e15, max(0.0001, bondTorque * bond.area))
                     }
                     joint.collideConnected = false
+                    joint.bond = bondMaterial
                     let rawJoint = "\(basePrefix)_bond_\(zeroPad3(bond.a))_\(zeroPad3(bond.b))"
                     let jointName = uniqueJointName(base: rawJoint)
                     try setBodyJoint(joint, named: jointName)
@@ -379,6 +388,7 @@ extension Game {
                 density: trigger.density,
                 bondStrength: trigger.bondStrength,
                 bondTorque: trigger.bondTorque,
+                bondMaterial: trigger.bondMaterial,
                 keepSource: false,
                 dynamic: true
             )
