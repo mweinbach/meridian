@@ -1,7 +1,7 @@
 import Foundation
 
-/// Fixed-topology PolyMesh samples use the regular entity/sequence clock.
-/// Keep meshes immutable and share one index buffer across all poses.
+/// Consecutive samples share one triangle buffer only while their original
+/// point correspondence, polygon boundaries and winding agree.
 struct AlembicCache: Sendable {
     static let clip = "Alembic"
     let tracks: [Track]
@@ -16,12 +16,16 @@ struct AlembicCache: Sendable {
         static func interpolate(_ a: Mesh, _ b: Mesh, _ t: Float) -> Mesh {
             if t <= 0 { return a }
             if t >= 1 { return b }
+            // A cut can reorder points without changing the triangle count.
+            // Hold the outgoing sample even during a clip crossfade.
+            guard a.topology === b.topology else { return a }
             let second = b.vertices
             var vertices = a.vertices
             for i in vertices.indices {
                 let v = vertices[i]
                 vertices[i].position = mix(v.position, second[i].position, t)
                 vertices[i].normal = normalized(mix(v.normal, second[i].normal, t))
+                vertices[i].uv = v.uv + (second[i].uv - v.uv) * t
             }
             return Mesh(deforming: a, vertices: vertices)
         }
@@ -30,7 +34,10 @@ struct AlembicCache: Sendable {
             var lo = 0, hi = times.count
             while lo + 1 < hi {
                 let mid = (lo + hi) / 2
-                if times[mid] <= time { lo = mid } else { hi = mid }
+                // The entity clip clock uses Float seconds, while Ogawa stores
+                // Double. An exact tick rounded down to Float still owns its cut.
+                if times[mid] <= time || Float(times[mid] - times[0]) == Float(time - times[0]) { lo = mid }
+                else { hi = mid }
             }
             var mesh = frames[lo]
             if hi < frames.count, time > times[lo] {
@@ -43,9 +50,12 @@ struct AlembicCache: Sendable {
 
     init(_ data: Data) throws {
         let archive = try ABCArchive(data)
-        warnings = archive.warnings
         var budget = 8_388_608
         tracks = try archive.meshes.map { try $0.decode(budget: &budget) }
+        let cuts = tracks.filter { track in
+            zip(track.frames, track.frames.dropFirst()).contains { $0.topology !== $1.topology }
+        }
+        warnings = archive.warnings + cuts.map { "\($0.name) changes connectivity or UV indexing. Playback holds the preceding mesh until each cut." }
         let animated = tracks.filter { $0.times.count > 1 }
         let first = animated.compactMap { $0.times.first }.min() ?? 0
         start = first
@@ -76,39 +86,22 @@ struct AlembicCache: Sendable {
     }
 }
 
-private extension ABCMeshSource {
+extension ABCMeshSource {
     func decode(budget: inout Int) throws -> AlembicCache.Track {
         guard let positions = properties["P"], let faces = properties[".faceCounts"], let corners = properties[".faceIndices"] else {
             throw ModelingError("Alembic \(path) lacks P, .faceCounts or .faceIndices")
         }
-        for name in [".faceCounts", ".faceIndices", "uv", "uv.indices"] where (properties[name]?.samples.count ?? 0) > 1 {
-            throw ModelingError("Alembic \(path) changes \(name). Bake constant topology and UVs.")
-        }
-        guard (faces.samples.first?.count ?? 0) <= budget * 4 / 3, (corners.samples.first?.count ?? 0) <= budget * 4 else {
-            throw ModelingError("Alembic \(path) exceeds the sampled geometry limit")
-        }
-        let counts = try faces.values(Int32.self, pod: 6, extent: 1)
-        let indices = try corners.values(Int32.self, pod: 6, extent: 1).map(Int.init)
-        guard !counts.isEmpty, counts.allSatisfy({ (3...512).contains($0) }),
-              counts.reduce(0, { $0 + Int($1) }) == indices.count else { throw ModelingError("Alembic \(path) has invalid polygon counts") }
-        let pointCount = (positions.samples.first?.count ?? 0) / 12
-        guard pointCount > 0, indices.allSatisfy({ $0 >= 0 && $0 < pointCount }) else {
-            throw ModelingError("Alembic \(path) has invalid point indices")
-        }
         var times = Set<Double>()
-        for property in [positions, properties["N"], properties["N.indices"]] + transforms.map({ $0[".vals"] }) {
-            if let property, property.samples.count > 1 { times.formUnion(property.times) }
+        let channels = [positions, faces, corners, properties["N"], properties["N.indices"], properties["uv"], properties["uv.indices"]]
+        for property in channels + transforms.map({ $0[".vals"] }) {
+            if let property, property.times.count > 1 { times.formUnion(property.times) }
         }
         let clock = times.isEmpty ? [positions.times[0]] : times.sorted()
-        guard max(pointCount, indices.count) <= budget / clock.count else {
-            throw ModelingError("Alembic cache exceeds 8M sampled corners. Shorten the range or decimate the mesh.")
-        }
-        budget -= max(pointCount, indices.count) * clock.count
 
         // GeomParams may be indexed independently of the position stream.
-        func attribute(_ name: String, width: Int, time: Double) throws -> [Float]? {
+        func attribute(_ name: String, width: Int, time: Double, counts: [Int32], indices: [Int]) throws -> [Float]? {
             guard let field = properties[name] else { return nil }
-            guard field.samples.allSatisfy({ $0.count <= 128 << 20 }) else { throw ModelingError("Oversized Alembic attribute") }
+            guard field.bytes(at: time) <= 128 << 20 else { throw ModelingError("Oversized Alembic attribute") }
             let values = try field.values(Float.self, pod: 10, extent: width, sample: field.index(at: time))
             guard values.allSatisfy(\.isFinite) else { throw ModelingError("Non-finite \(name) in \(path)") }
             var lookup: [Int]
@@ -119,6 +112,7 @@ private extension ABCMeshSource {
             default: lookup = indices
             }
             if let table = properties[name + ".indices"] {
+                guard table.bytes(at: time) <= 32 << 20 else { throw ModelingError("Oversized Alembic attribute indices") }
                 let map = try table.values(UInt32.self, pod: 5, extent: 1, sample: table.index(at: time))
                 guard lookup.allSatisfy(map.indices.contains) else { throw ModelingError("Invalid \(name) index count in \(path)") }
                 lookup = lookup.map { Int(map[$0]) }
@@ -127,15 +121,31 @@ private extension ABCMeshSource {
             return lookup.flatMap { values[($0 * width)..<(($0 + 1) * width)] }
         }
 
-        let uv = try attribute("uv", width: 2, time: clock[0])
         var frames: [Mesh] = []
-        for time in clock {
+        var previousCounts: [Int32] = [], previousIndices: [Int] = []
+        var previousPoints = 0, previousMirror = false
+        for (frame, time) in clock.enumerated() {
             try Task.checkCancellation()
+            guard faces.bytes(at: time) <= budget * 4 / 3, corners.bytes(at: time) <= budget * 4,
+                  positions.bytes(at: time) <= budget * 12 else {
+                throw ModelingError("Alembic cache exceeds 8M sampled corners. Shorten the range or decimate the mesh.")
+            }
+            let counts = try faces.values(Int32.self, pod: 6, extent: 1, sample: faces.index(at: time))
+            let indices = try corners.values(Int32.self, pod: 6, extent: 1, sample: corners.index(at: time)).map(Int.init)
+            guard !counts.isEmpty, counts.allSatisfy({ (3...512).contains($0) }),
+                  counts.reduce(0, { $0 + Int($1) }) == indices.count else {
+                throw ModelingError("Alembic \(path) has invalid polygon counts at \(time)s")
+            }
             let xyz = try positions.values(Float.self, pod: 10, extent: 3, sample: positions.index(at: time))
-            guard xyz.count == pointCount * 3, xyz.allSatisfy(\.isFinite) else { throw ModelingError("Alembic \(path) changes point count") }
+            let pointCount = xyz.count / 3
+            guard xyz.count == pointCount * 3, xyz.allSatisfy(\.isFinite), indices.allSatisfy({ $0 >= 0 && $0 < pointCount }) else {
+                throw ModelingError("Alembic \(path) has invalid points or connectivity at \(time)s")
+            }
+            budget -= max(pointCount, indices.count)
             let matrix = try transform(at: time)
             let normal = matrix.normals
-            let authored = try attribute("N", width: 3, time: time)
+            let uv = try attribute("uv", width: 2, time: time, counts: counts, indices: indices)
+            let authored = try attribute("N", width: 3, time: time, counts: counts, indices: indices)
             var vertices: [Vertex] = []
             vertices.reserveCapacity(indices.count)
             for (corner, point) in indices.enumerated() {
@@ -151,9 +161,11 @@ private extension ABCMeshSource {
                 if let uv { tex = V2(uv[corner * 2], 1 - uv[corner * 2 + 1]) }
                 vertices.append(Vertex(position: p, normal: n, uv: tex))
             }
-            var triangles: [UInt32] = []
-            if frames.isEmpty { triangles = try triangulate(counts, vertices, mirrored: normal.reversed) }
-            let topology = frames.first?.indices ?? triangles
+            let seam = frame > 0 && properties["uv.indices"]?.changed(from: clock[frame - 1], to: time) == true
+            let compatible = !seam && pointCount == previousPoints && counts == previousCounts
+                && indices == previousIndices && normal.reversed == previousMirror
+            let shared = compatible ? frames.last : nil
+            let topology = try shared?.indices ?? triangulate(counts, vertices, mirrored: normal.reversed)
             if authored == nil {
                 for j in stride(from: 0, to: topology.count, by: 3) {
                     let a = Int(topology[j]), b = Int(topology[j + 1]), c = Int(topology[j + 2])
@@ -165,8 +177,12 @@ private extension ABCMeshSource {
                 }
                 for i in vertices.indices { vertices[i].normal = normalized(vertices[i].normal) }
             }
-            if let first = frames.first { frames.append(Mesh(deforming: first, vertices: vertices)) }
-            else { frames.append(Mesh(vertices: vertices, indices: triangles)) }
+            if let shared { frames.append(Mesh(deforming: shared, vertices: vertices)) }
+            else { frames.append(Mesh(vertices: vertices, indices: topology)) }
+            previousCounts = counts
+            previousIndices = indices
+            previousPoints = pointCount
+            previousMirror = normal.reversed
         }
         return AlembicCache.Track(name: path, times: clock, frames: frames)
     }

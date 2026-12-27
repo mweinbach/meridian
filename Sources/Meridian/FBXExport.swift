@@ -6,7 +6,7 @@ public extension Game {
     func exportFBX(root: String? = nil) throws -> Data {
         if let root, entities[root] == nil { throw ModelingError("No FBX subtree named \(root)") }
         let copy = try fork()
-        var writer = FBXSnapshot()
+        let writer = FBXWriter()
         for id in copy.exportOrder(root: root) {
             guard let world = copy.presentedEntity(id), world.hidden != true, world.camera == nil else { continue }
             for (index, draw) in copy.draws(for: world, eye: world.position).enumerated() where draw.mesh.indexCount > 0 {
@@ -18,24 +18,73 @@ public extension Game {
     }
 }
 
-private struct FBXSnapshot {
+/// Both export modes use the same ASCII file, mesh and material encoding.
+final class FBXWriter {
     var objects = "", links = ""
-    var count = 0, corners = 0
+    var warnings = Set<String>()
+    var textures: [ObjectIdentifier: Int] = [:]
+    var shapeBudget = 8_388_608
+    private var counts: [String: Int] = [:]
+    private var next = 1000, corners = 0
 
-    mutating func append(_ draw: Draw, origin: D3, name: String) throws {
-        let mesh = draw.mesh, vertices = mesh.vertices
-        corners += max(vertices.count, mesh.indexCount)
-        guard corners <= 8_388_608 else { throw ModelingError("FBX snapshot exceeds 8M corners. Select a smaller subtree.") }
+    func allocate(_ type: String) -> Int {
+        counts[type, default: 0] += 1
+        defer { next += 1 }
+        return next
+    }
+
+    func connect(_ source: Int, _ destination: Int, _ property: String? = nil) {
+        if let property { links += "    C: \"OP\",\(source),\(destination),\"\(property)\"\n" }
+        else { links += "    C: \"OO\",\(source),\(destination)\n" }
+    }
+
+    func array<T>(_ a: [T]) -> String {
+        "*\(a.count) {\n            a: \(a.map { String(describing: $0) }.joined(separator: ","))\n        }"
+    }
+
+    func append(_ draw: Draw, origin: D3, name: String) throws {
         let title = String(name.map { $0.isLetter || $0.isNumber || $0 == "_" ? $0 : "_" })
-        let geometry = 1000 + count * 3, model = geometry + 1, material = geometry + 2
-        count += 1
-        let t = origin + D3(draw.offset), s = draw.scale, color = draw.material.color
+        let model = allocate("Model")
+        let t = origin + D3(draw.offset), s = draw.scale
         let rotation = -draw.yaw * (180 / Float.pi)
+        objects += """
+            Model: \(model), "Model::\(title)", "Mesh" {
+                Version: 232
+                Properties70:  {
+                    P: "Lcl Translation", "Lcl Translation", "", "A",\(t.x),\(t.y),\(t.z)
+                    P: "Lcl Rotation", "Lcl Rotation", "", "A",0,\(rotation),0
+                    P: "Lcl Scaling", "Lcl Scaling", "", "A",\(s.x),\(s.y),\(s.z)
+                }
+                Shading: T
+                Culling: "CullingOff"
+            }
+
+        """
+        connect(model, 0)
+        _ = try surface(model, title: title, vertices: draw.mesh.vertices, triangles: draw.mesh.indices, look: draw.material)
+    }
+
+    func surface(_ model: Int, title: String, vertices: [Vertex], triangles: [UInt32], look: Material,
+                 vertexNormals: Bool = true) throws
+        -> (geometry: Int, material: Int) {
+        corners += max(vertices.count, triangles.count)
+        guard corners <= 8_388_608 else { throw ModelingError("FBX exceeds 8M corners. Select a smaller subtree.") }
+        let geometry = allocate("Geometry"), material = allocate("Material"), color = look.color
         let values = vertices.flatMap { [$0.position.x, $0.position.y, $0.position.z] }
-        let normals = vertices.flatMap { [$0.normal.x, $0.normal.y, $0.normal.z] }
+        var normals: [Float] = []
+        if vertexNormals {
+            normals = vertices.flatMap { [$0.normal.x, $0.normal.y, $0.normal.z] }
+        } else {
+            for i in stride(from: 0, to: triangles.count, by: 3) {
+                let p = vertices[Int(triangles[i])].position
+                let ab = vertices[Int(triangles[i + 1])].position - p
+                let ac = vertices[Int(triangles[i + 2])].position - p
+                let n = normalized(cross(ab, ac))
+                for _ in 0..<3 { normals += [n.x, n.y, n.z] }
+            }
+        }
         let uv = vertices.flatMap { [$0.uv.x, 1 - $0.uv.y] }
-        let indices = mesh.indices.enumerated().map { $0.offset % 3 == 2 ? -Int($0.element) - 1 : Int($0.element) }
-        func array<T>(_ a: [T]) -> String { "*\(a.count) {\n            a: \(a.map { String(describing: $0) }.joined(separator: ","))\n        }" }
+        let indices = triangles.enumerated().map { $0.offset % 3 == 2 ? -Int($0.element) - 1 : Int($0.element) }
         objects += """
             Geometry: \(geometry), "Geometry::\(title)", "Mesh" {
                 GeometryVersion: 124
@@ -44,7 +93,7 @@ private struct FBXSnapshot {
                 LayerElementNormal: 0 {
                     Version: 101
                     Name: ""
-                    MappingInformationType: "ByVertice"
+                    MappingInformationType: "\(vertexNormals ? "ByVertice" : "ByPolygonVertex")"
                     ReferenceInformationType: "Direct"
                     Normals: \(array(normals))
                 }
@@ -69,16 +118,6 @@ private struct FBXSnapshot {
                     LayerElement: { Type: "LayerElementMaterial" TypedIndex: 0 }
                 }
             }
-            Model: \(model), "Model::\(title)", "Mesh" {
-                Version: 232
-                Properties70:  {
-                    P: "Lcl Translation", "Lcl Translation", "", "A",\(t.x),\(t.y),\(t.z)
-                    P: "Lcl Rotation", "Lcl Rotation", "", "A",0,\(rotation),0
-                    P: "Lcl Scaling", "Lcl Scaling", "", "A",\(s.x),\(s.y),\(s.z)
-                }
-                Shading: T
-                Culling: "CullingOff"
-            }
             Material: \(material), "Material::\(title)", "" {
                 Version: 102
                 ShadingModel: "phong"
@@ -86,18 +125,24 @@ private struct FBXSnapshot {
                 Properties70:  {
                     P: "DiffuseColor", "Color", "", "A",\(color.x),\(color.y),\(color.z)
                     P: "DiffuseFactor", "Number", "", "A",1
-                    P: "Shininess", "Number", "", "A",\(100 * (1 - draw.material.roughness))
-                    P: "Metalness", "Number", "", "A",\(draw.material.metallic)
-                    P: "Roughness", "Number", "", "A",\(draw.material.roughness)
+                    P: "Shininess", "Number", "", "A",\(100 * (1 - look.roughness))
+                    P: "Metalness", "Number", "", "A",\(look.metallic)
+                    P: "Roughness", "Number", "", "A",\(look.roughness)
                 }
             }
 
         """
-        links += "    C: \"OO\",\(model),0\n    C: \"OO\",\(geometry),\(model)\n    C: \"OO\",\(material),\(model)\n"
+        connect(geometry, model)
+        connect(material, model)
+        return (geometry, material)
     }
 
     func finish() throws -> Data {
-        guard count > 0 else { throw ModelingError("FBX needs a visible polygon mesh") }
+        guard counts["Material"] != nil else { throw ModelingError("FBX needs a visible polygon mesh") }
+        guard objects.utf8.count + links.utf8.count < 511 << 20 else {
+            throw ModelingError("FBX exceeds the 512 MiB import limit. Select a smaller subtree or fewer takes.")
+        }
+        let definitions = counts.keys.sorted().map { "    ObjectType: \"\($0)\" { Count: \(counts[$0]!) }" }.joined(separator: "\n")
         let result = """
         ; FBX 7.4.0 project file
         FBXHeaderExtension:  {
@@ -120,10 +165,8 @@ private struct FBXSnapshot {
         }
         Definitions:  {
             Version: 100
-            Count: \(count * 3)
-            ObjectType: "Model" { Count: \(count) }
-            ObjectType: "Geometry" { Count: \(count) }
-            ObjectType: "Material" { Count: \(count) }
+            Count: \(next - 1000)
+        \(definitions)
         }
         Objects:  {
         \(objects)}
