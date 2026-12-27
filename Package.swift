@@ -41,3 +41,11 @@ let package = Package(
         .testTarget(name: "MeridianAndroidTests", dependencies: ["MeridianAndroid", "Meridian"], path: "Android/Tests"),
     ]
 )
+
+#if os(macOS)
+// Opt-in delivery checks use the actual Metal CLI and an independent AVFoundation reader.
+package.products.append(.executable(name: "meridian-verify-delivery", targets: ["MeridianDelivery"]))
+package.targets.append(.executableTarget(name: "MeridianDelivery", dependencies: ["Meridian", "MeridianAgent"],
+                                         path: "Examples/SecondCup/Delivery"))
+package.targets.append(.testTarget(name: "MeridianDeliveryTests", dependencies: ["MeridianDelivery", "Meridian"]))
+#endif
