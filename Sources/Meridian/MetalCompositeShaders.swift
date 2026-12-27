@@ -186,6 +186,13 @@ fragment float compBlurMask(CompScreen in [[stage_in]],
     return vertical ? saturate(outVal) : outVal;
 }
 
+fragment float4 compGamut(CompScreen in [[stage_in]],
+                          texture2d<float> src [[texture(0)]],
+                          constant CompUniforms &u [[buffer(0)]]) {
+    float3 c = src.read(uint2(in.clip.xy)).rgb;
+    return float4(dot(u.u0.rgb, c), dot(u.u1.rgb, c), dot(u.u2.rgb, c), 1.0f);
+}
+
 // MARK: - 1. Exposure
 
 fragment float4 compExposure(CompScreen in [[stage_in]],
@@ -217,7 +224,7 @@ fragment float4 compCDL(CompScreen in [[stage_in]],
     }
     if (u.i0.y != 0u) {
         float sat = u.u0.w;
-        float lum = 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z;
+        float lum = u.u6.x * c.x + u.u6.y * c.y + u.u6.z * c.z;
         c = max(float3(0.0f), lum + sat * (c - lum));
     }
     return float4(compMixMasked(base, c, u.i3.x, w), 1.0f);
@@ -246,7 +253,7 @@ fragment float4 compContrast(CompScreen in [[stage_in]],
         }
     }
     if (u.i0.y != 0u) {
-        float lum = 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z;
+        float lum = u.u6.x * c.x + u.u6.y * c.y + u.u6.z * c.z;
         float t = lum > 0.0f ? saturate((log2(lum * invPivot) + 5.0f) * 0.1f) : 0.0f;
         float wBlack = compSmoothstep(0.35f, 0.0f, t);
         float wShadow = compSmoothstep(0.0f, 0.2f, t) * compSmoothstep(0.55f, 0.25f, t);
@@ -653,7 +660,7 @@ fragment float4 compLensFinish(CompScreen in [[stage_in]],
         } else {
             n = compGrainNoise(long(floor(gxF)), long(floor(gyF)), seed);
         }
-        float lum = max(0.0f, 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z);
+        float lum = max(0.0f, u.u6.x * c.x + u.u6.y * c.y + u.u6.z * c.z);
         float delta = n * grain * (0.04f + 0.22f * sqrt(min(lum, 4.0f)));
         c = max(float3(0.0f), c + delta);
     }

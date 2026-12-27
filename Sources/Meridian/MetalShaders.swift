@@ -1337,13 +1337,14 @@ float4 displayTransformMode(float3 color, float exposure, float headroom, uint m
     }
     if (mode == 4u) {
         if (headroom > 0.0f) return float4(displayShoulder(x, 0.75f, max(headroom, 0.76f)), 1.0f);
-        float3 nits = displayRec2020(x) * 203.0f;
+        // Convert before clipping. A valid Rec.2020 patch may be negative in Rec.709.
+        float3 nits = displayRec2020(scaled) * 203.0f;
         float3 sig = displayPQ(displayShoulder(nits, 600.0f, 1000.0f) / 10000.0f);
         return float4(displaySRGBToLinear(sig), 1.0f);
     }
     if (mode == 5u) {
         if (headroom > 0.0f) return float4(displayShoulder(x, 0.75f, max(headroom, 0.76f)), 1.0f);
-        float3 e = displayRec2020(x) * 0.26496f;
+        float3 e = displayRec2020(scaled) * 0.26496f;
         float3 sig = displayHLG(displayShoulder(e, 0.6f, 1.0f));
         return float4(displaySRGBToLinear(sig), 1.0f);
     }

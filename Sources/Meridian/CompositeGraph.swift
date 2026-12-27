@@ -62,7 +62,7 @@ public struct CompositeGraph: Codable, Equatable, Sendable {
 }
 
 /// An HDR image socket accepts any node, including grayscale mattes. A blend's
-/// optional factor socket takes clamped Rec.709 luminance.
+/// optional factor socket takes clamped working-space luminance.
 public struct CompositeNode: Codable, Equatable, Sendable, Identifiable {
     public enum Kind: String, Codable, CaseIterable, Sendable {
         case stack, beauty, image, pass, mask, layer, transform, blur, blend
@@ -70,7 +70,7 @@ public struct CompositeNode: Codable, Equatable, Sendable, Identifiable {
         var fields: Set<String> {
             switch self {
             case .stack, .beauty: []
-            case .image: ["path"]
+            case .image: ["path", "inputColor", "ocio"]
             case .pass: ["pass"]
             case .mask: ["mask"]
             case .layer: ["input", "layer"]
@@ -85,6 +85,8 @@ public struct CompositeNode: Codable, Equatable, Sendable, Identifiable {
     public var kind: Kind
     public var input, foreground, factor: String?
     public var path: String?
+    public var inputColor: InputColorSpace?
+    public var ocio: OCIOBake?
     public var pass: RenderPass?
     public var mask: CompositeMask?
     public var layer: CompositeLayer?
@@ -95,13 +97,16 @@ public struct CompositeNode: Codable, Equatable, Sendable, Identifiable {
     public init(id: String, kind: Kind, input: String? = nil, foreground: String? = nil, factor: String? = nil,
                 path: String? = nil, pass: RenderPass? = nil, mask: CompositeMask? = nil, layer: CompositeLayer? = nil,
                 x: Float? = nil, y: Float? = nil, scale: Float? = nil, angle: Float? = nil, radius: Float? = nil,
-                blend: CompositeBlend? = nil, opacity: Float? = nil) {
+                blend: CompositeBlend? = nil, opacity: Float? = nil,
+                inputColor: InputColorSpace? = nil, ocio: OCIOBake? = nil) {
         self.id = id
         self.kind = kind
         self.input = input
         self.foreground = foreground
         self.factor = factor
         self.path = path
+        self.inputColor = inputColor
+        self.ocio = ocio
         self.pass = pass
         self.mask = mask
         self.layer = layer
@@ -125,7 +130,7 @@ public struct CompositeNode: Codable, Equatable, Sendable, Identifiable {
         try self.init(id: id, kind: kind, input: field("input"), foreground: field("foreground"), factor: field("factor"),
                       path: field("path"), pass: field("pass"), mask: field("mask"), layer: field("layer"),
                       x: field("x"), y: field("y"), scale: field("scale"), angle: field("angle"), radius: field("radius"),
-                      blend: field("blend"), opacity: field("opacity"))
+                      blend: field("blend"), opacity: field("opacity"), inputColor: field("inputColor"), ocio: field("ocio"))
     }
 
     public var inputs: [String] { [input, foreground, factor].compactMap { $0 } }
@@ -153,6 +158,12 @@ public struct CompositeNode: Codable, Equatable, Sendable, Identifiable {
         try check("factor", factor != nil, optional: true)
         try check("pass", pass != nil)
         try check("path", path != nil)
+        try check("inputColor", inputColor != nil, optional: true)
+        try check("ocio", ocio != nil, optional: true)
+        if inputColor != nil && ocio != nil {
+            throw CompositeError("\(prefix): choose inputColor or an OpenColorIO bake. Both would decode the image twice.")
+        }
+        try ocio?.validate()
         try check("mask", mask != nil)
         try check("layer", layer != nil)
         try check("blend", blend != nil, optional: true)

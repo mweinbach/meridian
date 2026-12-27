@@ -7,14 +7,14 @@ import VideoToolbox
 extension AppleMovie {
     /// Colour tags matching the signal `DisplayTransform` has already encoded.
     static func colorProperties(_ transform: DisplayTransform) -> [String: String] {
-        switch transform {
+        switch transform.signal.transfer {
         case .pq, .hlg:
             [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_2020,
              AVVideoTransferFunctionKey: transform == .pq ? AVVideoTransferFunction_SMPTE_ST_2084_PQ : AVVideoTransferFunction_ITU_R_2100_HLG,
              AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_2020]
         default:
             [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
-             AVVideoTransferFunctionKey: transform.isSRGB ? AVVideoTransferFunction_IEC_sRGB : AVVideoTransferFunction_ITU_R_709_2,
+             AVVideoTransferFunctionKey: transform.signal.transfer == .sRGB ? AVVideoTransferFunction_IEC_sRGB : AVVideoTransferFunction_ITU_R_709_2,
              AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2]
         }
     }

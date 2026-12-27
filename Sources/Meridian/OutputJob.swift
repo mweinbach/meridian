@@ -410,11 +410,17 @@ extension RenderJobPlan {
     /// Precedence: job transform > job grade > shot transform > shot grade > scene grade > default.
     public func transform(for shot: Shot?, environment: SceneEnvironment? = nil) -> DisplayTransform {
         guard defaultTransform, format != .exr else { return transform }
-        let gradeTransform = grade(for: shot, environment: environment)?.transform
-        let preferred = item.grade != nil ? (gradeTransform ?? shot?.transform) : (shot?.transform ?? gradeTransform)
-        guard let preferred else { return transform }
-        if format == .png { return preferred.isSDR ? preferred : .filmic }
-        return !preferred.isHDR || codec.supportsHDR ? preferred : transform
+        let chosen = DisplayTransform.selected(shot: shot?.transform, grade: grade(for: shot, environment: environment),
+                                               jobGrade: item.grade != nil)
+        return deliveryView(chosen)
+    }
+
+    /// Never let an inherited linear view reach an integer encoder. HDR needs
+    /// a deep codec and cannot include the SDR-only game HUD.
+    func deliveryView(_ selected: DisplayTransform) -> DisplayTransform {
+        if selected == .linear { return .filmic }
+        if selected.isHDR && (format != .movie || !codec.supportsHDR || hud) { return .filmic }
+        return selected
     }
 
     /// Winning enabled grade for this item, shot and scene (job > shot > scene).

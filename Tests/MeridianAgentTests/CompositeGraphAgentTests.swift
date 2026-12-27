@@ -11,6 +11,33 @@ final class CompositeGraphAgentTests: XCTestCase {
         return try JSONDecoder().decode(JSON.self, from: result.response)
     }
 
+    func testManagedEXRInputIsDecodedOnceAndExportedLinear() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = try AgentSession(workspace: root)
+        var layers = ImageLayers(width: 2, height: 1)
+        layers.set(rgb: nil, [V3(repeating: 0.5), V3(repeating: 1.5)])
+        layers.set("Z", [3, 11])
+        try layers.writeEXR(to: root.appendingPathComponent("plate.exr"))
+        _ = try run(session, #"{"op":"setGrade","grade":{"workingSpace":"acescg","transform":"agx","exposure":1}}"#)
+        let report = try run(session, #"{"op":"gradeReport"}"#)
+        XCTAssertEqual(try report.at("/result/grade/workingSpace"), .string("acescg"))
+        _ = try run(session, #"{"op":"compositeFrame","input":"plate.exr","inputColor":"sRGB","exr":"linear.exr","exposure":3}"#)
+        let data = try Data(contentsOf: root.appendingPathComponent("linear.exr"))
+        let result = try ImageLayers(exr: data)
+        let red = try XCTUnwrap(result.channels["R"])
+        XCTAssertEqual(red[0], 0.4280823, accuracy: 0.001) // sRGB decode + 1 stack stop, no view or display gain.
+        XCTAssertGreaterThan(red[1], 4)
+        XCTAssertEqual(result.channels["Z"], [3, 11])
+        XCTAssertEqual(result.attributes["meridian:sceneSpace"], "linearRec709")
+        XCTAssertEqual(result.attributes["meridian:workingSpace"], "acescg")
+        XCTAssertEqual(result.attributes["meridian:sourceEncoding"], "sRGB")
+        XCTAssertNotNil(data.range(of: Data("chromaticities\0chromaticities\0".utf8)))
+        _ = try run(session, #"{"op":"compositeFrame","inputColor":"sRGB","exr":"no.exr"}"#, success: false)
+        _ = try run(session, #"{"op":"compositeFrame","input":"plate.exr","inputColor":"auto","exr":"bad.exr"}"#, success: false)
+    }
+
     func testGraphReportPreviewAndEXRExportPreserveInputs() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

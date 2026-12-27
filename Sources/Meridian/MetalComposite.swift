@@ -247,6 +247,7 @@ final class MetalComposite {
     static func uniformBudget(for stack: CompositeStack?) -> Int {
         guard let stack, stack.hasActiveLiveGrade else { return 0 }
         var total = 4 // depth linearization + stack exposure + headroom
+        if (stack.workingSpace ?? .rec709) != .rec709 { total += 2 }
         for layer in stack.layers where layer.isEnabled && layer.effectiveOpacity > 0 {
             if let mask = layer.mask, !mask.isEmpty {
                 total += (mask.feather ?? 0) > 0 ? 3 : 1
@@ -472,6 +473,20 @@ final class MetalComposite {
             return t
         }
 
+        let space = stack.workingSpace ?? .rec709
+        let weights = space.luma
+        func convert(_ matrix: SceneRGBMatrix) throws {
+            var u = Uniforms()
+            u.u0 = V4(matrix.red, 0)
+            u.u1 = V4(matrix.green, 0)
+            u.u2 = V4(matrix.blue, 0)
+            let dst = nextTarget()
+            try draw(Pass(pipeline: try pipeline("compGamut", format: .rgba16Float),
+                          target: dst, textures: [(current, 0)], uniforms: u))
+            current = dst
+        }
+        if space != .rec709 { try convert(space.fromRenderer) }
+
         if let ev = stack.exposure, ev != 0 {
             let gain = exp2f(ev)
             let dst = nextTarget()
@@ -529,6 +544,7 @@ final class MetalComposite {
             }
 
             func stamp(_ u: inout Uniforms) {
+                u.u6 = V4(weights, 0)
                 u.u7 = V4(opacity, maskTex != nil ? 1 : 0, 0, 0)
                 u.i3 = SIMD4<UInt32>(blend.gpuMode, maskTex != nil ? 1 : 0, 0, 0)
             }
@@ -546,7 +562,7 @@ final class MetalComposite {
                     let wr: Float = exp2f(temp * 0.5)
                     let wg: Float = exp2f(-tint * 0.35)
                     let wb: Float = exp2f(-temp * 0.5)
-                    let invLum: Float = 1 / (0.2126 * wr + 0.7152 * wg + 0.0722 * wb)
+                    let invLum: Float = 1 / CompositeOps.luminance(V3(wr, wg, wb), weights: weights)
                     gain = V3(wr * invLum * evGain, wg * invLum * evGain, wb * invLum * evGain)
                 }
                 let dst = nextTarget()
@@ -792,6 +808,7 @@ final class MetalComposite {
             }
         }
 
+        if space != .rec709 { try convert(space.toRenderer) }
         if !usedMask { maskA = nil }
         if !usedMaskFeather { maskB = nil }
         if !usedAuxA { auxA = nil }

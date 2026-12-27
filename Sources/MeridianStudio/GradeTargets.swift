@@ -49,9 +49,7 @@ extension GradeScope {
 
 extension CompositorOperations {
     nonisolated static func editTransform(master: CompositeStack?, scene: CompositeStack?) -> DisplayTransform {
-        let display = master ?? scene
-        guard display?.isEnabled == true, let transform = display?.transform, transform.isSDR else { return .filmic }
-        return transform
+        DisplayTransform.selectedForEdit(master: master, scene: scene).preview
     }
 
     /// Render the actual timeline twice, bypassing only the selected grade for
@@ -61,6 +59,7 @@ extension CompositorOperations {
                                               width: Int = 256, height: Int = 144) throws -> PreviewImages {
         let settings = try RenderSettings(width: width, height: height, exposure: exposure)
         let renderer = try FrameRenderer.portable(.software, samples: 1, bounces: 1)
+        let transform = editTransform(master: edit.grade, scene: game.environment.grade)
         func picture(_ cut: Edit) throws -> CGImage {
             let player = try EditPlayer(game, edit: cut)
             for _ in 0..<tick {
@@ -68,7 +67,6 @@ extension CompositorOperations {
                 player.skip()
             }
             let frame = try player.picture(renderer, settings: settings, display: true, assetRoot: assetRoot)
-            let transform = editTransform(master: cut.grade, scene: game.environment.grade)
             let rgb = transform.rgb8(frame, settings: settings)
             return cgImage(rgb: rgb, width: width, height: height)
         }

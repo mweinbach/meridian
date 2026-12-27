@@ -103,11 +103,24 @@ public enum Compositor {
                         resolveLUT: (String) throws -> CubeLUT) throws -> HDRFrame {
         try stack.validate()
         guard stack.isEnabled else { return frame }
+        let space = stack.workingSpace ?? .rec709
         if let graph = stack.graph {
             return try graph.evaluate(stack: stack, beauty: frame, passes: passes, frameIndex: frameIndex,
                                       threads: threads, imageRoot: imageRoot, resolveLUT: resolveLUT)
         }
+        guard (stack.exposure ?? 0) != 0 || stack.layers.contains(where: { $0.isEnabled && $0.effectiveOpacity > 0 }) else {
+            return frame
+        }
+        let working = frame.decoded(from: .linearRec709, into: space)
+        let graded = try gradeLinear(stack, to: working, passes: passes, editMasks: editMasks, frameIndex: frameIndex,
+                                     threads: threads, space: space, resolveLUT: resolveLUT)
+        return graded.inRendererSpace(from: space)
+    }
 
+    /// Both graph branches and the legacy stack already have pixels in the working gamut.
+    static func gradeLinear(_ stack: CompositeStack, to frame: HDRFrame, passes: PassFrame?,
+                            editMasks: [Int: EditGradeMask], frameIndex: Int, threads: Int?, space: SceneColorSpace,
+                            resolveLUT: (String) throws -> CubeLUT) throws -> HDRFrame {
         let width = frame.width
         let height = frame.height
 
@@ -163,11 +176,11 @@ public enum Compositor {
             let before = pixels
             switch layer.kind {
             case .exposure(let g):
-                pixels = CompositeOps.applyExposure(g, src: before, width: width, height: height, blend: mode, opacity: opacity, mask: mask, threads: threads)
+                pixels = CompositeOps.applyExposure(g, src: before, width: width, height: height, blend: mode, opacity: opacity, mask: mask, threads: threads, weights: space.luma)
             case .cdl(let g):
-                pixels = CompositeOps.applyCDL(g, src: before, width: width, height: height, blend: mode, opacity: opacity, mask: mask, threads: threads)
+                pixels = CompositeOps.applyCDL(g, src: before, width: width, height: height, blend: mode, opacity: opacity, mask: mask, threads: threads, weights: space.luma)
             case .contrast(let g):
-                pixels = CompositeOps.applyContrast(g, src: before, width: width, height: height, blend: mode, opacity: opacity, mask: mask, threads: threads)
+                pixels = CompositeOps.applyContrast(g, src: before, width: width, height: height, blend: mode, opacity: opacity, mask: mask, threads: threads, weights: space.luma)
             case .hueSaturation(let g):
                 pixels = CompositeOps.applyHueSaturation(g, src: before, width: width, height: height, blend: mode, opacity: opacity, mask: mask, threads: threads)
             case .curves(let g):
@@ -181,7 +194,7 @@ public enum Compositor {
                 pixels = CompositeOps.applyMist(g, src: before, depth: passes?.depth ?? [], width: width, height: height,
                                                 blend: mode, opacity: opacity, mask: mask, threads: threads, factors: edit?.mist)
             case .lens(let g):
-                pixels = CompositeOps.applyLens(g, src: before, width: width, height: height, frameIndex: frameIndex, blend: mode, opacity: opacity, mask: mask, threads: threads)
+                pixels = CompositeOps.applyLens(g, src: before, width: width, height: height, frameIndex: frameIndex, blend: mode, opacity: opacity, mask: mask, threads: threads, weights: space.luma)
             }
             modified = true
         }

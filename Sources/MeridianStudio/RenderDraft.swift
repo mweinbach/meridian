@@ -27,7 +27,8 @@ struct RenderDraft: Equatable {
     var passes = Set<RenderPass>()
     var output = Output.mov
     var codec = MovieCodec.h264
-    var transform = DisplayTransform.filmic
+    /// An explicit choice overrides the saved view. Follow it by default.
+    var transform: DisplayTransform?
     var compression = EXRCompression.zip
     var exrLayout = EXRLayout.scanline
     var folder: URL

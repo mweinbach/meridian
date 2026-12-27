@@ -1,5 +1,28 @@
 import Foundation
 
+/// Primaries and transfer of the encoded RGB samples. The mastering display
+/// can have a smaller gamut than the signal container (e.g. P3 inside BT.2020).
+public struct OutputSignal: Equatable, Sendable {
+    public enum Transfer: String, Sendable { case linear, sRGB, gamma24, pq, hlg }
+    public let primaries: MasteringPrimaries
+    public let transfer: Transfer
+    public var referenceWhiteNits: Float? {
+        transfer == .pq || transfer == .hlg ? DisplayTransform.referenceWhite : nil
+    }
+}
+
+extension DisplayTransform {
+    public var signal: OutputSignal {
+        switch self {
+        case .linear: OutputSignal(primaries: .rec709, transfer: .linear)
+        case .filmicRec709: OutputSignal(primaries: .rec709, transfer: .gamma24)
+        case .pq: OutputSignal(primaries: .rec2020, transfer: .pq)
+        case .hlg: OutputSignal(primaries: .rec2020, transfer: .hlg)
+        default: OutputSignal(primaries: .rec709, transfer: .sRGB)
+        }
+    }
+}
+
 /// A named mastering display gamut with a D65 white point.
 public enum MasteringPrimaries: String, Codable, CaseIterable, Sendable {
     case rec709, p3D65, rec2020

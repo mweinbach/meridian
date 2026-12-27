@@ -201,7 +201,7 @@ enum GradePreviewMode: String, CaseIterable, Identifiable {
 
     /// Render a small before/after preview from the current scene using `Compositor.apply`.
     nonisolated static func renderPreview(scene: RenderScene, names: [String], stack: CompositeStack?,
-                                          exposure: Float, assetRoot: URL,
+                                          exposure: Float, assetRoot: URL, shotView: DisplayTransform? = nil,
                                           width: Int = 256, height: Int = 144, frameIndex: Int = 0) throws -> PreviewImages {
         let settings = try RenderSettings(width: width, height: height, exposure: 0)
         let raw = SoftwareRenderer().render(scene, settings: settings).resampled(to: settings)
@@ -220,8 +220,8 @@ enum GradePreviewMode: String, CaseIterable, Identifiable {
             graded = raw
         }
         let display = try RenderSettings(width: width, height: height, exposure: exposure)
-        let afterTransform: DisplayTransform = (stack?.isEnabled == true && stack?.transform?.isSDR == true) ? stack!.transform! : .filmic
-        let beforeRGB = DisplayTransform.filmic.rgb8(raw, settings: display)
+        let afterTransform = DisplayTransform.selected(shot: shotView, grade: stack).preview
+        let beforeRGB = afterTransform.rgb8(raw, settings: display)
         let afterRGB = afterTransform.rgb8(graded, settings: display)
         return PreviewImages(before: cgImage(rgb: beforeRGB, width: width, height: height),
                              after: cgImage(rgb: afterRGB, width: width, height: height),
@@ -245,7 +245,7 @@ enum GradePreviewMode: String, CaseIterable, Identifiable {
     }
 
     /// Convert a picked file URL into a safe path relative to `root` when it lives inside `root`.
-    static func relativeLUTPath(url: URL, root: URL) throws -> String {
+    static func relativeLUTPath(url: URL, root: URL, validate: Bool = true) throws -> String {
         let resolvedFile = url.standardizedFileURL.resolvingSymlinksInPath().path
         let resolvedRoot = root.standardizedFileURL.resolvingSymlinksInPath().path
         let prefix = resolvedRoot.hasSuffix("/") ? resolvedRoot : resolvedRoot + "/"
@@ -253,7 +253,7 @@ enum GradePreviewMode: String, CaseIterable, Identifiable {
             throw StudioError.message("Choose a .cube file inside the workspace folder (\(resolvedRoot)).")
         }
         let relative = String(resolvedFile.dropFirst(prefix.count))
-        _ = try Compositor.loadLUT(relative, root: root)
+        if validate { _ = try Compositor.loadLUT(relative, root: root) }
         return relative
     }
 }
@@ -372,6 +372,22 @@ struct CompositorPanel: View {
                 $0.enabled = on ? nil : false
             }
         })).toggleStyle(.checkbox)
+        if scope == .clip {
+            Text("Clips mix in linear light. Set the edit's view on Master.")
+                .font(.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+        } else {
+            viewPicker
+        }
+        workingSpacePicker
+        number(stack?.graph == nil ? "Exposure · EV" : "Stack · EV", Double(stack?.exposure ?? 0)) { v in
+            let clamped = Float(min(24, max(-24, v)))
+            CompositorOperations.mutate(for: scope, in: editor, label: "Grade exposure") {
+                $0.exposure = clamped == 0 ? nil : clamped
+            }
+        }
+    }
+
+    @ViewBuilder private var viewPicker: some View {
         HStack(spacing: 6) {
             Text("Transform").foregroundStyle(Ink.muted).frame(width: 68, alignment: .leading)
             Picker("", selection: Binding<DisplayTransform?>(
@@ -389,11 +405,28 @@ struct CompositorPanel: View {
                 }
             }.labelsHidden().frame(maxWidth: .infinity)
         }
-        number(stack?.graph == nil ? "Exposure · EV" : "Stack · EV", Double(stack?.exposure ?? 0)) { v in
-            let clamped = Float(min(24, max(-24, v)))
-            CompositorOperations.mutate(for: scope, in: editor, label: "Grade exposure") {
-                $0.exposure = clamped == 0 ? nil : clamped
+        if scope == .shot, let view = editor.activeShot?.transform {
+            Text("Shot view \(view.title) overrides this grade's view.")
+                .font(.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder private var workingSpacePicker: some View {
+        Picker("Working", selection: Binding<SceneColorSpace>(
+            get: { stack?.workingSpace ?? .rec709 },
+            set: { space in
+                CompositorOperations.mutate(for: scope, in: editor, label: "Change linear working space") {
+                    $0.workingSpace = space == .rec709 ? nil : space
+                }
             }
+        )) {
+            ForEach(SceneColorSpace.allCases, id: \.self) { Text($0.title).tag($0) }
+        }
+        Text("Layers and 3D LUTs use this linear space. EXR stays linear Rec.709.")
+            .font(.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+        if stack?.transform?.isHDR == true {
+            Text("PQ and HLG show signal values in the SDR preview. Deliver with a 10-bit HDR codec.")
+                .font(.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -811,7 +844,8 @@ struct CompositorPanel: View {
         let target = scope.editPreview(in: editor)
         let scene = target == nil ? editor.game.scene(indirect: true, aspect: 16.0 / 9.0, forRender: true) : nil
         let names = target == nil ? editor.game.entities.keys.sorted() : []
-        let activeStack = stack
+        let activeStack = scope == .shot && stack == nil ? editor.game.environment.grade : stack
+        let shotView = scope == .shot ? editor.activeShot?.transform : nil
         let exposure = editor.exposure
         let assetRoot = editor.root
         if (scope == .clip || scope == .master) && target == nil {
@@ -832,7 +866,7 @@ struct CompositorPanel: View {
                     ))
                 } else if let scene {
                     result = .success(try CompositorOperations.renderPreview(
-                        scene: scene, names: names, stack: activeStack, exposure: exposure, assetRoot: assetRoot,
+                        scene: scene, names: names, stack: activeStack, exposure: exposure, assetRoot: assetRoot, shotView: shotView,
                         frameIndex: frameIndex
                     ))
                 } else {

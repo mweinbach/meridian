@@ -258,7 +258,7 @@ public enum RenderSequence {
                                                             passes: passData, frameIndex: plan.firstFrame + frame, assetRoot: lutRoot)
                     let savedPasses = activeGrade == nil ? passData : passData?.keeping(plan.passes)
                     try store.write(frame) { url in
-                        try write(graded, passes: savedPasses, frame: frame, plan: plan, url: url, look: look)
+                        try write(graded, passes: savedPasses, frame: frame, plan: plan, url: url, look: look, grade: activeGrade)
                     }
                     written += 1
                     renderSeconds += (clock.now - started).seconds
@@ -294,18 +294,18 @@ public enum RenderSequence {
     }
 
     static func write(_ image: HDRFrame, passes: PassFrame?, frame: Int, plan: RenderJobPlan, url: (String) -> URL,
-                      look: (transform: DisplayTransform, settings: RenderSettings)? = nil) throws {
+                      look: (transform: DisplayTransform, settings: RenderSettings)? = nil, grade: CompositeStack? = nil) throws {
         let settings = plan.settings
         switch plan.format {
         case .exr:
             var layers = ImageLayers(width: settings.width, height: settings.height)
             layers.set(rgb: nil, image.resampled(to: settings).pixels)
+            layers.markLinearBeauty(grade: grade)
             passes?.write(into: &layers)
             layers.store(plan.pixelType)
             try plan.writeEXR(layers, to: url(plan.path(frame: frame)))
         case .png:
-            let rgb = (look?.transform ?? plan.transform).rgb8(image, settings: look?.settings ?? settings)
-            let data = HDRFrame.png(width: settings.width, height: settings.height, rgb: rgb, compress: true)
+            let data = (look?.transform ?? plan.transform).png(image, settings: look?.settings ?? settings, compress: true)
             try data.write(to: url(plan.path(frame: frame)), options: .atomic)
         case .movie: throw RenderJobError("movies are not frame sequences")
         }

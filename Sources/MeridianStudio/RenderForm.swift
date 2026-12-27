@@ -117,8 +117,15 @@ struct RenderForm: View {
                 if draft.output != .exr {
                     row("Colour") {
                         Picker("", selection: $draft.transform) {
-                            ForEach(DisplayTransform.allCases, id: \.self) { Text($0.title).tag($0) }
+                            Text("Follow grade").tag(DisplayTransform?.none)
+                            ForEach(DisplayTransform.allCases.filter { $0 != .linear }, id: \.self) {
+                                Text($0.title).tag(DisplayTransform?.some($0))
+                            }
                         }.labelsHidden().frame(width: 150)
+                    }
+                    if draft.transform == nil {
+                        Text("Inherits the saved view. PNG and SDR-only movies use Filmic for HDR or linear views.")
+                            .font(.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 if draft.movie {

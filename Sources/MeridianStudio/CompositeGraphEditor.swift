@@ -176,6 +176,12 @@ struct CompositeGraphEditor: View {
             Button(node.path ?? "Choose EXR…") {
                 if let path = chooseImage() { update(node) { $0.path = path } }
             }.lineLimit(1)
+            PlateColorInspector(editor: editor, node: node) { color, bake in
+                update(node) {
+                    $0.inputColor = color
+                    $0.ocio = bake
+                }
+            }.id(node.id)
         case .pass:
             Picker("Pass", selection: Binding(get: { node.pass ?? .albedo }, set: { p in update(node) { $0.pass = p } })) {
                 ForEach(RenderPass.allCases.filter { $0 != .object }, id: \.self) { p in Text(p.rawValue).tag(p) }
