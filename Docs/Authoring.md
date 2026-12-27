@@ -431,7 +431,7 @@ Supported groups can sleep after 24 quiet ticks even when other bodies remain in
 
 **Navigation** is available on a stationary visual root. Place its origin at its feet. Pick a destination on terrain or a solid floor, select walk and idle clips, then plan the route. The guide shows the collision-checked path. A facing offset of 180° adapts a model authored toward +Z. The CLI exposes `cast`, `findPath`, `navigate` and `/routes`. Use `{"op":"navigate","name":"Steward","to":null}` to stop.
 
-The path query uses the standing controller’s dimensions, support, slope limit and headroom. It can route around a new obstacle and through an actual hole in a damaged wall. It is a bounded walking search within 512 m. It does not solve arbitrary jumping, climbing, crowd avoidance or swimming.
+The path query uses the standing controller’s dimensions, support, slope limit and headroom. It can route around a new obstacle and through an actual hole in a damaged wall. It is a bounded walking search within 512 m. It does not solve arbitrary jumping, climbing or swimming. For repeating routes, perception and local crowd avoidance, use [autonomous actors](Actors.md).
 
 ## Gameplay triggers
 

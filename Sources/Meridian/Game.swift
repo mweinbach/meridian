@@ -1383,6 +1383,10 @@ public final class Game {
                              forRender: Bool = false, to output: inout [Draw]) {
         let first = output.count
         defer { ObjectMatte.tag(&output, from: first, entity: source.id) }
+        if !routes.isEmpty, let route = routes[source.id], route.agent?.plan.traveler == true {
+            output.append(contentsOf: route.travelerDraws(for: source, eye: eye, in: self))
+            return
+        }
         let library = materialStage ?? presentedVisualMaterials
         let entity = VisualMaterial.resolve(source, library: library)
         let albedo = entity.texture.flatMap { assets.textures[$0] }
@@ -2160,6 +2164,9 @@ public final class Game {
             else { throw corrupt("basinStates for \(id) does not match its basin") }
         }
         let routes = snapshot.routes ?? [:]
+        guard routes.values.lazy.filter({ $0.agent != nil }).count <= Self.agentLimit else {
+            throw corrupt("the scene has more than \(Self.agentLimit) autonomous actors")
+        }
         if let avatar = snapshot.avatar {
             try avatar.validateHierarchy(restored, assets: library)
             guard routes[avatar.entity] == nil else {

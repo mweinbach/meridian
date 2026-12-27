@@ -124,6 +124,7 @@ enum StudioError: LocalizedError {
         }
     }
     @Published var pickingDestination = false { didSet { viewport?.refreshGuides() } }
+    @Published var agentGuides = false { didSet { viewport?.refreshGuides() } }
     @Published var destination: D3? { didSet { viewport?.refreshGuides() } }
     @Published var basinProbe = V2(0.25, 0.5) { didSet { viewport?.refreshGuides() } }
     @Published var tool: Tool = .move { didSet { invalidate() } }
@@ -1228,6 +1229,7 @@ enum StudioError: LocalizedError {
                 let next = binding.renaming(id, to: replacement)
                 if name == id || next != binding { try game.setTrigger(next, on: name == id ? replacement : name) }
             }
+            try game.renameAgentReferences(from: id, to: replacement)
             if let route = game.routes[id], route.status == .moving, let end = route.path.points.last {
                 try game.navigate(replacement, to: end, speed: route.speed, yawOffset: route.yawOffset,
                                   walkClip: route.walkClip, idleClip: route.idleClip)

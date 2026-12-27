@@ -795,6 +795,10 @@ private final class Guides: NSView {
             else { self.feedback = nil }
         }
         physicsInput.draw(view: ViewRays(camera: editor.playing ? editor.game.viewCamera : editor.game.camera, size: size))
+        if editor.playing && editor.agentGuides, let id = editor.entity?.id,
+           let actor = editor.game.entities[id], let route = editor.game.routes[id], route.agent != nil {
+            AgentOverlay.draw(actor, route: route, camera: editor.game.viewCamera, size: size)
+        }
         if editor.testingPhysics, let probe = editor.basinProbePosition, let p = project(probe) {
             ring(p, 6, .systemTeal, 2)
         }
@@ -839,15 +843,9 @@ private final class Guides: NSView {
         DetailBakeOverlay.draw(editor, view: ViewRays(camera: editor.game.camera, size: size))
         if editor.pickingDestination { badge("Click a walkable surface  ·  Esc to cancel", tint: .white) }
         if let id = editor.entity?.id, let route = editor.game.routes[id] {
-            let path = NSBezierPath()
-            var connected = false
-            for node in route.path.points {
-                guard let p = project(node + D3(0, 0.04, 0)) else { connected = false; continue }
-                if connected { path.line(to: point(p)) } else { path.move(to: point(p)) }
-                ring(p, 3, .systemTeal, 1.5)
-                connected = true
+            if let actor = editor.game.entities[id] {
+                AgentOverlay.draw(actor, route: route, camera: editor.game.camera, size: size)
             }
-            stroke(path, .systemTeal, 2)
         }
         if let goal = editor.destination, let p = project(goal) { ring(p, 7, .systemOrange, 2) }
         if editor.tool == .sculpt {

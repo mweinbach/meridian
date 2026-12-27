@@ -464,6 +464,7 @@ struct Inspector: View {
         roomPanel(item)
         if !item.isFluid, item.parent == nil, item.body == nil, item.solid != true, item.velocity == .zero, item.spin == 0 {
             NavigationPanel(editor: editor, actor: item)
+                .id(item.id)
         }
         MappingPanel(editor: editor, mapping: item.uv ?? UVMapping())
         if item.fracture == nil && item.cloth == nil && item.deformable == nil && !item.isFluid { physics(item) }

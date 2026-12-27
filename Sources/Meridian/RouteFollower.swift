@@ -10,6 +10,8 @@ public struct ActorRoute: Codable, Equatable, Sendable {
     public let speed: Double
     public let yawOffset: Float
     public let walkClip, idleClip: String?
+    /// Nil for one-shot navigation, including documents saved before autonomous routes.
+    public internal(set) var agent: AgentState?
     var stride = 0.0
     var steps = 0
 
@@ -23,6 +25,10 @@ public struct ActorRoute: Codable, Equatable, Sendable {
               (1...path.points.count).contains(waypoint), (status == .arrived) == (waypoint == path.points.count),
               (0...2).contains(stride), (0...Int.max / 2).contains(steps)
         else { throw SceneError.invalidEntity(id, reason: "its saved route has an invalid path, waypoint or status") }
+        try agent?.validate(id)
+        if agent?.plan.traveler == true && (walkClip != nil || idleClip != nil) {
+            throw SceneError.invalidEntity(id, reason: "the built-in traveler has its own gait; clear both clips")
+        }
         for name in [walkClip, idleClip].compactMap({ $0 }) {
             try assets.validateClips([AnimationKey(tick: 0, clip: name)], on: actor)
         }
@@ -59,6 +65,19 @@ extension Game {
     @discardableResult public func navigate(_ id: String, to goal: D3, speed: Double = 2.2,
                                             yawOffset: Float = 0, walkClip: String? = nil,
                                             idleClip: String? = nil) throws -> NavigationPath {
+        let actor = try navigationActor(id)
+        let path = try findPath(from: actor.position, to: goal)
+        let route = ActorRoute(path: path, waypoint: 1, status: .moving, speed: speed, yawOffset: yawOffset,
+                               walkClip: walkClip, idleClip: idleClip)
+        try route.validate(id, in: entities, assets: assets)
+        if walkClip != nil || routes[id]?.agent?.walking == true && routes[id]?.walkClip != nil {
+            try playAnimation(walkClip, on: id, fadeTicks: 10)
+        }
+        installRoute(route, on: actor)
+        return path
+    }
+
+    func navigationActor(_ id: String) throws -> Entity {
         guard avatar?.entity != id else {
             throw SceneError.invalidEntity(id, reason: "is the player's avatar, which the controller moves. Clear the avatar first")
         }
@@ -68,16 +87,15 @@ extension Game {
             throw SceneError.invalidEntity(id, reason: "has \(child), which is solid or has a body, below it. "
                 + "A navigating actor carries only visual children; make \(child) visual-only or unparent it")
         }
-        let path = try findPath(from: actor.position, to: goal)
-        let route = ActorRoute(path: path, waypoint: 1, status: .moving, speed: speed, yawOffset: yawOffset,
-                               walkClip: walkClip, idleClip: idleClip)
-        try route.validate(id, in: entities, assets: assets)
-        if let walkClip { try playAnimation(walkClip, on: id, fadeTicks: 10) }
-        setRoutePose(id, position: path.points[0], yaw: actor.yaw)
+        return actor
+    }
+
+    func installRoute(_ route: ActorRoute, on actor: Entity) {
+        let id = actor.id
+        setRoutePose(id, position: route.path.points[0], yaw: actor.yaw)
         if routes[id] == nil { invalidateOcean() }
         else { invalidateOceanFrame() }
         routes[id] = route
-        return path
     }
 
     public func stopNavigation(_ id: String) {
@@ -94,18 +112,34 @@ extension Game {
 
     func advanceRoutes() {
         guard !routes.isEmpty else { return }
-        for id in routes.keys.sorted() {
+        let ids = routes.keys.sorted()
+        var crowd = prepareAgents(in: ids)
+        for id in ids {
             if activeCutscene?.actors?[id] != nil { continue }
             guard var route = routes[id], route.status == .moving, let actor = entities[id] else { continue }
             var foot = actor.position, yaw = actor.yaw
+            let autonomous = route.agent != nil
             var remaining = route.speed * Game.timeStep
             while remaining > 1e-8 && route.waypoint < route.path.points.count {
                 let point = route.path.points[route.waypoint], delta = point - foot
                 let horizontal = hypot(delta.x, delta.z)
                 if horizontal < 0.002 { route.waypoint += 1; continue }
                 let distance = min(horizontal, remaining)
-                let request = foot + delta * (distance / horizontal)
+                var request = foot + delta * (distance / horizontal)
+                if var left = route.agent?.passingLeft,
+                   let step = crowd?.steer(id, from: foot, toward: request, passingLeft: &left, in: self) {
+                    route.agent?.passingLeft = left
+                    guard step != foot else { route.agent?.yielding = true; break }
+                    request = step
+                }
                 guard let reached = walkSegment(from: foot, toward: request) else {
+                    if autonomous {
+                        // Only the scheduled planner may spend an agent's search budget.
+                        route.status = .blocked
+                        route.agent?.retryTicks = 0
+                        route.agent?.blockage = .obstruction
+                        break
+                    }
                     // Replan only on an obstruction, with a shorter search
                     // budget than an explicit request. Never teleport through.
                     let goal = route.path.points.last!
@@ -115,8 +149,9 @@ extension Game {
                     } else { route.status = .blocked }
                     break
                 }
+                let travel = autonomous ? request - foot : delta
                 foot = reached.point
-                let heading = atan2f(Float(delta.x), Float(-delta.z)) + route.yawOffset
+                let heading = atan2f(Float(travel.x), Float(-travel.z)) + route.yawOffset
                 yaw = interpolateAngle(yaw, heading, 0.22)
                 remaining -= distance
                 route.stride += distance
@@ -131,15 +166,17 @@ extension Game {
                                           left: route.steps.isMultiple(of: 2), landing: false,
                                           force: min(1.1, 0.38 + Float(route.speed) * 0.1),
                                           wetness: wetness, sound: sample, support: reached.support),
-                                 travel: D3(delta.x, 0, delta.z) * (route.speed / horizontal))
+                                 travel: D3(travel.x, 0, travel.z) * (route.speed / (autonomous ? distance : horizontal)))
                     route.steps += 1
                 }
-                if distance >= horizontal { route.waypoint += 1 }
+                if distance >= horizontal && (!autonomous || (request - point).norm < 0.002) { route.waypoint += 1 }
+                if autonomous { crowd?.move(id, to: foot) }
             }
             if route.waypoint == route.path.points.count { route.status = .arrived }
             setRoutePose(id, position: foot, yaw: yaw)
             routes[id] = route
-            if route.status != .moving { finishMotion(id, route) }
+            if !autonomous && route.status != .moving { finishMotion(id, route) }
         }
+        if let crowd { updateAgentMotion(crowd) }
     }
 }

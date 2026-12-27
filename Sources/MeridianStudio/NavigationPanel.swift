@@ -37,6 +37,7 @@ struct NavigationPanel: View {
     @State private var yaw: Float
     @State private var walk: String?
     @State private var idle: String?
+    @State private var plan: AgentPlan
 
     init(editor: Editor, actor: Entity) {
         self.editor = editor
@@ -46,6 +47,7 @@ struct NavigationPanel: View {
         _yaw = State(initialValue: route?.yawOffset ?? 0)
         _walk = State(initialValue: route?.walkClip)
         _idle = State(initialValue: route?.idleClip)
+        _plan = State(initialValue: route?.agent?.plan ?? AgentPlan())
     }
 
     var body: some View {
@@ -74,12 +76,12 @@ struct NavigationPanel: View {
                 choice("Idle", value: idle, options: clips) { idle = $0 }
             }
             HStack {
-                Button(route == nil ? "Plan route" : "Replan") {
+                Button(route?.agent != nil ? "Use single route" : (route == nil ? "Plan route" : "Replan")) {
                     editor.focusViewport()
                     editor.pickingDestination = false
                     let target = editor.destination ?? goal
                     editor.planRoute(to: target, speed: speed, offset: yaw, walk: walk, idle: idle)
-                }.disabled(editor.destination == nil && route == nil)
+                }.disabled(editor.destination == nil && (route == nil || route?.agent != nil))
                 if let route {
                     Text(String(format: "%.1f m", route.path.distance)).foregroundStyle(Ink.muted).monospacedDigit()
                     Spacer()
@@ -90,6 +92,10 @@ struct NavigationPanel: View {
                 }
             }
         }.controlSize(.small)
+        AgentPanel(editor: editor, actor: actor, plan: $plan, speed: speed, yaw: yaw, walk: walk, idle: idle)
+            .onChange(of: route?.agent?.plan) {
+                plan = route?.agent?.plan ?? AgentPlan()
+            }
     }
 }
 #endif
