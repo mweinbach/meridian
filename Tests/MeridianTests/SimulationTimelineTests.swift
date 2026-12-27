@@ -44,6 +44,7 @@ final class SimulationTimelineTests: XCTestCase {
         let game = try stage(), url = file(), reference = file("reference")
         let original = try game.save()
         try SimulationCache.bake(game, source: source, frames: 49, to: url)
+        let openPlayer = try SimulationCachePlayer(url: url, scene: game)
         try direct(game, end: -4)
         let edited = try game.save()
         let plan = try SimulationCache.timeline(of: url, scene: game, source: source, frames: 49)
@@ -68,6 +69,9 @@ final class SimulationTimelineTests: XCTestCase {
         XCTAssertEqual(try player.present(at: 18.5).save(), try full.present(at: 18.5).save())
         let earlier = Game(terrain: false)
         try earlier.load(original)
+        // Read an uncached frame after replacement. Each player keeps the generation it opened.
+        XCTAssertEqual(try openPlayer.seek(40).cutscenes["take"], earlier.cutscenes["take"])
+        XCTAssertEqual(try player.seek(40).cutscenes["take"], game.cutscenes["take"])
         XCTAssertThrowsError(try SimulationCachePlayer(url: url, scene: earlier))
         XCTAssertTrue(try SimulationCache.timeline(of: url, scene: game, source: source, frames: 49).ready)
     }

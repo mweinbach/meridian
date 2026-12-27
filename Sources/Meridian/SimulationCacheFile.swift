@@ -1,4 +1,7 @@
 import Foundation
+#if os(Windows)
+import CWindowsFiles
+#endif
 
 /// What a cache holds and how it was made. Written once, before any frame.
 public struct SimulationCacheManifest: Codable, Equatable, Sendable {
@@ -130,9 +133,15 @@ final class SimulationCacheReader {
     init(url: URL, limits: SimulationCacheLimits = SimulationCacheLimits()) throws {
         self.url = url
         self.limits = limits
+        #if os(Windows)
+        let fd = meridian_open_cache_reader(Array(url.path.utf16) + [0])
+        guard fd >= 0 else { throw SimulationCacheError.invalid("No simulation cache at \(url.path)") }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        #else
         guard let handle = try? FileHandle(forReadingFrom: url) else {
             throw SimulationCacheError.invalid("No simulation cache at \(url.path)")
         }
+        #endif
         self.handle = handle
         let size = try handle.seekToEnd()
         fileSize = size

@@ -15,7 +15,10 @@ let package = Package(
     targets: [
         .target(name: "COcean"),
         .target(name: "CUFBX", exclude: ["LICENSE"]),
-        .target(name: "Meridian", dependencies: ["COcean", "CUFBX"]),
+        .target(name: "CWindowsFiles"),
+        .target(name: "Meridian", dependencies: [
+            "COcean", "CUFBX", .target(name: "CWindowsFiles", condition: .when(platforms: [.windows])),
+        ]),
         .target(name: "MeridianAgent", dependencies: ["Meridian"]),
         .executableTarget(name: "MeridianCLI", dependencies: ["Meridian", "MeridianAgent"]),
         .executableTarget(name: "MeridianMetal", dependencies: ["Meridian"]),

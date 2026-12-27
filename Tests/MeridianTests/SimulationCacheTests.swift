@@ -107,14 +107,15 @@ final class SimulationCacheTests: XCTestCase {
         try SimulationCache.bake(game, source: source, frames: 41, to: whole, options: .init(keyInterval: 10))
         let first = try SimulationCache.bake(game, source: source, frames: 15, to: parts, options: .init(keyInterval: 10))
         XCTAssertEqual(first.baked, 15)
-        // An interrupted session: no index, and a torn final chunk.
+        // Close the writer before simulating interruption. Remove the index
+        // and cut into the final frame, independent of the writer's lifetime.
         let bake = try SimulationBake(scene: game, source: source, url: parts, options: .init(keyInterval: 10))
         XCTAssertEqual(bake.frames, 15)
         try bake.bake(through: 27)
-        withExtendedLifetime(bake) {}
+        try bake.finish()
+        let frameEnd = try SimulationCacheReader(url: parts).validEnd
         let handle = try FileHandle(forUpdating: parts)
-        let size = try handle.seekToEnd()
-        try handle.truncate(atOffset: size - 40)
+        try handle.truncate(atOffset: frameEnd - 40)
         try handle.close()
         let torn = try SimulationCacheReader(url: parts)
         XCTAssertFalse(torn.finalized)

@@ -158,7 +158,10 @@ extension Game {
         var files: [String] = []
         for case let path as String in entries {
             let url = stage.appendingPathComponent(path)
-            if try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true { files.append(path) }
+            if try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true {
+                // Directory enumeration uses native separators. The resource index travels with the bundle.
+                files.append(path.replacingOccurrences(of: "\\", with: "/"))
+            }
         }
         try JSONEncoder().encode(files.sorted()).write(to: stage.appendingPathComponent("resources.json"), options: .withoutOverwriting)
         // Deployment uses the resolved meshes, materials and cached files.
