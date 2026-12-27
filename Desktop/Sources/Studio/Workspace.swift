@@ -6,6 +6,7 @@ enum Command: Equatable {
     case select(String), add(String), duplicate, delete, parent, visibility, frame, camera, importModel
     case material, value(String, Int), key(String), unkey, seek, timeline, choose, sequence, preview, duration
     case confirm, cancel
+    case toggle(String), panel(Panel), tool(ToolAction)
 }
 
 struct Prompt {
@@ -38,6 +39,10 @@ final class Workspace {
     var failure = false
     var quitting = false
     var property = "position"
+    var tools = Authoring()
+    var export: (worker: Task<Void, Never>, progress: FilmProgress)?
+    var reviewing: Bool { tools.panel == .film && tools.review && doc.shot != nil }
+    var camera: Camera { reviewing ? doc.displayed.viewCamera : doc.camera }
     var scroll = 0
     var focus = 5.0
     var viewport = Viewport(x: 0, y: 0, width: 1, height: 1)
@@ -87,7 +92,7 @@ final class Workspace {
     }
 
     func navigate(look: V2 = .zero, pan: V2 = .zero, zoom: Float = 0) {
-        guard !doc.playing && !doc.previewing else { return }
+        guard !doc.playing && !doc.previewing && !reviewing else { return }
         var eye = doc.eye
         eye.yaw += look.x * 0.005
         eye.pitch = max(-1.56, min(1.56, eye.pitch - look.y * 0.005))
@@ -109,6 +114,7 @@ final class Workspace {
 
     private func replace(_ next: StudioDocument) {
         doc = next
+        tools = Authoring()
         property = "position"
         scroll = 0
         treeVersion = nil
@@ -147,6 +153,14 @@ final class Workspace {
         case .select(let id):
             doc.selection = id
             reveal()
+        case .toggle(let id):
+            doc.toggle(id)
+            reveal()
+        case .panel(let panel):
+            tools.panel = panel
+            tools.refresh(doc)
+            if panel == .film { status = FilmJob.capabilities }
+        case .tool(let action): try author(action)
         case .add(let mesh):
             try doc.add(mesh: mesh, name: doc.unique(mesh.capitalized))
         case .duplicate:
@@ -168,9 +182,12 @@ final class Workspace {
         case let .value(path, channel):
             guard let entity = doc.shown, let values = AnimationRegistry.value(path, of: entity) else { return }
             property = path
+            tools.channel = channel
             let label = AnimationRegistry.property(path, on: .entity(entity.id))?.summary ?? path
             text(command, path + " / " + label, String(values[channel]))
-        case .key(let path): property = path; try doc.key(path)
+        case .key(let path):
+            if doc.members.count > 1 { try author(.group(.key)) }
+            else { property = path; try doc.key(path) }
         case .unkey: try doc.key(property, remove: true)
         case .seek: text(.seek, "Tick (60 / second)", String(doc.tick))
         case .timeline: break
@@ -180,7 +197,9 @@ final class Workspace {
                 try doc.choose(i + 1 < names.count ? names[i + 1] : nil)
             } else { try doc.choose(names.first) }
         case .sequence: text(.sequence, "New sequence", "Take \(doc.game.cutscenes.count + 1)")
-        case .preview: try doc.togglePreview()
+        case .preview:
+            try doc.togglePreview()
+            if tools.panel == .film { tools.review = true }
         case .duration: text(.duration, "Duration in ticks", String(doc.shot?.duration ?? 360))
         case .confirm, .cancel: break
         }
@@ -194,6 +213,7 @@ final class Workspace {
             return URL(fileURLWithPath: value).standardizedFileURL
         }
         switch prompt.command {
+        case .tool(let action): try author(action, value: value)
         case .confirm:
             guard value.uppercased() == "DISCARD", let command = afterDiscard else { throw StudioIssue("Type DISCARD or press Esc.") }
             let url = pendingFile

@@ -12,7 +12,7 @@ final class StudioDocument {
     private struct Revision {
         let id: UUID
         let game: Game
-        let selection: String?
+        let members: [String]
         let sequence: String?
         let tick: Int
     }
@@ -26,7 +26,18 @@ final class StudioDocument {
     private var past = [Revision](), future = [Revision]()
     private(set) var dragging = false
     private(set) var opening: CutscenePlayback?
-    var selection: String?
+    private(set) var members: [String] = []
+    var selection: String? {
+        get { members.last }
+        set { members = newValue.map { [$0] } ?? [] }
+    }
+
+    func toggle(_ id: String) {
+        if let index = members.firstIndex(of: id) { members.remove(at: index) }
+        else if game.entities[id] != nil { members.append(id) }
+    }
+
+    func selectAll(_ ids: [String]) { members = ids }
     var eye: Camera
     private(set) var sequence: String?
     private(set) var tick = 0
@@ -100,18 +111,18 @@ final class StudioDocument {
         if let project { try project.withExclusiveAccess(commit) } else { try commit() }
     }
 
-    private var revision: Revision { Revision(id: version, game: game, selection: selection, sequence: sequence, tick: tick) }
+    private var revision: Revision { Revision(id: version, game: game, members: members, sequence: sequence, tick: tick) }
 
     /// Copy-on-write game forks share decoded resources. Publish after the whole
     /// operation validates, including the new pose if the timeline is active.
-    func edit(select id: String? = nil, sequence name: String? = nil, continuing: Bool = false,
+    func edit(select id: String? = nil, sequence name: String? = nil, at destination: Int? = nil, continuing: Bool = false,
               _ change: (Game) throws -> Void) throws {
         guard !playing else { throw StudioIssue("Stop play before editing.") }
         let next = try game.fork()
         try change(next)
         let before = revision
-        try install(Revision(id: UUID(), game: next, selection: id ?? selection, sequence: name ?? sequence,
-                             tick: name == nil ? tick : 0))
+        try install(Revision(id: UUID(), game: next, members: id.map { [$0] } ?? members, sequence: name ?? sequence,
+                             tick: destination ?? (name == nil ? tick : 0)))
         if !continuing || !dragging { past.append(before) }
         dragging = continuing
         if past.count > 16 { past.removeFirst() }
@@ -124,7 +135,7 @@ final class StudioDocument {
         let pose = try Self.pose(state.game, state.sequence, at: state.tick)
         version = state.id
         game = state.game
-        selection = state.selection.flatMap { game.entities[$0] == nil ? nil : $0 }
+        members = state.members.filter { game.entities[$0] != nil }
         sequence = state.sequence
         tick = state.tick
         stage = pose
@@ -141,13 +152,18 @@ final class StudioDocument {
     }
 
     func editableSelection() throws -> Entity {
+        guard members.count <= 1 else { throw StudioIssue("Select just one object for this operation.") }
         guard let selected else { throw StudioIssue("Select an object first.") }
-        var cursor: String? = selected.id
+        try checkUnlocked(selected.id)
+        return selected
+    }
+
+    func checkUnlocked(_ object: String) throws {
+        var cursor: String? = object
         while let id = cursor {
             guard !game.isLockedByCollection(id) else { throw StudioIssue("A collection locks \(id).") }
             cursor = game.entities[id]?.parent
         }
-        return selected
     }
 
     func add(mesh: String, name: String) throws {
@@ -233,16 +249,16 @@ final class StudioDocument {
     }
 
     func frame(aspect: Float) throws {
-        guard let selection else { throw StudioIssue("Select an object first.") }
-        let framed = try displayed.framing([selection], fill: 0.66, from: eye, aspect: Double(aspect))
+        guard !members.isEmpty else { throw StudioIssue("Select an object first.") }
+        let framed = try displayed.framing(members, fill: 0.66, from: eye, aspect: Double(aspect))
         guard framed.isValid else { throw StudioIssue("The framed view falls outside the world.") }
         eye = framed
     }
 
-    func pick(_ uv: V2, aspect: Float) {
+    func pick(_ uv: V2, aspect: Float, additive: Bool = false) {
         guard !playing else { return }
         let scene = displayed
-        selection = scene.pick(uv: uv, aspect: aspect, from: camera) { id in
+        let hit = scene.pick(uv: uv, aspect: aspect, from: camera) { id in
             var cursor: String? = id
             while let key = cursor {
                 if scene.isLockedByCollection(key) { return false }
@@ -250,6 +266,9 @@ final class StudioDocument {
             }
             return true
         }
+        if additive {
+            if let hit { toggle(hit) }
+        } else { selection = hit }
     }
 
     private static func pose(_ game: Game, _ name: String?, at tick: Int) throws -> Game? {

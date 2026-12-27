@@ -1,9 +1,212 @@
 import Foundation
+import CSDL3
 import XCTest
 import Meridian
 @testable import Studio
 
 final class PortableStudioTests: XCTestCase {
+    func testGroupHierarchyOneRevisionAndRejectedMember() throws {
+        let doc = try StudioDocument()
+        doc.eye = Camera(position: D3(0, 0, 5))
+        try doc.add(mesh: "cube", name: "A")
+        try doc.add(mesh: "cube", name: "B")
+        try doc.set("position", values: [2, 0, 0])
+        try doc.reparent(to: "A")
+        try doc.add(mesh: "cube", name: "C")
+        try doc.set("position", values: [4, 0, 0])
+        doc.toggle("A")
+        doc.toggle("B")
+        let version = doc.version
+        try doc.transform(.scale, by: 2)
+        XCTAssertEqual(doc.game.entities["A"]?.position.x, -2)
+        XCTAssertEqual(doc.game.entities["B"]?.position.x, 2)
+        XCTAssertEqual(doc.game.worldEntity("B")?.position.x, 2)
+        XCTAssertEqual(doc.game.entities["C"]?.position.x, 6)
+        try doc.undo()
+        XCTAssertEqual(doc.version, version)
+        XCTAssertEqual(doc.members, ["C", "A", "B"])
+        XCTAssertThrowsError(try doc.transform(.scale, by: -1))
+        XCTAssertTrue(doc.canRedo)
+        try doc.edit { try $0.setCollection(SceneCollection(name: "Guide", entities: ["C"], locked: true)) }
+        let locked = doc.version
+        XCTAssertThrowsError(try doc.transform(.move(1), by: 2))
+        XCTAssertEqual(doc.version, locked)
+        XCTAssertEqual(doc.game.entities["A"]?.position.y, 0)
+    }
+
+    func testKeyedGroupAndCurveRejectCrossingAndPreserveBase() throws {
+        let doc = try StudioDocument()
+        doc.eye = Camera(position: D3(0, 0, 5))
+        try doc.add(mesh: "cube", name: "A")
+        try doc.add(mesh: "cube", name: "B")
+        try doc.set("position", values: [2, 0, 0])
+        doc.toggle("A")
+        try doc.newSequence("Move")
+        try doc.transform(.move(0), by: 0)
+        try doc.seek(60)
+        try doc.transform(.move(0), by: 4)
+        XCTAssertEqual(doc.shot?.tracks?.count, 2)
+        XCTAssertEqual(doc.selected?.position, .zero)
+        try doc.changeCurve(.value, path: "position", channel: 1, number: 2)
+        try doc.changeCurve(.move, path: "position", channel: 0, number: 30)
+        XCTAssertEqual(doc.tick, 30)
+        XCTAssertEqual(doc.keyTimes("position"), [0, 30])
+        let before = doc.version
+        XCTAssertThrowsError(try doc.changeCurve(.move, path: "position", channel: 0, number: 0))
+        XCTAssertEqual(doc.version, before)
+        try doc.seek(0)
+        try doc.changeCurve(.shape(.bezier), path: "position", channel: 0)
+        try doc.changeCurve(.outgoing, path: "position", channel: 0, handle: CurveHandle(ticks: 5, value: 1))
+        XCTAssertEqual(doc.curveKey("position", channel: 0)?.outHandle?.value, 1)
+        let shaped = doc.version
+        XCTAssertThrowsError(try doc.changeCurve(.incoming, path: "position", channel: 0, handle: CurveHandle(ticks: 3, value: 1)))
+        XCTAssertEqual(doc.version, shaped)
+        try doc.changeCurve(.autoHandles, path: "position", channel: 0)
+        XCTAssertNil(doc.curveKey("position", channel: 0)?.outHandle)
+        try doc.changeCurve(.shape(.constant), path: "position", channel: 0)
+        try doc.seek(15)
+        XCTAssertEqual(doc.displayed.presentedEntity("A")?.position, D3(0, 1, 0))
+        XCTAssertEqual(doc.displayed.presentedEntity("B")?.position, D3(3, 0, 0))
+    }
+
+    func testMeshStackIsolationFailureUndoAndRoundTrip() throws {
+        try scratch { folder in
+            let doc = try StudioDocument()
+            try doc.add(mesh: "cube", name: "Original")
+            try doc.add(mesh: "cube", name: "Edited")
+            let original = doc.version
+            XCTAssertThrowsError(try doc.model(.extrude, face: -1, amount: 0.2))
+            XCTAssertEqual(doc.version, original)
+            try doc.model(.extrude, face: 0, amount: 0.15)
+            let stack = try XCTUnwrap(doc.selected?.mesh)
+            XCTAssertNotEqual(stack, "cube")
+            XCTAssertEqual(doc.game.entities["Original"]?.mesh, "cube")
+            try doc.undo()
+            XCTAssertEqual(doc.selected?.mesh, "cube")
+            XCTAssertNil(doc.game.shapes[stack])
+            try doc.undo(redo: true)
+            try doc.model(.subdivide, face: 0)
+            XCTAssertEqual(doc.game.shapes[stack]?.edits?.count, 2)
+            let path = folder.appendingPathComponent("surface.scene.json")
+            try doc.save(to: path)
+            let reopened = try StudioDocument(opening: path)
+            XCTAssertEqual(reopened.game.shapes[stack], doc.game.shapes[stack])
+            reopened.selection = "Edited"
+            try reopened.model(.remove, face: 0)
+            XCTAssertEqual(reopened.game.shapes[stack]?.edits?.count, 1)
+            try reopened.undo()
+            XCTAssertFalse(reopened.dirty)
+        }
+    }
+
+    func testRigJointChannelKeyUndoAndReopen() throws {
+        try scratch { folder in
+            let models = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Examples/Models")
+            let doc = try StudioDocument()
+            let url = folder.appendingPathComponent("rig.scene.json")
+            try doc.save(to: url)
+            try FileManager.default.copyItem(at: models.appendingPathComponent("Courier.gltf"),
+                                             to: folder.appendingPathComponent("Courier.gltf"))
+            try doc.insertAsset("Courier.gltf")
+            let actor = try XCTUnwrap(doc.selection)
+            try doc.newSequence("Wave")
+            try doc.seek(12)
+            let editor = Workspace(doc)
+            try editor.request(.panel(.pose))
+            try editor.request(.tool(.findJoint))
+            editor.prompt?.type("RightForeArm")
+            try editor.submit()
+            let joint = try XCTUnwrap(editor.tools.currentJoint?.name)
+            try editor.request(.tool(.pose(.rotation)))
+            editor.prompt?.type("0 0.5 0")
+            try editor.submit()
+            try doc.undo()
+            XCTAssertNil(doc.shot?.poses?[actor])
+            try doc.undo(redo: true)
+            try doc.save()
+            let opened = try StudioDocument(opening: url)
+            let pose = try opened.game.joints(of: actor, sequence: "Wave", tick: 12)
+            let info = try XCTUnwrap(pose.first { $0.name == joint })
+            XCTAssertEqual(info.offset.rotation[1], 0.5, accuracy: 0.0001)
+            XCTAssertNil(opened.game.entities[actor]?.poseStack)
+        }
+    }
+
+    func testKeyboardSelectionFocusAndDirtyPromptIsolation() throws {
+        let doc = try StudioDocument()
+        try doc.add(mesh: "cube", name: "A")
+        try doc.add(mesh: "cube", name: "B")
+        let editor = Workspace(doc)
+        let controls = StudioControls(editor, pixels: V2(1440, 900))
+        try controls.key(SDL_SCANCODE_UP, control: false, shift: true)
+        XCTAssertEqual(doc.members, ["B", "A"])
+        try controls.key(SDL_SCANCODE_ESCAPE, control: false, shift: false)
+        XCTAssertTrue(doc.members.isEmpty)
+        try controls.key(SDL_SCANCODE_A, control: true, shift: false)
+        XCTAssertEqual(doc.members, ["A", "B"])
+        try editor.request(.tool(.group(.move(1))))
+        editor.prompt?.type("5")
+        let version = doc.version
+        try controls.key(SDL_SCANCODE_Z, control: true, shift: false)
+        try controls.key(SDL_SCANCODE_DELETE, control: false, shift: false)
+        controls.loseFocus()
+        XCTAssertEqual(editor.prompt?.value, "5")
+        XCTAssertEqual(doc.version, version)
+        try controls.key(SDL_SCANCODE_RETURN, control: false, shift: false)
+        XCTAssertNil(editor.prompt)
+        try controls.key(SDL_SCANCODE_Z, control: true, shift: false)
+        XCTAssertEqual(doc.version, version)
+        try controls.key(SDL_SCANCODE_N, control: true, shift: false)
+        XCTAssertEqual(editor.prompt?.command, .confirm)
+        try controls.key(SDL_SCANCODE_ESCAPE, control: false, shift: false)
+        XCTAssertTrue(editor.doc === doc)
+        XCTAssertTrue(doc.dirty)
+        doc.selection = "A"
+        controls.canvas.layout(editor)
+        let hit = try XCTUnwrap(controls.canvas.hits.first { $0.1 == .value("position", 0) })
+        let cursor = hit.0.origin + hit.0.size / 2
+        try controls.click(1, at: cursor, count: 1)
+        try controls.move(to: cursor + V2(20, 0), by: V2(20, 0), fine: false)
+        XCTAssertTrue(doc.dragging)
+        controls.loseFocus()
+        XCTAssertNil(controls.drag)
+        XCTAssertFalse(doc.dragging)
+        try controls.endClick()
+        XCTAssertNil(editor.prompt)
+    }
+
+    func testFilmBoundsCodecsAndSnapshot() throws {
+        try scratch { folder in
+            let doc = try StudioDocument()
+            try doc.add(mesh: "cube", name: "Actor")
+            let output = folder.appendingPathComponent("Frames", isDirectory: true)
+            XCTAssertThrowsError(try FilmJob(doc, folder: output, start: 0, ticks: 1))
+            try doc.newSequence("Shot")
+            try doc.seek(5)
+            try doc.keyCamera()
+            XCTAssertEqual(doc.shot?.cameras.map(\.tick), [0, 5])
+            try doc.undo()
+            XCTAssertEqual(doc.shot?.cameras.count, 1)
+            XCTAssertThrowsError(try FilmJob(doc, folder: output, start: doc.lastTick, ticks: 2))
+            XCTAssertThrowsError(try FilmJob(doc, folder: output, start: 0, ticks: 601))
+            XCTAssertThrowsError(try FilmJob(doc, folder: folder.appendingPathComponent("clip.mp4"), start: 0, ticks: 1))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+            let version = doc.version
+            let job = try FilmJob(doc, folder: output, start: 2, ticks: 2, width: 96, height: 64)
+            let result = try job.run(doc.game.fork(suspendingGameplay: true))
+            XCTAssertEqual(result.written, 1)
+            let file = output.appendingPathComponent(job.plan.path(frame: 0))
+            let bytes = try Data(contentsOf: file)
+            XCTAssertTrue(bytes.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]))
+            XCTAssertEqual(Array(bytes[16..<24]), [0, 0, 0, 96, 0, 0, 0, 64])
+            XCTAssertThrowsError(try FilmJob(doc, folder: output, start: 0, ticks: 2))
+            XCTAssertEqual(try Data(contentsOf: file), bytes)
+            XCTAssertEqual(doc.version, version)
+            XCTAssertEqual(doc.tick, 5)
+        }
+    }
+
     private func scratch(_ body: (URL) throws -> Void) throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
