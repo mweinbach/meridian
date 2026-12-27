@@ -140,11 +140,19 @@ struct SmokeVolumePanel: View {
                         updateVolume("kind") { $0.kind = next }
                     }
                     vector("Resolution", D3(Double(vol.nx), Double(vol.ny), Double(vol.nz)), ["X", "Y", "Z"]) { axis, v in
-                        let clamped = max(8, min(128, Int(v.rounded())))
+                        let range = SmokeVolume.axisRange
+                        let clamped = Int(max(Double(range.lowerBound), min(Double(range.upperBound), v.rounded())))
                         updateVolume("resolution") {
                             if $0.resolution.count != 3 { $0.resolution = [32, 32, 32] }
                             $0.resolution[axis] = clamped
                         }
+                    }
+
+                    Text("\(vol.cellCount) cells · \((vol.solverBytes + 1_048_575) / 1_048_576) MiB solver · up to \(vol.maximumPressureIterations) pressure iters")
+                        .font(.caption).foregroundStyle(Ink.muted)
+                    if vol.isHighResolution {
+                        Text("Large grid. Bake offline for smooth playback.")
+                            .font(.caption).foregroundStyle(.orange)
                     }
 
                     sectionLabel("Simulation")

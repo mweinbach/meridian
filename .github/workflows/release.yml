@@ -19,6 +19,7 @@ permissions:
 concurrency: release-${{ github.ref }}
 jobs:
   package:
+    if: github.ref == 'refs/heads/main'
     # Xcode 27. An older one leaves out the Metal 4 renderer.
     runs-on: xcode-27
     environment: release
@@ -30,14 +31,28 @@ jobs:
         with:
           persist-credentials: false
       # Build before the signing key is on the machine.
-      - run: for product in meridian meridian-metal meridian-studio; do swift build -c release --product "$product"; done
+      - name: Build the three release products
+        run: |
+          for product in meridian meridian-metal meridian-studio; do
+            swift build -c release -j 3 --product "$product"
+          done
+          bin="$(swift build -c release --show-bin-path)"
+          version="$("$bin/meridian" version)"
+          version="${version#meridian }"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Unexpected version $version"; exit 1; }
+          echo "MERIDIAN_BIN_DIR=$bin" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=v$version" >> "$GITHUB_ENV"
+          echo "RELEASE_ARCHIVE=dist/Meridian-$version-macos-arm64.tar.gz" >> "$GITHUB_ENV"
       - name: Check that this version is not released yet
         if: inputs.draft
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          tag="v$(.build/release/meridian version | awk '{print $2}')"
-          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Unexpected version $tag"; exit 1; }
-          if [[ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]]; then echo "$tag already exists. Raise EngineVersion.current first."; exit 1; fi
-          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
+          tags="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$RELEASE_TAG" --jq '.[].ref')"
+          if grep -Fxq "refs/tags/$RELEASE_TAG" <<< "$tags"; then
+            echo "$RELEASE_TAG already exists. Raise EngineVersion.current first."
+            exit 1
+          fi
       - run: script/import-signing.sh
         env:
           DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
@@ -50,26 +65,22 @@ jobs:
       - run: script/package.sh
         env:
           MERIDIAN_SKIP_RECIPES: 1
-      - name: Install the package the way a user does
-        run: |
-          ./install.sh --archive dist/Meridian-*-macos-arm64.tar.gz --app-dir "$RUNNER_TEMP/Apps"
-          app="$RUNNER_TEMP/Apps/Meridian Studio.app"
-          xcrun stapler validate "$app"
-          codesign --verify --strict --deep -R='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13]' "$app"
-          spctl --assess --type execute -vv "$app" || true
-          ./install.sh --app-dir "$RUNNER_TEMP/Apps" --uninstall
       - name: Delete the signing key
         if: always()
         run: |
           security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
-          rm -f "$RUNNER_TEMP/notary.p8"
+          rm -f "$RUNNER_TEMP/signing.p12" "$RUNNER_TEMP/notary.p8"
+      - name: Verify the exact release archive, install, upgrade and remove it
+        run: script/check-package.sh --release "$RELEASE_ARCHIVE"
       - uses: actions/upload-artifact@v6
         with:
           name: meridian-macos-arm64
-          path: dist/Meridian-*
+          path: |
+            ${{ env.RELEASE_ARCHIVE }}
+            ${{ env.RELEASE_ARCHIVE }}.sha256
           if-no-files-found: error
       - name: Draft the release
         if: inputs.draft
-        run: gh release create "$RELEASE_TAG" dist/Meridian-*.tar.gz dist/Meridian-*.sha256 --draft --target "$GITHUB_SHA" --title "Meridian ${RELEASE_TAG#v}" --generate-notes --repo "$GITHUB_REPOSITORY"
+        run: gh release create "$RELEASE_TAG" "$RELEASE_ARCHIVE" "$RELEASE_ARCHIVE.sha256" --draft --target "$GITHUB_SHA" --title "Meridian ${RELEASE_TAG#v}" --generate-notes --repo "$GITHUB_REPOSITORY"
         env:
           GH_TOKEN: ${{ github.token }}

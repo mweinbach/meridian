@@ -1,8 +1,17 @@
 import Foundation
 
+/// An actor can follow another actor's origin even if their joints depend
+/// on one another. Keep the two evaluations separate on the current path.
+enum PoseDependency: Hashable, Sendable {
+    case transform(String), joints(String), camera
+}
+
 /// Evaluated layer: clip time and weight on this tick. Part of the pose key.
 struct LayerSample: Hashable, Sendable {
-    let clip: ClipSample
+    let clip: String
+    let sourceTick: Double
+    let loop: Bool
+    let trimFrom, trimTo: Double?
     let blend: PoseBlend
     let mask: PoseMask?
     let weight: Float
@@ -49,7 +58,25 @@ struct ConstraintSample: Hashable, Sendable {
 }
 
 extension Curve {
-    func weight(at tick: Int) -> Float { Float(min(1, max(0, value(at: Double(tick))))) }
+    func weight(at tick: Double) -> Float { Float(min(1, max(0, value(at: tick)))) }
+}
+
+extension PoseLayer {
+    func sample(at tick: Double) -> LayerSample? {
+        guard muted != true else { return nil }
+        var factor: Float = 1
+        if let first = inTick, let last = outTick {
+            let age = tick - Double(first), remaining = Double(last) - tick
+            guard age >= 0, remaining >= 0 else { return nil }
+            if let rise = blendIn, rise > 0 { factor = min(factor, Float(age / Double(rise))) }
+            if let fall = blendOut, fall > 0 { factor = min(factor, Float(remaining / Double(fall))) }
+        }
+        factor *= weight?.weight(at: tick) ?? 1
+        guard factor > 0 else { return nil }
+        let local = (tick - Double(start ?? inTick ?? 0)) * Double(speed ?? 1) + Double(offset ?? 0) * 60
+        return LayerSample(clip: clip, sourceTick: local, loop: loops, trimFrom: trimFrom, trimTo: trimTo,
+                           blend: blend ?? .override, mask: mask, weight: factor)
+    }
 }
 
 extension Game {
@@ -62,11 +89,11 @@ extension Game {
 
 extension PoseClock {
     /// The entity's own world-clock stack, then the active sequence's.
-    func stacks(for id: String, entity: Entity) -> [(stack: PoseStack, tick: Int, sequence: String?)] {
+    func stacks(for id: String, entity: Entity) -> [(stack: PoseStack, tick: Double, sequence: String?)] {
         guard posing else { return [] }
-        var list: [(PoseStack, Int, String?)] = []
-        if let stack = entity.poseStack { list.append((stack, worldTick, nil)) }
-        if let stack = shot?.poses?[id], let playback { list.append((stack, playback.tick, playback.name)) }
+        var list: [(PoseStack, Double, String?)] = []
+        if let stack = entity.poseStack { list.append((stack, Double(worldTick) + fraction, nil)) }
+        if let stack = shot?.poses?[id], let playback { list.append((stack, Double(playback.tick) + fraction, playback.name)) }
         return list
     }
 
@@ -82,27 +109,25 @@ extension PoseClock {
             map.keys.sorted().map { map[$0]! }
         } ?? []
         guard !stacks.isEmpty || !keys.isEmpty || !driverJoints.isEmpty else { return base }
+        let dependency = PoseDependency.joints(entity.id)
+        if let game, !game.resolvingPoseTargets.insert(dependency).inserted { return base }
+        defer { game?.resolvingPoseTargets.remove(dependency) }
         var sample = base ?? PoseSample(current: ClipSample(clip: nil, time: 0, loop: false))
         sample.shapeKeys = keys
         sample.driverJoints = driverJoints
         var changed = !keys.isEmpty || !driverJoints.isEmpty
         for (stack, tick, sequenceName) in stacks {
             for layer in stack.layers ?? [] {
-                let weight = layer.weight?.weight(at: tick) ?? 1
-                guard weight > 0 else { continue }
-                let seconds = Float(Double(tick - (layer.start ?? 0)) / 60)
-                let time = (layer.offset ?? 0) + seconds * (layer.speed ?? 1)
-                sample.layers.append(LayerSample(clip: ClipSample(clip: layer.clip, time: time, loop: layer.loop ?? true),
-                                                 blend: layer.blend ?? .override, mask: layer.mask, weight: weight))
+                guard let evaluated = layer.sample(at: tick) else { continue }
+                sample.layers.append(evaluated)
                 changed = true
             }
             for track in stack.joints ?? [] {
                 let weight = track.weight?.weight(at: tick) ?? 1
                 guard weight > 0 else { continue }
-                let t = Double(tick)
-                func vector(_ curves: [Curve]?) -> V3? { curves.map { c in V3(c.map { Float($0.value(at: t)) }) } }
+                func vector(_ curves: [Curve]?) -> V3? { curves.map { c in V3(c.map { Float($0.value(at: tick)) }) } }
                 sample.keys.append(JointSample(joint: track.joint, blend: track.blend ?? .override,
-                                               rotation: track.rotation.map { RotationSpline($0).value(at: t).gltf },
+                                               rotation: track.rotation.map { RotationSpline($0).value(at: tick).gltf },
                                                translation: vector(track.translation), scale: vector(track.scale), weight: weight))
                 changed = true
             }
@@ -110,7 +135,13 @@ extension PoseClock {
                 if isSkipped(entity.id, sequence: sequenceName, index: index) { continue }
                 let influence = constraint.influence?.weight(at: tick) ?? 1
                 guard influence > 0 else { continue }
-                var resolvedTarget = constraint.target.flatMap { resolve($0, for: entity) }
+                // Several solvers need the same target in two spaces. Resolve
+                // its dependency chain once, including any animated joint.
+                let localCopy = constraint.targetSpace == .local && (constraint.kind == .copyLocation || constraint.kind == .copyRotation)
+                let targetTransform = constraint.target.flatMap { target in
+                    localCopy ? localTransform(target, for: entity) : worldTransform(target, for: entity)
+                }
+                var resolvedTarget = constraint.target.flatMap { resolve($0, world: targetTransform, for: entity) }
                 var deferredInverse: ConstraintTransform?
                 var pathPoint: V3?
                 var pathRotation: V4?
@@ -134,7 +165,7 @@ extension PoseClock {
                         resolvedTarget = ResolvedTarget(point: V3(shifted), rotation: q, scale: V3(1, 1, 1))
                     } else if resolvedTarget == nil {
                         continue
-                    } else if let rt = resolvedTarget, rt.joint == nil, let worldTarget = constraint.target.flatMap({ worldTransform($0, for: entity) }) {
+                    } else if let rt = resolvedTarget, rt.joint == nil, let worldTarget = targetTransform {
                         let worldNormal = worldTarget.quaternion.rotate(D3(normalized(constraint.axis ?? V3(0, 1, 0))))
                         let worldPoint = worldTarget.translation + worldNormal * (constraint.floorOffset ?? 0)
                         let basis = Basis(entity)
@@ -149,7 +180,7 @@ extension PoseClock {
                         guard resolvedTarget != nil else { continue }
                         deferredInverse = constraint.inverse
                     } else {
-                        guard let parentWorld = worldTransform(rawTarget, for: entity) else { continue }
+                        guard let parentWorld = targetTransform else { continue }
                         let goalWorld = parentWorld.applied(to: constraint.inverse ?? .identity)
                         resolvedTarget = worldToModel(goalWorld, actor: entity)
                         deferredInverse = nil
@@ -157,7 +188,7 @@ extension PoseClock {
                 case .followPath:
                     guard let curveName = constraint.curve,
                           let spline = game?.assets.shapes[curveName]?.curve?.splines.first else { continue }
-                    let rawOffset = constraint.offset?.value(at: Double(tick)) ?? 0
+                    let rawOffset = constraint.offset?.value(at: tick) ?? 0
                     let sampled = PoseConstraint.sampleSpline(spline, offset: rawOffset, loop: constraint.loop == true)
                     let localAxis = D3(constraint.axis ?? V3(0, 0, 1))
                     let localUp = D3(constraint.up ?? V3(0, 1, 0))
@@ -169,8 +200,8 @@ extension PoseClock {
                     } else {
                         let worldPos: D3
                         let worldTan: D3
-                        if let rawTarget = constraint.target {
-                            guard let anchor = worldTransform(rawTarget, for: entity) else { continue }
+                        if constraint.target != nil {
+                            guard let anchor = targetTransform else { continue }
                             let scaledPt = D3(sampled.point.x * anchor.factors.x,
                                               sampled.point.y * anchor.factors.y,
                                               sampled.point.z * anchor.factors.z)
@@ -189,11 +220,10 @@ extension PoseClock {
                 case .chain, .aim, .copyTransform, .copyScale:
                     guard resolvedTarget != nil else { continue }
                 case .copyLocation, .copyRotation, .limitDistance, .dampedTrack, .stretchTo:
-                    guard let rawTarget = constraint.target, resolvedTarget != nil else { continue }
-                    extended = sampleExtendedConstraint(constraint, rawTarget: rawTarget, actor: entity)
-                    if extended == nil { continue }
+                    guard resolvedTarget != nil else { continue }
+                    extended = sampleExtendedConstraint(constraint, transform: targetTransform, actor: entity)
                 case .splineIK:
-                    guard let ext = sampleSplineIK(constraint, actor: entity, resolvedTarget: &resolvedTarget) else { continue }
+                    guard let ext = sampleSplineIK(constraint, actor: entity, world: targetTransform, resolvedTarget: &resolvedTarget) else { continue }
                     extended = ext
                 }
                 let effectiveFloorOffset: Double? = (constraint.kind == .floor && resolvedTarget?.joint == nil) ? 0 : constraint.floorOffset
@@ -225,13 +255,10 @@ extension PoseClock {
         if target.camera != true && target.entity == nil {
             return target.joint == nil ? ConstraintTransform(translation: offset, quaternion: target.quaternion) : nil
         }
-        // A camera or entity can depend on this very actor's pose. Targets
-        // are resolved one level deep: a nested request is unavailable, so a
-        // cycle such as a hand holding a cup that follows the hand terminates.
-        guard let game, !game.resolvingPoseTargets else { return nil }
-        game.resolvingPoseTargets = true
-        defer { game.resolvingPoseTargets = false }
+        guard let game else { return nil }
         if target.camera == true {
+            guard game.resolvingPoseTargets.insert(.camera).inserted else { return nil }
+            defer { game.resolvingPoseTargets.remove(.camera) }
             let eye: Camera
             if let shot, let playback, game.playback != playback {
                 eye = game.sequenceCamera(shot, at: playback.tick, pinned: playback.shot, fraction: fraction)
@@ -243,7 +270,7 @@ extension PoseClock {
             let rot = (camRot * target.quaternion).normalized ?? camRot
             return ConstraintTransform(translation: pos, quaternion: rot)
         }
-        guard let id = target.entity, let source = game.entities[id],
+        guard let id = target.entity, canResolve(id, joint: target.joint, in: game), let source = game.entities[id],
               let entity = id == actor.id ? actor : source.resolved(in: game.entities, models: game.assets.models, clock: self)
         else { return nil }
         var pos = entity.position
@@ -270,6 +297,13 @@ extension PoseClock {
         return ConstraintTransform(translation: outPos, quaternion: outRot, scale: scale)
     }
 
+    /// Ignore only the edge that would reenter an active evaluation. A sibling
+    /// constraint may still use the same target after that evaluation returns.
+    private func canResolve(_ id: String, joint: String?, in game: Game) -> Bool {
+        !game.resolvingPoseTargets.contains(.transform(id))
+            && (joint == nil || !game.resolvingPoseTargets.contains(.joints(id)))
+    }
+
     /// World position and orientation of a target, before this actor's stacks.
     func world(_ target: PoseTarget, for actor: Entity) -> (point: D3, rotation: TrackRotation)? {
         guard let transform = worldTransform(target, for: actor) else { return nil }
@@ -292,18 +326,26 @@ extension PoseClock {
 
     /// Express a target in the actor's model space.
     func resolve(_ target: PoseTarget, for actor: Entity) -> ResolvedTarget? {
+        resolve(target, world: worldTransform(target, for: actor), for: actor)
+    }
+
+    private func resolve(_ target: PoseTarget, world: ConstraintTransform?, for actor: Entity) -> ResolvedTarget? {
         if target.entity == nil, target.camera != true, let joint = target.joint {
             return ResolvedTarget(point: .zero, joint: joint, offset: V3(target.offset ?? .zero), turn: target.rotation.gltf)
         }
-        guard let transform = worldTransform(target, for: actor) else { return nil }
-        return worldToModel(transform, actor: actor)
+        return world.map { worldToModel($0, actor: actor) }
     }
 
     /// Whole-entity constraints, such as a prop following a hand, `childOf`,
     /// `copyScale`, `limitLocation`, `limitScale`, `floor`, and `followPath`.
     func follow(_ entity: inout Entity) {
         guard entity.parent == nil else { return }
-        for (stack, tick, sequenceName) in stacks(for: entity.id, entity: entity) {
+        let stacks = stacks(for: entity.id, entity: entity)
+        guard !stacks.isEmpty else { return }
+        let dependency = PoseDependency.transform(entity.id)
+        if let game, !game.resolvingPoseTargets.insert(dependency).inserted { return }
+        defer { game?.resolvingPoseTargets.remove(dependency) }
+        for (stack, tick, sequenceName) in stacks {
             for (index, c) in (stack.constraints ?? []).enumerated() where c.isWholeEntityConstraint {
                 if isSkipped(entity.id, sequence: sequenceName, index: index) { continue }
                 let influence = Double(c.influence?.weight(at: tick) ?? 1)
@@ -384,7 +426,7 @@ extension PoseClock {
                 case .followPath:
                     guard let curveName = c.curve,
                           let spline = game?.assets.shapes[curveName]?.curve?.splines.first else { continue }
-                    let rawOffset = c.offset?.value(at: Double(tick) + fraction) ?? 0
+                    let rawOffset = c.offset?.value(at: tick) ?? 0
                     let sampled = PoseConstraint.sampleSpline(spline, offset: rawOffset, loop: c.loop == true)
                     let goalPos: D3
                     let goalTan: D3
@@ -479,10 +521,8 @@ extension PoseClock {
             return target.joint == nil ? ConstraintTransform(translation: offset, quaternion: target.quaternion) : nil
         }
         if target.camera == true { return worldTransform(target, for: actor) }
-        guard let game, !game.resolvingPoseTargets else { return nil }
-        game.resolvingPoseTargets = true
-        defer { game.resolvingPoseTargets = false }
-        guard let id = target.entity, var entity = game.entities[id] else { return nil }
+        guard let game, let id = target.entity, canResolve(id, joint: target.joint, in: game),
+              var entity = game.entities[id] else { return nil }
         if id != actor.id { place(&entity) } else { entity = actor }
         if let joint = target.joint {
             guard let model = game.assets.models[entity.mesh], let scene = model.scene,
@@ -509,8 +549,8 @@ extension PoseClock {
                                    scale: D3(entity.scale))
     }
 
-    private func sampleExtendedConstraint(_ c: PoseConstraint, rawTarget: PoseTarget,
-                                          actor: Entity) -> ExtendedConstraintSample? {
+    private func sampleExtendedConstraint(_ c: PoseConstraint, transform: ConstraintTransform?,
+                                          actor: Entity) -> ExtendedConstraintSample {
         var ext = ExtendedConstraintSample()
         ext.useX = c.useX ?? true
         ext.useY = c.useY ?? true
@@ -529,30 +569,24 @@ extension PoseClock {
         ext.volumeVariation = c.volumeVariation ?? 1.0
         ext.bulgeMin = c.bulgeMin
         ext.bulgeMax = c.bulgeMax
-        let isSelfJoint = rawTarget.entity == nil && rawTarget.camera != true && rawTarget.joint != nil
         if c.kind == .copyLocation || c.kind == .copyRotation || c.kind == .limitDistance {
             ext.actorPosition = actor.position
             ext.actorRotation = ExtendedConstraintMath.pack(actor.rotation)
             ext.actorScale = D3(actor.scale)
-            if !isSelfJoint {
-                if let tw = worldTransform(rawTarget, for: actor) {
-                    ext.targetWorldPosition = tw.translation
-                    ext.targetWorldRotation = ExtendedConstraintMath.pack(tw.quaternion)
-                }
-                if (c.kind == .copyLocation || c.kind == .copyRotation) && ext.targetSpace == .local {
-                    if let tl = localTransform(rawTarget, for: actor) {
-                        ext.targetLocalPosition = tl.translation
-                        ext.targetLocalRotation = ExtendedConstraintMath.pack(tl.quaternion)
-                    } else {
-                        return nil
-                    }
+            if let transform {
+                if ext.targetSpace == .local {
+                    ext.targetLocalPosition = transform.translation
+                    ext.targetLocalRotation = ExtendedConstraintMath.pack(transform.quaternion)
+                } else {
+                    ext.targetWorldPosition = transform.translation
+                    ext.targetWorldRotation = ExtendedConstraintMath.pack(transform.quaternion)
                 }
             }
         }
         return ext
     }
 
-    private func sampleSplineIK(_ c: PoseConstraint, actor: Entity,
+    private func sampleSplineIK(_ c: PoseConstraint, actor: Entity, world: ConstraintTransform?,
                                 resolvedTarget: inout ResolvedTarget?) -> ExtendedConstraintSample? {
         guard let curveName = c.curve,
               let spline = game?.assets.shapes[curveName]?.curve?.splines.first,
@@ -569,8 +603,8 @@ extension PoseClock {
         let restLengths = ExtendedConstraintMath.splineRestLengths(rig: rig, chain: chain)
         let isSelfJoint = c.target.map { $0.entity == nil && $0.camera != true && $0.joint != nil } == true
         var anchor: ConstraintTransform?
-        if let rawTarget = c.target, !isSelfJoint {
-            guard let aw = worldTransform(rawTarget, for: actor) else { return nil }
+        if c.target != nil, !isSelfJoint {
+            guard let aw = world else { return nil }
             anchor = aw
         } else if isSelfJoint, resolvedTarget == nil {
             return nil

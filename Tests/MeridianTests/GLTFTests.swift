@@ -199,6 +199,71 @@ final class GLTFTests: XCTestCase {
         XCTAssertThrowsError(try Model(data: data.dropLast(), baseURL: root))
     }
 
+    func testGLBIndependentUVSetsAndTransformsKeepSpatialEmissionAndORM() throws {
+        var f = Fixture()
+        let p = f.floats([0,0,0, 1,0,0, 0,1,0], "VEC3", 3)
+        let primary = f.floats([0,0, 1,0, 0,1], "VEC2", 3)
+        let mirror = f.floats([1,0, 0,0, 1,1], "VEC2", 3)
+        let image = try Texture2D(width: 2, height: 1, pixels: [V4(1,0,0,1), V4(0,1,1,1)]).png()
+        let view = f.view(image)
+        f.document["images"] = [["bufferView": view, "mimeType": "image/png"] as Object]
+        f.document["textures"] = [["source": 0]]
+        let moved: Object = ["index": 0, "extensions": ["KHR_texture_transform": ["offset": [0.5, 0]]]]
+        let second: Object = ["index": 0, "texCoord": 1]
+        let pbr: Object = ["baseColorTexture": ["index": 0], "metallicRoughnessTexture": moved]
+        let material: Object = ["pbrMetallicRoughness": pbr, "occlusionTexture": ["index": 0],
+                                "emissiveTexture": second, "emissiveFactor": [1, 0.5, 1],
+                                "extensions": ["KHR_materials_clearcoat": ["clearcoatFactor": 1, "clearcoatTexture": second] as Object]]
+        f.document["materials"] = [material]
+        f.document["extensionsUsed"] = ["KHR_texture_transform", "KHR_materials_clearcoat"]
+        var attributes = ["POSITION": p, "TEXCOORD_0": primary, "TEXCOORD_1": mirror]
+        f.document["meshes"] = [["primitives": [["attributes": attributes, "material": 0] as Object]]]
+        let model = try Model(data: f.encode(glb: true), baseURL: root)
+        let part = try XCTUnwrap(model.parts.first)
+        let m = part.material
+        XCTAssertEqual(m.emission, V3(1, 0.5, 1))
+        let albedo = try XCTUnwrap(m.albedo)
+        let emission = try XCTUnwrap(m.emissionMap)
+        let orm = try XCTUnwrap(m.orm)
+        let coat = try XCTUnwrap(m.clearcoatMap)
+        let corners = part.mesh.indices.map { part.mesh.vertices[Int($0)].uv }
+        func sample(_ u: Float) -> V2 {
+            corners[0] * (0.875 - u) + corners[1] * u + corners[2] * 0.125
+        }
+        for u: Float in [0.25, 0.75] {
+            let uv = sample(u)
+            let red: Float = u < 0.5 ? 1 : 0
+            XCTAssertEqual(albedo.sample(uv, lod: 0).x, red, accuracy: 0.04)
+            XCTAssertEqual(emission.sample(uv, lod: 0).x, 1 - red, accuracy: 0.04)
+            XCTAssertEqual(orm.sample(uv, lod: 0).x, red, accuracy: 0.04)
+            XCTAssertEqual(orm.sample(uv, lod: 0).y, red, accuracy: 0.04)
+            XCTAssertEqual(orm.sample(uv, lod: 0).z, red, accuracy: 0.04)
+            XCTAssertEqual(coat.sample(uv, lod: 0).x, 1 - red, accuracy: 0.04)
+        }
+        attributes["TEXCOORD_1"] = nil
+        f.document["meshes"] = [["primitives": [["attributes": attributes, "material": 0] as Object]]]
+        XCTAssertThrowsError(try Model(data: f.encode(glb: true), baseURL: root)) {
+            XCTAssertTrue("\($0)".contains("TEXCOORD_1"), "\($0)")
+        }
+
+        // The transform's texCoord overrides the TextureInfo, including
+        // when the untransformed accessor is absent. Emission is the only
+        // input with a distinct transform here.
+        let shifted: Object = ["index": 0, "texCoord": 7,
+                               "extensions": ["KHR_texture_transform": ["offset": [0.5, 0], "texCoord": 0] as Object]]
+        let lit: Object = ["pbrMetallicRoughness": ["baseColorTexture": ["index": 0]],
+                           "emissiveTexture": shifted, "emissiveFactor": [1, 1, 1]]
+        f.document["materials"] = [lit]
+        let transformed = try Model(data: f.encode(glb: true), baseURL: root)
+        let g = try XCTUnwrap(transformed.parts.first)
+        let map = try XCTUnwrap(g.material.emissionMap)
+        let uv = g.mesh.indices.map { g.mesh.vertices[Int($0)].uv }
+        let a = uv[0] * 0.625 + uv[1] * 0.25 + uv[2] * 0.125
+        let b = uv[0] * 0.125 + uv[1] * 0.75 + uv[2] * 0.125
+        XCTAssertEqual(map.sample(a, lod: 0).x, 0, accuracy: 0.04)
+        XCTAssertEqual(map.sample(b, lod: 0).x, 1, accuracy: 0.04)
+    }
+
     func testSparseMorphAndExternalResourceBoundary() throws {
         let dir = root.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
@@ -348,6 +413,90 @@ final class GLTFTests: XCTestCase {
         try game.bundle(assetRoot: dir, to: bundle, maxTexture: 1)
         XCTAssertEqual(try Data(contentsOf: bundle.appendingPathComponent("custom.glb")), model)
         XCTAssertEqual(try Data(contentsOf: bundle.appendingPathComponent("shared.png")), png)
+    }
+
+    /// Two primitives under one mesh node, a UV-less quad and distinct
+    /// joint weights on opposite sides. The clip moves a joint and a morph.
+    func testEditableModelSkinMorphSeamsTopologyAndReload() throws {
+        let folder = root.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var f = Fixture()
+        let positions = f.floats([0,0,0, 1,0,0, 0,1,0, 1,1,0], "VEC3", 4)
+        let normals = f.floats([0,0,1, 0,0,1, 0,0,1, 0,0,1], "VEC3", 4)
+        let joints = f.view(Data([0,0,0,0, 1,0,0,0, 0,0,0,0, 1,0,0,0]))
+        f.accessors.append(["bufferView": joints, "componentType": 5121, "type": "VEC4", "count": 4])
+        let weights = f.floats([1,0,0,0, 1,0,0,0, 1,0,0,0, 1,0,0,0], "VEC4", 4)
+        let faces = f.view(Data([0,1,2, 2,1,3]))
+        f.accessors.append(["bufferView": faces, "componentType": 5121, "type": "SCALAR", "count": 6])
+        let delta = f.floats([0,0,0, 0,0,1, 0,0,0, 0,0,1], "VEC3", 4)
+        let time = f.floats([0,1], "SCALAR", 2)
+        let move = f.floats([0,0,0, 0,2,0], "VEC3", 2)
+        let morph = f.floats([0,1], "SCALAR", 2)
+        let attributes = ["POSITION": positions, "NORMAL": normals, "JOINTS_0": 2, "WEIGHTS_0": weights]
+        let primitives: [Object] = [0, 1].map { material in
+            ["attributes": attributes, "indices": 4, "material": material, "targets": [["POSITION": delta]]]
+        }
+        f.document["meshes"] = [["primitives": primitives, "weights": [0], "extras": ["targetNames": ["Smile"]]] as Object]
+        f.document["materials"] = [["name": "Coat"], ["name": "Trim"]]
+        f.document["nodes"] = [["name": "Torso", "mesh": 0, "skin": 0] as Object, ["name": "Base"], ["name": "Lift"]]
+        f.document["scenes"] = [["nodes": [0,1,2]]]
+        f.document["skins"] = [["joints": [1,2]]]
+        let channels: [Object] = [["sampler": 0, "target": ["node": 2, "path": "translation"] as Object],
+                                  ["sampler": 1, "target": ["node": 0, "path": "weights"] as Object]]
+        f.document["animations"] = [["name": "Swing", "samplers": [["input": time, "output": move], ["input": time, "output": morph]],
+                                     "channels": channels] as Object]
+        let bytes = try f.encode(glb: true)
+        let file = folder.appendingPathComponent("Rig.glb")
+        try bytes.write(to: file)
+        let game = Game(terrain: false)
+        try game.register(SceneAsset(kind: "model", path: "Rig.glb"), as: "Rig", assetRoot: folder)
+        try game.upsert(Entity(id: "Lead", mesh: "Rig", position: .zero))
+        try game.clone("Lead", as: "Twin", offset: D3(3,0,0))
+        let source = try XCTUnwrap(game.model("Rig"))
+        let charts = MeshUnwrapOptions(method: .seams, seams: [SIMD2<UInt32>(1, 2)])
+        try game.modelShape(.unwrappedModel("Rig", parts: [0], options: charts), as: "Laid")
+        let laid = try XCTUnwrap(game.model("Laid"))
+        XCTAssertGreaterThan(laid.parts[0].mesh.vertices.count, 4)
+        XCTAssertTrue(laid.parts[1].mesh === source.parts[1].mesh)
+        XCTAssertTrue(laid.parts[0].mesh.vertices.contains { $0.uv != .zero })
+        func checkPose(_ model: Model) throws {
+            XCTAssertEqual(model.skinnedPartIndices, [0, 1])
+            XCTAssertEqual(model.animations, ["Swing"])
+            XCTAssertEqual(model.parts.map(\.nodeName), ["Torso", "Torso"])
+            XCTAssertEqual(model.parts.map(\.materialName), ["Coat", "Trim"])
+            let posed = model.parts(animation: "Swing", time: 0.5)
+            for (i, rest) in model.parts[0].mesh.vertices.enumerated() {
+                let moving = posed[0].mesh.vertices[i]
+                XCTAssertEqual(moving.uv, rest.uv)
+                XCTAssertEqual(moving.position.y - rest.position.y, rest.position.x, accuracy: 0.0001)
+                XCTAssertEqual(moving.position.z - rest.position.z, rest.position.x * 0.5, accuracy: 0.0001)
+            }
+        }
+        try checkPose(laid)
+        let assignment = try game.editMeshes(["Lead"], edits: [PolyEdit(kind: "transform", offset: V3(0, 0, 1))])
+        let key = try XCTUnwrap(assignment["Lead"])
+        XCTAssertEqual(game.entities["Twin"]?.mesh, "Rig")
+        let moved = try XCTUnwrap(game.model(key))
+        XCTAssertTrue(moved.parts[1].mesh === source.parts[1].mesh)
+        try checkPose(moved)
+        var stack = try XCTUnwrap(game.shapes[key])
+        stack.edits = [PolyEdit(kind: "subdivide", count: 1)]
+        try game.modelShape(stack, as: key)
+        let split = try XCTUnwrap(game.model(key))
+        XCTAssertGreaterThan(split.parts[0].mesh.vertices.count, 4)
+        try checkPose(split)
+        try game.clone("Lead", as: "Linked")
+        let before = try game.save()
+        XCTAssertThrowsError(try game.applyShapeEdits(key))
+        XCTAssertEqual(game.shapes[key], stack)
+        let loaded = Game(terrain: false)
+        try loaded.load(before, assetRoot: folder)
+        XCTAssertEqual(loaded.entities["Linked"]?.mesh, key)
+        XCTAssertEqual(loaded.shapes[key], stack)
+        try checkPose(try XCTUnwrap(loaded.model(key)))
+        try checkPose(try XCTUnwrap(loaded.model("Laid")))
+        XCTAssertEqual(try Data(contentsOf: file), bytes)
     }
 
     func testCubicTimeScalingAndExactStepBoundary() throws {

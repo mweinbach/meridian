@@ -27,6 +27,57 @@ import XCTest
 }
 
 final class MeshEditModeTests: XCTestCase {
+    @MainActor func testMultiObjectStacksAreIndependentAndUndoTogether() throws {
+        let editor = try meshEditor()
+        try editor.game.modelShape(ShapeRecipe(kind: "plane", segments: 3), as: "sheet")
+        try editor.game.upsert(Entity(id: "sheet", mesh: "sheet", position: D3(3, 1, -5)))
+        editor.setSelection([.entity("crate"), .entity("sheet")], active: .entity("crate"))
+        XCTAssertTrue(editor.canEnterMeshEdit)
+        editor.enterMeshEdit()
+        let active = try session(editor)
+        XCTAssertEqual(active.targets.count, 2)
+        let peer = try XCTUnwrap(active.peers.first)
+        XCTAssertNotEqual(active.mesh.vertexCount, peer.mesh.vertexCount)
+        editor.setMeshElement(.vertex)
+        editor.meshSelectAll()
+        let a = active.mesh.positions, b = peer.mesh.positions
+        XCTAssertTrue(editor.applyMeshEdit(PolyEdit(kind: "transform", select: active.selector, offset: V3(0,1,0))))
+        XCTAssertEqual(editor.history.undo.count, 1)
+        XCTAssertEqual(active.mesh.positions, a.map { $0 + V3(0,1,0) })
+        XCTAssertEqual(peer.mesh.positions, b.map { $0 + V3(0,1,0) })
+        editor.undo()
+        XCTAssertEqual(try session(editor).mesh.positions, a)
+        XCTAssertEqual(peer.mesh.positions, b)
+        editor.redo()
+        XCTAssertEqual(try session(editor).edits.count, 1)
+        XCTAssertEqual(peer.edits.count, 1)
+        editor.activateMeshTarget(peer)
+        XCTAssertTrue(try session(editor) === peer)
+        XCTAssertEqual(peer.peers.first?.key, active.key)
+    }
+
+    @MainActor func testSharedShapeIsEditedOnceAndCanBeIsolated() throws {
+        let editor = try meshEditor()
+        try editor.game.clone("crate", as: "twin", offset: D3(3,0,0))
+        editor.setSelection([.entity("crate"), .entity("twin")], active: .entity("crate"))
+        editor.enterMeshEdit()
+        let shared = try session(editor)
+        XCTAssertEqual(shared.targets.count, 1)
+        XCTAssertEqual(editor.meshInstances(of: shared.key), 2)
+        editor.meshSelectAll()
+        XCTAssertTrue(editor.applyMeshEdit(PolyEdit(kind: "transform", select: shared.selector, offset: V3(0,1,0))))
+        XCTAssertEqual(editor.game.shapes[shared.key]?.edits?.count, 1)
+        editor.leaveMeshEdit()
+        editor.choose(.entity("twin"))
+        editor.enterMeshEdit(part: nil, singleUser: true)
+        let isolated = try session(editor)
+        XCTAssertNotEqual(isolated.key, shared.key)
+        XCTAssertEqual(isolated.recipe, shared.recipe)
+        editor.undo()
+        XCTAssertEqual(editor.game.entities["twin"]?.mesh, shared.key)
+        XCTAssertNil(editor.game.shapes[isolated.key])
+    }
+
     @MainActor func testTabEntersAndLeavesWithoutTouchingTheShape() throws {
         let editor = try meshEditor()
         let recipe = editor.game.shapes["crate"]

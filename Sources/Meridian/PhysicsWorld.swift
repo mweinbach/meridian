@@ -60,6 +60,9 @@ struct PhysicsWorld {
     // scene order; sorting proxies never changes contact orientation or writeback.
     var bodies = [RigidBody(Entity(id: "", position: .zero))]
     var layout = PhysicsLayout()
+    /// World-space rigid targets, including both endpoints of the tick.
+    /// The TOI solver may split each interval further or retry it on wake.
+    var keyedSweeps: [String: [ColliderSweepPose]] = [:]
     /// Loads solved in the latest slice. They are the first guess of the
     /// next one, whether that is the next substep or the next tick.
     var manifolds = ManifoldCache()
@@ -205,6 +208,10 @@ struct PhysicsWorld {
         let dt = Game.timeStep / Double(settings.substeps)
         bounds.reserveCapacity(bodies.count - 1)
         for step in 0..<settings.substeps {
+            for (id, path) in keyedSweeps {
+                guard let slot = layout.first[id] else { continue }
+                bodies[slot].follow(path, step: step, dt: dt)
+            }
             for i in 1..<bodies.count where bodies[i].inverseMass > 0 && !bodies[i].sleeping {
                 let acceleration = settings.gravity * Double(bodies[i].material.gravity)
                 let before = bodies[i].motion

@@ -17,7 +17,7 @@ struct USDTextureTable {
 
     /// Decode once to validate. Linear maps reject sRGB conversion.
     mutating func key(path: String, kind: String, source: USDSource, warnings: inout [String]) -> String? {
-        let id = kind + "|" + path
+        let id = kind + "|" + source.grid + "|" + path
         if let key = index[id] { return key }
         guard let data = source.asset(path) else {
             // Absolute paths, e.g. from usdcat --flatten, could reach outside the workspace.
@@ -46,8 +46,15 @@ struct USDTextureTable {
 /// UsdPreviewSurface networks into library materials. Texture `inputs:scale`
 /// carries constant factors, matching the exporter.
 enum USDImportMaterial {
-    static func material(_ prim: USDPrim, source: USDSource, textures: inout USDTextureTable,
+    static func material(_ prim: USDPrim, source stage: USDSource, textures: inout USDTextureTable,
                          warnings: inout [String]) -> VisualMaterial {
+        var source = stage
+        if let layout = stage.layouts[prim.path] {
+            source.grid = "\(layout.columns)x\(layout.rows)"
+            for path in layout.paths.sorted() {
+                source.packedMaps[path] = layout.image(path, assets: stage.assets, warnings: &warnings)
+            }
+        }
         var m = VisualMaterial()
         if let shading = source.value(prim, "meridian:shading")?.text { m.shading = ShadingModel(rawValue: shading) }
         m.physicalMaterial = source.value(prim, "meridian:physicalMaterial")?.text

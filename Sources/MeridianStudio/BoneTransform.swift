@@ -140,9 +140,7 @@ enum BoneGizmo {
 
     /// Points of the ring about axis `i` of `frame`, `radius` pixels across at the pivot's depth.
     static func ring(_ i: Int, frame: Mat3, pivot: D3, view: ViewRays) -> [V2] {
-        let depth = max(0.05, Double(dot(V3(pivot - view.camera.position), view.camera.forward)))
-        let focal = 0.5 * Double(view.size.y) / Double(tanf(view.camera.fovY * 0.5))
-        let r = Double(radius) * depth / focal
+        let r = Double(radius) * view.metres(at: pivot)
         let u = frame[(i + 1) % 3], v = frame[(i + 2) % 3]
         return (0...48).compactMap { k in
             let t = Double(k) * .pi / 24

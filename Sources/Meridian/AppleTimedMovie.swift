@@ -39,13 +39,24 @@ public enum AppleTimedMovie {
         }
         return try await write(plan, to: url, settings: settings, transform: transform, ticks: ticks, sound: sound, picture: { frame in
             var passData: PassFrame?
-            if let passTracer {
+            let sampling = plan.passSampling(grade: activeGrade)
+            var guides: PassSamples?
+            var each: ((RenderScene, Double, UInt32, Int) -> Void)?
+            if let passTracer, let n = sampling.samples {
+                let into = PassSamples(width: plan.settings.width, height: plan.settings.height,
+                                       passes: neededPasses, policy: sampling.policy)
+                guides = into
+                each = { scene, _, seed, count in
+                    into.add(passTracer, scene: scene, previous: nil, samples: max(1, n / count), seed: seed)
+                }
+            } else if let passTracer {
                 let open = min(plan.sampler.open(frame), Double(ticks - 1))
                 let now = try source.present(at: open).frameScene(indirect: frames.indirect, aspect: plan.settings.renderAspect)
                 passData = passTracer.render(now, previous: nil, width: plan.settings.width, height: plan.settings.height,
                                              passes: neededPasses, matteSamples: plan.matteSamples, names: entityNames)
             }
-            let made = try RenderTimed.frame(plan, source: source, game: game, frame: frame, renderer: frames, settings: plan.settings)
+            let made = try RenderTimed.frame(plan, source: source, game: game, frame: frame, renderer: frames, settings: plan.settings, each: each)
+            passData = guides?.frame(names: entityNames) ?? passData
             let image: HDRFrame
             if let activeGrade {
                 image = try Compositor.applyIfActive(activeGrade, to: made.image, settings: plan.settings,
@@ -95,7 +106,7 @@ public enum AppleTimedMovie {
               (1...216000).contains(ticks), !plan.hud, plan.hdr == nil || transform.isHDR
         else { throw AppleMovie.Failure.invalidSettings }
         let meter = plan.hdr?.measure == true ? LightMeter(transform) : nil
-        let count = MovieShutter(ticks: ticks, fps: fps, degrees: plan.shutter).frames
+        let count = plan.frames(ticks: ticks)
         let activeRange: Range<Int>
         if let frameRange {
             guard count > 0, frameRange.lowerBound >= 0, frameRange.upperBound < count else {

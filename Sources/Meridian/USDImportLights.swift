@@ -156,7 +156,6 @@ extension USDImportPlan {
     mutating func importCamera(_ prim: USDPrim, world: USDAffine) throws {
         guard options.camera else { return }
         guard camera == nil else { report.warnings.append("\(prim.path): only the first camera is imported"); return }
-        if source.value(prim, "projection")?.text == "orthographic" { report.warnings.append("\(prim.path): orthographic projection imported as perspective") }
         let back = world.z / max(1e-12, (world.z * world.z).sum().squareRoot())
         let forward = -back
         let focal = source.number(prim, "focalLength") ?? 50
@@ -167,7 +166,9 @@ extension USDImportPlan {
             eye.near = Float(max(0.0001, range[0] * source.metersPerUnit))
             eye.far = Float(min(1e9, range[1] * source.metersPerUnit))
         }
-        if let stop = source.number(prim, "fStop"), stop > 0 {
+        if source.value(prim, "projection")?.text == "orthographic" {
+            eye.orthographicHeight = Float(aperture * source.metersPerUnit * 0.1)
+        } else if let stop = source.number(prim, "fStop"), stop > 0 {
             eye.lens = CameraLens(fStop: Float(stop), focusDistance: source.number(prim, "focusDistance").map { Float($0 * source.metersPerUnit) })
         }
         eye.fovY = min(3.13, max(0.01, eye.fovY))

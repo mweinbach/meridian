@@ -1,0 +1,11 @@
+{"op":"reset","terrain":false,"seed":7}
+{"op":"shape","name":"dense","kind":"plane","radius":3,"height":6,"segments":143}
+{"op":"put","name":"sheet","mesh":"dense","position":[0,1,0]}
+{"op":"put","name":"left","solid":true,"position":[-2,0,0],"scale":[0.15,2,0.15]}
+{"op":"put","name":"right","solid":true,"position":[2,0,0],"scale":[0.15,2,0.15]}
+{"op":"put","name":"front","solid":true,"position":[0,0,2],"scale":[0.15,2,0.15]}
+{"op":"put","name":"back","solid":true,"position":[0,0,-2],"scale":[0.15,2,0.15]}
+{"id":"denseCloth","op":"clothBody","name":"sheet","particleBudget":25000,"substeps":1}
+{"id":"offline","op":"bakeCache","path":"Caches/dense.mcache","frames":3,"quality":{"deformableSubsteps":8,"deformableBudget":50}}
+{"id":"check","op":"cacheSample","path":"Caches/dense.mcache","time":2,"entities":["sheet"]}
+{"id":"authored","op":"deformableReport","name":"sheet"}

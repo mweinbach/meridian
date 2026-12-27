@@ -8,7 +8,7 @@ extension Catalog {
             required: ["name"],
             [
                 "name": "entity ID",
-                "resolution": "grid resolution [nx, ny, nz], each 8...128, total <= 1048576, default [32,32,32]",
+                "resolution": "grid resolution [nx, ny, nz], each \(SmokeVolume.axisRange), product <= \(SmokeVolume.maximumCells), high-resolution scene <= \(SmokeVolume.maximumSceneCells) cells, cells x pressureIterations <= \(SmokeVolume.maximumPressureUpdates) per domain (bake large grids offline), default [32,32,32]",
                 "kind": "smoke (default) | fire | fireAndSmoke",
                 "buoyancy": "upward buoyancy acceleration per unit temperature (-50...50), default 2.5",
                 "smokeWeight": "downward weight per unit smoke density (-50...50), default 0.15",
@@ -20,7 +20,7 @@ extension Catalog {
                 "sootYield": "smoke density added per unit burned fuel for fireAndSmoke (0...10), default 1.2",
                 "viscosity": "velocity viscosity (0...5), default 0",
                 "diffusion": "scalar density diffusion (0...5), default 0",
-                "pressureIterations": "pressure projection iterations per tick (8...120), default 32",
+                "pressureIterations": "pressure projection iterations per tick (8...120, at most \(SmokeVolume.maximumPressureUpdates) / cell count), default 32",
                 "openBounds": "true for zero-pressure outflow walls, false for closed walls, default true",
                 "closedFloor": "when openBounds is true, keep the -Y floor closed; null clears to default false",
                 "color": "linear RGB smoke scattering albedo [r,g,b] in 0...1, default [0.75,0.75,0.78]",
@@ -63,11 +63,11 @@ extension Catalog {
             ["name": "entity ID"]
         ),
         "smokeReport": Operation(
-            "Return resolution, total density/mass/fuel, peaks, active/solid cell counts, divergence residuals, and step tick for a smokeVolume entity.",
+            "Report smokeVolume resolution, density/mass/fuel, peaks, cell counts, divergence and step tick. Large domains also report estimatedSolverBytes and maximumPressureIterations. Omit ticks to inspect the budget without simulating.",
             required: ["name"],
             [
                 "name": "entity ID with a smokeVolume",
-                "ticks": "optional preview ticks to advance a fork before measuring (0...216000)"
+                "ticks": "optional preview ticks (0...216000). Large domains share \(SmokeVolume.maximumPressureUpdates) pressure updates per fork. Omit for a live report."
             ]
         ),
         "smokeSample": Operation(
@@ -76,7 +76,7 @@ extension Catalog {
             [
                 "points": "1...1024 world-space points [[x,y,z], ...]",
                 "name": "optional single smokeVolume entity ID; omit to sum all active smoke domains",
-                "ticks": "optional preview ticks to advance a fork before sampling (0...216000)"
+                "ticks": "optional preview ticks (0...216000). Large domains share \(SmokeVolume.maximumPressureUpdates) pressure updates per fork. Omit for live samples."
             ]
         ),
         "exportSmokeVDB": Operation(
@@ -133,7 +133,8 @@ extension Catalog {
         case "resolution":
             shape = [
                 "type": .string("array"),
-                "items": .object(["type": .string("integer"), "minimum": .integer(8), "maximum": .integer(128)]),
+                "items": .object(["type": .string("integer"), "minimum": .integer(SmokeVolume.axisRange.lowerBound),
+                                  "maximum": .integer(SmokeVolume.axisRange.upperBound)]),
                 "minItems": .integer(3),
                 "maxItems": .integer(3)
             ]
@@ -210,7 +211,7 @@ extension AgentSession {
             return changed(game.entities[name])
         case "smokeReport":
             let name = try a.string("name")
-            let target = try a.fields["ticks"] != nil ? previewGame(a) : game
+            let target = try smokePreview(a)
             return try target.smokeReport(name)
         case "smokeSample":
             let points: [D3] = try a.vectors("points")
@@ -218,7 +219,7 @@ extension AgentSession {
                 throw Fault("points must contain 1...1024 [x,y,z] world points")
             }
             let name = try a.optionalString("name")
-            let target = try a.fields["ticks"] != nil ? previewGame(a) : game
+            let target = try smokePreview(a)
             return try points.map { try target.smokeSample(at: $0, entity: name) }
         case "exportSmokeVDB":
             let name = try a.string("name")
@@ -239,6 +240,23 @@ extension AgentSession {
         default:
             throw Fault("Unknown smoke operation \(op)")
         }
+    }
+
+    /// A read-only preview steps the entire fork, including domains other than the target.
+    private func smokePreview(_ a: Arguments) throws -> Game {
+        guard a.fields["ticks"] != nil else { return game }
+        let ticks = try a.integer("ticks", default: 0)
+        if ticks > 0 {
+            var work = 0
+            for entity in game.entities.values {
+                guard let grid = entity.smokeVolume, grid.isEnabled, grid.isHighResolution else { continue }
+                work += grid.cellCount * grid.pressureIterations
+            }
+            if work > 0, ticks > SmokeVolume.maximumPressureUpdates / work {
+                throw Fault("Large smoke grids allow \(SmokeVolume.maximumPressureUpdates / work) preview ticks in this scene. Omit ticks for a live query or bake a longer simulation offline.")
+            }
+        }
+        return try previewGame(a)
     }
 
     private func runSetSmokeVolume(_ a: Arguments) throws -> any Encodable {

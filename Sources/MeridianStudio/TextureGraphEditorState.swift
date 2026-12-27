@@ -16,7 +16,7 @@ struct TextureGraphWire: Hashable, Sendable {
 
 /// Complete document, interaction, preview, undo/redo and persistence state for the
 /// Meridian Studio Texture Graph node editor.
-@MainActor final class TextureGraphEditorState: ObservableObject {
+@MainActor final class TextureGraphEditorState: ObservableObject, Identifiable {
     static let maxUndoStates = 128
     static let minZoom: CGFloat = 0.25
     static let maxZoom: CGFloat = 2.5
@@ -34,9 +34,29 @@ struct TextureGraphWire: Hashable, Sendable {
         let assets: [String: SceneAsset]
         let seams: [String]
         let unused: [String]
+
+        /// A bake owns its map bindings, not the artist's shading or other texture sets.
+        func material(named name: String, updating existing: VisualMaterial?, physicalMaterial: String?) -> VisualMaterial {
+            let hasORM = assets[name + "/orm"] != nil
+            var look = existing ?? VisualMaterial(metallic: hasORM ? 1 : 0, roughness: hasORM ? 1 : 0.7,
+                                                   physicalMaterial: physicalMaterial)
+            func bind(_ slot: inout String?, _ map: String) {
+                let key = name + "/" + map
+                if slot == nil || slot == key { slot = assets[key] == nil ? nil : key }
+            }
+            bind(&look.texture, "color")
+            bind(&look.normalMap, "normal")
+            bind(&look.orm, "orm")
+            bind(&look.height, "height")
+            bind(&look.emissionMap, "emission")
+            return look
+        }
     }
 
     weak var editor: Editor?
+    private weak var paint: OpenPaint?
+    private var originalFill: PaintFill.Graph?
+    var isPaintFill: Bool { originalFill != nil }
 
     @Published var name: String
     @Published var graph: TextureGraph
@@ -115,6 +135,37 @@ struct TextureGraphWire: Hashable, Sendable {
         applyValidation(graph.validate())
         refreshAvailableGraphs()
         ensureValidPreviewChannel()
+    }
+
+    /// Work on a detached copy until Apply. A fill stores only a square render,
+    /// nodes, outputs and seed, never a library material or a layout sidecar.
+    convenience init?(editor: Editor, paintLayer name: String) {
+        guard let open = editor.openPaint, let fill = open.canvas.document.layer(name)?.fill?.graph else { return nil }
+        self.init(editor: editor, name: name, graph: fill.textureGraph)
+        paint = open
+        originalFill = fill
+    }
+
+    func applyToFill() throws {
+        guard let editor, let paint, let originalFill, editor.openPaint === paint,
+              !editor.playing, paint.stroke == nil, var document = editor.paintDocument,
+              let layer = document.layer(name), layer.fill?.graph == originalFill,
+              editor.readPaintFile(paint.folder + "/paint.json", root: paint.root) == paint.bytes else {
+            throw StudioError.message("The fill changed or closed. Reopen the layer before applying this graph.")
+        }
+        guard graph.width == graph.height, (64...4096).contains(graph.width) else {
+            throw StudioError.message("A paint graph needs a square size of 64–4096 pixels.")
+        }
+        if let error = graph.validate().error { throw StudioError.message(error) }
+        var next = originalFill
+        next.nodes = graph.nodes
+        next.outputs = graph.outputs
+        if graph.width != (next.size ?? 512) { next.size = graph.width }
+        if graph.seed != (next.seed ?? 1) { next.seed = graph.seed }
+        try document.update(name) { $0.fill?.graph = next }
+        try editor.commitPaintDocument(document, to: paint, label: "Edit \(name) fill graph")
+        self.originalFill = next
+        isDirty = false
     }
 
     deinit {
@@ -882,12 +933,20 @@ struct TextureGraphWire: Hashable, Sendable {
             }
         }
         let maps = try graph.maps()
+        let paint = try SceneAsset.resolve(directory + "/paint.json", root: root)
+        guard !FileManager.default.fileExists(atPath: paint.path) else {
+            throw StudioError.message("Choose another graph name. \(name) holds editable paint layers.")
+        }
         try checkPath(directory + "/material.json", for: nil)
         let floats = Set(graph.exr ?? [])
         for map in maps {
             guard let kind = TextureGraph.assetKinds[map] else { continue }
             let key = name + "/" + map
             let path = directory + "/" + map + (floats.contains(map) ? ".exr" : ".png")
+            if let asset = game.meridianAssets[key],
+               ![directory + "/" + map + ".png", directory + "/" + map + ".exr"].contains(asset.path) {
+                throw StudioError.message("\(key) already uses \(asset.path). Choose another graph name.")
+            }
             try checkKey(key, kind: kind)
             try checkPath(path, for: key)
             if floats.contains(map) { try checkPath(directory + "/" + map + ".png", for: key) }
@@ -897,44 +956,33 @@ struct TextureGraphWire: Hashable, Sendable {
     private static func publishBake(_ output: BakeOutput, graph: TextureGraph, name: String,
                                     positions: [String: CGPoint]?, into editor: Editor, createMaterial: Bool) throws {
         let root = editor.root
-        for path in output.files.keys.sorted() {
-            let url = try SceneAsset.resolve(path, root: root)
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let data = output.files[path]!
-            if let existing = try? Data(contentsOf: url, options: .mappedIfSafe), existing == data { continue }
-            try data.write(to: url, options: .atomic)
-        }
+        guard !editor.playing else { throw StudioError.message("Stop playback before baking maps.") }
+        try validateBakePaths(graph: graph, name: name, directory: output.directory, game: editor.game, root: root)
+        var files = output.files
         if let positions, !positions.isEmpty {
-            let graphURL = try SceneAsset.resolve(output.directory + "/material.json", root: root)
-            try? TextureGraphLayout.encode(positions).write(to: layoutSidecarURL(for: graphURL), options: .atomic)
+            files[output.directory + "/material.layout.json"] = try TextureGraphLayout.encode(positions)
         }
-        var registrationError: Error?
-        editor.edit("Bake texture graph \(name)") { game in
-            do {
-                for key in output.assets.keys.sorted() {
-                    try game.register(output.assets[key]!, as: key, assetRoot: root)
+        let changes = try TextureBakeFiles(files, root: root)
+        editor.finishGesture()
+        let before = try editor.checkpoint()
+        let game = editor.game
+        do {
+            try changes.apply(at: root, .publish) {
+                for (key, asset) in output.assets.sorted(by: { $0.key < $1.key }) {
+                    try game.register(asset, as: key, assetRoot: root)
                 }
                 if createMaterial && VisualMaterial.validName(name) && VisualMaterial.presets[name] == nil {
-                    let hasORM = output.assets[name + "/orm"] != nil
-                    let look = VisualMaterial(
-                        color: V3(repeating: 1),
-                        metallic: hasORM ? 1 : 0,
-                        roughness: hasORM ? 1 : 0.7,
-                        texture: output.assets[name + "/color"] != nil ? name + "/color" : nil,
-                        normalMap: output.assets[name + "/normal"] != nil ? name + "/normal" : nil,
-                        orm: hasORM ? name + "/orm" : nil,
-                        height: output.assets[name + "/height"] != nil ? name + "/height" : nil,
-                        physicalMaterial: graph.physicalMaterial,
-                        emissionMap: output.assets[name + "/emission"] != nil ? name + "/emission" : nil
-                    )
+                    let look = output.material(named: name, updating: game.visualMaterials[name],
+                                               physicalMaterial: graph.physicalMaterial)
                     try game.setVisualMaterial(look, named: name)
                 }
-            } catch {
-                registrationError = error
-                throw error
             }
+        } catch {
+            try editor.restore(before, reloadFiles: true)
+            throw error
         }
-        if let registrationError { throw registrationError }
+        if changes.isEmpty, try game.save() == before.data { return }
+        editor.record("Bake texture graph \(name)", .bake(before, changes), before: before.state)
     }
 
     func refreshAvailableGraphs() {
@@ -1032,6 +1080,11 @@ struct TextureGraphWire: Hashable, Sendable {
     }
 
     func saveGraph() {
+        if isPaintFill {
+            do { try applyToFill(); setStatus("Applied to \(name)") }
+            catch { setStatus(error.localizedDescription, error: true) }
+            return
+        }
         guard let editor else {
             setStatus("No active Studio project to save into.", error: true)
             return
@@ -1048,6 +1101,7 @@ struct TextureGraphWire: Hashable, Sendable {
     }
 
     func bakeMaps() {
+        guard !isPaintFill else { return }
         guard let editor else {
             setStatus("No active Studio project to bake into.", error: true)
             return
@@ -1073,6 +1127,7 @@ struct TextureGraphWire: Hashable, Sendable {
             setStatus(error.localizedDescription, error: true)
             return
         }
+        let destinationRoot = editor.root, destinationGame = editor.game
         let snapshotGraph = graph
         let snapshotPositions = positions
         let makeMaterial = createMaterialOnBake
@@ -1090,6 +1145,10 @@ struct TextureGraphWire: Hashable, Sendable {
             }.value
             guard !Task.isCancelled, let self else { return }
             self.isBaking = false
+            guard editor.game === destinationGame, editor.root == destinationRoot else {
+                self.setStatus("The active project changed. Bake again in the current project.", error: true)
+                return
+            }
             switch outcome {
             case .success(let output):
                 do {

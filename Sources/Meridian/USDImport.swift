@@ -104,7 +104,8 @@ struct USDImportPlan {
         }
         if options.sequence != nil { try animate(game: game) }
         if entities.isEmpty && worldLights.isEmpty && camera == nil && sun == nil && sky == nil {
-            throw USDError("The stage has no meshes, cameras or lights to import")
+            let details = report.warnings.prefix(5).joined(separator: ". ")
+            throw USDError("The stage has no meshes, cameras or lights to import" + (details.isEmpty ? "" : ". " + details))
         }
         report.entities = entities.map(\.id)
         report.materials = materials.map(\.name)
@@ -127,7 +128,7 @@ struct USDImportPlan {
     }
 
     private mutating func visit(_ prim: USDPrim, parentWorld: USDAffine, entity parent: String?, game: Game) throws {
-        guard prim.specifier == "def", prim.metadata["active"]?.number != 0 else { return }
+        guard !source.layer.prototypes.contains(prim.path), prim.specifier == "def", prim.metadata["active"]?.number != 0 else { return }
         if ["Material", "Shader", "NodeGraph", "GeomSubset"].contains(prim.type) { return }
         let local = try source.local(prim)
         let reset = source.resets(prim)
@@ -141,12 +142,12 @@ struct USDImportPlan {
         case "SkelRoot" where options.skeletons:
             if try importSkelRoot(prim, world: world, parent: parent, game: game) { return }
             fallthrough
-        case "Xform", "", "Scope", "SkelRoot":
-            let kept = prim.children.filter { $0.specifier == "def" && $0.metadata["active"]?.number != 0 }
+        case "Xform", "", "Scope", "SkelRoot", "PointInstancer":
+            let kept = prim.children.filter { !source.layer.prototypes.contains($0.path) && $0.specifier == "def" && $0.metadata["active"]?.number != 0 }
             let meshes = kept.filter { $0.type == "Mesh" }
             var owner = parent
             // An entity hides everything under it, so a mesh that is hidden on its own stays apart from its siblings.
-            let folds = meshes.count == 1 && prim.type != "Scope" && !source.resets(meshes[0])
+            let folds = meshes.count == 1 && !["Scope", "PointInstancer"].contains(prim.type) && !source.resets(meshes[0])
                 && (kept.count == 1 || meshes[0].attributes["visibility"]?.everReads("invisible") != true)
             if folds {
                 worlds[meshes[0].path] = try source.local(meshes[0]).then(world)
@@ -223,7 +224,7 @@ struct USDImportPlan {
         if mesh !== prim { folded[id] = mesh.path }
         if hides(e) { e.hidden = true }
         place(&e, position: position, basis: basis, scale: scale)
-        if let path = binding(mesh) {
+        if let path = source.binding(mesh) {
             e.visualMaterial = look(path, game: game)
         } else if let tint = source.value(mesh, "primvars:displayColor").flatMap({ $0.items.first?.v3 ?? $0.v3 }) {
             e.color = V3(pointwiseMax(tint, .zero))
@@ -272,19 +273,9 @@ struct USDImportPlan {
         if record { placed[e.id] = (position, basis, scale) }
     }
 
-    func materialBinding(_ prim: USDPrim) -> String? { binding(prim) }
+    func materialBinding(_ prim: USDPrim) -> String? { source.binding(prim) }
 
     mutating func materialLook(_ path: String, game: Game) -> String? { look(path, game: game) }
-
-    /// The nearest bound material path, walking up from the mesh.
-    private func binding(_ prim: USDPrim) -> String? {
-        var node: USDPrim? = prim
-        while let p = node {
-            if let target = p.relationships["material:binding"]?.first, source.layer.index[target] != nil { return target }
-            node = p.parent
-        }
-        return nil
-    }
 
     private mutating func look(_ path: String, game: Game) -> String? {
         if let name = lookNames[path] { return name }

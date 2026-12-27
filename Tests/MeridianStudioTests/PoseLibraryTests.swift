@@ -131,6 +131,50 @@ final class PoseLibraryTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(editor.game.poseClips[name]).joints.isEmpty)
     }
 
+    @MainActor func testConstraintRangeBakesToSeparateEditableLanesAndUndoes() throws {
+        let editor = try T.posingEditor(enter: false)
+        editor.newSequence("Shot")
+        editor.toggleTimeline()
+        editor.choose(.entity("Courier"))
+        editor.enterPoseMode()
+        editor.clickBone(T.fore, mode: .replace)
+        editor.setPlayhead(30)
+        editor.keyBones()
+        editor.editPoseStack("Set up chain") { stack in
+            stack.constraints = [PoseConstraint(kind: .chain, joint: T.hand, root: T.arm,
+                                                target: PoseTarget(offset: D3(0.3, 1.3, 0.4)))]
+        }
+        let source = editor.editedStack
+        editor.bakePoseConstraints(from: 10, through: 50)
+        let solved = editor.editedStack
+        XCTAssertEqual(solved.joints, source.joints)
+        XCTAssertEqual(solved.constraints, source.constraints)
+        XCTAssertEqual(solved.bake?.from, 10)
+        XCTAssertEqual(solved.bake?.to, 50)
+        let path = PoseLane.baked(T.fore, .rotation).path
+        XCTAssertEqual(PoseLane(path: path), .baked(T.fore, .rotation))
+        let lane = KeyLane.channel(courier, path, 0)
+        let ticks = try XCTUnwrap(editor.timelineDocument?.ticks(in: lane))
+        XCTAssertEqual(ticks.first, 10)
+        XCTAssertEqual(ticks.last, 50)
+        let shown = try XCTUnwrap(editor.sequence).presentingPoses()
+        XCTAssertEqual(try shown.storingPoses().poses?["Courier"], solved)
+
+        turn(editor, T.fore, yaw: 0.25)
+        let edited = editor.editedStack
+        XCTAssertEqual(edited.joints, source.joints)
+        XCTAssertNotEqual(edited.bake, solved.bake)
+        XCTAssertTrue(editor.timelineDocument?.ticks(in: lane).contains(30) == true)
+        editor.removePoseBake()
+        XCTAssertEqual(editor.editedStack, source)
+        editor.undo()
+        XCTAssertEqual(editor.editedStack, edited)
+        editor.undo()
+        XCTAssertEqual(editor.editedStack, solved)
+        editor.undo()
+        XCTAssertEqual(editor.editedStack, source)
+    }
+
     @MainActor func testLayerAndConstraintPanels() throws {
         let editor = try T.posingEditor()
         editor.newPoseClip()

@@ -324,7 +324,7 @@ extension Sculpt {
             let z = dot(rel, frame.forward)
             guard z >= zNear && z <= zFar else { return false }
             let scaleDepth = trim.orthographic ? centerZ : z
-            let reach = frame.extent * scaleDepth
+            let reach = frame.ortho ? frame.extent : frame.extent * scaleDepth
             guard reach > 0 else { return false }
             let x = Double(dot(rel, frame.right) / (2 * reach * frame.aspect))
             let y = Double(dot(rel, frame.up) / (2 * reach))

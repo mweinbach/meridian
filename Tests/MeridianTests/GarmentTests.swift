@@ -25,6 +25,109 @@ final class GarmentTests: XCTestCase {
         return Model(parts: ["Outer", "Trim", "Body"].map { Model.Part(mesh: mesh, material: Material(), materialName: $0) })
     }
 
+    func testOpenSeamRigidHardwareAndFoldContact() throws {
+        let model = tube()
+        var open = settings
+        open.openSeam = 0.05
+        open.rigidParts = [1]
+        open.selfCollision = true
+        let rig = try XCTUnwrap(GarmentRig(model: model, settings: open))
+        let width = GarmentRig.columns
+        XCTAssertEqual(rig.triangles.count, (width - 1) * GarmentRig.spans * 2)
+        XCTAssertFalse(rig.links.contains { abs($0.a % width - $0.b % width) > 2 })
+        XCTAssertEqual(rig.left(width), width)
+        XCTAssertEqual(rig.right(2 * width - 1), 2 * width - 1)
+        XCTAssertNotNil(rig.rigid[1])
+
+        // Put a non-adjacent point exactly on the first face. Its old side
+        // selects the sign of the correction. Two face corners are pinned.
+        let old = rig.rest
+        let probe = old.count - 8
+        var folded = old
+        folded[probe] = (old[0] + old[width] + old[1]) / 3
+        let before = folded[probe]
+        rig.separateFolds(&folded, previous: old, gap: 0.003)
+        XCTAssertGreaterThan(length(folded[probe] - before), 0.001)
+        XCTAssertEqual(Array(folded.prefix(width)), Array(old.prefix(width)))
+
+        var runtime = GarmentRuntime()
+        for _ in 0..<8 {
+            runtime.step(actor, settings: open, model: model, pose: nil, source: nil,
+                         weather: Weather(wind: V3(0, 0, 5)))
+        }
+        let parts = runtime.parts(model.parts, model: model, settings: open, id: actor.id)
+        let original = model.parts[1].mesh.vertices, hardware = parts[1].mesh.vertices
+        XCTAssertNotEqual(original.map(\.position), hardware.map(\.position))
+        for i in hardware.indices {
+            let distance = length(original[i].position - original[0].position)
+            XCTAssertEqual(length(hardware[i].position - hardware[0].position), distance, accuracy: 2e-6)
+        }
+        XCTAssertTrue(parts[2].mesh === model.parts[2].mesh)
+        open.rigidParts = [0]
+        XCTAssertFalse(open.valid(for: model))
+        open.rigidParts = []
+        open.contactLayer = 16
+        XCTAssertFalse(open.valid(for: model))
+    }
+
+    func testMovingPropPushesAnimatedHemAndForkContinues() throws {
+        let model = tube(), game = Game(terrain: false)
+        game.register(model: model, as: actor.mesh)
+        var coat = actor
+        coat.position = .zero
+        coat.garment = settings
+        coat.garment?.collisions = true
+        coat.velocity = D3(0.03, 0, 0)
+        try game.upsert(coat)
+        let bar = Entity(id: "rail", position: D3(0, 0.8, 0.25), scale: V3(0.15, 0.055, 0.08),
+                         velocity: D3(0, 0, -0.24), solid: true)
+        try game.upsert(bar)
+        game.step(ticks: 6)
+        let sample = try XCTUnwrap(game.garments.motion[coat.id]?.particles[GarmentRig.columns * GarmentRig.spans])
+        let moved = try XCTUnwrap(game.presentedEntity(bar.id))
+        XCTAssertLessThan(moved.position.z, bar.position.z)
+        XCTAssertLessThan(sample.offset.z, -0.01)
+        XCTAssertLessThanOrEqual(Double(sample.anchor.z + sample.offset.z), moved.position.z - 0.04 + 0.0001)
+        let restored = Game(terrain: false)
+        restored.register(model: model, as: actor.mesh)
+        try restored.load(game.save())
+        game.step(ticks: 3)
+        restored.step(ticks: 3)
+        XCTAssertEqual(try game.save(), try restored.save())
+    }
+
+    func testContactLayerOrderIsIndependentOfEntityNames() throws {
+        let game = Game(terrain: false)
+        game.register(model: tube(), as: actor.mesh)
+        var inner = Entity(id: "zInner", mesh: actor.mesh, position: .zero)
+        inner.garment = settings
+        var outer = Entity(id: "aOuter", mesh: actor.mesh, position: .zero)
+        outer.garment = settings
+        outer.garment?.contactLayer = 1
+        try game.upsert(outer)
+        try game.upsert(inner)
+        let layers = game.updateGarments()
+        XCTAssertEqual(layers.map(\.layer), [0, 1])
+        let i = GarmentRig.columns * GarmentRig.spans
+        let a = try XCTUnwrap(game.garments.motion[inner.id]?.particles[i])
+        let b = try XCTUnwrap(game.garments.motion[outer.id]?.particles[i])
+        XCTAssertGreaterThan(length(a.offset - b.offset), 0.0001)
+        // A lock displaced by the carrier crosses the front of the fitted
+        // band in one step. Only the solved cage is available to this probe.
+        let edge = V3(0.025, 0.89, 0)
+        let tip = edge + V3(0, 0, 0.18)
+        let guide = Entity(id: "tip", position: .zero)
+        let start = edge + V3(0, 0, 0.23)
+        let fabric = WearableContacts(guide, game: game, reach: length(start), solids: false, surfaces: layers)
+        let held = fabric.project(tip, from: start, padding: 0.002)
+        XCTAssertGreaterThan(held.z, 0.198)
+        XCTAssertEqual(fabric.project(V3(0.3, 0.9, 0.2), from: V3(0.3, 0.9, 0.2), padding: 0.002),
+                       V3(0.3, 0.9, 0.2))
+        let restored = try JSONDecoder().decode(GarmentSettings.self,
+            from: Data(#"{"parts":[0,1],"pinY":1,"hemY":0.8}"#.utf8))
+        XCTAssertEqual(restored, settings)
+    }
+
     func testSplitMaterialsPinsNormalsAndWind() throws {
         let model = tube()
         var runtime = GarmentRuntime()

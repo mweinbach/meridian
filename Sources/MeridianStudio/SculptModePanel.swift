@@ -283,6 +283,7 @@ struct SculptModePanel: View {
                 Button("The paint group") { editor.maskSculptBy(.group) }.disabled(mode.paintGroup == nil)
             }.fixedSize()
         }.controlSize(.small)
+        SculptSelectorSection(editor: editor)
         SculptExtractSection(editor: editor, mode: mode)
         note("M paints the mask, B drags a box, L draws a lasso and ⇧6 drags a gradient; Command takes the mask away.")
     }

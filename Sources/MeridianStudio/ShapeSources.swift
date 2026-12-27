@@ -3,7 +3,7 @@ import Meridian
 import SwiftUI
 
 extension Editor {
-    /// Sources a `"mesh"` shape can start from: the built-in cube and sphere, then the project's OBJ meshes.
+    /// Single meshes. Models have their own submenu to pick the primitive explicitly.
     var editableMeshSources: [String] {
         ["cube", "sphere"] + game.meridianAssets.filter { $0.value.kind == "mesh" }.keys.sorted()
     }
@@ -11,16 +11,18 @@ extension Editor {
     /// Other shapes `key` may start from: the boolean operand rules, so a shape that reads `key`
     /// is never offered and no cycle can form.
     func shapeSources(for key: String) -> [String] {
-        meshOperands(for: key).filter { game.shapes[$0] != nil }
+        meshOperands(for: key).filter { game.shapes[$0] != nil && game.model($0) == nil }
     }
 
     /// A polygon-editable shape built from a mesh asset or primitive, placed as a new object.
-    func createEditableMesh(from source: String) {
-        guard !playing, editableMeshSources.contains(source) else { return }
+    func createEditableMesh(from source: String, part: Int? = nil) {
+        guard !playing, editableMeshSources.contains(source) || game.model(source) != nil else { return }
         let base = source.split(separator: "/").last.map(String.init) ?? source
         let key = name("Editable " + (base.prefix(1).uppercased() + base.dropFirst()), asset: true)
         edit("Add \(key)") { game in
-            try game.modelShape(ShapeRecipe(kind: "mesh", source: source), as: key)
+            let recipe = game.model(source) == nil ? ShapeRecipe(kind: "mesh", source: source)
+                : .modelPart(source, part: .index(part ?? 0))
+            try game.modelShape(recipe, as: key)
             try insert(mesh: key)
         }
     }
@@ -42,6 +44,18 @@ struct EditableMeshMenu: View {
             ForEach(editor.editableMeshSources, id: \.self) { source in
                 Button(source == "cube" || source == "sphere" ? source.capitalized : source) { editor.createEditableMesh(from: source) }
             }
+            ForEach(editor.game.meshNames.filter { editor.game.model($0) != nil }, id: \.self) { source in
+                if let model = editor.game.model(source) {
+                    Menu(source) {
+                        ForEach(model.parts.indices, id: \.self) { index in
+                            let part = model.parts[index]
+                            Button("\(index) · \(part.nodeName ?? part.materialName ?? "Unnamed")") {
+                                editor.createEditableMesh(from: source, part: index)
+                            }
+                        }
+                    }
+                }
+            }
         }.help("A shape that starts from a mesh and can carry a polygon edit stack")
     }
 }
@@ -53,12 +67,18 @@ struct MeshSourceFields: View {
     let recipe: ShapeRecipe
 
     var body: some View {
-        choice("Source", value: recipe.source, options: editor.editableMeshSources + editor.shapeSources(for: key), optional: false) { source in
-            guard let source, source != recipe.source else { return }
-            var next = recipe
-            next.source = source
-            editor.setShape(key, next)
-        }.help("Built-in cube or sphere, an OBJ mesh in the project, or another shape. The shape rebuilds when its source changes.")
+        if recipe.preserveModel == true, let source = recipe.source, let model = editor.game.model(source) {
+            let part = try? recipe.modelPart(in: model)
+            Text("\(source) · Part \(part ?? 0)").help("Use the part menu in edit mode to start a stack on a different part.")
+        } else {
+            choice("Source", value: recipe.source, options: editor.editableMeshSources + editor.shapeSources(for: key), optional: false) { source in
+                guard let source, source != recipe.source else { return }
+                var next = recipe
+                next.source = source
+                next.sourcePart = nil
+                editor.setShape(key, next)
+            }.help("Built-in cube or sphere, an OBJ mesh in the project, or another shape. The shape rebuilds when its source changes.")
+        }
         if let edits = recipe.edits, !edits.isEmpty {
             Text("\(edits.count) polygon edit\(edits.count == 1 ? "" : "s") run on this source.")
                 .font(.system(size: 10)).foregroundStyle(Ink.muted)

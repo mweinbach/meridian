@@ -513,8 +513,10 @@ struct OceanSurface {
     /// A ray from the eye stays within one angular sector of the displaced
     /// rings. Test its immediate neighbours too for roundoff at a seam.
     /// This picks the rendered triangles without building a BVH per frame.
-    func distance(along direction: V3, minimum: Float, maximum: Float) -> Float? {
-        let ray = TriangleRay(V3(0,Float(eyeHeight-origin.y),0),direction)
+    func distance(from offset: V3 = .zero, along direction: V3, minimum: Float, maximum: Float) -> Float? {
+        let ray = TriangleRay(V3(0,Float(eyeHeight-origin.y),0) + offset,direction)
+        // Parallel rays can cross many sectors. The single-bearing shortcut only applies at the eye.
+        if offset != .zero { return volumeIntersection(ray, minimum: minimum, maximum: maximum) }
         if settings.field3D != nil && rings==nil {
             return volumeIntersection(ray,minimum:minimum,maximum:maximum)
         }

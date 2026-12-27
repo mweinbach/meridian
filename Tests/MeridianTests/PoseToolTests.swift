@@ -90,7 +90,76 @@ final class PoseToolTests: XCTestCase {
         XCTAssertGreaterThan(try XCTUnwrap(moved), 0.02)
     }
 
-    func testBakeReplacesConstraintsWithKeysThatMatch() throws {
+    func testWorldBakeIsEditableOnlyOnClosedRangeAndRestoresSourceAfterReload() throws {
+        let game = try PoseClipTests.game()
+        let control = PoseConstraint(kind: .copyTransform, joint: hand, target: PoseTarget(offset: D3(1, 1, 0)),
+                                     rotation: false, influence: Curve(constant: 0.5))
+        let follow = PoseConstraint(kind: .copyTransform, target: PoseTarget(offset: D3(0, 0, 1)))
+        let rest = JointTrack(joint: hand, translation: PoseClipTests.linear([(0, [0, 0, 0]), (90, [0.2, 0, 0])]))
+        let source = PoseStack(joints: [rest], constraints: [follow, control])
+        try game.setPoseStack(source, on: "hero")
+        let times = [0, 9, 10, 30, 50, 51, 90]
+        let original = try times.map { try game.joints(of: "hero", tick: $0).first { $0.name == hand }!.world.translation }
+        let destination = PoseKeyDestination.stack(entity: "hero", sequence: nil)
+        try game.bakePose(of: "hero", from: 10, through: 50)
+        let stack = try XCTUnwrap(game.entities["hero"]?.poseStack)
+        XCTAssertEqual(stack.joints, source.joints)
+        XCTAssertEqual(stack.constraints, source.constraints)
+        XCTAssertEqual(stack.bake?.joints.count, 1, "whole-entity constraints stay live")
+        var invalid = stack
+        invalid.bake?.to = 9
+        XCTAssertThrowsError(try game.setPoseStack(invalid, on: "hero"))
+        invalid = stack
+        invalid.bake?.joints[0].weight = Curve(constant: 0.6)
+        XCTAssertThrowsError(try game.setPoseStack(invalid, on: "hero"))
+        XCTAssertEqual(game.entities["hero"]?.poseStack, stack)
+        for (i, tick) in times.enumerated() {
+            let solved = try XCTUnwrap(game.joints(of: "hero", tick: tick).first { $0.name == hand })
+            for axis in 0..<3 { XCTAssertEqual(solved.world.translation[axis], original[i][axis], accuracy: 1e-4) }
+        }
+        // An edited boundary key must not leak even slightly beyond the bake.
+        for tick in [10.0, 30, 50] {
+            try game.keyPose([hand: JointOffset(translation: [0.2, 0.1, 0.3])], into: destination, at: tick, channels: [.translation])
+        }
+        let saved = try game.save()
+        let copy = try PoseClipTests.game()
+        try copy.load(saved, assetRoot: PoseClipTests.folder)
+        XCTAssertEqual(copy.entities["hero"]?.poseStack, game.entities["hero"]?.poseStack)
+        XCTAssertEqual(copy.entities["hero"]?.poseStack?.joints, [rest])
+        for tick in [10, 30, 50] {
+            let offset = try XCTUnwrap(copy.capturePose(of: "hero", tick: tick, joints: [hand])[hand])
+            for (actual, desired) in zip(offset.translation, [0.2, 0.1, 0.3]) {
+                XCTAssertEqual(actual, desired, accuracy: 1e-5)
+            }
+        }
+        for (tick, fraction) in [(10, -0.01), (50, 0.01), (51, -0.9), (90, 0)] {
+            var clock = try copy.evaluationClock(sequence: nil, tick: tick)
+            clock.fraction = fraction
+            let actor = try XCTUnwrap(copy.entities["hero"])
+            let sample = try XCTUnwrap(clock.sample(actor))
+            XCTAssertTrue(sample.worldBake.isEmpty)
+            XCTAssertEqual(sample.constraints.count, 1)
+        }
+        XCTAssertThrowsError(try copy.bakePose(of: "hero", from: 20, through: 25))
+        // A later live sequence solver must still see and act on the world bake.
+        var shot = Cutscene(duration: 60, cameras: [CameraKey(tick: 0, position: D3(0, 1.5, 4))])
+        let reach = PoseConstraint(kind: .copyTransform, joint: hand, target: PoseTarget(offset: D3(0, 1, 1)))
+        shot.poses = ["hero": PoseStack(constraints: [reach])]
+        try copy.setCutscene(shot, named: "over")
+        // The sequence has its own clock. The world bake uses the current tick.
+        let advanced = try copy.evaluationClock(sequence: "over", tick: 20)
+        let both = PoseClock(worldTick: 30, playback: advanced.playback, shot: advanced.shot, game: copy)
+        let (_, scene, local) = try copy.evaluatedPose("hero", clock: both)
+        let rig = try XCTUnwrap(scene.rig)
+        let i = try XCTUnwrap(rig.byName[hand])
+        let actual = PoseFrames(rig, local: local).frames[i].t
+        XCTAssertLessThan(length(actual - V3(0, 1, 0)), 1e-4)
+        try copy.removePoseBake(of: "hero")
+        XCTAssertEqual(copy.entities["hero"]?.poseStack, source)
+        XCTAssertEqual(try copy.joints(of: "hero", tick: 30).first { $0.name == hand }?.world.translation, original[3])
+    }
+
+    func testRangeBakePreservesLiveConstraintsAndAuthoredTracks() throws {
         let game = try PoseClipTests.game()
         var shot = Cutscene(duration: 60, cameras: [CameraKey(tick: 0, position: D3(0, 1.5, 4))])
         let goal = Curve(keys: [CurveKey(tick: 0, value: 0.2, interpolation: .linear), CurveKey(tick: 60, value: 0.5)])
@@ -99,20 +168,30 @@ final class PoseToolTests: XCTestCase {
             PoseConstraint(kind: .limitRotation, limits: [JointLimit(joint: "mixamorig:Head", min: [-0.1, -0.1, -0.1], max: [0.1, 0.1, 0.1])]),
         ])]
         shot.poses!["hero"]!.constraints![0].influence = goal
+        let track = JointTrack(joint: elbow, blend: .additive,
+                               rotation: PoseClipTests.linear([(0, [0, 0.1, 0]), (30, [0, 0.5, 0]), (60, [0, -0.2, 0])]),
+                               weight: Curve(keys: [CurveKey(tick: 0, value: 0.3), CurveKey(tick: 60, value: 0.8)]))
+        shot.poses!["hero"]!.joints = [track]
         try game.setCutscene(shot, named: "reach")
-        let before = try (0...60).filter { $0 % 10 == 0 }.map { try game.capturePose(of: "hero", sequence: "reach", tick: $0, joints: [elbow, hand]) }
+        let ticks = [0, 9, 10, 11, 20, 30, 40, 49, 50, 51, 60]
+        let before = try ticks.map { try game.capturePose(of: "hero", sequence: "reach", tick: $0, joints: [elbow, hand]) }
         let baked = try game.bakePose(of: "hero", sequence: "reach", from: 10, through: 50)
         XCTAssertEqual(Array(baked.prefix(1)), [chest])
         XCTAssertTrue(baked.contains(hand) && baked.contains("mixamorig:Head"))
         let stack = try XCTUnwrap(game.cutscenes["reach"]?.poses?["hero"])
-        XCTAssertNil(stack.constraints)
-        XCTAssertEqual(stack.joints?.count, baked.count)
-        for (n, tick) in (0...60).filter({ $0 % 10 == 0 }).enumerated() {
+        XCTAssertEqual(stack.constraints, shot.poses?["hero"]?.constraints)
+        XCTAssertEqual(stack.joints, [track])
+        XCTAssertEqual(stack.bake?.joints.map(\.joint), baked)
+        for (n, tick) in ticks.enumerated() {
             let after = try game.capturePose(of: "hero", sequence: "reach", tick: tick, joints: [elbow, hand])
             let inside = (10...50).contains(tick)
             let angle = after[elbow]!.turn.angle(to: before[n][elbow]!.turn)
-            if inside { XCTAssertLessThan(angle, 0.003, "tick \(tick)") } else { XCTAssertLessThan(after[elbow]!.turn.angle, 1e-6) }
+            XCTAssertLessThan(angle, inside ? 0.003 : 1e-6, "tick \(tick)")
+            if !inside { XCTAssertEqual(after, before[n]) }
         }
+        XCTAssertThrowsError(try game.bakePose(of: "hero", sequence: "reach", from: 5, through: 55))
+        try game.removePoseBake(of: "hero", sequence: "reach")
+        XCTAssertEqual(game.cutscenes["reach"]?.poses?["hero"], shot.poses?["hero"])
     }
 
     func testMirrorSwapsSidesExactlyInWorldDeltas() throws {

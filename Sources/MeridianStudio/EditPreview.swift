@@ -24,7 +24,8 @@ import Meridian
         cut = edit
         self.token = token
         player = try EditPlayer(base, edit: edit)
-        for _ in 0..<min(tick, player.duration) { player.skip() }
+        player.keepsSeekCheckpoints = true
+        try player.seek(to: tick)
     }
 
     var tick: Int { player.tick }
@@ -33,7 +34,8 @@ import Meridian
     /// True when the current tick has an active grade or overlay that must be
     /// composited through `EditMixView` rather than drawn as a raw single clip.
     var needsComposite: Bool {
-        player.hasActiveGrade() || !EditOverlayRenderer.active(cut.overlays, at: tick).isEmpty
+        player.layers.contains { player.timeline.allSpans[$0.clip].clip.video != nil || $0.clip >= cut.clips.count }
+            || player.hasActiveGrade() || !EditOverlayRenderer.active(cut.overlays, at: tick).isEmpty
     }
 
     /// The clip that fills the frame alone at full weight, which the viewport
@@ -45,23 +47,12 @@ import Meridian
         return (layers[0].clip, game)
     }
 
-    /// Move the playhead without sound. Forward, the player plays silently
-    /// when that is cheaper than starting the clips there cold; either way
-    /// each clip's game is the one playback reaches.
+    /// Preserve bounded simulation history and movie readers while scrubbing.
     func seek(to target: Int) throws {
         let target = max(0, min(target, duration))
         guard target != tick else { return }
-        let cold = player.timeline.layers(at: target).map(\.tick).max() ?? 0
-        if target > tick && target - tick <= cold {
-            while tick < target {
-                _ = try player.sound()
-                try player.step()
-            }
-        } else {
-            player = try wrap.flatMap { target == 0 ? $0 : nil } ?? EditPlayer(base, edit: cut)
-            wrap = nil
-            for _ in 0..<target { player.skip() }
-        }
+        wrap = nil
+        try player.seek(to: target)
     }
 
     /// One tick of playback: its sound, then the step. Looping wraps to a
@@ -71,6 +62,7 @@ import Meridian
         try player.step()
         if player.finished && looping {
             player = try wrap ?? EditPlayer(base, edit: cut)
+            player.keepsSeekCheckpoints = true
             wrap = nil
         }
         if !looping { wrap = nil }

@@ -534,9 +534,10 @@ extension USDImportPlan {
         let nLookup = normals.map { USDImportMesh.lookup($0, counts: counts, indices: indices, points: points.count) }
 
         let bakedPoints = points.map { V3(pointBake.apply($0)) }
+        let uvScale = source.uvScale(prim)
         let bakedUVs: [V2] = (st?.values ?? []).map { v in
             let n = v.numbers
-            return n.count == 2 ? V2(Float(n[0]), Float(1.0 - n[1])) : .zero
+            return n.count == 2 ? V2(Float(n[0] * uvScale.x), Float(1.0 - n[1] * uvScale.y)) : .zero
         }
         let bakedNormals: [V3] = (normals?.values ?? []).map { v in
             V3(v.v3.flatMap(pointBake.normal) ?? D3(0, 1, 0))

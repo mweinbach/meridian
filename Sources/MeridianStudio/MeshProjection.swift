@@ -27,7 +27,8 @@ struct MeshProjection {
     let size: V2
     let scale: Float
     let width, height: Int
-    let near: Float
+    let near, far: Float
+    private let orthographic: Bool
     private let focal: Float
     /// Vertices in view space: x right, y up, z forward.
     let view: [V3]
@@ -47,7 +48,10 @@ struct MeshProjection {
         width = max(1, Int((size.x * scale).rounded(.up)))
         height = max(1, Int((size.y * scale).rounded(.up)))
         near = camera.near
-        let focal = 0.5 * size.y / tanf(camera.fovY * 0.5) * scale
+        far = camera.far
+        let orthographic = camera.isOrthographic
+        self.orthographic = orthographic
+        let focal = 0.5 * size.y / camera.verticalExtent * scale
         self.focal = focal
         let axes = [D3(camera.right), D3(camera.up), D3(camera.forward)]
         let columns = [pose.rotation.x * pose.scale.x, pose.rotation.y * pose.scale.y, pose.rotation.z * pose.scale.z]
@@ -58,7 +62,7 @@ struct MeshProjection {
         let view = geometry.mesh.positions.map { p in V3(dot(rows[0], p), dot(rows[1], p), dot(rows[2], p)) + shift }
         self.view = view
         pixels = view.map { v in
-            let z = max(v.z, 1e-6)
+            let z: Float = orthographic ? 1 : max(v.z, 1e-6)
             return V2(half.x + v.x * focal / z, half.y - v.y * focal / z)
         }
         inverse = [Float](repeating: 0, count: width * height)
@@ -68,15 +72,18 @@ struct MeshProjection {
 
     /// A view-space point in buffer pixels.
     func project(_ v: V3) -> V2 {
-        let z = max(v.z, 1e-6)
+        let z: Float = orthographic ? 1 : max(v.z, 1e-6)
         return V2(size.x * scale / 2 + v.x * focal / z, size.y * scale / 2 - v.y * focal / z)
     }
 
     private mutating func rasterize(_ list: PolyTriangles) {
         // Locals only inside the buffer closures: they hold exclusive access to self's arrays.
-        let w = width, h = height, near = near, focal = focal, view = view
+        let w = width, h = height, near = near, far = far, focal = focal, view = view, orthographic = orthographic
         let half = V2(size.x, size.y) * (scale / 2)
-        func project(_ v: V3) -> V2 { V2(half.x + v.x * focal / v.z, half.y - v.y * focal / v.z) }
+        func project(_ v: V3) -> V2 {
+            let scale: Float = orthographic ? focal : focal / v.z
+            return V2(half.x + v.x * scale, half.y - v.y * scale)
+        }
         inverse.withUnsafeMutableBufferPointer { depth in
             faces.withUnsafeMutableBufferPointer { ids in
                 func fill(_ a: V3, _ b: V3, _ c: V3, _ face: Int32) {
@@ -98,8 +105,10 @@ struct MeshProjection {
                         for _ in x0...x1 {
                             let w2 = 1 - w0 - w1
                             if w0 >= -1e-6, w1 >= -1e-6, w2 >= -1e-6 {
-                                let z = Float(w0) * ia + Float(w1) * ib + Float(w2) * ic
-                                if z > depth[i] {
+                                let z: Float
+                                if orthographic { z = 1 / (Float(w0) * a.z + Float(w1) * b.z + Float(w2) * c.z) }
+                                else { z = Float(w0) * ia + Float(w1) * ib + Float(w2) * ic }
+                                if z >= 1 / far && z > depth[i] {
                                     depth[i] = z
                                     ids[i] = face
                                 }
@@ -139,7 +148,7 @@ struct MeshProjection {
     /// True when nothing in the buffer hides a point at buffer pixel `p` and view depth `z`.
     /// The farthest surface within a pixel decides, so points on a steep surface still pass.
     func visible(_ p: V2, depth z: Float, slack: Float = MeshProjection.bias) -> Bool {
-        guard z > near else { return false }
+        guard z > near && z <= far else { return false }
         let x = Int(p.x.rounded(.down)), y = Int(p.y.rounded(.down))
         guard x >= 0, y >= 0, x < width, y < height else { return false }
         let limit = (1 / z) * (1 + slack)
@@ -162,7 +171,7 @@ struct MeshProjection {
     func vertexVisible(_ v: Int) -> Bool { visible(pixels[v], depth: view[v].z) }
 
     /// A vertex in view points, or nil behind the camera.
-    func point(_ v: Int) -> V2? { view[v].z > near ? pixels[v] / scale : nil }
+    func point(_ v: Int) -> V2? { view[v].z > near && view[v].z <= far ? pixels[v] / scale : nil }
 
     /// View-space centroid of a face.
     func center(_ f: Int, of mesh: PolyMesh) -> V3 {
@@ -174,6 +183,9 @@ struct MeshProjection {
     /// An edge's ends in view space, cut at the near plane; nil when wholly behind it.
     func segment(_ ends: SIMD2<Int32>) -> (V3, V3)? {
         var a = view[Int(ends.x)], b = view[Int(ends.y)]
+        if a.z > far && b.z > far { return nil }
+        if a.z > far { a += (b - a) * ((far - a.z) / (b.z - a.z)) }
+        else if b.z > far { b += (a - b) * ((far - b.z) / (a.z - b.z)) }
         if a.z <= near && b.z <= near { return nil }
         if a.z <= near { a += (b - a) * ((near * 1.0001 - a.z) / (b.z - a.z)) }
         else if b.z <= near { b += (a - b) * ((near * 1.0001 - b.z) / (a.z - b.z)) }

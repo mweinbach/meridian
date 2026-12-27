@@ -166,6 +166,9 @@ extension Game {
 
     public func slide(_ motion: Slide) throws {
         try motion.validate(in: entities)
+        guard !isKeyframed(motion.target) else {
+            throw SceneError.invalidEntity(motion.target, reason: "release physics.kinematic before starting a slide")
+        }
         startSlide(motion)
     }
 
@@ -183,6 +186,7 @@ extension Game {
     }
 
     private func startSlide(_ slide: Slide) {
+        guard !isKeyframed(slide.target) else { return }
         guard let start = entities[slide.target]?.position else { return }
         if start == slide.to { stopSlide(slide.target); return }
         invalidateOceanFrame()

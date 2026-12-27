@@ -15,13 +15,19 @@ struct MeshAdjustment {
     var token: UUID
 }
 
-/// Polygon edit mode for one shape. The edit stack lives in the scene's `ShapeRecipe`; this
+/// One surface in polygon edit mode. Each stack lives in the scene's `ShapeRecipe`; this
 /// holds only what the session shows and picks: the polygon mesh after the shown edits, the
 /// element selection, and the edit in progress. It is never saved.
 @MainActor final class MeshEdit {
     /// The object being edited, and the shape it and any other instances draw.
     let entity: String
     let key: String
+    /// One independent stack and selection per distinct mesh. Only the active
+    /// session owns peers, so switching the inspector cannot create a cycle.
+    var peers: [MeshEdit] = []
+    var targets: [MeshEdit] { [self] + peers }
+    var objects: Set<String> = []
+    var views = MeshViewCache()
     private(set) var recipe: ShapeRecipe
     private(set) var geometry: MeshGeometry
     var element = PolyElement.vertex
@@ -120,13 +126,17 @@ extension Editor {
     /// sculpt brush and selecting something else end it.
     var meshSession: MeshEdit? {
         guard let session = meshEdit else { return nil }
-        guard !playing, tool != .sculpt, selection == .entity(session.entity), game.entities[session.entity]?.mesh == session.key,
-              let recipe = game.shapes[session.key] else {
+        guard !playing, tool != .sculpt, Set(selectedIDs) == session.objects, picked.count == session.objects.count,
+              session.targets.allSatisfy({ game.entities[$0.entity]?.mesh == $0.key && game.shapes[$0.key] != nil }) else {
             meshEdit = nil
             return nil
         }
         if session.operation != nil, pending == nil { abandonMeshOperation(session) }
-        if session.operation == nil, recipe != session.recipe { refreshMesh(session, rollback: session.rollback) }
+        if session.operation == nil {
+            for target in session.targets where game.shapes[target.key] != target.recipe {
+                refreshMesh(target, rollback: target.rollback)
+            }
+        }
         return meshEdit
     }
 
@@ -154,10 +164,11 @@ extension Editor {
 
     /// Why an object's geometry cannot be edited, or nil when it can.
     func meshEditObstacle(_ item: Entity) -> String? {
+        if let bound = game.bindings[item.mesh] { return "Edit \(bound.shape) to keep its authored skeleton." }
         if let recipe = game.shapes[item.mesh] {
             return recipe.kind == "hair" ? "Hair is groomed with its curve controls, not polygon edits." : nil
         }
-        if game.model(item.mesh) != nil { return "\(item.id) is an imported model. Only shapes and single meshes can be edited." }
+        if game.model(item.mesh) != nil { return nil }
         if game.groom(item.mesh) != nil { return "\(item.id) is a groom. Only shapes and single meshes can be edited." }
         if item.fracture != nil || item.isFluid { return "Breakable walls, liquids and basins build their own geometry." }
         if item.cloth != nil { return "Cloth needs its plane grid. Remove the cloth simulation to edit the mesh." }
@@ -165,39 +176,98 @@ extension Editor {
     }
 
     var canEnterMeshEdit: Bool {
-        guard !playing, picked.count <= 1, let item = entity else { return false }
-        return meshEditObstacle(item) == nil
+        !playing && entity != nil && selectedIDs.count == picked.count && selectedIDs.allSatisfy { id in
+            guard let item = game.entities[id] else { return false }
+            return meshEditObstacle(item) == nil
+        }
     }
 
-    /// Tab: edit the selected object's shape. A plain mesh first becomes a shape that starts
-    /// from it, as one undo step; a parametric shape gains its stack with the first edit.
-    func enterMeshEdit() {
+    /// Tab: keep linked users together. Convert the selected imported assets
+    /// in one scene step, leaving users outside the selection on the originals.
+    func enterMeshEdit() { enterMeshEdit(part: nil) }
+
+    func enterMeshEdit(part: Int?, singleUser: Bool = false) {
         guard !playing, meshEdit == nil else { return }
-        guard picked.count <= 1, let item = entity else { message = "Select one object to edit its mesh."; return }
-        if let obstacle = meshEditObstacle(item) { message = obstacle; return }
-        finishGesture()
-        var key = item.mesh
-        if game.shapes[key] == nil {
-            let copy = name("\(key) edit", asset: true)
-            edit("Make \(item.id) editable") { game in
-                try game.modelShape(ShapeRecipe(kind: "mesh", edits: [], source: key), as: copy)
-                var next = item
-                next.mesh = copy
-                try game.upsert(next)
-            }
-            guard game.entities[item.id]?.mesh == copy else { return }
-            key = copy
+        let selected = selectedIDs
+        guard let item = entity, selected.count == picked.count else { message = "Select one object to edit its mesh."; return }
+        let ids = [item.id] + selected.filter { $0 != item.id }
+        for id in ids {
+            guard let object = game.entities[id] else { return }
+            if let obstacle = meshEditObstacle(object) { message = obstacle; return }
         }
-        guard let recipe = game.shapes[key] else { return }
+        finishGesture()
+        var sessions: [MeshEdit] = []
+        let selectedObjects = Set(ids)
         do {
-            let shown = try meshPreview(recipe)
-            let session = MeshEdit(entity: item.id, key: key, recipe: recipe, mesh: shown.mesh)
-            session.show(shown.mesh, recipe: recipe, rollback: nil, token: token, problems: shown.problems)
+            func prepare() throws {
+                try game.makeEditable(ids, part: part, singleUser: singleUser)
+                var seen = Set<String>()
+                for id in ids {
+                    guard let key = game.entities[id]?.mesh, let recipe = game.shapes[key] else { throw StudioError.message("Missing mesh for \(id)") }
+                    guard seen.insert(key).inserted else { continue }
+                    let shown = try meshPreview(recipe)
+                    let next = MeshEdit(entity: id, key: key, recipe: recipe, mesh: shown.mesh)
+                    next.objects = selectedObjects
+                    next.show(shown.mesh, recipe: recipe, rollback: nil, token: token, problems: shown.problems)
+                    sessions.append(next)
+                }
+            }
+            if singleUser || ids.contains(where: { id in
+                guard let object = game.entities[id] else { return false }
+                if let part, let model = game.model(object.mesh), let stack = game.shapes[object.mesh] {
+                    return (try? stack.modelPart(in: model)) != part
+                }
+                return game.shapes[object.mesh] == nil
+            }) {
+                let previous = token
+                edit("Make selection editable") { _ in try prepare() }
+                guard token != previous else { return }
+            } else { try prepare() }
+            guard let session = sessions.first else { return }
+            for target in sessions { target.remember(token) }
+            session.peers = Array(sessions.dropFirst())
             if tool == .sculpt { tool = .move }
             showingMission = false
             meshEdit = session
             focusViewport()
         } catch { report(error) }
+    }
+
+    func activateMeshTarget(_ next: MeshEdit) {
+        guard let current = meshEdit, current !== next, current.operation == nil,
+              current.peers.contains(where: { $0 === next }) else { return }
+        let others = current.targets.filter { $0 !== next }
+        current.peers = []
+        next.peers = others
+        meshEdit = next
+        meshChanged()
+    }
+
+    func editModelPart(_ index: Int) {
+        guard let current = meshSession, current.operation == nil else { return }
+        // Start from the complete current result, so an edit to another
+        // primitive cannot overwrite this stack or retarget the other objects.
+        let id = current.entity, key = current.key
+        let users = selectedIDs.filter { game.entities[$0]?.mesh == key }
+        let stamp = token
+        var replacement: MeshEdit?
+        edit("Edit part \(index) of \(id)") { game in
+            try game.makeEditable(users, part: index)
+            guard let name = game.entities[id]?.mesh, let recipe = game.shapes[name] else {
+                throw StudioError.message("Could not select part \(index)")
+            }
+            let preview = try self.meshPreview(recipe)
+            replacement = MeshEdit(entity: id, key: name, recipe: recipe, mesh: preview.mesh)
+        }
+        guard token != stamp, let replacement else { return }
+        replacement.objects = current.objects
+        replacement.peers = current.peers
+        current.peers = []
+        replacement.xray = current.xray
+        replacement.element = current.element
+        replacement.select(PolySelection(current.element, []), at: token)
+        meshEdit = replacement
+        meshChanged()
     }
 
     func leaveMeshEdit() {

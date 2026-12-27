@@ -75,7 +75,8 @@ fragment float compLinearizeRasterDepth(CompScreen in [[stage_in]],
     uint2 p = uint2(in.clip.xy);
     float d = depth.read(p);
     if (d <= 0.0f) return 1e10f;
-    return 1.0f / fma(d, u.u0.x, u.u0.y);
+    float value = fma(d, u.u0.x, u.u0.y);
+    return u.u0.x < 0.0f ? value : 1.0f / value;
 }
 
 fragment float compLinearizeRayGuideDepth(CompScreen in [[stage_in]],
@@ -113,12 +114,45 @@ fragment float compBuildMask(CompScreen in [[stage_in]],
 
     float m = incCount > 0u ? 0.0f : 1.0f;
     if (incCount > 0u || excCount > 0u) {
-        uint2 oidSize = uint2(objectID.get_width(), objectID.get_height());
-        uint oid = objectID.read(compMappedCoord(p, outSize, oidSize)).r;
-        if (oid != 0u) {
-            if (incCount > 0u && compContainsSorted(ids, 0u, incCount, oid)) m = 1.0f;
-            if (excCount > 0u && compContainsSorted(ids, incCount, excCount, oid)) m = 0.0f;
+        // Grid zero is the four ranked (ID, float coverage) pairs from PassSamples.
+        // Native guides keep one ID per subpixel. Rank with the same ties as the EXR.
+        uint grid = min(u.i1.z, 3u), stride = grid == 0u ? 2u : grid;
+        uint2 size = uint2(objectID.get_width(), objectID.get_height());
+        uint2 base = compMappedCoord(p, outSize, size / stride) * stride;
+        uint keys[9], count[9];
+        uint n = 0;
+        for (uint y = 0; y < grid; ++y) {
+            for (uint x = 0; x < grid; ++x) {
+                uint oid = objectID.read(base + uint2(x, y)).x;
+                uint j = 0;
+                while (j < n && keys[j] != oid) ++j;
+                if (j == n) { keys[n] = oid; count[n++] = 0; }
+                ++count[j];
+            }
         }
+        float include = 0, exclude = 0;
+        for (uint rank = 0; rank < 4u; ++rank) {
+            uint oid;
+            float share;
+            if (grid == 0u) {
+                uint x = base.x * 2u + rank;
+                uint2 pair = objectID.read(uint2(x % size.x, base.y + x / size.x)).xy;
+                oid = pair.x;
+                share = as_type<float>(pair.y);
+            } else {
+                uint best = 0;
+                for (uint j = 1; j < n; ++j) {
+                    if (count[j] > count[best] || (count[j] == count[best] && keys[j] < keys[best])) best = j;
+                }
+                if (count[best] == 0) break;
+                oid = keys[best];
+                share = float(count[best]) / float(grid * grid);
+                count[best] = 0;
+            }
+            if (oid != 0u && compContainsSorted(ids, 0u, incCount, oid)) include += share;
+            if (oid != 0u && compContainsSorted(ids, incCount, excCount, oid)) exclude += share;
+        }
+        m = max(0.0f, (incCount > 0u ? min(1.0f, include) : 1.0f) - exclude);
     }
     if (hasDepth != 0u) {
         uint2 dSize = uint2(linearDepth.get_width(), linearDepth.get_height());
@@ -632,60 +666,61 @@ let meridianCompositeObjectIDSource = meridianMetalHead + """
 struct CompObjectSurface {
     float4 clip [[position]];
     float2 uv;
+    float altitude;
 };
 
 vertex CompObjectSurface compObjectIDVertex(VertexIn v [[stage_in]],
                                             constant Frame &f [[buffer(1)]],
                                             constant Object &o [[buffer(2)]]) {
     float3 p = o.offset.xyz + yaw(v.position * o.scale.xyz, o.offset.w, o.scale.w);
-    return {cameraClip(p, f), v.uv};
+    return {cameraClip(p, f), v.uv, f.effects.y > 0 ? p.y + f.effects.x : 1.0f};
 }
 
 fragment uint compObjectID(CompObjectSurface in [[stage_in]],
                            constant Object &o [[buffer(2)]],
                            constant uint &objectID [[buffer(3)]],
                            texture2d<float> albedo [[texture(0)]]) {
-    if (o.material.y > 0.0f && albedo.sample(tiled, in.uv).a < o.material.y) discard_fragment();
+    if (in.altitude < 0.0f) discard_fragment();
+    if (o.material.y > 0.0f && albedo.sample(tiled, in.uv, level(0)).a < o.material.y) discard_fragment();
     return objectID;
 }
 """
 
 #if os(macOS)
-/// Primary-ray compute pass for `MetalRayRenderer` live Cryptomatte/depth masks.
-/// Reuses `MetalRayWorld`'s TLAS binding (`buffer(2)` and `buffer(4)`) without
-/// modifying `MetalRayWorld.swift` or `MetalRayShaders.swift`.
-let meridianRayPrimaryGuidesSource = meridianMetalHead + """
-#include <metal_raytracing>
-using namespace metal::raytracing;
+/// Compiled in the path library to share pathQuery and the material argument buffer.
+let meridianRayPrimaryGuidesSource = """
 
 kernel void compRayPrimaryGuides(constant Frame &f [[buffer(0)]],
                                  device const uint *objectIDs [[buffer(1)]],
                                  instance_acceleration_structure world [[buffer(2)]],
-                                 constant uint &instanceCount [[buffer(4)]],
+                                 device const PathObject *objects [[buffer(3)]],
                                  texture2d<uint, access::write> outObjectID [[texture(0)]],
                                  texture2d<float, access::write> outDepth [[texture(1)]],
                                  uint2 pixel [[thread_position_in_grid]]) {
     if (pixel.x >= outObjectID.get_width() || pixel.y >= outObjectID.get_height()) return;
-    if (instanceCount == 0u) {
-        outObjectID.write(uint4(0u), pixel);
-        outDepth.write(float4(1e10f), pixel);
-        return;
-    }
-    float2 xy = (float2(pixel) + 0.5f) * f.viewport.xy * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f);
-    float3 direction = unit(f.forward.xyz + xy.x * f.right.w * f.right.xyz + xy.y * f.up.w * f.up.xyz);
+    uint grid = outObjectID.get_width() / outDepth.get_width();
+    float2 xy = ((float2(pixel) + 0.5f) / float(grid)) * f.viewport.xy * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f);
+    float3 offset = pixelOffset(xy, f);
+    float3 origin = parallelView(f) ? offset : float3(0.0f);
+    float3 direction = viewDirection(f.forward.xyz + offset, f);
     float cosView = dot(direction, f.forward.xyz);
-    ray r(float3(0.0f), direction, f.forward.w / cosView, f.sun.w / cosView);
-    intersector<triangle_data, instancing> it;
-    it.assume_geometry_type(geometry_type::triangle);
-    it.force_opacity(forced_opacity::opaque);
-    auto hit = it.intersect(r, world, 1u);
-    if (hit.type == intersection_type::triangle && hit.instance_id < instanceCount) {
-        outObjectID.write(uint4(objectIDs[hit.instance_id], 0u, 0u, 0u), pixel);
-        outDepth.write(float4(hit.distance * cosView, 0.0f, 0.0f, 0.0f), pixel);
-    } else {
-        outObjectID.write(uint4(0u), pixel);
-        outDepth.write(float4(1e10f), pixel);
+    float lo = f.forward.w / cosView, hi = f.sun.w / cosView;
+    if (f.effects.y > 0.0f) {
+        if (direction.y > 0.0f) lo = max(lo, -(f.effects.x + origin.y) / direction.y);
+        else if (direction.y < 0.0f) hi = min(hi, -(f.effects.x + origin.y) / direction.y);
+        else if (f.effects.x + origin.y < 0.0f) hi = 0.0f;
     }
+    uint oid = 0u;
+    float z = 1e10f;
+    if (lo < hi) {
+        PathHit hit = pathQuery(ray(origin, direction, lo, hi), world, objects, false);
+        if (hit.distance >= 0.0f) {
+            oid = objectIDs[hit.instance];
+            z = hit.distance * cosView;
+        }
+    }
+    outObjectID.write(uint4(oid), pixel);
+    if (all(pixel % grid == grid / 2u)) outDepth.write(float4(z), pixel / grid);
 }
 
 kernel void compRayClearGuides(texture2d<uint, access::write> outObjectID [[texture(0)]],
@@ -693,7 +728,8 @@ kernel void compRayClearGuides(texture2d<uint, access::write> outObjectID [[text
                                uint2 pixel [[thread_position_in_grid]]) {
     if (pixel.x >= outObjectID.get_width() || pixel.y >= outObjectID.get_height()) return;
     outObjectID.write(uint4(0u), pixel);
-    outDepth.write(float4(1e10f), pixel);
+    uint grid = outObjectID.get_width() / outDepth.get_width();
+    if (all(pixel % grid == grid / 2u)) outDepth.write(float4(1e10f), pixel / grid);
 }
 """
 #endif

@@ -171,13 +171,47 @@ back or remove liquid from its volume. The visible wet finish and retained
 mass are averaged over each textile. Spray outside the solved water column
 or particle set does not contribute to absorption.
 
+## Panels, hardware and contacts
+
+In **Garment dynamics**, open **Cage and contacts**. All contact switches
+default to off. A scene without these fields retains its closed wrap,
+shared trim field and any joint capsules. Try the small
+[moving rail example](../Examples/WearableContacts.jsonl) in an empty
+workspace with the two example character models. It transfers the walk
+to the second skeleton and places a drape and hair on the moving actor.
+
+* Set `openSeam` to the angle of a cut through the gap, in radians from
+  +Z towards +X, between −π and π. Zero opens the front. The cage stretches
+  its 20 columns across the occupied arc. Its two ends have independent
+  bindings, normals and constraints. Omit the angle for a continuous wrap.
+  Use one hanging panel or wrap per driver. A cut in the cage cannot split
+  triangles which are sewn together in the source mesh.
+* Put a separate buckle or clasp in **Layers** and switch on **Rigid**.
+  For example, `"parts":[0,2,5],"rigidParts":[5]` binds part 5 to the
+  moving frame near its centre. Supply the entire piece as a separate
+  rest-space part with a mount in the fitted band. The part moves as a unit
+  even when the driver stretches. The driver itself must stay flexible.
+* `selfCollision` separates non-neighbouring folds by the fabric thickness.
+  `collisions` enables terrain and solid props, including moving bodies.
+  Body capsules remain active independently. Pinned controls and the
+  displacement budget take precedence in a squeeze.
+* For separate fitted garments, set `contactLayer` from 0 to 15. A shirt
+  on layer 0 solves before a coat on layer 1. Only the higher layer moves
+  away at contact. Garments on the same layer are independent. Within
+  one component, overlapping render parts still share the driver field.
+* On a groom, enable `hair.clothCollisions` for solved garments and sheets,
+  and `hair.collisions` for solid props and terrain. See
+  [runtime hair contacts](Grooming.md#runtime-contacts).
+
 ## Limits and tests
 
-The cage assumes a single closed wrap with enough outer-fabric vertices
-around each ring. Open tails, self-contact, separate rigid clasps and
-world collisions are outside this model. Body contacts act at the
-controls and respect the displacement limit. A visibly intersecting
-base pose may still need skin-weight or capsule adjustments.
+Contact is one-way and sampled at cage controls. Each wearer considers
+up to 16 nearby solid props and eight nearby fabric surfaces per tick.
+The solver checks nonlocal vertices against faces, not every rendered
+edge pair. Thin details, very fast folds and a badly intersecting base
+pose can still clip. Use joint capsules for the animated body and keep
+enough driver samples across the panel. The seam cannot represent several
+disconnected tails on one driver.
 
 Run `swift test -j 2 --filter GarmentTests` for seams, turns, weather,
 clip blending, retargeting and deterministic continuation. Run

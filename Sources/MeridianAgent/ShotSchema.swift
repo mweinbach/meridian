@@ -27,13 +27,27 @@ extension MCPServer {
         case "clips" where operation == "editEntry":
             return ["type": .string("array"), "items": .object(object(Catalog.editClip, "editClip")), "minItems": .integer(1),
                     "maxItems": .integer(1024)]
+        case "videoTracks" where operation == "editEntry":
+            return ["type": .string("array"), "items": .object(object(Catalog.editVideoClip, "editVideoClip")),
+                    "maxItems": .integer(Edit.maximumClips - 1)]
+        case "clip" where operation == "editVideoClip": return object(Catalog.editClip, "editClip")
+        case "track" where operation == "editVideoClip": return number(1, 63, integer: true)
+        case "at" where operation == "editVideoClip": return number(0, 5_184_000, integer: true)
+        case "opacity" where operation == "editVideoClip": return number(0, 1)
+        case "scale" where operation == "editVideoClip": return number(0.01, 4)
+        case "gain" where operation == "editClip": return number(0, 4)
+        case "video" where operation == "editClip": return ["type": .string("string"), "minLength": .integer(1)]
+        case "sequence" where operation == "editClip": return ["type": .string("string"), "minLength": .integer(1)]
         case "overlays" where operation == "editEntry":
             return ["type": .string("array"), "items": .object(object(Catalog.editOverlay, "editOverlay")),
                     "maxItems": .integer(EditOverlay.maximumCount)]
         case "audioTracks" where operation == "editEntry":
             return ["type": .string("array"), "items": .object(object(Catalog.editAudioClip, "editAudioClip")),
                     "maxItems": .integer(EditAudioClip.maximumCount)]
-        case "grade" where operation == "editClip" || operation == "editEntry":
+        case "grade" where operation == "editClip" || operation == "editEntry" || operation == "renderJobItem" || operation == "shotEntry":
+            if case .object(let grade) = Catalog.compositeParameter("grade", "Optional stack and compositor graph", operation: "setGrade") {
+                return grade
+            }
             return ["type": .string("object")]
         case "speed" where operation == "editClip": return number(0.1, 16)
         case "speedCurve" where operation == "editClip":
@@ -52,7 +66,7 @@ extension MCPServer {
             return number(1, 5_184_000, integer: true)
         case "opacity" where operation == "editOverlay", "backgroundOpacity" where operation == "editOverlay":
             return number(0, 1)
-        case "position" where operation == "editOverlay":
+        case "position" where operation == "editOverlay" || operation == "editVideoClip":
             return ["type": .string("array"), "items": .object(number(0, 1)), "minItems": .integer(2), "maxItems": .integer(2)]
         case "color" where operation == "editOverlay", "background" where operation == "editOverlay":
             return ["type": .string("array"), "items": .object(number(0, 1)), "minItems": .integer(3), "maxItems": .integer(3)]
@@ -73,6 +87,10 @@ extension MCPServer {
         case _ where (operation == "editClip" || operation == "shotEntry")
                 && ["start", "end", "trimStart", "trimEnd", "dissolve", "fadeIn", "fadeOut"].contains(name):
             return number(0, 5_184_000, integer: true)
+        case "orthographicHeight":
+            var span = number(1e-5, 1e9)
+            if operation == "camera" { span["type"] = .array([.string("number"), .string("null")]) }
+            return span
         case "fovY" where operation == "cameraRig": return number(0.01, 3.13)
         case "focalLength" where operation == "cameraRig": return number(1, 5000)
         case "fStop" where operation == "cameraRig": return number(0.7, 64)

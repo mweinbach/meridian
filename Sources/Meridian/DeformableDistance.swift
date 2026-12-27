@@ -64,7 +64,7 @@ extension RigidBody {
         return (q[axis], n)
     }
 
-    private static func hull(_ l: D3, _ hull: ConvexHull) -> (Double, D3) {
+    static func hull(_ l: D3, _ hull: ConvexHull) -> (Double, D3) {
         var best = -Double.infinity, normal = D3(0, 1, 0)
         for face in hull.faces {
             let d = (face.normal * l).sum() - face.offset

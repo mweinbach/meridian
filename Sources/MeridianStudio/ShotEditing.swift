@@ -24,10 +24,14 @@ extension Editor {
         edit(label) { game in
             var held: [(String, Edit)] = []
             if let renaming {
-                for (key, cut) in game.edits.sorted(by: { $0.key < $1.key }) where cut.clips.contains(where: { $0.sequence == name && $0.shot == renaming.old }) {
+                for (key, cut) in game.edits.sorted(by: { $0.key < $1.key }) where cut.pictureClips.contains(where: { $0.sequence == name && $0.shot == renaming.old }) {
                     var renamed = cut
                     for i in renamed.clips.indices where renamed.clips[i].sequence == name && renamed.clips[i].shot == renaming.old {
                         renamed.clips[i].shot = renaming.new
+                    }
+                    for (i, lane) in (cut.videoTracks ?? []).enumerated()
+                        where lane.clip.sequence == name && lane.clip.shot == renaming.old {
+                        renamed.videoTracks?[i].clip.shot = renaming.new
                     }
                     held.append((key, renamed))
                     try game.setEdit(nil, named: key)
@@ -81,8 +85,8 @@ extension Editor {
     /// Drag a shot edge: the gesture records one step when it ends.
     func dragShotEdge(_ edge: ShotOperations.Edge, to tick: Int) {
         if pending == nil { beginGesture() }
-        let minimum = max(1, Int(timeline.rate.ticksPerFrame.rounded()))
-        updateShots(nil) { ShotOperations.moving(edge, to: tick, in: $0, minimum: minimum) }
+        let rate = timeline.rate
+        updateShots(nil) { ShotOperations.moving(edge, to: tick, in: $0, rate: rate) }
     }
 
     func endShotDrag() { finishGesture(label: "Retime shot") }

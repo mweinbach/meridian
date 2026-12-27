@@ -23,7 +23,15 @@ extension Editor {
         guard let item = entity else { return nil }
         if kind == nil, physicsTools.pinning == item.id { physicsTools.pinning = nil }
         let label = kind == nil ? "Make \(item.id) a plain object" : "Make \(item.id) a \(DeformableRules.title(kind).lowercased())"
-        return applyDeformable(DeformableRules.changing(item, to: kind), label: label)
+        var next = DeformableRules.changing(item, to: kind)
+        // A plain mesh has no inspector fields yet. On conversion, opt in
+        // to exactly the welded count and let the inspector raise it for tears.
+        if item.deformable == nil, kind != nil,
+           case .tooManyParticles(let count)? = game.deformableFault(for: next),
+           count <= Deformable.maximumParticles {
+            next.deformable?.particleBudget = count
+        }
+        return applyDeformable(next, label: label)
     }
 
     /// Change one number setting; nil returns it to its default.

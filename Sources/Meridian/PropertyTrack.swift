@@ -120,6 +120,9 @@ public struct PropertyTrack: Codable, Equatable, Sendable {
         if property.kind == .toggle, !channels[0].keys.allSatisfy({ ($0.value == 0 || $0.value == 1) && $0.shape == .constant }) {
             throw TrackError("Toggle track \(label) needs constant keys with values 0 or 1")
         }
+        if path == AnimationRegistry.kinematic.path, channels[0].keys.contains(where: { $0.tick.rounded() != $0.tick }) {
+            throw TrackError("\(label) transfers control on whole simulation ticks")
+        }
         if property.kind == .rotation {
             let lead = channels[0].keys
             for curve in channels.dropFirst() {
@@ -148,12 +151,13 @@ extension Array where Element == PropertyTrack {
                 throw TrackError("\(track.label) conflicts with \(track.target).\(other)")
             }
         }
-        let moved = Set(compactMap(\.movesEntity))
-        guard !moved.isEmpty else { return }
+        guard contains(where: { $0.movesEntity != nil || $0.path == AnimationRegistry.kinematic.path }) else { return }
+        let motion = ColliderTracks(self)
+        for id in motion.driven.sorted() {
+            if let entity = entities[id] { try motion.validateTarget(entity) }
+        }
         for entity in entities.values.sorted(by: { $0.id < $1.id }) where entity.collides {
-            if let mover = entity.ancestor(in: entities, where: moved.contains) {
-                throw TrackError("Tracks move \(mover), which carries the collider \(entity.id). Physics stays authoritative; animate a visual-only subtree.")
-            }
+            try motion.validate(entity, in: entities)
         }
     }
 
@@ -182,7 +186,15 @@ extension Array where Element == PropertyTrack {
     var animatesEntities: Bool { contains { $0.target.entityID != nil } }
 
     func apply(to entity: inout Entity, at time: Double) {
+        var released: Bool?
         for track in self where track.target.entityID == entity.id {
+            if track.movesEntity != nil {
+                if released == nil {
+                    let gate = first { $0.target == track.target && $0.path == AnimationRegistry.kinematic.path }
+                    released = gate?.sample(at: time) == [0]
+                }
+                if released == true { continue }
+            }
             guard let access = AnimationRegistry.entityAccess(track.path), let values = track.sample(at: time) else { continue }
             access.apply(values, to: &entity)
         }
@@ -225,13 +237,5 @@ extension Entity {
             depth += 1
         }
         return nil
-    }
-}
-
-extension Entity {
-    /// A collider can't ride a visual-only transform track, as with actors.
-    func carriedByTracks(_ lists: [[PropertyTrack]?], in entities: [String: Entity]) -> Bool {
-        let moved = lists.reduce(into: Set<String>()) { $0.formUnion($1?.movedEntities ?? []) }
-        return !moved.isEmpty && ancestor(in: entities, where: moved.contains) != nil
     }
 }

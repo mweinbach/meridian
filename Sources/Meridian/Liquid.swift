@@ -21,12 +21,28 @@ public struct LiquidJet: Codable, Equatable, Sendable {
     }
 }
 
+/// Per-tank allocation limits. Playback and baking always use the same
+/// authored particles so that a cache can resume in the interactive scene.
+public enum LiquidBudget: String, Codable, CaseIterable, Sendable {
+    case realTime, offline
+
+    public var particles: Int { self == .realTime ? 8_192 : 98_304 }
+    public var axis: Int { self == .realTime ? 128 : 256 }
+    public var cells: Int { self == .realTime ? 131_072 : 1_048_576 }
+}
+
 /// A closed simulation domain in local metres, centred on the entity.
 /// Fill coordinates are fractions from the negative corner to the positive
 /// corner. Velocities are in m/s and acceleration is in m/s², all local.
 public struct LiquidSettings: Codable, Equatable, Sendable {
     public var size: V3
     public var spacing: Float
+    // Leave the default out of legacy scene and simulation-cache keys.
+    private var authoredBudget: LiquidBudget?
+    public var budget: LiquidBudget {
+        get { authoredBudget ?? .realTime }
+        set { authoredBudget = newValue == .realTime ? nil : newValue }
+    }
     public var fillMin, fillMax: V3
     public var initialVelocity: V3
     /// An explicit vector is local to the tank. Clear the override to
@@ -57,7 +73,7 @@ public struct LiquidSettings: Codable, Equatable, Sendable {
     public var jet: LiquidJet?
 
     private enum CodingKeys: String, CodingKey {
-        case size, spacing, fillMin, fillMax, initialVelocity, gravityOverride = "gravity"
+        case size, spacing, fillMin, fillMax, initialVelocity, gravityOverride = "gravity", authoredBudget = "budget"
         case density, surfaceTension, viscosity, dynamicViscosity, aeration, iterations, substeps, collisions, twoWay, jet
     }
 
@@ -67,7 +83,7 @@ public struct LiquidSettings: Codable, Equatable, Sendable {
                 viscosity: Float = 0.04, iterations: Int = 3, substeps: Int = 2,
                 collisions: Bool = true, jet: LiquidJet? = nil, aeration: Float? = nil,
                 density: Float? = nil, twoWay: Bool = true, surfaceTension: Float? = nil,
-                dynamicViscosity: Double? = nil) {
+                dynamicViscosity: Double? = nil, budget: LiquidBudget = .realTime) {
         self.size = size
         self.spacing = spacing
         self.fillMin = fillMin
@@ -84,6 +100,7 @@ public struct LiquidSettings: Codable, Equatable, Sendable {
         self.collisions = collisions
         self.twoWay = twoWay
         self.jet = jet
+        self.budget = budget
     }
 
     public init(from decoder: Decoder) throws {
@@ -91,6 +108,7 @@ public struct LiquidSettings: Codable, Equatable, Sendable {
         self.init()
         size = try c.decodeIfPresent(V3.self, forKey: .size) ?? size
         spacing = try c.decodeIfPresent(Float.self, forKey: .spacing) ?? spacing
+        budget = try c.decodeIfPresent(LiquidBudget.self, forKey: .authoredBudget) ?? .realTime
         fillMin = try c.decodeIfPresent(V3.self, forKey: .fillMin) ?? fillMin
         fillMax = try c.decodeIfPresent(V3.self, forKey: .fillMax) ?? fillMax
         initialVelocity = try c.decodeIfPresent(V3.self, forKey: .initialVelocity) ?? initialVelocity
@@ -113,7 +131,7 @@ public struct LiquidSettings: Codable, Equatable, Sendable {
               D3(fillMin).inWorld, D3(fillMax).inWorld, fillMin.min() >= 0, fillMax.max() <= 1,
               (fillMax - fillMin).min() > 0 else { return .zero }
         let cells = size / spacing
-        guard cells.max() <= 96, cells.x * cells.y * cells.z <= 32_768 else { return .zero }
+        guard cells.max() <= Float(budget.axis), cells.x * cells.y * cells.z <= Float(budget.cells) else { return .zero }
         // Roundoff near integral dimensions must not silently drop a whole layer.
         let count = cells * (fillMax - fillMin) + 0.00001
         return SIMD3(Int(count.x), Int(count.y), Int(count.z))
@@ -155,8 +173,11 @@ public struct LiquidSettings: Codable, Equatable, Sendable {
         if isValid { return nil }
         guard (1...8).contains(iterations) else { return "liquid iterations is \(iterations); use 1...8" }
         guard (1...6).contains(substeps) else { return "liquid substeps is \(substeps); use 1...6" }
-        guard (1...4096).contains(particleCount) else {
-            return "liquid fills \(particleCount) particles; use 1...4096 by raising spacing, shrinking size or narrowing fillMin...fillMax"
+        guard particleCount > 0 else {
+            return "liquid needs at least one filled layer on each axis; \(budget.rawValue) allows \(budget.axis) spacings per side and \(budget.cells) spacing cubes"
+        }
+        guard particleCount <= budget.particles else {
+            return "liquid fills \(particleCount) particles; \(budget.rawValue) allows \(budget.particles). Raise spacing, narrow fillMin...fillMax or change budget"
         }
         guard length(initialVelocity) <= 100 else { return "liquid initialVelocity must be at most 100 m/s" }
         guard length(gravity) <= 100 else { return "liquid gravity must be at most 100 m/s²" }
@@ -184,7 +205,7 @@ public struct LiquidSettings: Codable, Equatable, Sendable {
     /// The solver's own limits. An offline SimulationQuality may multiply
     /// the authored counts past `isValid`'s ranges for a single run.
     var solverValid: Bool {
-        guard (1...4096).contains(particleCount), length(initialVelocity) <= 100,
+        guard (1...budget.particles).contains(particleCount), length(initialVelocity) <= 100,
               length(gravity) <= 100, (1...20_000).contains(massDensity),
               (0...1000).contains(dynamicViscosity ?? 0),
               (0...1).contains(viscosity), (0...1).contains(aeration ?? 0), (0...1).contains(surfaceTension ?? 0),

@@ -8,6 +8,7 @@ import Foundation
 struct USDCameraCurves {
     var clipping, focal, horizontal, vertical, fStop, focus, transform: USDCurve
     var lens = false
+    private var orthographic = false
     let units: Bool
     let aspect: Float
 
@@ -26,8 +27,10 @@ struct USDCameraCurves {
         let scale = units ? Self.tenthsOfAMetre : 1
         clipping.add(time, [Double(eye.near), Double(eye.far)])
         focal.add(time, [Double(gate * 0.5 / tanf(eye.fovY * 0.5) * scale)])
-        horizontal.add(time, [Double(gate * aspect * scale)])
-        vertical.add(time, [Double(gate * scale)])
+        let aperture = eye.orthographicHeight.map { $0 * 10 } ?? (gate * scale)
+        orthographic = eye.isOrthographic
+        horizontal.add(time, [Double(aperture * aspect)])
+        vertical.add(time, [Double(aperture)])
         lens = lens || eye.lens != nil
         fStop.add(time, [Double(eye.lens?.fStop ?? 0)])
         focus.add(time, [Double(eye.lens?.focusDistance ?? 0)])
@@ -47,7 +50,7 @@ struct USDCameraCurves {
             out.curve("float fStop", fStop, format: USDFormat.float)
             out.curve("float focusDistance", focus, format: USDFormat.float)
         }
-        out.line("token projection = \"perspective\"")
+        out.line(orthographic ? "token projection = \"orthographic\"" : "token projection = \"perspective\"")
         if !transform.isEmpty {
             out.curve("matrix4d xformOp:transform", transform, format: USDFormat.matrix)
             out.line("uniform token[] xformOpOrder = [\"xformOp:transform\"]")

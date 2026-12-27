@@ -12,12 +12,21 @@ m="$PWD/.build/release/meridian"
 
 Everything here is deterministic. A shot or clip is a function of its sequence and tick, so the same shot renders the same pixels on its own, as part of any edit, and after a resumed render. [FilmOutput.md](FilmOutput.md#repeatability) lists exactly what repeats.
 
+## Orthographic views
+
+Choose **Orthographic** in Studio’s world camera inspector or on a camera entity. **Vertical span** is the frame height in metres, from 0.00001 to 1e9. The width is the height times the output aspect. A height of 6 at 16:9 shows 10⅔ metres horizontally. Objects keep the same scale when you move them closer or farther away. Scroll to zoom, pan to translate, and use Frame to centre a subject and fit the span. Moving along the view axis changes which depths are visible. Near and far still measure metres along that axis.
+
+[Orthographic.jsonl](../Examples/Orthographic.jsonl) places two cubes at different depths and captures a front view. The fly camera command accepts `orthographicHeight` as a patch. Omit it to leave the projection unchanged, or send `{"op":"camera","orthographicHeight":null}` to return to perspective. An independent render `viewpoint` accepts the same height. Omission on a new camera or a camera key gives the original perspective view. A camera rig uses height in place of `fovY`, `focalLength` or `fStop`. Orthographic rays have no perspective lens blur.
+
+Camera keys interpolate the span between two orthographic keys. A change between projections cuts at the destination key. Animate a rig's `camera.orthographicHeight` to zoom during a shot. In Swift, use `viewRay(through:aspect:)` to obtain both the camera-relative origin and the unit direction. For example, a ray through the top right corner of that six-metre gate starts three metres above the central ray.
+
 ## Camera entities
 
 Any entity becomes a camera when it carries a `camera` component. Its transform places the camera: the view looks down the entity's local −Z with +Y up, so `yaw`, `pitch` and `roll` match the view's. Roll turns the view about its axis, counter-clockwise as the camera sees it. A camera can be parented, duplicated and animated like any entity. Camera entities are never drawn and never collide.
 
 | Field | Meaning |
 | --- | --- |
+| `orthographicHeight` | Full vertical span in metres for parallel projection. Omit for perspective. |
 | `fovY` | Vertical field of view in radians, 0.01...3.13. Default 1.05. |
 | `focalLength` | Focal length in mm, 1...5000. Use instead of `fovY`. |
 | `sensorHeightMM` | Vertical gate in mm, 1...70. Default 24 (full frame). |
@@ -120,11 +129,13 @@ The tick defaults to the middle of the shot.
 
 ## Edits
 
-An edit is an ordered list of clips, stored with the scene under `edits`. Each clip shows a shot of a sequence, or a tick range of any sequence, with optional trims and a transition in.
+An edit has a primary cut and optional independent picture tracks. A clip plays a shot, a sequence range or a registered movie. All source and record points below use 60 Hz ticks.
 
 | Field | Meaning |
 | --- | --- |
 | `sequence` | Source sequence. |
+| `video` | Registered movie key in place of `sequence` and `shot`. Omit `end` to use the remaining footage. |
+| `gain` | Linked sound gain, 0 to 4. The default is 1. Use 0 to mute the source while keeping its picture. |
 | `shot`, or `start` and `end` | The shot, or the source range. Without either, the whole sequence. |
 | `trimStart`, `trimEnd` | Ticks removed from the head and tail. |
 | `dissolve` | Cross-dissolve ticks from the previous clip. |
@@ -153,6 +164,27 @@ The edit's `fps` (24, 25, 30 or 60, default 24) sets the conform frame rate. `ha
 A dissolve starts at the cut. The incoming clip starts at its in point. The outgoing clip plays on past its out point for the length of the dissolve, as in an editor, so the outgoing sequence must have that much material after the out point. A clip cannot both dissolve and fade in, and a clip that fades out cannot dissolve into the next one. When a shot's tail is longer than the edit's `handles`, the `edit` reply carries `warnings`: renders of the edit play the tail anyway, but `exportEdit` and shot renders need handles that long.
 
 Pictures mix in scene-linear light before tone mapping. Inside a dissolve, the weight of the incoming clip at edit tick *t* is (*t* + ½) ÷ *D*. Fades multiply by the same ramp toward black. Shot exposure applies to each clip before the mix.
+
+### Movies and independent video tracks
+
+In Studio's edit strip, use the film menu to import MOV or MP4 footage. Reopen the menu and choose the movie to start an edit, insert a clip after the selection, or place it at the playhead above the cut. You can also place a copy of a selected shot above the cut. The **Video** inspector moves and trims these clips, sets speed and linked gain, and adjusts lane, opacity, scale and center. The main **Clip** controls and edge tools work on footage as well as shots. Saving, reopening and packaging use the normal scene asset references.
+
+For example, put an original movie at `Video/interview.mov` relative to the project root. The following cut needs at least 180 source ticks (three seconds). The main clip plays two seconds at double speed. The inset starts on record tick 12. Its source audio is muted to avoid doubling the main dialogue.
+
+```json
+{"op":"asset","kind":"video","name":"interview","path":"Video/interview.mov"}
+{"op":"assetInfo","name":"interview"}
+{"op":"edit","name":"Interview","edit":{"fps":30,"clips":[{"video":"interview","start":30,"end":150,"speed":2}],"videoTracks":[{"at":12,"track":1,"opacity":0.9,"position":[0.75,0.25],"scale":0.4,"clip":{"video":"interview","start":120,"end":180,"trimEnd":12,"gain":0,"fadeIn":4,"fadeOut":4}}]}}
+{"op":"sampleEdit","name":"Interview","tick":18}
+```
+
+`importAsset` with `kind: "video"` copies a workspace file into `@video` in a project. `assetInfo.video` reports the oriented size, length in ticks, nominal frame rate and presence of a sound track. Scene JSON stores the asset key and its relative file reference. If a file goes missing, restore it at the reported path before opening the scene. Register a replacement under the same key to relink a loaded scene. A shorter replacement must still cover all authored out points.
+
+Each `videoTracks` entry holds a `clip`, an independent record start `at` and a `track` in 1…63. A lane can start or end anywhere and extend the edit past the primary cut. Uncovered areas are black after the cut ends. Higher lanes draw over lower ones in scene-linear light, with later array entries on top for ties. `position` is normalized [x,y] of the center from the top left, `scale` is relative to frame size and `opacity` is 0…1. Defaults fill the frame. Lane fades reveal lower pictures. Use dissolves on the primary cut. Lanes composite before the edit grade and titles. The sample report numbers the primary clips first, followed by placements in author order. Its pictures list follows draw order. Each weight above the cut is that layer's opacity.
+
+On Apple platforms, AVFoundation selects the first video stream by presentation time and decodes the first audio stream if present. Source ticks count from the start of the video stream. Trims, fades and retiming apply to linked sound, resampled into the same 48 kHz stereo mix as the sequences. Speed changes alter pitch. Picture opacity and sound gain are independent. Decode uses SDR sRGB into scene-linear RGB and honors the movie's preferred orientation. Frames fill the edit raster. Simulation-only depth, motion and object mattes are unavailable for movie clips.
+
+Use the edit as the source of a PNG/EXR render or movie job to keep the composite. Animatics intentionally hold each clip's middle picture. Sequence-only EDL and OTIO conform reject these edits instead of dropping footage or lanes. From Swift use `game.editTimeline(name)` or `edit.timeline(game.cutscenes, videos: game.videos)` to resolve media. `EditPlayer.seek(to:)` moves silently. Studio keeps up to six recent simulation checkpoints with mixer and speed-ramp state, spaced two seconds apart and just after clip starts. Cold seeks and evicted ranges may still require replay from the start of an active simulation.
 
 Sound keeps playing across cuts. Each clip runs its own mix, which is warmed for 30 ticks before the clip starts, so reverb and looping emitters are already running at the first frame. Dissolves cross-fade at equal power. A hard cut overlaps the outgoing sound for one tick so the join never clicks. Fades ramp the sound with the picture.
 
@@ -189,7 +221,7 @@ Render-job items take five more fields:
 | `contactSheet` | Write one PNG tiling a frame from every shot of the sequence, or every clip of the edit. |
 | `frameRange` | Optional `[first, last]` inclusive frame numbers (relative to `firstFrame`, default `1`). Works on sequences, shots and edits (both EXR/PNG sequences and edit `.mov`/`.mp4` movies, writing only the requested frames with sample-accurate trimmed 48 kHz audio). For edits, `first <= last` and the range must lie completely inside the edit's total frames. |
 
-`output` can use `{sequence}`, `{shot}` and `{edit}`. A clip with a tick range is named after its sequence. `/`, `\` and `:` in names become `_`. `*` requires `{shot}` in `output`. Shots and edits set their own range, so `startTick` and `ticks` are refused. Edits and animatics write beauty only (no passes).
+`output` can use `{sequence}`, `{shot}` and `{edit}`. A clip with a tick range is named after its sequence. `/`, `\` and `:` in names become `_`. `*` requires `{shot}` in `output`. Shots and edits set their own range, so `startTick` and `ticks` are refused. Whole edits can write [auxiliary passes](FilmOutput.md#edit-passes) on EXR and PNG sequences. Animatics, contact sheets and movies carry beauty only.
 
 An edit takes `subTick`, `shutterSamples` and `shutterCurve` like a sequence: every clip is sampled at exact times between ticks, a dissolve mixes two moving clips at each shutter sample, and the shutter closes at a hard cut and at a cut inside a clip. `cache` then plays each clip from its sequence's cache. Animatics and contact sheets hold whole ticks. See [Simulation cache](SimulationCache.md#motion-blur).
 
@@ -214,10 +246,23 @@ The same items are available as flags. `--shot` renders one shot of `--sequence`
 `exportEdit` writes the edit as a `.edl` (CMX 3600) or `.otio` (OpenTimelineIO JSON) file that points at shot renders. `media` is the render's output pattern with `{sequence}`, `{shot}` and `{edit}`. Use the same pattern and handles as the render job. A pattern with `#` describes an image sequence, numbered from `firstFrame` (default 1).
 
 - Source timecode counts frames from the start of each render, handles included. Record timecode starts at 01:00:00:00, non-drop.
-- The EDL uses the `AX` reel with `* FROM CLIP NAME` and `* SOURCE FILE` comments. Dissolves are `D` events; fades dissolve from or to `BL`.
+- The EDL uses the `AX` reel with `* FROM CLIP NAME` and `* SOURCE FILE` comments. Dissolves use `D` events and fades dissolve from or to `BL`. Constant speeds use `M2` motion events. The EDL describes picture only.
 - The OTIO timeline has one video track. Clips reference an `ExternalReference` for movies or an `ImageSequenceReference` for frame patterns. Dissolves and fades are `SMPTE_Dissolve` transitions; a fade dissolves to or from a gap. `metadata.meridian` on each clip names its sequence and shot.
 
-Every cut, trim, transition and handle must land on a frame at the edit's `fps`. At 30 fps, that is every 2 ticks; at 24 fps, every 5; at 25, every 12. The export names the first value that does not fit. It also checks that the handles hold the material a dissolve plays after a clip's out point.
+The scene clock runs at 60 Hz. Studio stores frame `n` at the nearest tick to `n × 60 / fps`, rounding halves away from zero. Compute **absolute boundaries** before subtracting them. Adding a rounded one-frame tick count repeatedly would make the cut drift.
+
+| fps | Ticks for boundaries 0 through 5 | One frame in a duration field |
+| --- | --- | --- |
+| 24 | 0, 3, 5, 8, 10, 13 | 3 |
+| 25 | 0, 2, 5, 7, 10, 12 | 2 |
+| 30 | 0, 2, 4, 6, 8, 10 | 2 |
+| 60 | 0, 1, 2, 3, 4, 5 | 1 |
+
+At 24 fps, `start: 3, end: 5` selects the second frame. For trims, fades, dissolves and handles, encode the frame count as a duration measured from zero. A one-frame handle before tick 60 starts at tick 58 and the handle after tick 60 ends at 63. Existing tick-based scenes still load. Export reports the first off-grid boundary and a suggested tick, and checks that the media includes the outgoing dissolve tail. Match the shot render and export frame rates.
+
+OTIO places extra sounds on audio tracks with gaps for silence and separate tracks for overlaps. Audio ranges use the 48 kHz mix clock, so a source trim need not be a whole picture frame. File assets link to their resolved file URLs. The available range is the whole file and the clip range is the audible slice. An omitted duration plays to the source end or picture out, whichever comes first. Loops become repeated clips. In-memory sounds have missing media references. Gain, envelopes and fades remain in Meridian metadata. Constant picture speeds use a standard linear time warp with the record duration. Speed ramps carry the authored curve in metadata for readers that understand Meridian.
+
+[FrameConform.jsonl](../Examples/FrameConform.jsonl) exports a four-second edit with one-frame cuts and overlapping bells. The first bell starts at one second and stops at picture out. The second starts at 1.5 seconds and lasts half a second.
 
 ## Worked example: three shots and a cut of Stormwatch
 

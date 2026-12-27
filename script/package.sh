@@ -10,16 +10,19 @@
 # MERIDIAN_NOTARY_KEY      or an App Store Connect API key file, with
 #                          MERIDIAN_NOTARY_KEY_ID and MERIDIAN_NOTARY_ISSUER
 # MERIDIAN_SKIP_RECIPES    set to 1 to skip running the skill recipes
+# MERIDIAN_BIN_DIR         use products already built by the release job
+# MERIDIAN_DIST_DIR        write the local preflight to a temporary directory
 set -euo pipefail
 cd "$(dirname "$0")/.."
-root="$PWD"
+dist="$PWD/dist"
 app_only=false
 case "${1:-}" in
-    "") ;;
+    "") dist="${MERIDIAN_DIST_DIR:-$dist}" ;;
     --app-only) app_only=true ;;
     *) echo "usage: $0 [--app-only]" >&2; exit 2 ;;
 esac
 [[ "$(uname -s)" == Darwin ]] || { echo "Meridian Studio is packaged on macOS." >&2; exit 1; }
+[[ "$(uname -m)" == arm64 ]] || { echo "The package needs an Apple silicon Mac." >&2; exit 1; }
 identity="${MERIDIAN_SIGN_IDENTITY:--}"
 notary=()
 if [[ -n "${MERIDIAN_NOTARY_KEY:-}" ]]; then
@@ -29,11 +32,19 @@ elif [[ -n "${MERIDIAN_NOTARY_PROFILE:-}" ]]; then
 fi
 [[ ${#notary[@]} -eq 0 || "$identity" != - ]] || { echo "Set MERIDIAN_SIGN_IDENTITY to notarize." >&2; exit 2; }
 
+bin="${MERIDIAN_BIN_DIR:-}"
+if [[ -z "$bin" ]]; then
+    for product in meridian meridian-metal meridian-studio; do
+        swift build -c release -j 3 --product "$product" >&2
+    done
+    bin="$(swift build -c release --show-bin-path)"
+fi
 for product in meridian meridian-metal meridian-studio; do
-    swift build -c release --product "$product" >&2
+    lipo "$bin/$product" -verify_arch arm64 || { echo "Missing arm64 product: $bin/$product" >&2; exit 1; }
 done
-bin="$(swift build -c release --show-bin-path)"
-version="$("$bin/meridian" version | awk '{print $2}')"
+version="$("$bin/meridian" version)"
+[[ "$version" =~ ^meridian\ [0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Unexpected engine version: $version" >&2; exit 1; }
+version="${version#meridian }"
 for manifest in plugins/meridian/.claude-plugin/plugin.json plugins/meridian/.codex-plugin/plugin.json; do
     [[ "$(plutil -extract version raw "$manifest")" == "$version" ]] || {
         echo "$manifest does not match engine version $version" >&2
@@ -43,18 +54,19 @@ done
 # A recipe an agent copies must run on the engine it ships with.
 if [[ "${MERIDIAN_SKIP_RECIPES:-}" != 1 ]]; then MERIDIAN_BIN="$bin/meridian" script/check-skills.sh >&2; fi
 
-mkdir -p dist
-stage="$(mktemp -d "$root/dist/.meridian.XXXXXXXX")"
+mkdir -p "$dist"
+stage="$(mktemp -d "$dist/.meridian.XXXXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 name="Meridian Studio"
 contents="$stage/$name.app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Helpers" "$contents/Resources/Agents" "$contents/Resources/Docs"
 install -m 755 "$bin/meridian-studio" "$contents/MacOS/$name"
 install -m 755 "$bin/meridian" "$bin/meridian-metal" "$contents/Helpers/"
-strip -x "$contents/MacOS/$name" "$contents/Helpers/"* 2>/dev/null
+strip -x "$contents/MacOS/$name" "$contents/Helpers/"*
 cp -R .claude-plugin .agents plugins "$contents/Resources/Agents/"
 cp Docs/*.md "$contents/Resources/Docs/"
 cp LICENSE "$contents/Resources/"
+cp Sources/CUFBX/LICENSE "$contents/Resources/ufbx-LICENSE"
 find "$contents/Resources" -name .DS_Store -delete
 cat >"$contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -90,13 +102,13 @@ if [[ ${#notary[@]} -gt 0 ]]; then
 fi
 
 if $app_only; then
-    rm -rf "$root/dist/$name.app"
-    mv "$stage/$name.app" "$root/dist/$name.app"
-    echo "$root/dist/$name.app"
+    rm -rf "$dist/$name.app"
+    mv "$stage/$name.app" "$dist/$name.app"
+    echo "$dist/$name.app"
     exit 0
 fi
-archive="Meridian-$version-macos-$(uname -m).tar.gz"
-# No resource forks or extended attributes, so the archive is the same everywhere.
-COPYFILE_DISABLE=1 tar -C "$stage" --no-xattrs -czf "$root/dist/$archive" "$name.app"
-(cd "$root/dist" && shasum -a 256 "$archive" > "$archive.sha256")
-echo "$root/dist/$archive"
+archive="Meridian-$version-macos-arm64.tar.gz"
+COPYFILE_DISABLE=1 tar -C "$stage" --no-xattrs -czf "$stage/$archive" "$name.app"
+(cd "$stage" && shasum -a 256 "$archive" > "$archive.sha256")
+mv "$stage/$archive" "$stage/$archive.sha256" "$dist/"
+echo "$dist/$archive"

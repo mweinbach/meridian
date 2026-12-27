@@ -433,7 +433,7 @@ float4 pbrRasterSurface(Surface in, float3 rawBase, float metalness, float rawRo
 
     float height = max(0.0f, f.origin.y + 0.5f * in.relative.y);
     float density = max(0.0f, f.radiance.w) * exp(-height * 0.0048f);
-    float cameraDistance = length(in.relative);
+    float cameraDistance = viewDistance(in.relative,f);
     float opticalDepth = density * cameraDistance;
     float airTrans = exp(-opticalDepth);
     float mu = saturate(dot(-v, f.sun.xyz));
@@ -472,6 +472,7 @@ constant Emitters &e [[buffer(3)]], depth2d<float> emitterShadows [[texture(12)]
     return """
 
 fragment float4 \(emitters ? "surfaceLitPrincipled" : "surfacePrincipled")\(area ? "Area" : "")(Surface in [[stage_in]],
+                        \(ShaderGraph.fragmentBindings),
                         constant Frame &f [[buffer(1)]], constant Object &o [[buffer(2)]],
                         \(emitterArgs)\(area ? """
 constant AreaLights &areaLights [[buffer(5)]], depth2d<float> localShadows [[texture(14)]],
@@ -490,17 +491,18 @@ constant AreaLights &areaLights [[buffer(5)]], depth2d<float> localShadows [[tex
     if (texel.a < o.material.y) discard_fragment();
     float4 factors = o.material.z > 0 ? orm.sample(tiled, in.uv) : float4(1);
     float3 glow = max(float3(0), emissive.sample(tiled, in.uv).rgb);
-    float3 v = -unit(in.relative);
+    float3 v = -viewDirection(in.relative,f);
     float3 geom = unit(in.normal);
     float3 n = geom;
-    float rawRough = saturate(o.emission.w * factors.g);
+    GraphSurface graph = evaluateGraph(sgCode, sgImage0, sgImage1, sgImage2, sgImage3, in.uv, dot(geom,v), o.emission.w, o.color.w);
+    float rawRough = saturate(graph.rough * factors.g);
     if (o.inverseScale.w > 0) {
         float3 sample = normals.sample(tiled, in.uv).rgb * 2.0f - 1.0f;
         n = mappedNormal(in, geom, sample);
         rawRough = filteredRoughness(rawRough, sample);
     }
-    float3 rawBase = o.color.xyz * texel.rgb;
-    float metalness = saturate(o.color.w * factors.b);
+    float3 rawBase = o.color.xyz * graph.tint * texel.rgb;
+    float metalness = saturate(graph.metal * factors.b);
     float occlusion = saturate(factors.r);
     float visibility = sunlight(in.relative, n, f, shadowMap, wideShadow, 0.0f, false);\(volumes ? "\n    if (visibility > 0.0f) visibility *= volumeTransmittance(in.relative + geom * 0.001f, f.sun.xyz, 0.0f, 1e20f, volumeBatch, volumeTextures);" : "")
     uint pbrFlags = uint(o.lights.z);

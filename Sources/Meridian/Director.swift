@@ -30,8 +30,9 @@ extension Game {
             }
             try cutscene.validate(name: name, entities: entities, assets: assets, lights: environment.lights.count,
                                   presets: environmentPresets)
+            try Self.validateColliderControls(cutscene.tracks ?? [], ragdolls: ragdolls)
             try validateEdits(replacing: name, with: cutscene)
-        } else if edits.values.contains(where: { $0.clips.contains { $0.sequence == name } }) {
+        } else if edits.values.contains(where: { $0.pictureClips.contains { $0.sequence == name } }) {
             throw TrackError("An edit uses sequence \(name); remove its clips first")
         } else if mission?.steps.contains(where: { $0.cutscene == name }) == true ||
                     triggers.values.contains(where: { $0.enter?.cutscene == name || $0.exit?.cutscene == name }) {
@@ -58,6 +59,7 @@ extension Game {
     func beginPlayback(_ name: String, at tick: Int = 0) {
         let old = activeCutscene
         playback = CutscenePlayback(name: name, tick: tick, paused: false)
+        placeKeyedColliders(affecting: (old?.tracks ?? []) + (activeCutscene?.tracks ?? []))
         placeCostumes(after: old, before: activeCutscene)
         soundRevision &+= 1
     }
@@ -69,6 +71,7 @@ extension Game {
         }
         if playback?.tick != tick {
             playback?.tick = tick
+            placeKeyedColliders(affecting: shot.tracks ?? [])
             placeCostumes(after: shot, before: nil)
         }
         soundRevision &+= 1
@@ -79,6 +82,7 @@ extension Game {
     public func stopCutscene() {
         let old = activeCutscene
         playback = nil
+        placeKeyedColliders(affecting: old?.tracks ?? [])
         placeCostumes(after: old, before: nil)
     }
 
@@ -145,8 +149,9 @@ extension Game {
         }
     }
 
-    /// Resolve staging through parents and joint attachments. Gameplay queries
-    /// continue to use worldEntity, independent of temporary visual blocking.
+    /// Resolve staging through parents and joint attachments. Keyed rigid
+    /// poses already live in the fixed-step scene. Released curves must leave
+    /// the simulated transform intact while visual channels keep playing.
     public func presentedEntity(_ id: String) -> Entity? {
         guard let entity = entities[id] else { return nil }
         // Property tracks and drivers can move an ancestor, so take the posed path for them.
@@ -200,6 +205,9 @@ extension Game {
         eye.yaw = interpolateAngle(eye.yaw, end.yaw, t)
         eye.pitch += (end.pitch - eye.pitch) * t
         eye.fovY += (end.fovY - eye.fovY) * t
+        if let height = eye.orthographicHeight, let next = end.orthographicHeight {
+            eye.orthographicHeight = height + (next - height) * t
+        }
         if var lens = eye.lens, let other = end.lens {
             // Rack focus in diopters. Linear distance would spend most of
             // the shot near infinity and snap through the foreground.

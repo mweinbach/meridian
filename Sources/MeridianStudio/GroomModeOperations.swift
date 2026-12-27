@@ -166,7 +166,7 @@ extension Editor {
     private func groomLocalRay(_ p: V2, view: ViewRays, entity id: String) -> (origin: V3, direction: V3)? {
         guard let pose = Pose.world(id, in: game.entities) else { return nil }
         let inverse = pose.rotation.transposed
-        let origin = V3(inverse(view.camera.position - pose.position) / pose.scale)
+        let origin = V3(inverse(view.origin(p) - pose.position) / pose.scale)
         let direction = normalized(V3(inverse(view.ray(p)) / pose.scale))
         guard direction != .zero else { return nil }
         return (origin, direction)
@@ -186,7 +186,10 @@ extension Editor {
         let distance = Float(2.24 * max(1, Double(h) / Double(w)))
         let cam = Camera(yaw: yaw, pitch: pitch, fovY: 0.56)
         let target = localEye + cam.forward * distance
-        let iv = InspectionView(yaw: yaw, pitch: pitch, target: target, size: 1, zoom: 1, width: w, height: h)
+        let scale = V3(inverse(D3(view.camera.up)) / pose.scale)
+        let span = view.camera.orthographicHeight.map { $0 * length(scale) }
+        let iv = InspectionView(yaw: yaw, pitch: pitch, target: target, size: 1, zoom: 1,
+                                width: w, height: h, orthographicHeight: span)
         return (try? iv.validate()) != nil ? iv : nil
     }
 

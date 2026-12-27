@@ -69,7 +69,8 @@ enum Shader {
         transformVertex();
         float z = dot(p,frame[2].xyz), a = frame[2].w, b = frame[3].w;
         gl_Position = vec4(dot(p,frame[0].xyz)/frame[0].w, dot(p,frame[1].xyz)/frame[1].w,
-                           ((a+b)*z-2.0*a*b)/(b-a), z);
+                           frame[194].w > 0.0 ? (2.0*z-a-b)/(b-a) : ((a+b)*z-2.0*a*b)/(b-a),
+                           frame[194].w > 0.0 ? 1.0 : z);
     }
     """
 
@@ -94,9 +95,9 @@ enum Shader {
         vec3 width = rotation*(spanSide.xyz*scale);
         strandTangent = unit(cross(n,width));
         vec3 right = frame[0].xyz, up = frame[1].xyz, forward = frame[2].xyz;
-        float z = dot(p,forward), a = frame[2].w, b = frame[3].w, d = max(z,a);
+        float z = dot(p,forward), a = frame[2].w, b = frame[3].w, d = frame[194].w > 0.0 ? 1.0 : max(z,a);
         vec2 xy = vec2(dot(p,right),dot(p,up));
-        vec2 axis = vec2(dot(strandTangent,right),dot(strandTangent,up)) - xy*(dot(strandTangent,forward)/d);
+        vec2 axis = vec2(dot(strandTangent,right),dot(strandTangent,up)) - xy*(frame[194].w > 0.0 ? 0.0 : dot(strandTangent,forward)/d);
         vec2 side = vec2(-axis.y,axis.x)*inversesqrt(max(dot(axis,axis),1e-16));
         float radius = .25*length(width)/(d*frame[1].w*frame[10].y);
         float coc = min(22.0,object[5].w*abs(1.0-object[6].w/d));
@@ -106,10 +107,11 @@ enum Shader {
         vPerPixel = meters > 0.0 ? (2.0*d*frame[1].w*frame[10].y)/max(meters*length(axis),1e-8) : 0.0;
         float offset = (spanSide.w-4.0*repeatUnits)*(radius+support);
         vec2 projected = xy/vec2(frame[0].w,frame[1].w) + side*(2.0*offset*d)*frame[10].xy;
-        gl_Position = vec4(projected,((a+b)*z-2.0*a*b)/(b-a),z);
+        gl_Position = vec4(projected,frame[194].w > 0.0 ? (2.0*z-a-b)/(b-a) : ((a+b)*z-2.0*a*b)/(b-a),
+                           frame[194].w > 0.0 ? 1.0 : z);
         // ES 3.0 has no noperspective qualifier. Cancel perspective correction
         // with clip W here and gl_FragCoord.w in the fragment shader.
-        strandFilter = vec2(offset,radius)*(z/support);
+        strandFilter = vec2(offset,radius)*(gl_Position.w/support);
     }
     """
 
@@ -240,7 +242,7 @@ enum Shader {
     void main() {
         vec2 ndc = uv*2.0-1.0;
         vec3 d = frame[2].xyz + frame[0].xyz*frame[0].w*ndc.x + frame[1].xyz*frame[1].w*ndc.y;
-        vec3 ray = normalize(d);
+        vec3 ray = frame[194].w > 0.0 ? frame[2].xyz : normalize(d);
         color = vec4(min(vec3(65504), atmosphere(ray) + scatteredLight(ray, 1e20)), 65504.0);
     }
     """
@@ -248,7 +250,10 @@ enum Shader {
     private static let localLights = atmosphere + """
 
     in vec3 p, n;
-    float logDepth() { return log2(1.0+dot(p,frame[2].xyz))/frame[10].z; }
+    float logDepth() {
+        float depth = dot(p,frame[2].xyz);
+        return frame[194].w > 0.0 ? (depth-frame[2].w)/(frame[3].w-frame[2].w) : log2(1.0+depth)/frame[10].z;
+    }
     uint tileLights() {
         vec2 st = gl_FragCoord.xy * frame[10].xy;
         ivec2 cell = min(ivec2(15,8),ivec2(vec2(st.x,1.0-st.y)*vec2(16,9)));
@@ -440,7 +445,7 @@ enum Shader {
         float density = max(0.0,frame[4].w);
         if (probeGain.w >= 0.0 || storm.x > 0.0)
             density *= exp(-.0048*max(0.0,frame[5].y+.5*p.y));
-        float distance = length(p), transmittance = exp(-density*distance);
+        float distance = frame[194].w > 0.0 ? dot(p,frame[2].xyz) : length(p), transmittance = exp(-density*distance);
         float z = clamp(dot(p,frame[2].xyz),0.0001,65504.0);
         vec3 haze = probeGain.w >= 0.0 ? probeSky(-V,5.0) : sky(-V);
         if (probeGain.w >= 0.0 && frame[186].w > 0.0 && transmittance < .92)
@@ -458,7 +463,7 @@ enum Shader {
     }
     """
 
-    static let material = lighting + """
+    static let material = lighting + ShaderGraph.glsl + """
 
     uniform sampler2D irradiance;
     vec3 tracedAmbient(vec3 ambient, vec3 normal) {
@@ -552,7 +557,7 @@ enum Shader {
         }
     }
     void main() {
-        vec3 V = -unit(p), geometric = unit(n);
+        vec3 V = frame[194].w > 0.0 ? -frame[2].xyz : -unit(p), geometric = unit(n);
         bool foliage = object[4].x == 3.0;
         if ((foliage || object[4].x == 5.0 || object[4].x == 7.0) && dot(geometric,V)<0.0) geometric = -geometric;
         vec3 N = geometric;
@@ -564,8 +569,9 @@ enum Shader {
         vec4 texel = texture(albedo,uv);
         vec4 factors = texture(orm,uv);
         #endif
-        vec3 base = texel.rgb;
-        float metal = sat(object[2].a*factors.b), rough = object[3].a*factors.g;
+        GraphSurface graph = evaluateGraph(uv, dot(geometric,V), object[3].a, object[2].a);
+        vec3 base = texel.rgb * graph.tint;
+        float metal = sat(graph.metal*factors.b), rough = graph.rough*factors.g;
         if (object[4].x == 1.0) terrain(base,N,rough);
         else if (object[4].z > .5) {
             vec3 m = texture(normalMap,uv).rgb*2.0-1.0;
@@ -595,7 +601,7 @@ enum Shader {
             }
         }
         if (object[4].x == 4.0 && frame[180].w > 0.0 && factors.a > 0.0) {
-            float raw = clamp(object[3].a*factors.g,.05,1.0);
+            float raw = clamp(graph.rough*factors.g,.05,1.0);
             profile = makeSkinFilm(vec3(frame[180].xy,wet), factors.b, raw, geometric.y);
             metal *= 1.0 - sat(factors.a);
             film *= 1.0 - sat(factors.a);
@@ -675,11 +681,12 @@ enum Shader {
 
     uniform sampler2D opaqueColor, opaqueDepth;
     float opaqueZ(vec2 st) {
-        return exp2(texture(opaqueDepth,st).r*frame[10].z)-1.0;
+        float depth = texture(opaqueDepth,st).r;
+        return frame[194].w > 0.0 ? mix(frame[2].w,frame[3].w,depth) : exp2(depth*frame[10].z)-1.0;
     }
     vec2 project(vec3 point) {
         vec2 plane = vec2(dot(point,frame[0].xyz)/frame[0].w,dot(point,frame[1].xyz)/frame[1].w);
-        return .5 + .5*plane/max(.0001,dot(point,frame[2].xyz));
+        return .5 + .5*plane/(frame[194].w > 0.0 ? 1.0 : max(.0001,dot(point,frame[2].xyz)));
     }
     """
 
@@ -701,7 +708,7 @@ enum Shader {
     void main() {
         if (frame[6].x > .5 && p.y+frame[10].w < 0.0) discard;
         if (object[4].w < 0.0 && logDepth() < texelFetch(opaqueDepth,ivec2(gl_FragCoord.xy),0).r) discard;
-        vec3 V = -unit(p), N = unit(n);
+        vec3 V = frame[194].w > 0.0 ? -frame[2].xyz : -unit(p), N = unit(n);
         if (dot(N,V) < 0.0) N = -N;
         vec3 R = reflect(-V,N);
         float day = smoothstep(0.0,.4,frame[3].y);
@@ -717,7 +724,7 @@ enum Shader {
         }
         vec3 world = p + vec3(frame[5].x,frame[10].w,frame[5].z);
         float z = dot(p,frame[2].xyz);
-        float pixel = 2.0*frame[1].w*frame[10].y*z;
+        float pixel = 2.0*frame[1].w*frame[10].y*(frame[194].w > 0.0 ? 1.0 : z);
         vec4 layer = whitewaterResponse(world,N,uv,object[2].rgb,object[3].a,V,frame[3].xyz,key,
                                         ambient,env,nearby,frame[189].w,pixel);
         ivec2 size = textureSize(contactDepth,0);
@@ -764,7 +771,7 @@ enum Shader {
         return sum/weight;
     }
     void main() {
-        vec3 V = -unit(p), geometric = unit(n);
+        vec3 V = frame[194].w > 0.0 ? -frame[2].xyz : -unit(p), geometric = unit(n);
         if (dot(geometric,V) < 0.0) geometric = -geometric;
         vec3 N = geometric;
         vec4 texel = texture(albedo,uv), factors = texture(orm,uv);
@@ -811,7 +818,7 @@ enum Shader {
 
     in vec4 liquidData;
     void main() {
-        vec3 V = -unit(p), N = unit(n);
+        vec3 V = frame[194].w > 0.0 ? -frame[2].xyz : -unit(p), N = unit(n);
         if (dot(N,V) < 0.0) N = -N;
         vec2 flow = uv;
         vec3 base = object[2].rgb;
@@ -982,7 +989,7 @@ enum Shader {
         \(meridianOceanDetail.replacingOccurrences(of: "float2", with: "vec2")
             .replacingOccurrences(of: "float3", with: "vec3").replacingOccurrences(of: "float4", with: "vec4")
             .replacingOccurrences(of: "saturate(", with: "sat("))
-        vec3 V = -unit(p), N = waterN;
+        vec3 V = frame[194].w > 0.0 ? -frame[2].xyz : -unit(p), N = waterN;
         vec3 result;
         if (spectral) {
             #define OCEAN_SKY(r) (probeGain.w >= 0.0 ? probeSky(r,2.45)*probeOptions.z : sky(r))
@@ -1026,7 +1033,7 @@ enum Shader {
     void main() {
         if (sea.x > 0.0) { ocean(); return; }
         float crest;
-        vec3 V = -unit(p), N = waves(uv,crest);
+        vec3 V = frame[194].w > 0.0 ? -frame[2].xyz : -unit(p), N = waves(uv,crest);
         vec4 texel = texture(albedo,uv+frame[189].w*vec2(.003,.007));
         vec3 factors = texture(orm,uv).rgb;
         if (texel.a < object[4].y) discard;

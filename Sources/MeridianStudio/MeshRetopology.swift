@@ -198,7 +198,7 @@ extension MeshEditInput {
     private func objectRay(_ p: V2, view: ViewRays) -> (origin: V3, direction: V3)? {
         guard let pose = editor.meshPose else { return nil }
         let inverse = pose.rotation.transposed
-        let origin = V3(inverse(view.camera.position - pose.position) / pose.scale)
+        let origin = V3(inverse(view.origin(p) - pose.position) / pose.scale)
         let direction = V3(inverse(view.ray(p)) / pose.scale)
         guard length(direction) > 0 else { return nil }
         return (origin, normalized(direction))

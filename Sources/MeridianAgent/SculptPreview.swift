@@ -18,7 +18,7 @@ extension Catalog {
         "show": "mask darkens held vertices, groups colours each face group. Not with difference",
         "landmarks": "false leaves the landmarks' crosses and names off the picture, default true",
         "exposure": "exposure offset in stops, default 0", "backend": "software (default) or metal",
-        "hiddenGroups": "face groups to hide in this picture (default the session's hidden groups)",
+        "hiddenGroups": "face groups to hide in this picture (default the sculpt's saved hidden groups)",
         "png": "also write the image to this .png path",
     ])
 }
@@ -52,7 +52,6 @@ struct SculptPreviewReport: Encodable {
 final class SculptDesk {
     var pictures: [String: [PreviewPicture]] = [:]
     var histories: [String: SculptHistory] = [:]
-    var hidden: [String: Set<Int32>] = [:]
 }
 
 extension AgentSession {
@@ -92,7 +91,7 @@ extension AgentSession {
                 difference = sculpt.difference(since: before)
             }
             let tints = difference?.tints ?? (show == "mask" ? sculpt.maskTints() : show == "groups" ? sculpt.groupTints() : nil)
-            var hiding = sculptDesk.hidden[name] ?? []
+            var hiding = notes.hiddenGroups
             if p.fields["hiddenGroups"] != nil {
                 hiding = Set(try p.array("hiddenGroups").enumerated().map { i, item in
                     guard case .integer(let v) = item, v >= 0 else {

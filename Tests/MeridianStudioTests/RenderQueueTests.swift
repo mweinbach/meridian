@@ -12,6 +12,25 @@ final class RenderQueueTests: XCTestCase {
         return url
     }
 
+    func testWholeEditKeepsSelectedPassesForFrameSequences() throws {
+        var draft = RenderDraft(sequence: "Intro", folder: try folder())
+        draft.cut.source = .edit("Cut")
+        draft.renderer = .software
+        draft.output = .exr
+        draft.passes = [.object, .depth]
+        XCTAssertTrue(draft.supportsPasses)
+        XCTAssertNil(draft.problem)
+        XCTAssertEqual(try draft.item().plan().passes, [.depth, .object])
+        draft.output = .png
+        XCTAssertTrue(try draft.item().plan().passFiles)
+        draft.cut.animatic = true
+        XCTAssertFalse(draft.supportsPasses)
+        XCTAssertNil(draft.item().passes)
+        draft.cut.animatic = false
+        draft.cut.source = .shot("wide")
+        XCTAssertEqual(try draft.item().plan().passes, [.depth, .object])
+    }
+
     func testDraftBuildsCoreItemsAndReportsCoreMessages() throws {
         var draft = RenderDraft(sequence: "Intro", folder: URL(fileURLWithPath: "/tmp/out"))
         draft.name = "Intro"

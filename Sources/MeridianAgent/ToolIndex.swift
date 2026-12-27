@@ -25,12 +25,13 @@ struct ToolIndex {
 
     /// Operations that only read. Agents can run these without asking.
     static let readOnly: Set<String> = [
+        "libraryEntities", "assetLinks",
         find, "schema", "projectOverview", "projectFiles", "sceneGraph", "inspect", "world", "presented", "assetInfo", "readScript",
         "workBoard", "animatable", "acousticPath", "acoustics", "basinReport", "basinSample", "bodyReport", "cacheSample", "cacheStatus",
         "cast", "castRay", "castShape", "clothReport", "fontInfo", "colliderReport", "deformableReport", "findPath", "fluidContact", "formNodes",
         "ground", "inspectMesh", "jointPosition", "jointReport", "joints", "liquidReport", "oceanHit", "oceanSample", "oceanSurvey",
         "oceanVolumeReport", "oceanVolumeSample", "overlapShape", "physicsIslands", "pick", "ragdollPreset", "sampleEdit", "sampleTrack",
-        "shapeDependencies", "shapeTopology", "shotReport", "surfaceHit", "terrainPoint", "vibrationReport", "weatherReport",
+        "shapeDependencies", "shapeTopology", "geometryInfo", "shotReport", "surfaceHit", "terrainPoint", "vibrationReport", "weatherReport",
         "paintInfo", "retopologyInfo", "sculptProbe", "sampleForceField", "sampleMotionPath", "smokeReport", "smokeSample", "particleReport", "listAreaLights", "listDrivers", "evaluateDrivers", "listCollections", "gradeReport", "inspectLUT",
     ]
     /// Operations that change the open scene or add files. Nothing already

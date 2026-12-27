@@ -13,11 +13,14 @@ public struct InspectionView: Codable, Sendable, Equatable {
     public var size: Float
     /// Narrows the lens and never moves the eye, so a close look stays outside the object. 0.25...50.
     public var zoom: Float
+    /// Vertical span in object space, before zoom. Omit for a perspective preview.
+    public var orthographicHeight: Float?
     /// Output pixels.
     public var width, height: Int
 
     public init(yaw: Float = 0.26, pitch: Float = -0.065, target: V3, size: Float, zoom: Float = 1,
-                width: Int = 640, height: Int = 640) {
+                width: Int = 640, height: Int = 640, orthographicHeight: Float? = nil) {
+        self.orthographicHeight = orthographicHeight
         self.yaw = yaw
         self.pitch = pitch
         self.target = target
@@ -69,6 +72,7 @@ public struct InspectionView: Codable, Sendable, Equatable {
         let fov: Float = 0.56, distance = 2.24 * max(1, Double(height) / Double(width))
         var camera = Camera(yaw: yaw, pitch: pitch, fovY: zoom == 1 ? fov : 2 * atanf(tanf(fov * 0.5) / zoom),
                             near: 0.01, far: Float(max(100, distance * 4)))
+        camera.orthographicHeight = orthographicHeight.map { $0 / size / zoom }
         camera.position = -D3(camera.forward) * distance
         return camera
     }
@@ -83,14 +87,15 @@ public struct InspectionView: Codable, Sendable, Equatable {
 
     /// The object-space ray through a place in the picture: [0, 0] is the top left corner, [1, 1] the bottom right.
     public func ray(through uv: V2) -> (origin: V3, direction: V3) {
-        (eye, camera.ray(through: uv, aspect: aspect))
+        let ray = camera.viewRay(through: uv, aspect: aspect)
+        return (eye + ray.origin * size, ray.direction)
     }
 
     /// Where an object-space point appears, and its depth from the eye in meters. Nil behind the eye.
     public func project(_ point: V3) -> (uv: V2, depth: Float)? {
         let camera = camera, offset = point - eye, depth = dot(offset, camera.forward)
         guard depth > 0 else { return nil }
-        let extent = tanf(camera.fovY * 0.5) * depth
+        let extent = camera.isOrthographic ? camera.verticalExtent * size : camera.verticalExtent * depth
         return (V2(0.5 + dot(offset, camera.right) / (2 * extent * aspect), 0.5 - dot(offset, camera.up) / (2 * extent)), depth)
     }
 }

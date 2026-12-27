@@ -6,7 +6,14 @@ import Foundation
 package struct MovieShutter {
     let ticks, fps: Int
     let degrees: Double
-    var frames: Int { (ticks * fps + 59) / 60 }
+    // Edits and shot renders may end on a projected frame boundary (e.g.
+    // one 24 fps frame ends at tick 3). Gameplay captures retain their
+    // original coverage of every simulation tick.
+    var frameAligned = false
+    var frames: Int {
+        if frameAligned, let count = EditFrameGrid(fps).boundary(ticks) { return count }
+        return (ticks * fps + 59) / 60
+    }
 
     struct Unsupported: LocalizedError, CustomStringConvertible {
         let fps: Int
@@ -40,7 +47,7 @@ package struct MovieShutter {
 
     subscript(frame: Int) -> Window {
         if degrees == 0 {
-            let tick = frame * 60 / fps
+            let tick = frameAligned ? EditFrameGrid(fps).tick(frame) : frame * 60 / fps
             return Window(first: tick, last: tick, open: 0, close: 0)
         }
         // Compute both endpoints from the frame number so 24/25 fps cadence

@@ -78,7 +78,7 @@ enum OpenVDBExport {
     private struct LeafNode {
         let bit4: Int
         var valueMask: [UInt64] // 8 words = 512 bits
-        var values: [UInt32]    // 512 Float bit patterns in OpenVDB Z-fastest order
+        let origin: Int         // First cell in the original X-fastest grid
     }
 
     private struct InternalNode4 {
@@ -137,7 +137,6 @@ enum OpenVDBExport {
                         let z0 = lz << 3
                         let z1 = min(nz, z0 + 8)
                         var mask = [UInt64](repeating: 0, count: 8)
-                        var voxels = [UInt32](repeating: 0, count: 512)
                         var leafActive = 0
                         for x in x0..<x1 {
                             let dx = (x & 7) << 6
@@ -149,7 +148,6 @@ enum OpenVDBExport {
                                     guard raw.isFinite && raw != 0 else { continue }
                                     let off = dxy | (z & 7)
                                     mask[off >> 6] |= UInt64(1) << (off & 63)
-                                    voxels[off] = raw.bitPattern
                                     leafActive += 1
                                     let ix = Int32(x), iy = Int32(y), iz = Int32(z)
                                     if ix < minX { minX = ix }; if ix > maxX { maxX = ix }
@@ -165,7 +163,7 @@ enum OpenVDBExport {
                         let bit5 = (((x0 >> 7) & 31) << 10) | (((y0 >> 7) & 31) << 5) | ((z0 >> 7) & 31)
                         let bit4 = ((lx & 15) << 8) | ((ly & 15) << 4) | (lz & 15)
                         grouped[rKey, default: [:]][bit5, default: []].append(
-                            LeafNode(bit4: bit4, valueMask: mask, values: voxels)
+                            LeafNode(bit4: bit4, valueMask: mask, origin: z0 * strideZ + y0 * nx + x0)
                         )
                     }
                 }
@@ -282,7 +280,13 @@ enum OpenVDBExport {
             totalLeaves += t.leafCount
         }
         var out: [UInt8] = []
-        out.reserveCapacity(128 + grids.count * 4096 + totalLeaves * 2176)
+        // Reserve topology too. Crossing axis 128 can add seven more internal
+        // nodes per grid, and even a single leaf requires a complete root child.
+        let roots = trees.reduce(0) { $0 + $1.nodes5.count }
+        let children = trees.reduce(0) { sum, tree in
+            sum + tree.nodes5.reduce(0) { $0 + $1.children.count }
+        }
+        out.reserveCapacity(128 + grids.count * 4096 + roots * 139_276 + children * 17_408 + totalLeaves * 2176)
 
         // File header (57 bytes): magic(8), fileVersion(4), libMajor(4), libMinor(4), hasGridOffsets(1), uuid(36).
         out.append(contentsOf: magic)
@@ -353,7 +357,18 @@ enum OpenVDBExport {
                 for n4 in n5.children {
                     for leaf in n4.leaves {
                         for w in leaf.valueMask { out.appendLE(w) }
-                        for bits in leaf.values { out.appendLE(bits) }
+                        // Gather from the original array in OpenVDB Z-fastest order.
+                        // Only active offsets are in bounds on partial edge leaves.
+                        for (x, mask) in leaf.valueMask.enumerated() {
+                            for yz in 0..<64 {
+                                if mask & (UInt64(1) << yz) == 0 {
+                                    out.appendLE(UInt32(0))
+                                } else {
+                                    let index = leaf.origin + x + (yz >> 3) * nx + (yz & 7) * nx * ny
+                                    out.appendLE(grid.values[index].bitPattern)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -368,20 +383,6 @@ enum OpenVDBExport {
     }
 }
 
-extension SmokeGridState {
-    /// Encode `density`, `temperature`, and optionally `fuel` as an uncompressed OpenVDB v224 file.
-    func encodeOpenVDB(includeFuel: Bool, affineMatrix: [Double]) -> OpenVDBExport.Encoded {
-        var inputs: [OpenVDBExport.GridInput] = [
-            .init(name: "density", values: density),
-            .init(name: "temperature", values: temperature)
-        ]
-        if includeFuel || fuel.contains(where: { $0.isFinite && $0 != 0 }) {
-            inputs.append(.init(name: "fuel", values: fuel))
-        }
-        return OpenVDBExport.encode(grids: inputs, nx: nx, ny: ny, nz: nz, affineMatrix: affineMatrix)
-    }
-}
-
 extension Game {
     func encodeSmokeVDB(entity id: String, localSpace: Bool) throws -> (encoded: OpenVDBExport.Encoded, resolution: [Int]) {
         guard let raw = entities[id] else {
@@ -391,15 +392,19 @@ extension Game {
               let settings = world.smokeVolume ?? raw.smokeVolume else {
             throw SceneError.invalidEntity(id, reason: "does not have a smokeVolume")
         }
-        var state: SmokeGridState
+        // Static fog needs only the density field. An absent plane is an empty
+        // sparse tree, so exporting a domain never instantiates a solver.
+        let state: SmokeGridState?
         if let live = smokeStates[id], live.nx == settings.nx, live.ny == settings.ny, live.nz == settings.nz {
             state = live
         } else {
-            state = SmokeGridState(nx: settings.nx, ny: settings.ny, nz: settings.nz)
+            state = nil
         }
+        let nx = settings.nx, ny = settings.ny, nz = settings.nz
+        var density = state?.density ?? []
         let ambient = settings.resolvedAmbientDensity
         if ambient > 0 {
-            let nx = settings.nx, ny = settings.ny, nz = settings.nz
+            if density.isEmpty { density = [Float](repeating: 0, count: settings.cellCount) }
             let amt = settings.resolvedNoiseAmount
             let ns = settings.resolvedNoiseScale
             let strideZ = nx * ny
@@ -414,20 +419,28 @@ extension Game {
                             let rawN = SmokeNoise.fbm3D(u * ns, v * ns, w * ns)
                             let nt = saturate((rawN - 0.28) / 0.44)
                             let n = nt * nt * (3.0 - 2.0 * nt)
-                            state.density[row + i] += ambient * ((1.0 - amt) + amt * n)
+                            density[row + i] += ambient * ((1.0 - amt) + amt * n)
                         } else {
-                            state.density[row + i] += ambient
+                            density[row + i] += ambient
                         }
                     }
                 }
             }
         }
+        var inputs: [OpenVDBExport.GridInput] = [
+            .init(name: "density", values: density),
+            .init(name: "temperature", values: state?.temperature ?? [])
+        ]
+        let fuel = state?.fuel ?? []
+        if settings.kind != .smoke || fuel.contains(where: { $0.isFinite && $0 != 0 }) {
+            inputs.append(.init(name: "fuel", values: fuel))
+        }
         let matrix = localSpace
-            ? OpenVDBExport.localAffineMatrix(nx: state.nx, ny: state.ny, nz: state.nz)
+            ? OpenVDBExport.localAffineMatrix(nx: nx, ny: ny, nz: nz)
             : OpenVDBExport.worldAffineMatrix(position: world.position, basis: Basis(world), scale: world.scale,
-                                              nx: state.nx, ny: state.ny, nz: state.nz)
-        let encoded = state.encodeOpenVDB(includeFuel: settings.kind != .smoke, affineMatrix: matrix)
-        return (encoded, [state.nx, state.ny, state.nz])
+                                              nx: nx, ny: ny, nz: nz)
+        let encoded = OpenVDBExport.encode(grids: inputs, nx: nx, ny: ny, nz: nz, affineMatrix: matrix)
+        return (encoded, settings.resolution)
     }
 
     /// Export a `SmokeVolume` entity's voxel grids to an uncompressed OpenVDB v224 `.vdb` file

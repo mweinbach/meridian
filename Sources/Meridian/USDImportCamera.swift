@@ -16,7 +16,12 @@ extension USDImportPlan {
         let gate = (source.value(prim, "verticalAperture", at: time)?.number ?? 15.2908) * k
         let focal = (source.value(prim, "focalLength", at: time)?.number ?? 50) * k
         var rig = CameraRig(focalLength: Float(focal), sensorHeightMM: Float(gate))
-        if let stop = source.value(prim, "fStop", at: time)?.number, stop > 0 {
+        if source.value(prim, "projection")?.text == "orthographic" {
+            // USD aperture is in tenths of a stage unit. It is the world span
+            // for an orthographic camera, independent of the lens convention.
+            let aperture = source.value(prim, "verticalAperture", at: time)?.number ?? 15.2908
+            rig = CameraRig(orthographicHeight: Float(aperture * source.metersPerUnit * 0.1))
+        } else if let stop = source.value(prim, "fStop", at: time)?.number, stop > 0 {
             rig.fStop = Float(stop)
             if let focus = source.value(prim, "focusDistance", at: time)?.number, focus > 0 {
                 rig.focusDistance = Float(focus * source.metersPerUnit)
@@ -36,9 +41,6 @@ extension USDImportPlan {
             return nil
         }
         var rig = rig(prim)
-        if source.value(prim, "projection")?.text == "orthographic" {
-            report.warnings.append("\(prim.path): orthographic camera imported as perspective")
-        }
         if let problem = rig.problem {
             // Keep the field of view; drop lens settings Meridian cannot hold.
             let fov = min(3.13, max(0.01, rig.verticalFieldOfView.isFinite ? rig.verticalFieldOfView : 1.05))

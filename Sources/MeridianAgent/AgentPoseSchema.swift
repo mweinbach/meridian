@@ -33,7 +33,8 @@ extension MCPServer {
         case ("poseClip", "morphs"): return list("morphCurve", max: PoseClip.maximumMorphs)
         case ("poseClip", "rootMotion"): return object("rootMotion")
         case ("poseStack", "layers"): return list("poseLayer", max: PoseStack.maximumLayers)
-        case ("poseStack", "joints"): return list("jointTrack", max: PoseStack.maximumJointTracks)
+        case ("poseStack", "bake"): return object("poseBake")
+        case ("poseStack", "joints"), ("poseBake", "joints"): return list("jointTrack", max: PoseStack.maximumJointTracks)
         case ("poseStack", "constraints"): return list("poseConstraint", max: PoseStack.maximumConstraints)
         case ("poseConstraint", "limits"): return list("jointLimit", max: PoseClip.maximumJoints)
         case ("poseLayer", "mask"): return object("poseMask")
@@ -93,7 +94,10 @@ extension MCPServer {
         case ("poseMask", "weights"): return ["type": .string("object"), "additionalProperties": .object(number(0, 1))]
         case ("poseLayer", "speed"): return number(-16, 16)
         case ("poseLayer", "offset"): return number(-1e6, 1e6)
-        case ("poseLayer", "start"): return number(-1e9, 1e9, integer: true)
+        case ("poseLayer", "start"), ("poseLayer", "inTick"), ("poseLayer", "outTick"): return number(-1e9, 1e9, integer: true)
+        case ("poseLayer", "trimFrom"), ("poseLayer", "trimTo"): return number(0, 1e9)
+        case ("poseLayer", "blendIn"), ("poseLayer", "blendOut"): return number(0, 2e9, integer: true)
+        case ("poseLayer", "muted"): return boolean
         case ("poseTolerance", _): return number(0, 1)
         case ("jointKey", "rotation"): return vector(-PoseClip.rotationLimit, PoseClip.rotationLimit)
         case ("jointKey", "translation"): return vector(-PoseClip.translationLimit, PoseClip.translationLimit)

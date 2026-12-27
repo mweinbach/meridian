@@ -213,8 +213,8 @@ float4 modelingFacing(texture2d<float> guide, float4 here, int2 at, int2 step, f
     // A neighbour much nearer or farther is another surface.
     return there.w > 0 && abs(there.z - here.z) <= limit ? there : here;
 }
-float modelingBend(texture2d<float> guide, float4 here, int2 at, int r, float rowStep) {
-    float limit = 8 * float(r) * here.z * rowStep;
+float modelingBend(texture2d<float> guide, float4 here, int2 at, int r, float rowStep, bool ortho) {
+    float limit = 8 * float(r) * (ortho ? 1.0f : here.z) * rowStep;
     return (modelingFacing(guide, here, at, int2(r, 0), limit).x - modelingFacing(guide, here, at, int2(-r, 0), limit).x)
          + (modelingFacing(guide, here, at, int2(0, -r), limit).y - modelingFacing(guide, here, at, int2(0, r), limit).y);
 }
@@ -235,7 +235,7 @@ fragment float4 modeling(ModelingSurface in [[stage_in]], bool front [[front_fac
     uint flags = uint(m.mode.z);
     int shading = int(m.mode.x);
     float gain = m.tone.x, headroom = m.tone.y;
-    float3 p = in.relative, direction = unit(p), soft = unit(in.normal);
+    float3 p = in.relative, direction = viewDirection(p,f), soft = unit(in.normal);
     float depth = dot(p, f.forward.xyz), rowStep = 2 * f.up.w * f.viewport.y;
     // Every derivative is taken before a branch.
     float3 px = dfdx(p), py = dfdy(p), sx = dfdx(share), sy = dfdy(share);
@@ -260,8 +260,8 @@ fragment float4 modeling(ModelingSurface in [[stage_in]], bool front [[front_fac
     if (m.mode.y > 0) {
         int2 at = int2(in.clip.xy);
         float4 here = guide.read(uint2(at));
-        float bend = here.w > 0 ? 0.5f * (modelingBend(guide, here, at, int(m.counts.z), rowStep)
-                                           + modelingBend(guide, here, at, int(m.counts.w), rowStep)) : 0;
+        float bend = here.w > 0 ? 0.5f * (modelingBend(guide, here, at, int(m.counts.z), rowStep, parallelView(f))
+                                           + modelingBend(guide, here, at, int(m.counts.w), rowStep, parallelView(f))) : 0;
         float crease = smoothstep(0.03f, 0.5f, -bend), ridge = smoothstep(0.03f, 0.5f, bend);
         color = mix(color, color * 0.25f, saturate(0.6f * m.mode.y * crease));
         color = mix(color, color * 1.45f + 0.06f, saturate(0.4f * m.mode.y * ridge));
@@ -285,7 +285,7 @@ fragment float4 modeling(ModelingSurface in [[stage_in]], bool front [[front_fac
         color = mix(color, mix(color * 0.12f, color + (1 - color) * 0.6f, pale), ink);
     }
 
-    float pixel = depth * rowStep;
+    float pixel = cameraW(depth,f) * rowStep;
     uint ringMask = uint(m.tone.w);
     float3 rb0 = m.ringBasisX.xyz, rb1 = m.ringBasisY.xyz, rb2 = m.ringBasisZ.xyz;
     float rbDet = dot(rb0, cross(rb1, rb2));

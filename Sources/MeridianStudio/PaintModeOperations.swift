@@ -87,8 +87,14 @@ extension Editor {
 
     /// Names of every paint document in the project's texture folder.
     func paintDocumentNames() -> [String] {
-        guard let folder = try? SceneAsset.resolve(paintBase, root: root),
-              let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return [] }
+        (try? listedPaintDocuments()) ?? []
+    }
+
+    /// Save As must distinguish an empty texture folder from an unreadable one.
+    func listedPaintDocuments() throws -> [String] {
+        let folder = try SceneAsset.resolve(paintBase, root: root)
+        guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
         return names.filter { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0 + "/paint.json").path) }.sorted()
     }
 
@@ -156,8 +162,12 @@ extension Editor {
     }
 
     /// Write the caches of every open document; saving the scene does this.
-    func savePaintCaches() {
-        for open in paintBook.open where open.stroke == nil { savePaintCache(open) }
+    func savePaintCaches(missingOnly: Bool = false) {
+        for open in paintBook.open where open.stroke == nil {
+            if missingOnly, let file = try? SceneAsset.resolve(open.folder + "/" + SurfacePaintCanvas.cacheFile, root: open.root),
+               FileManager.default.fileExists(atPath: file.path) { continue }
+            savePaintCache(open)
+        }
     }
 
     // MARK: New document
@@ -176,23 +186,34 @@ extension Editor {
     var paintNeedsUnwrap: Bool {
         guard let mode = painting, let item = game.entities[mode.entity],
               let meshes = try? paintMeshes(item.mesh, part: mode.draft.part) else { return false }
-        return !meshes.contains { Self.hasLayout($0.mesh) }
+        return meshes.contains { !Self.hasLayout($0.mesh) }
     }
 
-    /// Give the object a copy of its mesh with a texture layout of its own,
-    /// registered as unwrapMesh registers one, as one undo step. Returns its key.
+    /// Keep model layouts as scene recipes. A plain mesh can use a static GLB.
     private func unwrapForPaint(_ id: String) throws -> String {
         guard let item = game.entities[id] else { throw StudioError.message("\(id) is gone") }
         let source = item.mesh
         var key = source + "-unwrapped", n = 2
         while game.model(key) != nil || game.mesh(key) != nil { key = source + "-unwrapped-\(n)"; n += 1 }
+        if let model = game.model(source) {
+            let chosen = painting?.draft.part
+            let indices = model.parts.indices.filter { index in
+                (chosen == nil || chosen == index) && !Self.hasLayout(model.parts[index].mesh)
+            }
+            let recipe = try ShapeRecipe.unwrappedModel(source, parts: indices)
+            edit("Unwrap \(id) for painting") { game in
+                try game.modelShape(recipe, as: key)
+                var copy = item
+                copy.mesh = key
+                try game.upsert(copy)
+            }
+            guard game.entities[id]?.mesh == key else { throw StudioError.message("Could not unwrap \(id)") }
+            return key
+        }
         let models = (try? GameProject(opening: root)).flatMap { try? $0.manifest.expand("@models") } ?? "@models"
         let path = models + "/" + key + ".glb", root = root
-        let parts: [(mesh: Mesh, material: Material)]
-        if let model = game.model(source) { parts = model.parts.map { ($0.mesh, $0.material) } }
-        else if let mesh = game.mesh(source) { parts = [(mesh, Material(color: V3(repeating: 0.8)))] }
-        else { throw StudioError.message("No mesh or model named \(source)") }
-        let unwrapped = try parts.map { (try $0.mesh.uvUnwrapped().mesh, $0.material) }
+        guard let mesh = game.mesh(source) else { throw StudioError.message("No mesh named \(source)") }
+        let unwrapped = [(try mesh.uvUnwrapped().mesh, Material(color: V3(repeating: 0.8)))]
         edit("Unwrap \(id) for painting") { game in
             try game.registerMeshParts(unwrapped, as: key, path: path, assetRoot: root) { data in
                 try self.writePaintFile(path, data, root: root)
@@ -242,7 +263,7 @@ extension Editor {
     func paintHit(_ p: V2, view: ViewRays) -> PaintHit? {
         guard let mode = painting, let open = openPaint, let pose = Pose.world(mode.entity, in: game.entities) else { return nil }
         let inverse = pose.rotation.transposed
-        let origin = V3(inverse(view.camera.position - pose.position) / pose.scale), direction = V3(inverse(view.ray(p)) / pose.scale)
+        let origin = V3(inverse(view.origin(p) - pose.position) / pose.scale), direction = V3(inverse(view.ray(p)) / pose.scale)
         guard let hit = open.canvas.surfaceTree.raycast(from: origin, direction: direction) else { return nil }
         return PaintHit(point: hit.position, normal: dot(hit.normal, direction) > 0 ? -hit.normal : hit.normal)
     }
@@ -299,7 +320,7 @@ extension Editor {
     func keepPaintStep(_ open: OpenPaint, before: (revision: PaintRevision, bytes: Data), after bytes: Data, label: String,
                                coalesce: String? = nil) {
         let after = open.canvas.checkpoint()
-        let step = PaintStep(name: open.name, folder: open.folder, root: open.root, before: before.bytes, after: bytes,
+        let step = PaintStep(name: open.name, before: before.bytes, after: bytes,
                              revisions: (before.revision, after), tileBytes: before.revision.bytes(notIn: after))
         record(HistoryRecord(label: label, change: .paint(step), before: editorState, after: editorState, coalesce: coalesce, time: Date()))
     }
@@ -308,7 +329,12 @@ extension Editor {
     /// canvas the step was taken on, else rebuild from the document, then write it.
     func travelPaint(_ step: PaintStep, backwards: Bool) throws {
         let target = backwards ? step.before : step.after, expected = backwards ? step.after : step.before
-        if let open = paintBook.find(step.name, root: step.root) {
+        // History follows Save As, including steps for documents evicted from the paint book.
+        let folder = try paintFolder(step.name), root = root
+        guard readPaintFile(folder + "/paint.json", root: root) == expected else {
+            throw StudioError.message("The layers in \(step.name) changed on disk. Reload them before undoing this edit.")
+        }
+        if let open = paintBook.find(step.name, root: root) {
             if open.stroke != nil, let before = open.before {
                 _ = try? open.canvas.restore(before.revision)
                 open.stroke = nil
@@ -316,7 +342,7 @@ extension Editor {
             }
             let revision = step.revisions.map { backwards ? $0.before : $0.after }
             if open.bytes != expected || revision.map({ (try? open.canvas.restore($0)) == nil }) ?? true {
-                _ = try open.canvas.update(SurfacePaint.decode(target)) { self.readPaintFile(step.folder + "/" + $0, root: step.root) }
+                _ = try open.canvas.update(SurfacePaint.decode(target)) { self.readPaintFile(folder + "/" + $0, root: root) }
             }
             open.bytes = target
             open.display.update()
@@ -326,7 +352,7 @@ extension Editor {
                 paintMode = mode
             }
         }
-        try writePaintFile(step.folder + "/paint.json", target, root: step.root)
+        try writePaintFile(folder + "/paint.json", target, root: root)
         invalidate()
     }
 

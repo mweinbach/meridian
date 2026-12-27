@@ -28,6 +28,7 @@ struct GLTFMapping: Equatable {
 struct GLTFSurface {
     let material: Material
     let mapping: GLTFMapping?
+    var atlas: GLTFUVAtlas?
 }
 
 final class GLTFMaterials {
@@ -38,7 +39,7 @@ final class GLTFMaterials {
 
     init(_ source: GLTFSource) { self.source = source }
 
-    func surface(_ index: Int?) throws -> GLTFSurface {
+    func surface(_ index: Int?, attributes: [String: Int], vertices: [Vertex], indices: [UInt32]) throws -> GLTFSurface {
         guard let index else {
             return GLTFSurface(material: Material(metallic: 1, roughness: 1), mapping: nil)
         }
@@ -48,36 +49,36 @@ final class GLTFMaterials {
         let color = pbr?.baseColorFactor ?? V4(repeating: 1)
         let metal = pbr?.metallicFactor ?? 1, roughness = pbr?.roughnessFactor ?? 1
         let strength = data.extensions?.KHR_materials_emissive_strength?.emissiveStrength ?? 1
-        var emission = (data.emissiveFactor ?? .zero) * strength
+        let emission = (data.emissiveFactor ?? .zero) * strength
         let occlusion = data.occlusionTexture?.strength ?? 1
         guard (0...3).allSatisfy({ (0...1).contains(color[$0]) }),
               (0...1).contains(roughness), (0...1).contains(metal), (0...1).contains(occlusion),
               strength >= 0, (0...2).allSatisfy({ (0...65504).contains(emission[$0]) })
         else { throw GLTFError("Invalid material factors") }
 
-        var mapping: GLTFMapping?
-        for info in [pbr?.baseColorTexture, pbr?.metallicRoughnessTexture, data.normalTexture, data.occlusionTexture] {
-            guard let info else { continue }
-            let uv = try GLTFMapping(info)
-            guard mapping == nil || uv == mapping else {
-                throw GLTFError("Texture maps on the same material must share a UV set and transform")
-            }
-            mapping = uv
+        let coat = data.extensions?.KHR_materials_clearcoat
+        let sheen = data.extensions?.KHR_materials_sheen
+        let transmission = data.extensions?.KHR_materials_transmission
+        let emissive = emission == .zero ? nil : data.emissiveTexture
+        let inputs: [GLTFDocument.TextureInfo?] = [
+            pbr?.baseColorTexture, pbr?.metallicRoughnessTexture, data.normalTexture, data.occlusionTexture, emissive,
+            (coat?.clearcoatFactor ?? 0) > 0 ? coat?.clearcoatTexture : nil,
+            (sheen?.sheenColorFactor?.max() ?? 0) > 0 ? sheen?.sheenColorTexture : nil,
+            (transmission?.transmissionFactor ?? 0) > 0 ? transmission?.transmissionTexture : nil
+        ]
+        let mappings = try inputs.compactMap { $0 }.map { try GLTFMapping($0) }
+        let mapping = mappings.first
+        let atlas: GLTFUVAtlas?
+        if mappings.contains(where: { $0 != mapping }) {
+            atlas = try GLTFUVAtlas(mappings: mappings, attributes: attributes, vertices: vertices, indices: indices, source: source)
+        } else { atlas = nil }
+        func mapped(_ info: GLTFDocument.TextureInfo?, sRGB: Bool) throws -> Texture2D? {
+            guard let info, let image = try texture(info, sRGB: sRGB) else { return nil }
+            guard let atlas else { return image }
+            return try atlas.bake(image, mapping: GLTFMapping(info))
         }
-        var albedo = try texture(pbr?.baseColorTexture, sRGB: true)
-        var glow: Texture2D?
-        if emission != .zero, let light = try texture(data.emissiveTexture, sRGB: true) {
-            // A map on the material's own UV mapping lights texel by texel.
-            // One with a mapping of its own can only tint by its mean.
-            let uv = try GLTFMapping(data.emissiveTexture)
-            if mapping == nil || uv == mapping {
-                glow = light
-                mapping = uv
-            } else if let mip = light.levels.last {
-                let rgb = mip[0]
-                emission *= V3(rgb.x, rgb.y, rgb.z)
-            }
-        }
+        var albedo = try mapped(pbr?.baseColorTexture, sRGB: true)
+        let glow = try mapped(emissive, sRGB: true)
         var cutoff: Float
         var opacity: Float?
         var opacityMap: Texture2D?
@@ -114,22 +115,27 @@ final class GLTFMaterials {
                 return V4(n * 0.5 + V3(repeating: 0.5), pixel.w)
             }
         }
-        let packed = try orm(texture(pbr?.metallicRoughnessTexture, sRGB: false),
-                             texture(data.occlusionTexture, sRGB: false), strength: occlusion)
+        if let atlas, let map = normal {
+            normal = try atlas.bake(map, mapping: GLTFMapping(data.normalTexture), normal: true)
+        }
+        let packed = try orm(mapped(pbr?.metallicRoughnessTexture, sRGB: false),
+                             mapped(data.occlusionTexture, sRGB: false), strength: occlusion)
         var material = Material(color: V3(color.x, color.y, color.z), metallic: metal, roughness: roughness,
                                 emission: emission, albedo: albedo, normalMap: normal,
                                 kind: data.extras?.shading?.kind ?? .standard, orm: packed, alphaCutoff: cutoff,
                                 irisRadius: data.extras?.irisRadius, emissionMap: glow, opacity: opacity,
                                 opacityMap: opacityMap)
         if let ext = data.extensions {
-            try applyExtensions(ext, mapping: &mapping, to: &material)
+            try applyExtensions(ext, texture: mapped, to: &material)
         }
-        let result = GLTFSurface(material: material, mapping: mapping)
-        surfaces[index] = result
+        // An atlas is specific to the primitive's geometry and accessors.
+        let result = GLTFSurface(material: material, mapping: atlas == nil ? mapping : nil, atlas: atlas)
+        if atlas == nil { surfaces[index] = result }
         return result
     }
 
-    private func applyExtensions(_ ext: GLTFDocument.Surface.Extensions, mapping: inout GLTFMapping?, to m: inout Material) throws {
+    private func applyExtensions(_ ext: GLTFDocument.Surface.Extensions,
+                                 texture: (GLTFDocument.TextureInfo?, Bool) throws -> Texture2D?, to m: inout Material) throws {
         func checkUnit(_ v: Float) throws -> Float {
             guard (0...1).contains(v) else { throw GLTFError("Invalid material extension factor") }
             return v
@@ -158,17 +164,10 @@ final class GLTFMaterials {
                 if spec.specularColorFactor != nil { m.specularTint = tint }
             }
         }
-        func sharedTexture(_ info: GLTFDocument.TextureInfo?, sRGB: Bool) throws -> Texture2D? {
-            guard let info else { return nil }
-            let uv = try GLTFMapping(info)
-            if mapping == nil { mapping = uv }
-            guard uv == mapping else { return nil }
-            return try texture(info, sRGB: sRGB)
-        }
         if let coat = ext.KHR_materials_clearcoat {
             if let v = coat.clearcoatFactor { m.clearcoat = try checkUnit(v) }
             if let v = coat.clearcoatRoughnessFactor { m.clearcoatRoughness = try checkUnit(v) }
-            if (coat.clearcoatFactor ?? 0) > 0, let map = try sharedTexture(coat.clearcoatTexture, sRGB: false) {
+            if (coat.clearcoatFactor ?? 0) > 0, let map = try texture(coat.clearcoatTexture, false) {
                 m.clearcoatMap = map
             }
         }
@@ -180,7 +179,7 @@ final class GLTFMaterials {
                 if peak > 0 { m.sheenTint = valid / peak }
             }
             if let v = sheen.sheenRoughnessFactor { m.sheenRoughness = try checkUnit(v) }
-            if (m.sheen ?? 0) > 0, let map = try sharedTexture(sheen.sheenColorTexture, sRGB: true),
+            if (m.sheen ?? 0) > 0, let map = try texture(sheen.sheenColorTexture, true),
                let level = map.levels.first {
                 m.sheenMap = Self.linearMap(width: level.width, height: level.height) { i in
                     let p = level[i]
@@ -190,7 +189,7 @@ final class GLTFMaterials {
         }
         if let tr = ext.KHR_materials_transmission {
             if let v = tr.transmissionFactor { m.transmission = try checkUnit(v) }
-            if (tr.transmissionFactor ?? 0) > 0, let map = try sharedTexture(tr.transmissionTexture, sRGB: false) {
+            if (tr.transmissionFactor ?? 0) > 0, let map = try texture(tr.transmissionTexture, false) {
                 m.transmissionMap = map
             }
         }

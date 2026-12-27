@@ -41,7 +41,7 @@ What happens:
 2. The entity's world-clock stack plays it as an override layer, masked to the right arm's subtree, over the imported `Stride` walk. It also aims the head at the lamp.
 3. The `Reach` sequence adds a chain constraint from the chest to the left hand. The influence ramps from 0 to 1 over the first second. The pole is a point in the chest's own frame, so the elbow bends down and back.
 4. `joints` at tick 90 reports the left hand's world position as (0.35000020, 1.25000024, 0.45000046). That is the lamp's centre to within 5e-7 m.
-5. `bakePose` replaces the chain with override keys on `Spine1`, `LeftArm`, `LeftForeArm` and `LeftHand`. After the bake, the hand reads (0.35000011, 1.25000012, 0.45000044).
+5. `bakePose` records the chain as editable override keys on `Spine1`, `LeftArm`, `LeftForeArm` and `LeftHand`. After the bake, the hand reads (0.35000011, 1.25000012, 0.45000044).
 6. `capturePose` mirrors the left-arm reach onto the right arm and keys it into `Point` at tick 60.
 7. `convertClip` turns the imported 145-tick `Wave` into an editable clip. It keeps 70 rotation and translation keys across 7 joints, down from 146 samples per channel.
 8. `mirrorClip` makes a left-handed copy of the converted wave.
@@ -84,7 +84,7 @@ A clip's name must not clash with an imported clip on the same model. Joints dri
 2. **Joint keys**, in order: at most one track per joint.
    - An `override` track replaces only its keyed channels.
    - An `additive` track turns, moves and scales on top of the pose below.
-3. **Reach tracks** from the sequence. They are unchanged.
+3. **Reach tracks** from the sequence, using the sequence's fractional tick for reach weight.
 4. **Constraints**, in order, each blended by its `influence` curve.
 
 When an entity has its own stack and also a stack in the active sequence, the entity's stack runs first.
@@ -96,6 +96,31 @@ Limits:
 - 32 constraints.
 
 Sequence stack keys lie within the sequence's duration.
+
+### Clip strips
+
+Open **Layers** in Studio pose mode. A new strip starts at the playhead and spans one source pass, limited by the end of the sequence. Each row on the ruler shows a layer and its fades. The engine applies the rows from top to bottom. Drag the middle of a strip to move it, including its source origin and weight keys. Drag an edge or type **In** and **Out** to change which owner ticks are visible while keeping the retained frames aligned. Each drag is one undo step.
+
+Click or drag the sequence ruler to preview a tick. **To playhead** places an entire strip there. Use **Source in** and **Source out** to choose part of the clip without changing the library. Adjust **Speed** or **Offset s** to retime or slip that section. Duplicate, mute and reorder strips to compare takes. To crossfade two override strips, overlap them and set **Fade in** on the later layer. Leave the earlier one at full weight through the overlap. Fading both also reveals the base pose.
+
+The diamonds key weight, influence and path offset at the current owner tick. Auto-key uses that same clock. A first key at tick 37 creates a single key at 37. Use the diamond again at another tick to begin interpolating between values.
+
+Use the same fields in `poseStack` for entities or sequences. This example uses the arm in [RiggedArm.jsonl](../Examples/RiggedArm.jsonl). The second strip fades a shorter interval of Curl over the first one, then gives control back. Read the stack before replacing it so you keep unrelated tracks and constraints.
+
+```json
+{"op":"poseStack","entity":"Arm","sequence":"Flex","stack":{"layers":[{"clip":"Curl","inTick":20,"outTick":80,"loop":false},{"clip":"Curl","inTick":40,"outTick":70,"trimFrom":25,"trimTo":55,"blendIn":6,"blendOut":6,"loop":false}]}}
+```
+
+| Fields | Meaning |
+| --- | --- |
+| `inTick`, `outTick` | First and last active ticks, both inclusive. Supply both integers with in < out. Outside that window the layer contributes nothing. Omit both for the legacy unbounded behavior. |
+| `start`, `speed`, `offset` | Source time origin on the owner's clock, multiplier (−16…16), and offset in seconds. Origin defaults to `inTick` for a strip or zero otherwise. An explicit `start` alone never gates a layer. |
+| `trimFrom`, `trimTo` | Source ticks, including fractions. Defaults are zero and the clip duration. Keep at least 0.000001 tick. Before wrapping or clamping, the source tick is `trimFrom + (tick - origin) * speed + 60 * offset`. To reverse a one-shot, use negative speed and offset by the retained length in seconds. |
+| `loop` | Missing means true, independently on clip and layer. Both must allow looping to wrap at the trimmed end. With looping off, playback holds the nearest end of the trim inside the active window. |
+| `blendIn`, `blendOut` | Nonnegative integer fade lengths, default zero. Their sum must fit between the two owner bounds. Each ramp runs linearly between zero at its edge and one at its inner end, multiplying the weight curve before the mask and blend mode. |
+| `muted` | True skips this layer and preserves its settings. |
+
+During shutter sampling, the world and sequence clocks include the presentation fraction. Bounds, fades, clip time, joint curves, weights, constraint influence and path offsets all use that time, including when the renderer chooses the nearer integer tick and the fraction is negative.
 
 ### Constraints
 
@@ -127,7 +152,7 @@ A target, which can also serve as a `pole`, is one of:
 
 `offset` is in meters along the target's axes, ignoring its scale. `turn` adds yaw, pitch and roll in the target's frame, for copied orientation.
 
-Targets are resolved one level deep. If a cup follows a hand and the hand copies the cup, the second request finds no target and does nothing, so the cycle stops.
+Targets follow their own constraints recursively on the same clock. A cup can follow a hand that reaches for a handle that follows a moving door. If an evaluation would need a transform or skeleton already being solved on that path, it skips the request that closes the cycle. For example, querying the cup when the hand also copies the cup skips the hand's request for the cup. Other constraints on the hand still run. The next query starts with a fresh path.
 
 Stacks that follow other entities, the camera or a sequence evaluate on the presentation clock. Removing an entity that a stack targets fails. Renaming one, including through Studio, updates every stack that names it.
 
@@ -139,7 +164,8 @@ Stacks that follow other entities, the camera or a sequence evaluate on the pres
 | `capturePose` | `capturePose(of:sequence:tick:joints:)` | The presented pose as offsets from rest: the named joints, or every joint off rest. `mirror` swaps sides first. `into` keys the result into a clip or into the world or sequence stack at tick `at`. |
 | `jointKey` | `keyPose(_:into:at:channels:interpolation:delete:)` | Sets or deletes one joint's keys in a clip or a stack. Only the given channels are written. |
 | `convertClip` | `convertClip(_:model:as:tolerance:)` | Samples a clip at every tick into an authored clip. Douglas-Peucker reduction keeps linear keys within `tolerance`. Joints and morph weights that never leave rest are dropped. |
-| `bakePose` | `bakePose(of:sequence:from:through:tolerance:)` | Replaces joint constraints with override joint tracks holding their result on every tick of the range. Outside a partial range, a 0/1 weight curve switches the tracks off. |
+| `bakePose` | `bakePose(of:sequence:from:through:tolerance:)` | Solves every tick of an inclusive range into separate, editable override keys. Keeps the original stack. |
+| `removePoseBake` | `removePoseBake(of:sequence:)` | Discards the baked keys and their edits. The live stack plays at all ticks again. |
 | `mirrorClip` | `mirrorClip(_:as:)`, `mirroredPose(_:model:)` | Swaps left and right joint names: `Left`/`Right`, `.L`/`.R`, `_L`/`_R`, `L_`/`R_` and the like. Each key is reflected across the model's YZ plane. |
 | `editClip` | `PoseClip.trimmed(from:through:)`, `retimed(by:)`, `loopMatched(blend:)` | Trims the clip, retimes it, then eases its end into its first frame. |
 | `exportAnimatedModel` | `exportAnimatedModel(_:assetRoot:clips:)` | Writes a GLB that Blender and other tools can read. |
@@ -147,6 +173,14 @@ Stacks that follow other entities, the camera or a sequence evaluate on the pres
 | `switchSpace` | `switchSpace(on:sequence:to:joint:tick:keyInfluence:)` | Switches the active `childOf` parent at `tick` with zero pop, optionally keying competing `childOf` influences on `tick - 1` and `tick` with `constant` interpolation. |
 | `sampleMotionPath` | `sampleMotionPath(entity:joint:startTick:endTick:step:sequence:)` | Read-only. Samples an entity's or joint's world trajectory (`tick`, `time`, `position`, `velocity`, `isKeyframe`) on a forked copy without mutating the scene. Requires `step >= 1`, `endTick >= startTick`, and at most 4,096 samples. |
 | (Swift API / Studio) | `sampleOnionSkin(entity:offsets:tick:sequence:)` | Samples ghosted skeleton bone segments at signed tick offsets (at most 16) relative to `tick` on a forked copy without mutating the scene. |
+
+### Baking part of a performance
+
+For example, run [RiggedArm](../Examples/RiggedArm.jsonl) through the Flex sequence setup, then run [the range bake](../Examples/RiggedArmBake.jsonl) in the same session. The second example replaces the clip layer with a chain and records ticks 10 through 50. Compare the forearm at ticks 0, 30 and 90 before and after baking. Moving the target later affects ticks 0 and 90 immediately. Tick 30 keeps the solved keys.
+
+Each world or sequence stack can hold one `bake` with integer `from` and `to` and an array of `joints`. The range includes both endpoints on that stack's clock, including a one-tick range. At times strictly outside it, evaluation uses the original tracks and live constraints, with their weights, interpolation and handles unchanged. Inside it the solved keys take over from that stack's joint constraints. Whole-entity constraints stay live throughout.
+
+Inspect the curves with `poseStack`. Within the bake, `jointKey` and Studio bone edits on a baked joint write to the solved curves. Other joints and ticks still edit the source. Studio also shows separate baked channels on the sequence timeline. Saving the scene preserves both sets of curves. Remove the bake before making another one on the same stack.
 
 How the tools work:
 

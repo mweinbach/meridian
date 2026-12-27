@@ -13,13 +13,13 @@ extension Catalog {
         "bakeCache": Operation("Bake a sequence, shot or the scene to a simulation cache: every 60 Hz tick of every solver, chunked and compressed, with an index and a content key. A partial cache of the same scene resumes; a stale one fails with what changed unless replace is set. Render jobs, edits and meridian-metal play the cache instead of stepping, and frames render in any order. Returns frames, bytes and bytes and seconds per second of simulation. See Docs/SimulationCache.md.", required: ["path"], Catalog.cacheSource.merging([
             "frames": "frames to hold when done, 1...216001; frame n is n ticks after the start. Default the rest of the sequence, plus one",
             "seconds": "instead of frames: seconds of simulation, frames = seconds × 60 + 1",
-            "quality": "offline simulation {rate 1...16 (multiple of 60 Hz substeps), substeps, velocityIterations, positionIterations, liquidIterations, fabricSubsteps}; authored timing stays 60 Hz",
+            "quality": "offline simulation {rate 1...16 (multiple of 60 Hz substeps), substeps, velocityIterations, positionIterations, liquidIterations, fabricSubsteps, deformableSubsteps 1...64, deformableBudget 1...6400 thousand particle steps}; authored timing stays 60 Hz",
             "floatBits": "lossy: mantissa bits 4...22 kept for changed Floats between key frames; omit for exact frames",
             "keyInterval": "frames between full key frames, 1...600, default 30",
             "replace": "discard a stale or damaged cache and bake again, default false"
         ]) { _, new in new }),
         "cacheStatus": Operation("Check a simulation cache against a scene: missing, stale (with every reason, such as an edited entity or solver setting), damaged, or ready with its frame count. Also returns the cache's source, quality, size and bake time.", required: ["path"], Catalog.cacheSource),
-        "bakedPlayback": Operation("Play sequences in the live session from baked caches: a sequence named X uses folder/X.mcache when its first tick matches the cache's first frame exactly, presenting each cached tick instead of simulating it, and simulates on live where the cache ends. Missing, stale, lossy or offline-quality caches play live; fallback says why. Not saved with the scene.", [
+        "bakedPlayback": Operation("Play a sequence X from folder/X.mcache when frame zero matches. Tick hooks and simulation sounds stay active. Script edits, missing gameplay events, stale, lossy or offline-quality caches fall back to live play. Check presented and fallback. Re-bake legacy files with replace enabled. This session setting is never saved.", [
             "folder": "project-relative folder of {sequence}.mcache files; null stops baked playback"
         ]),
         "cacheSample": Operation("Read the cached simulation at a time without stepping or changing the live session: the state at that tick, or blended between ticks for a fractional time, as a timeline scrubs. Returns the sequence tick and each requested entity's position, rotation and velocity. The cache must have been baked from the live session.", required: ["path", "time"], [
@@ -85,12 +85,12 @@ extension AgentSession {
 
         var options = SimulationBakeOptions(replace: try a.bool("replace", default: false))
         if let value = a.fields["quality"] {
-            let known: Set = ["rate", "substeps", "velocityIterations", "positionIterations", "liquidIterations", "fabricSubsteps"]
+            let known: Set = ["rate", "substeps", "velocityIterations", "positionIterations", "liquidIterations", "fabricSubsteps", "deformableSubsteps", "deformableBudget"]
             guard case .object(let knobs) = value, let unknown = Optional(knobs.keys.filter { !known.contains($0) }), unknown.isEmpty else {
                 throw Fault("quality takes only " + known.sorted().joined(separator: ", "))
             }
             do { options.quality = try JSONDecoder().decode(SimulationQuality.self, from: JSONEncoder().encode(value)) }
-            catch { throw Fault("quality must be an object of rate, substeps, velocityIterations, positionIterations, liquidIterations and fabricSubsteps") }
+            catch { throw Fault("quality must be an object of rate, substeps, velocityIterations, positionIterations, liquidIterations, fabricSubsteps, deformableSubsteps and deformableBudget") }
         }
         if a.fields["floatBits"] != nil { options.floatBits = try a.integer("floatBits", default: 0) }
         if a.fields["keyInterval"] != nil { options.keyInterval = try a.integer("keyInterval", default: 30) }

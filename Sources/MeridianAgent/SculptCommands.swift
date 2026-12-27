@@ -23,6 +23,7 @@ extension Catalog {
         ]),
         "sculptStrokes": Operation("Lay brush strokes on a sculpt, in order, each on the surface the one before left. A stroke is {brush, stroke, path} plus brush settings. brush: draw, drawSharp, clay, clayStrips, layer, inflate, blob, crease, smooth, flatten, fill, scrape, pinch, grab, elastic, snakeHook, nudge, thumb, twist, mask, group, restore, simplify or cloth. stroke: {radius in metres or pictureRadius as a fraction of the picture's height, strength 0...1 (default 0.5), falloff, hardness, spacing, symmetry}. path: {points: [[x,y,z] or landmark names]} in the sculpt's space, or {pixels: [[u,v],...], preview: \"front\"} read from a picture of the last preview, u and v from [0,0] top left to [1,1] bottom right of that picture; optional pressure (0...1), tilt ([x,y] in -1...1) and rotation (radians) arrays match its length; curved rounds the corners. Settings: invert, depth, pinch, volume, turn, group, autosmooth, accumulate, frontOnly, connected, sameGroup, holdBorders, tiltStrength (0...1, default 1), alpha (rotation: fixed|travel|random|tilt), detail ({sizing: constant|relative|perDab, size, sizes, mode: refine|coarsen|both, timing: before|after|both, collapseRatio: 0.1...0.49}). The brushes that drag (grab, elastic, snakeHook, thumb, twist) take the surface under the first point along: later pixels stay at that depth, or give one point and move: [x,y,z] or pull: metres along the normal, which the surface under the point then travels in full (strength defaults to 1 with move and pull). Height of a pass is depth x radius x strength; mask 1 holds a vertex. Replies per stroke with the radius in metres, vertices moved, largest and mean displacement and the bounds of the change. A stroke that is refused is named, and then nothing changes.", required: ["name", "strokes"], [
             "name": "sculpt",
+            "topologyCheckpoint": "multires only: save all levels under this new name and edit the active surface as a plain sculpt",
             "strokes": "array of {brush, stroke, path, move, pull, pressureCurve, invert, depth, pinch, volume, turn, group, autosmooth, accumulate, frontOnly, connected, sameGroup, holdBorders, groups, tiltStrength, alpha, detail}. A stroke as Studio records it, with stroke.samples (each {position, normal, pressure, tilt, rotation}) in place of path, is taken as it is",
             "level": "multires level to edit (0...maxLevel); switches the active level to it",
             "symmetry": "for strokes that give none: {mirror: [\"x\"], radial, axis, pivot}. pivot is a point: \(sculptPointForm)",
@@ -43,12 +44,12 @@ extension Catalog {
             "level": "multires level to edit (0...maxLevel); switches the active level to it",
             "preview": sculptLook + ". show: mask draws it", "previewOnly": sculptDry,
         ]),
-        "sculptGroups": Operation("Edit face groups (the numbered regions brushes, filters and masks can be limited to) or hide and isolate them for this session. Kinds: parts, shells, mask, flood, grow, shrink, set. Hidden groups are not saved; they are skipped by previews, raycasts and edits without explicit groups.", required: ["name"], [
+        "sculptGroups": Operation("Edit face groups (the numbered regions brushes, filters and masks can be limited to) or save which groups to hide and isolate. Kinds: parts, shells, mask, flood, grow, shrink, set. Hidden groups are saved with the scene and skipped by previews, raycasts and edits without explicit groups.", required: ["name"], [
             "name": "sculpt",
             "groups": "{kind, group, angle, count, from}",
-            "hide": "face groups to hide for this session",
+            "hide": "face groups to hide for this sculpt",
             "show": "hidden face groups to show again",
-            "isolate": "keep only this face group visible for this session",
+            "isolate": "keep only this face group visible for this sculpt",
             "showAll": "true shows every face group again",
             "level": "multires level to edit (0...maxLevel); switches the active level to it",
             "preview": sculptLook + ". show: groups draws them", "previewOnly": sculptDry,
@@ -65,7 +66,9 @@ extension Catalog {
             "preview": "a picture of the new sculpt: " + sculptLook, "previewOnly": "report what would be made without adding it",
         ]),
         "sculptForm": Operation("Add a signed distance form or another asset to a sculpt, carve it out, or keep only where both are, and return one even all-quad skin. Give form (a node object as generateForm takes it) or source (a shape, sculpt, model or mesh asset). Masks and face groups carry over; the faces that come from the form are unmasked and in a group of their own. Vertices are renumbered: landmarks move to the nearest points and the restore brush returns to the new skin as it was built. The sculpt must be closed.", required: ["name"], [
-            "name": "sculpt", "mode": "add (default), carve or intersect",
+            "name": "sculpt",
+            "topologyCheckpoint": "multires only: save all levels under this new name and edit the active surface as a plain sculpt",
+            "mode": "add (default), carve or intersect",
             "form": "a node object with a kind, such as {kind: sphere, radius: 0.05, position: [0, 0.1, 0]}",
             "source": "or an existing shape, sculpt, model or mesh asset in place of form",
             "part": "source: zero-based part index when source is a model",
@@ -86,6 +89,7 @@ extension Catalog {
         ]),
         "sculptRemesh": Operation("Rebuild a sculpt's skin with even faces, keeping masks and face groups: a voxel remesh at a size, which closes holes and fuses folds, or with quads or edgeLength a quad retopology whose loops follow the form, or with subdivide alone Catmull-Clark levels of the surface as it is, for finer detail. Vertices are renumbered: landmarks move to the nearest points and the restore brush returns to the new skin as it was built.", required: ["name"], [
             "name": "sculpt",
+            "topologyCheckpoint": "multires only: save all levels under this new name and edit the active surface as a plain sculpt",
             "size": "voxel edge in metres, default the size that keeps the mean edge (about 1.19 of it)", "resolution": "or voxels along the longest side, 4...2048",
             "faces": "or about this many quads, 8...1048576",
             "quads": "retopology instead: about this many quads, 6...120000", "edgeLength": "retopology instead: the quad edge in metres",
@@ -114,9 +118,15 @@ extension Catalog {
             "sheet": "optional contact-sheet pictures (or {pictures, picture}) for picture points that give no sheet",
             "preview": sculptLook,
         ]),
-        "sculptCheckpoint": Operation("Name the sculpt's present state so sculptUndo and sculptRedo can return to it. Checkpoints and the undo history belong to the session.", required: ["name", "checkpoint"], [
+        "sculptCheckpoint": Operation("Name the sculpt's present state so sculptUndo and sculptRedo can return to it. The checkpoint is saved with the scene. Undo steps last only for this session.", required: ["name", "checkpoint"], [
             "name": "sculpt", "checkpoint": "name of the checkpoint; an existing one moves here",
             "preview": sculptLook,
+        ]),
+        "sculptRestore": Operation("Restore a saved checkpoint as one undoable edit, including the hierarchy, mask, groups and notes.", required: ["name", "checkpoint"], [
+            "name": "sculpt", "checkpoint": "saved checkpoint to restore", "preview": sculptLook, "previewOnly": sculptDry,
+        ]),
+        "sculptRemoveCheckpoint": Operation("Remove a saved checkpoint without changing the current surface.", required: ["name", "checkpoint"], [
+            "name": "sculpt", "checkpoint": "checkpoint to remove",
         ]),
         "sculptUndo": Operation("Take back the last edits this session made to a sculpt: strokes, filters, masks, groups, transforms, forms, remeshes and landmark changes, one per call that made them.", required: ["name"], [
             "name": "sculpt", "count": "edits to undo, default 1", "to": "or back to this checkpoint",
@@ -141,6 +151,7 @@ extension Catalog {
 
     /// JSON schema of a sculpt operation parameter, or nil for any other operation.
     static func sculptParameter(_ name: String, _ description: String, operation: String) -> JSON? {
+        if name == "topologyCheckpoint" { return .object(["type": .string("string"), "description": .string(description)]) }
         if let multires = multiresParameter(name, description, operation: operation) { return multires }
         if let dynamic = sculptDynamicParameter(name, description, operation: operation) { return dynamic }
         guard sculptCommands[operation] != nil else { return nil }
@@ -235,6 +246,7 @@ struct SculptReport: Encodable {
     var undoable, redoable: Int?
     var checkpoints: [String: Int]?
     var hiddenGroups: [Int32]?
+    var topologyCheckpoint: String?
     var preview: SculptPreviewReport?
 
     mutating func history(_ history: SculptHistory) {
@@ -282,7 +294,8 @@ extension AgentSession {
             case "sculptInfo": return try sculptInfo(a, renderer: renderer)
             case "sculptProbe": return try sculptProbe(a)
             case "sculptLandmarks": return try sculptLandmarks(a, renderer: renderer)
-            case "sculptCheckpoint": return try sculptCheckpoint(a, renderer: renderer)
+            case "sculptCheckpoint", "sculptRemoveCheckpoint": return try sculptCheckpoint(a, remove: op == "sculptRemoveCheckpoint", renderer: renderer)
+            case "sculptRestore": return try restoreCheckpoint(a.string("checkpoint"), a, renderer: renderer)
             case "sculptUndo": return try sculptUndo(a, redo: false, renderer: renderer)
             case "sculptRedo": return try sculptUndo(a, redo: true, renderer: renderer)
             case "sculptDynamicTopology", "sculptDetailFlood", "sculptTrim": return try sculptDynamicOperation(op, a, renderer: renderer)
@@ -361,7 +374,7 @@ extension AgentSession {
             guard [from, direction].allSatisfy({ abs($0.x) <= 1e6 && abs($0.y) <= 1e6 && abs($0.z) <= 1e6 }), direction != .zero else {
                 throw Fault("\(place): from must be finite and within ±1000000 meters, and direction not zero")
             }
-            return sculpt.castRay(from: from, direction: direction, hiding: sculptDesk.hidden[name] ?? [])
+            return sculpt.castRay(from: from, direction: direction, hiding: game.sculptNotes(name).hiddenGroups)
         case .object(let fields):
             let allowed: Set<String> = ["pixel", "uv", "imagePixel", "preview", "view", "sheet", "picture"]
             let kinds = (fields["pixel"] != nil ? 1 : 0) + (fields["uv"] != nil ? 1 : 0) + (fields["imagePixel"] != nil ? 1 : 0)
@@ -380,7 +393,7 @@ extension AgentSession {
                 at: place
             )
             let ray = resolved.view.ray(through: resolved.uvs[0])
-            return sculpt.castRay(from: ray.origin, direction: ray.direction, frontOnly: true, hiding: sculptDesk.hidden[name] ?? [])
+            return sculpt.castRay(from: ray.origin, direction: ray.direction, frontOnly: true, hiding: game.sculptNotes(name).hiddenGroups)
         default: throw Fault("\(place): a point is one of: \(accepted)")
         }
         guard abs(near.x) <= 1e6, abs(near.y) <= 1e6, abs(near.z) <= 1e6, let hit = sculpt.closest(to: near) else { throw Fault("\(place) must be finite and within ±1000000 meters") }
@@ -477,7 +490,7 @@ extension AgentSession {
         path.view = resolved?.view
         do { try path.validate() } catch let error as ModelingError { throw Fault("\(place): \(error.description)") }
         if let uvs = path.resolvedUVs(), let view = path.view {
-            let hidden = sculptDesk.hidden[name] ?? []
+            let hidden = game.sculptNotes(name).hiddenGroups
             for (i, pixel) in uvs.enumerated() {
                 let ray = view.ray(through: pixel)
                 if case .miss(let reason, let nearest, let distance) = sculpt.castRay(from: ray.origin, direction: ray.direction, frontOnly: true, hiding: hidden) {
@@ -496,6 +509,7 @@ extension AgentSession {
                       materials: [(material: Material, name: String?)]? = nil) throws -> SculptReport {
         var report = SculptReport(name: name)
         let facts = sculpt.statistics()
+        if !notes.hiddenGroups.isEmpty { report.hiddenGroups = notes.hiddenGroups.sorted() }
         (report.vertices, report.faces, report.low, report.high, report.meanEdge) = (facts.vertices, facts.faces, facts.low, facts.high, facts.meanEdge)
         if let start {
             if let motion = sculpt.motion(since: start) {
@@ -514,23 +528,43 @@ extension AgentSession {
         return report
     }
 
+    func requireTopologyCheckpoint(_ name: String, _ a: Arguments) throws {
+        guard game.multires(name) != nil else {
+            if a.fields["topologyCheckpoint"] != nil { throw Fault("topologyCheckpoint needs a multires sculpt") }
+            return
+        }
+        guard let label = try a.optionalString("topologyCheckpoint") else {
+            throw Fault("Sculpt \(name) has subdivision levels. Supply a new topologyCheckpoint name to keep all levels and rebuild the active level as a plain sculpt.")
+        }
+        try Sculpt.validateCheckpointName(label)
+        guard !game.sculptCheckpointNames(name).contains(label) else { throw Fault("Checkpoint \(label) already exists") }
+    }
+
     /// Put an edited sculpt into the scene, unless only previewing, record it for undo, and report.
     /// The picture is drawn first, so a preview that is refused leaves the sculpt alone.
-    func settleSculpt(_ name: String, from start: Sculpt, to next: Sculpt, label: String, strokes: Int = 0, _ a: Arguments,
+    func settleSculpt(_ name: String, from start: Sculpt, to next: Sculpt, label: String, strokes: Int = 0, hidden: Set<Int32>? = nil, _ a: Arguments,
                       renderer: AgentRenderer) throws -> SculptReport {
         let history = try sculptHistory(name), before = game.sculptNotes(name)
         var notes = before
         notes.strokes += strokes
+        if let hidden { notes.hiddenGroups = hidden }
         // A rebuilt surface has new vertices: landmarks go to the nearest points, as the scene will put them.
         if next.motion(since: start) == nil { notes = notes.moved(from: start, to: next) }
         var report = try sculptReport(name, next, since: start, notes: notes, a, renderer: renderer)
+        report.topologyCheckpoint = try a.optionalString("topologyCheckpoint")
         if try a.bool("previewOnly", default: false) {
             report.previewOnly = true
             return report
         }
-        try game.setSculpt(next, named: name)
+        let hierarchy = game.multires(name)
+        if hierarchy != nil, let checkpoint = report.topologyCheckpoint {
+            try game.setTopologyEdit(next, named: name, checkpoint: checkpoint)
+        } else {
+            try game.setSculpt(next, named: name)
+        }
         try game.setSculptNotes(notes, for: name)
-        recordSculpt(name, label: label, before: start, notesBefore: before, history: history)
+        recordSculpt(name, label: label, before: start, notesBefore: before, history: history,
+                     multiresBefore: hierarchy, multiresAfter: game.multires(name))
         if let recorded = sculptDesk.histories[name] { report.history(recorded) }
         frame = nil
         return report
@@ -578,7 +612,6 @@ extension AgentSession {
             return report
         }
         sculptDesk.histories[name] = nil
-        sculptDesk.hidden[name] = nil
         return changed(report)
     }
 
@@ -599,7 +632,6 @@ extension AgentSession {
             return report
         }
         sculptDesk.histories[name] = nil
-        sculptDesk.hidden[name] = nil
         return changed(report)
     }
 
@@ -639,13 +671,13 @@ extension AgentSession {
             }
             // The size of the picture at the depth where the path first meets the surface.
             let camera = view.camera
-            let hidden = sculptDesk.hidden[name] ?? []
+            let hidden = game.sculptNotes(name).hiddenGroups
             let depth = pixels.lazy.compactMap { pixel -> Float? in
                 let ray = view.ray(through: pixel)
                 return sculpt.raycast(from: ray.origin, direction: ray.direction, frontOnly: true, hiding: hidden).map { dot($0.position - ray.origin, camera.forward) }
             }.first
             guard let depth else { throw Fault("\(place): the path does not meet the surface") }
-            radius = Float(share) * 2 * tanf(camera.fovY * 0.5) * depth
+            radius = Float(share) * camera.frameHeight(at: depth)
             geometry["radius"] = .real(1)
         }
         guard geometry["radius"] != nil else { throw Fault("\(place).stroke: give radius in metres, or pictureRadius as a fraction of the picture's height") }
@@ -656,7 +688,7 @@ extension AgentSession {
         do {
             try stroke.validate()
             if let path {
-                let surface = VisibleBrushSurface(sculpt: sculpt, hiding: sculptDesk.hidden[name] ?? [])
+                let surface = VisibleBrushSurface(sculpt: sculpt, hiding: game.sculptNotes(name).hiddenGroups)
                 if stroke.brush.followsPointer {
                     var samples = try path.dragSamples(on: surface)
                     if move != nil || pull != nil {
@@ -701,6 +733,7 @@ extension AgentSession {
         guard (1...256).contains(requests.count) else { throw Fault("strokes takes 1...256 strokes a call") }
         if let shared = a.fields["symmetry"] { guard case .object = shared else { throw Fault("symmetry must be an object such as {mirror: [\"x\"]}") } }
         if let sharedDetail = a.fields["detail"] { guard case .object = sharedDetail else { throw Fault("detail must be an object such as {size: 0.01}") } }
+        var convertsTopology = false
         var sculpt = start, reports: [SculptStrokeReport] = [], laid = 0
         var edge = start.statistics().meanEdge
         for (i, request) in requests.enumerated() {
@@ -708,7 +741,8 @@ extension AgentSession {
             var (pieces, pathMisses) = try sculptPieces(request, at: place, shared: a.fields["symmetry"], sharedDetail: a.fields["detail"],
                                                         sharedSheet: a.fields["sheet"], name: name, sculpt: sculpt, notes: notes)
             if target.multiresBefore != nil, pieces.contains(where: { $0.detail != nil || $0.brush == .simplify }) {
-                throw Fault("\(place): sculpt \(name) has subdivision levels, and dynamic topology (detail or the simplify brush) rebuilds its faces. Export a level with multiresExport first")
+                try requireTopologyCheckpoint(name, a)
+                convertsTopology = true
             }
             let visibility = sculptVisibleGroups(for: name, on: sculpt)
             if !visibility.allHidden, let visible = visibility.groups {
@@ -764,7 +798,9 @@ extension AgentSession {
             reports.append(report)
             laid += 1
         }
-        var report = try settleSculptTarget(name, target: target, to: sculpt, label: "sculptStrokes", strokes: laid, a, renderer: renderer)
+        var report = convertsTopology
+            ? try settleSculpt(name, from: sculptNamed(name), to: sculpt, label: "sculptStrokes", strokes: laid, a, renderer: renderer)
+            : try settleSculptTarget(name, target: target, to: sculpt, label: "sculptStrokes", strokes: laid, a, renderer: renderer)
         if sculpt.isDynamicTopology { report.dynamicTopology = true }
         report.strokes = reports
         return report
@@ -821,9 +857,7 @@ extension AgentSession {
 
     private func sculptForm(_ a: Arguments, renderer: AgentRenderer) throws -> any Encodable {
         let name = try a.string("name"), start = try sculptNamed(name)
-        guard game.multires(name) == nil else {
-            throw Fault("Sculpt \(name) is multiresolution; sculptForm rebuilds topology. Export a level with multiresExport or reproject onto a new cage with multiresReproject")
-        }
+        try requireTopologyCheckpoint(name, a)
         let modeName = try a.string("mode", default: "add")
         guard let mode = SculptFormMode(rawValue: modeName) else {
             let allowed = SculptFormMode.allCases.map(\.rawValue).joined(separator: ", ")
@@ -850,9 +884,7 @@ extension AgentSession {
 
     private func sculptRemesh(_ a: Arguments, renderer: AgentRenderer) throws -> any Encodable {
         let name = try a.string("name"), start = try sculptNamed(name), symmetry = try sculptSymmetry(a)
-        guard game.multires(name) == nil else {
-            throw Fault("Sculpt \(name) is multiresolution; sculptRemesh rebuilds topology. Use multiresSubdivide to add levels, or multiresExport and multiresReproject")
-        }
+        try requireTopologyCheckpoint(name, a)
         let quads = a.fields["quads"] != nil || a.fields["edgeLength"] != nil
         let rebuildFields = ["size", "resolution", "faces", "project", "smooth", "adaptivity", "quads", "edgeLength", "adaptive", "sharpAngle", "symmetry"]
         if a.fields["subdivide"] != nil, rebuildFields.allSatisfy({ a.fields[$0] == nil }) {

@@ -174,6 +174,7 @@ public final class AgentSession {
         frame = nil
         lastDamage = nil
         groomDesk = GroomDesk()
+        sculptDesk = SculptDesk()
         renderer = AgentRenderer()
     }
 
@@ -265,6 +266,7 @@ public final class AgentSession {
         case "material": return try material(a)
         case "exportUSD": return try exportUSD(a)
         case "importUSD": return try importUSD(a)
+        case "importFBX", "exportFBX", "importAlembic", "exportAlembic": return try geometryInterchange(op, a)
         case "acoustics":
             return try MechanicalReport(previewGame(a), filter: a.optionalString("name"))
         case "vibrationReport":
@@ -343,6 +345,7 @@ public final class AgentSession {
         case "renderMovie": return try renderMovie(a)
         case "movieReport": return try movieReport(a)
         case "renderJob": return try renderJob(a)
+        case "writeDeepEXR": return try writeDeepEXR(a)
         case "generateMaterial": return try generateMaterial(a)
         case "generateTexture": return try generateTexture(a)
         case "bakeDetail": return try bakeDetail(a)
@@ -427,9 +430,13 @@ public final class AgentSession {
             camera.yaw = try a.float("yaw", default: camera.yaw)
             camera.pitch = try a.float("pitch", default: camera.pitch)
             camera.fovY = try a.float("fovY", default: camera.fovY)
+            if let height = a.fields["orthographicHeight"] {
+                if height == .null { camera.orthographicHeight = nil }
+                else { camera.orthographicHeight = try a.float("orthographicHeight", default: 1) }
+            }
             camera.near = try a.float("near", default: camera.near)
             camera.far = try a.float("far", default: camera.far)
-            guard camera.isValid else { throw Fault("Invalid camera position, angles or clipping planes") }
+            guard camera.isValid else { throw Fault("Invalid camera position, projection, angles or clipping planes") }
             game.camera = camera
             return changed(camera)
         case "environment":
@@ -454,7 +461,15 @@ public final class AgentSession {
             let recipe = try shapeRecipe(a)
             try game.modelShape(recipe, as: a.string("name"))
             return changed(try noted(recipe, shape: a.string("name")))
+        case "editMeshes":
+            let ids = try a.strings("objects")
+            let part: Int? = try a.patch("part", nil)
+            let edits: [PolyEdit] = try a.patch("edits", nil) ?? []
+            let privateCopies = try a.bool("singleUser", default: false)
+            return changed(try game.editMeshes(ids, part: part, singleUser: privateCopies, edits: edits))
         case "shapeEdits": return try shapeEdits(a)
+        case "geometryInfo": return try geometryInfo(a)
+        case "geometryEdit": return try geometryEdit(a)
         case "shapeTopology": return try shapeTopology(a)
         case "uvLayout": return try uvLayout(a)
         case "shapeRename", "shapeRemove", "shapeDependencies", "shapeModifiers": return try modifierCommand(op, a)
@@ -838,6 +853,7 @@ public final class AgentSession {
             }
         }
         recipe.skin = try a.patch("skin", nil)
+        recipe.geometry = try a.patch("geometry", nil)
         recipe.edits = try a.patch("edits", nil)
         let sourceName = try a.optionalString("source")
         let modelName = try a.optionalString("model")
@@ -851,6 +867,13 @@ public final class AgentSession {
             throw Fault("shape takes sourcePart or part, not both")
         }
         recipe.sourcePart = explicitPart ?? aliasPart
+        let animated = recipe.source.flatMap { game.model($0) }?.hasAnimationData == true
+        if animated || a.fields["preserveModel"] != nil {
+            recipe.preserveModel = try a.bool("preserveModel", default: animated)
+            if animated && recipe.preserveModel != true {
+                throw Fault("Use preserveModel:true to keep the rig and animation while editing a part")
+            }
+        }
         if a.fields["smoothing"] != nil { recipe.smoothing = try a.float("smoothing", default: 0) }
         recipe.curve = try a.patch("curve", nil)
         recipe.text = try a.patch("text", nil)

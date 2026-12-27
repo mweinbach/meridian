@@ -18,21 +18,28 @@ public struct SimulationQuality: Codable, Equatable, Hashable, Sendable {
     public var liquidIterations: Int?
     /// Fabric substeps per tick before `rate`, replacing each sheet's.
     public var fabricSubsteps: Int?
+    /// Absolute cloth, rope and soft-body steps at 60 Hz, independent of the rigid rate.
+    public var deformableSubsteps: Int?
+    /// Particle integrations per tick per interacting group, in thousands.
+    public var deformableBudget: Int?
 
     public init(rate: Int? = nil, substeps: Int? = nil, velocityIterations: Int? = nil, positionIterations: Int? = nil,
-                liquidIterations: Int? = nil, fabricSubsteps: Int? = nil) {
+                liquidIterations: Int? = nil, fabricSubsteps: Int? = nil, deformableSubsteps: Int? = nil,
+                deformableBudget: Int? = nil) {
         self.rate = rate
         self.substeps = substeps
         self.velocityIterations = velocityIterations
         self.positionIterations = positionIterations
         self.liquidIterations = liquidIterations
         self.fabricSubsteps = fabricSubsteps
+        self.deformableSubsteps = deformableSubsteps
+        self.deformableBudget = deformableBudget
     }
 
     /// Nil fields keep the scene's settings; all nil, or rate 1 alone, is gameplay-exact.
     public var isExact: Bool {
         (rate ?? 1) == 1 && substeps == nil && velocityIterations == nil && positionIterations == nil
-            && liquidIterations == nil && fabricSubsteps == nil
+            && liquidIterations == nil && fabricSubsteps == nil && deformableSubsteps == nil && deformableBudget == nil
     }
 
     public func validate() throws {
@@ -42,6 +49,8 @@ public struct SimulationQuality: Codable, Equatable, Hashable, Sendable {
         try check((1...128).contains(velocityIterations ?? 1), "velocityIterations must be 1...128")
         try check((1...96).contains(positionIterations ?? 1), "positionIterations must be 1...96")
         try check((1...32).contains(liquidIterations ?? 1), "liquidIterations must be 1...32")
+        try check(Deformable.substepRange.contains(deformableSubsteps ?? 1), "deformableSubsteps must be 1...64")
+        try check((1...6400).contains(deformableBudget ?? 1), "deformableBudget must be 1...6400")
         try check((1...8).contains(fabricSubsteps ?? 1), "fabricSubsteps must be 1...8")
         try check((substeps ?? 4) * (rate ?? 1) <= 256, "substeps × rate must be at most 256")
     }
@@ -59,6 +68,13 @@ public struct SimulationQuality: Codable, Equatable, Hashable, Sendable {
         s.substeps = base.substeps * (rate ?? 1)
         s.iterations = liquidIterations ?? base.iterations
         return s
+    }
+
+    func deformableSteps(_ authored: Int, particles: Int) -> Int {
+        let requested = deformableSubsteps ?? authored
+        guard let deformableBudget else { return requested }
+        // A connected group has to share its time grid. Never skip a whole tick.
+        return min(requested, max(1, deformableBudget * 1000 / particles))
     }
 
     func fabricSteps(_ base: Int) -> Int { (fabricSubsteps ?? base) * (rate ?? 1) }

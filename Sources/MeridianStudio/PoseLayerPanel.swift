@@ -10,6 +10,7 @@ struct PoseLayerPanel: View {
         let layers = editor.editedStack.layers ?? []
         Text(editor.poseStackTarget == .sequence ? "On \(editor.sequenceName)'s clock" : "On the world clock")
             .font(.system(size: 11)).foregroundStyle(Ink.muted)
+        if !layers.isEmpty { PoseStrips(editor: editor, layers: layers) }
         ForEach(layers.indices, id: \.self) { i in layer(i, layers[i], count: layers.count) }
         let clips = editor.modelClips + (editor.posedModel.flatMap { editor.game.model($0)?.animations } ?? []).filter { !editor.modelClips.contains($0) }
         Menu("Add layer") {
@@ -23,9 +24,22 @@ struct PoseLayerPanel: View {
                 Text("\(i + 1)").font(.system(size: 10, weight: .bold)).foregroundStyle(Ink.gold).frame(width: 14)
                 Menu(layer.clip) {
                     let names = editor.modelClips + (editor.posedModel.flatMap { editor.game.model($0)?.animations } ?? [])
-                    ForEach(Array(Set(names)).sorted(), id: \.self) { name in Button(name) { editor.updatePoseLayer(i, "Layer clip") { $0.clip = name } } }
+                    ForEach(Array(Set(names)).sorted(), id: \.self) { name in
+                        Button(name) {
+                            editor.updatePoseLayer(i, "Layer clip") {
+                                guard $0.clip != name else { return }
+                                $0.clip = name
+                                $0.trimFrom = nil
+                                $0.trimTo = nil
+                            }
+                        }
+                    }
                 }.menuStyle(.borderlessButton).fixedSize()
                 Spacer()
+                GlyphButton(layer.muted == true ? "speaker.slash" : "speaker.wave.2", layer.muted == true ? "Unmute" : "Mute") {
+                    editor.updatePoseLayer(i, "Mute layer") { $0.muted = $0.muted == true ? nil : true }
+                }
+                GlyphButton("plus.square.on.square", "Duplicate strip") { editor.duplicatePoseLayer(i) }.disabled(count >= PoseStack.maximumLayers)
                 GlyphButton("chevron.up", "Apply earlier") { editor.movePoseLayer(i, by: -1) }.disabled(i == 0)
                 GlyphButton("chevron.down", "Apply later") { editor.movePoseLayer(i, by: 1) }.disabled(i == count - 1)
                 GlyphButton("trash", "Remove layer") { editor.removePoseLayer(i) }
@@ -41,7 +55,7 @@ struct PoseLayerPanel: View {
                     if changing { editor.beginGesture() } else { editor.finishGesture() }
                 }.controlSize(.small).accessibilityLabel("Layer weight")
                 Text(String(format: "%.2f", weight)).font(.system(size: 11, design: .monospaced)).frame(width: 36)
-                WeightKey(keyed: (layer.weight?.keys.count ?? 0) > 1, hint: "Key the weight at the playhead") { editor.setLayerWeight(i, weight, key: true) }
+                WeightKey(keyed: editor.hasStackKey(layer.weight), hint: "Key the weight at the playhead") { editor.setLayerWeight(i, weight, key: true) }
             }
             HStack(spacing: 6) {
                 Text("Mask").foregroundStyle(Ink.muted).frame(width: 60, alignment: .leading)
@@ -51,13 +65,47 @@ struct PoseLayerPanel: View {
                     .help("Play this layer only on the selected bones and below")
                 if layer.mask != nil { GlyphButton("xmark", "Clear mask") { editor.updatePoseLayer(i, "Clear mask") { $0.mask = nil } } }
             }.controlSize(.small)
-            HStack(spacing: 5) {
-                field("Start", Double(layer.start ?? 0)) { v in editor.updatePoseLayer(i, "Layer start") { $0.start = v == 0 ? nil : Int(v.rounded()) } }
-                field("Speed", Double(layer.speed ?? 1)) { v in editor.updatePoseLayer(i, "Layer speed") { $0.speed = v == 1 ? nil : Float(v) } }
-                field("Offset s", Double(layer.offset ?? 0)) { v in editor.updatePoseLayer(i, "Layer offset") { $0.offset = v == 0 ? nil : Float(v) } }
-            }
-            Toggle("Loop", isOn: Binding(get: { layer.loop == true }, set: { on in editor.updatePoseLayer(i, "Layer loop") { $0.loop = on ? true : nil } }))
+            timing(i, layer)
         }.padding(8).well()
+    }
+
+    @ViewBuilder private func timing(_ i: Int, _ layer: PoseLayer) -> some View {
+        let canLoop = editor.layerSource(layer.clip)?.loops ?? true
+        HStack {
+            Toggle("Range", isOn: Binding(get: { layer.inTick != nil }, set: { editor.boundPoseLayer(i, enabled: $0) }))
+                .help("Outside the range, leave the pose below unchanged")
+            if let first = layer.inTick {
+                Button("To playhead") { editor.adjustPoseStrip(i, from: layer, handle: .body, by: Int(editor.stackTick) - first) }
+                    .help("Move this strip and its weight keys to the current tick")
+            }
+            Spacer()
+            Toggle("Loop", isOn: Binding(get: { canLoop && layer.loops }, set: { on in editor.updatePoseLayer(i, "Layer loop") { $0.loops = on } }))
+                .disabled(!canLoop).help(canLoop ? "Repeat the source inside this layer" : "Enable Loop on the source clip to allow repetition")
+        }.controlSize(.small)
+        if let first = layer.inTick, let last = layer.outTick {
+            HStack(spacing: 5) {
+                field("In", Double(first)) { v in editor.adjustPoseStrip(i, from: layer, handle: .left, by: tick(v) - first) }
+                field("Out", Double(last)) { v in editor.adjustPoseStrip(i, from: layer, handle: .right, by: tick(v) - last) }
+                field("Fade in", Double(layer.blendIn ?? 0)) { v in editor.updatePoseLayer(i, "Fade in") { $0.blendIn = tick(v) } }
+                field("Fade out", Double(layer.blendOut ?? 0)) { v in editor.updatePoseLayer(i, "Fade out") { $0.blendOut = tick(v) } }
+            }.help("Owner ticks. Fades scale the keyed weight at the strip edges.")
+        }
+        HStack(spacing: 5) {
+            let duration = editor.layerDuration(layer.clip)
+            field("Source in", layer.trimFrom ?? 0) { v in editor.updatePoseLayer(i, "Source in") { $0.trimFrom = v == 0 ? nil : v } }
+            field("Source out", layer.trimTo ?? duration) { v in editor.updatePoseLayer(i, "Source out") { $0.trimTo = v == duration ? nil : v } }
+            Button("Reset") { editor.updatePoseLayer(i, "Reset source") { $0.trimFrom = nil; $0.trimTo = nil } }
+                .controlSize(.small).disabled(layer.trimFrom == nil && layer.trimTo == nil)
+        }.help("Choose the part of the source clip to play, in 60 Hz ticks")
+        HStack(spacing: 5) {
+            field("Origin", Double(layer.start ?? layer.inTick ?? 0)) { v in editor.updatePoseLayer(i, "Layer start") { $0.start = tick(v) } }
+            field("Speed", Double(layer.speed ?? 1)) { v in editor.updatePoseLayer(i, "Layer speed") { $0.speed = v == 1 ? nil : Float(v) } }
+            field("Offset s", Double(layer.offset ?? 0)) { v in editor.updatePoseLayer(i, "Layer offset") { $0.offset = v == 0 ? nil : Float(v) } }
+        }
+    }
+
+    private func tick(_ value: Double) -> Int {
+        Int(max(-Curve.tickLimit, min(Curve.tickLimit, value.rounded())))
     }
 
     private func field(_ title: String, _ value: Double, update: @escaping (Double) -> Void) -> some View {

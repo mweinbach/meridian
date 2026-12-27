@@ -50,7 +50,10 @@ A `CompositeStack` is a JSON object with unknown fields rejected:
 | `enabled` | `bool` | `true` | `false` bypasses exposure, layers and `transform` |
 | `transform` | `DisplayTransform` | none | Optional view transform override |
 | `exposure` | `float`, `-24...24` | `0` | Scene-linear exposure in EV applied before layers |
+| `passPolicy` | `surface` or `visible` | `surface` | Select the first interface or follow transmission for object/depth masks. |
+| `passSamples` | integer 1...256 | grid or 9 | Opt into lens sampling for masks. The visible policy uses 9 rays if omitted. |
 | `layers` | array of `0...64` layers | `[]` | Applied in order from index 0 |
+| `graph` | {nodes, output} | absent | Optional HDR node graph. The stack node reads exposure and these layers. |
 
 Each `CompositeLayer` is a flat JSON object discriminated by `kind`:
 
@@ -88,6 +91,41 @@ Pixels with effective weight `0` are kept bit-identical to the layer input. When
 8. **`mist`**: `start` (`0...1e9` m, default `0`), `depth` (`0.001...1e9` m, default `100`), `falloff` (`linear`, `quadratic`, `inverseQuadratic`, default `quadratic`), `color` (`[r,g,b]`, `0...65504`, default `[1,1,1]`), `intensity` (`0...1`, default `1`). Requires the `depth` pass.
 9. **`lens`**: `vignette` (`0...1`, default `0`), `vignetteRoundness` (`0.2...2`, default `1`), `chromaticAberration` (`0...16` px radial at corners, default `0`), `sharpen` (`0...2`, default `0`), `grain` (`0...1`, default `0`), `grainSize` (`0.5...8` px, default `1`), `grainSeed` (`UInt32`, default `0`). Grain combines `grainSeed` and `frameIndex` with a deterministic 64-bit hash so grain does not freeze across animation frames while remaining identical across runs and thread counts.
 
+## Node graphs
+
+An enabled grade with a graph evaluates the node named by **output**. IDs are unique strings. Each input names another node, so the same source can feed several branches. Array order has no bearing on evaluation. The engine checks all 1...64 nodes before rendering, including disconnected drafts. A missing output, duplicate or blank ID, dangling socket, cycle, unknown field, wrong socket or invalid parameter rejects the change. Only branches reachable from the output request passes and render.
+
+The **stack** node runs the original exposure and ordered layers on the beauty input. Creating a graph from an existing stack initially makes that node the output, preserving the original pixels. **Beauty** reads the raw rendered image. Leaving the stack disconnected bypasses its exposure and layers. The grade's enabled switch bypasses the entire graph. The output display transform runs once after compositing.
+
+| Kind | Fields | Result |
+| --- | --- | --- |
+| `beauty`, `stack` | none | Original beauty or the exposed and graded layer stack |
+| `image` | path | Workspace-relative OpenEXR with scene-linear R/G/B, resampled to frame size |
+| `pass` | pass | A render pass such as albedo, emission, normal, depth, AO or direct diffuse. Scalars replicate to RGB. Vector pairs use R/G with B at zero. |
+| `mask` | mask | A grayscale matte using the same object coverage, depth, invert and feather controls as a layer. Use this for object IDs. |
+| `layer` | input, layer | Apply one existing CompositeLayer object, including its optional blend and mask, to any branch |
+| `transform` | input, x?, y?, scale?, angle? | Bilinear translate in pixels (right and down), scale about center (0.01...100), clockwise rotation in degrees (-360...360). Outside is black. |
+| `blur` | input, radius? | Gaussian filter in pixels, 0...128, default 4 |
+| `blend` | input, foreground, factor?, blend?, opacity? | Blend foreground over input. Opacity (default 1) is multiplied by the connected factor's luminance clamped to 0...1. Modes are normal, add, multiply, screen and overlay. |
+
+An existing EXR can supply the beauty and complete auxiliary channels to compositeFrame. A missing requested pass reports the node that needs it. Graphs request their passes through the same grade as layers. Job output includes only the passes explicitly selected for export.
+
+### Example of a branching grade
+
+The first branch preserves the original look. The second softens emission and adds it through the hero matte. The next command renders the selected output, then reuses that EXR as an external image input.
+
+```jsonl
+{"op":"reset","terrain":false,"seed":7}
+{"op":"put","name":"hero","mesh":"sphere","position":[0,1,-4],"color":[0.5,0.4,0.2],"emission":[1,0.5,0.125]}
+{"op":"setGrade","grade":{"layers":[{"kind":"exposure","stops":0.5}],"graph":{"nodes":[{"id":"look","kind":"stack"},{"id":"light","kind":"pass","pass":"emission"},{"id":"soft","kind":"blur","input":"light","radius":2},{"id":"hero","kind":"mask","mask":{"objects":["hero"],"feather":1}},{"id":"glow","kind":"blend","input":"look","foreground":"soft","factor":"hero","blend":"add","opacity":0.6}],"output":"glow"}}}
+{"op":"gradeReport"}
+{"op":"compositeFrame","width":48,"height":28,"png":"graph.png","exr":"graph.exr"}
+{"op":"compositeFrame","input":"graph.exr","grade":{"graph":{"nodes":[{"id":"plate","kind":"image","path":"graph.exr"},{"id":"offset","kind":"transform","input":"plate","x":2},{"id":"raw","kind":"beauty"},{"id":"mix","kind":"blend","input":"raw","foreground":"offset","opacity":0.25}],"output":"mix"}},"png":"offset.png"}
+{"op":"clearGrade"}
+```
+
+For setGrade, clearGrade and gradeReport, omit all scope fields for the scene, supply sequence and shot together for a shot, or use an edit name. For example, `{"op":"gradeReport","edit":"cut","clip":0}` selects the first clip (zero-based). Omit clip to address that edit's master. Setting or clearing one target preserves the other grades. A clip report describes the override before blending. The master report describes the grade after blending. Invalid combinations fail before writing. Inline grades in compositeFrame, edit and renderJob use the same graph format.
+
 ## Agent operations
 
 - `setGrade`: set or replace the scene grade (or a shot's override via `sequence` + `shot`). Validates all fields and referenced `.cube` files before mutating the scene; returns a layer summary.
@@ -120,11 +158,17 @@ Pixels with effective weight `0` are kept bit-identical to the layer input. When
 
 - **View transforms:** `filmic` (bit-identical existing fast path), `filmicRec709`, `agx`, `agxPunchy`, `pq`, `hlg` and `linear`. For `agx` and `agxPunchy`, the GPU shader uses the exact inset/outset matrices, log2 shaper (-12.47393 to +4.026069 EV), 6th-order sigmoid and punchy look from `OutputColor.swift`, converts gamma-2.2 output back to linear before the sRGB drawable applies its hardware transfer (no double-gamma), and matches CPU `OutputColor.encode` within `1e-3` across neutral ramps and saturated colors. On EDR layers (`headroom > 0`), `filmic` keeps its existing roll-off and `agx`/`agxPunchy` smoothly extend peak luminance above `1.0` into `headroom` while preserving highlight desaturation.
 - **Live `CompositeStack`:** runs all 9 layer kinds (`exposure`, `cdl`, `contrast`, `hueSaturation`, `curves` via 256-entry 1D `r32Float` LUT textures, `lut3d` via `rgba32Float` 3D textures with 6-tetrahedra interpolation, `glare` for `bloom`/`fogGlow`/`streaks`, `mist` and `lens`), all 5 blend modes, and all mask features (`objects`, `exclude`, `depth`, `invert` and separable Gaussian `feather`).
-- **Conditional object-ID pass:** `MetalRenderer` and `DirectMetalRenderer` execute a read-only-depth `r32Uint` object-ID pass only when an enabled nonzero-opacity layer uses `objects` or `exclude`. `MetalRayRenderer` reuses `guideGeometry` depth when denoising is active and dispatches a single-ray primary-guide compute pass on its existing TLAS (cached across progressive samples) only when an object mask or unguided depth mask is active. Changing the view transform or grade does not discard accumulated path-traced samples.
+- **Object masks.** Raster and Metal 4 draw IDs against an independent reverse-Z buffer. The Metal ray guide uses the beauty's alpha-aware intersection query, including the cutout texture and threshold. It no longer substitutes denoiser geometry for compositing depth. Both paths rank translucent edges and exclusions with the four Cryptomatte ranks, breaking ties by ascending ID. The native matte grid matches the default offline 3×3 at preview sizes. To bound memory, it drops to 2×2 and then 1×1 when the guide would exceed 20 million texels or 16,384 on an axis. The ray renderer caches native guides across progressive samples.
 - **Caching and errors:** 1D curve textures (keyed by control-point bits) and 3D `.cube` textures (keyed by resolved path, file metadata and `CubeLUT` SHA-256 digest) stay cached across steady-state frames without re-uploading. If a `.cube` file fails to load, that layer is skipped so the viewport never crashes or blanks, and the error is surfaced in Studio's status message via `lastCompositeError`.
 - **Zero-cost fast path:** when `transform == .filmic` and no active enabled `CompositeStack` modifies pixels, zero composite, LUT, glare, mask or object-ID textures are allocated and the exact `display` / `composite` shader path runs untouched.
 
 ## Studio panel
+
+The clip and master **Edit in Look & Grade** buttons select the clip and edit directly. The scope menu identifies the open edit and selected clip or master. Missing targets cannot write to another grade. **Refresh Preview** compares the timeline with and without the selected override, using the playhead or the selected clip's midpoint when the playhead is elsewhere. The master preview includes active clip grades. Exposure and grades are applied by the edit player in export order.
+
+Choose **Create graph from stack**, click a node, then use **Add** to branch from it. Select **Blend** and choose the base, foreground and optional factor from the socket pickers. **Output** selects the final result. The graph draws its connections and disables choices that would introduce a cycle. Disconnect consumers and change output before deleting a source. Removing the graph keeps the original stack and supports undo.
+
+Studio's single-view scene and shot graph preview uses a raster beauty at up to 1024 pixels on the long edge and the portable compositor. This caps the size of interactive HDR buffers. The edit viewport uses the edit player. The sequential Metal layer encoder remains the path for grades without graphs. Use the inspector comparison or a render job for path-traced output checks. Quad View and direct Metal presentation do not evaluate arbitrary graph branches.
 
 In Meridian Studio, click the **Look & Grade** button (filters icon) in the top toolbar next to the Shots, Edit and Render buttons. Every edit routes through `Editor.edit` with full undo/redo:
 
@@ -133,6 +177,7 @@ In Meridian Studio, click the **Look & Grade** button (filters icon) in the top 
 - Toggle **Enabled**, pick the **View Transform**, and set global **Exposure (EV)**.
 - Add any of the nine layer types, toggle visibility, reorder up/down, duplicate, delete, and adjust opacity and blend mode.
 - Edit per-layer parameters, including an interactive control-point curve plot, `.cube` file picker (workspace-relative), Cryptomatte object include/exclude pickers, depth ramp near/far, invert and feather.
+- Example grade for an object behind a window: `{"passPolicy":"visible","passSamples":12,"layers":[{"kind":"exposure","stops":0.5,"mask":{"objects":["hero"]}}]}`. Select **First surface** to grade the window itself.
 - Click **Refresh Preview** to render a small split or side-by-side before/after preview on demand without blocking typing or dragging.
 
 ## Determinism and performance
@@ -152,8 +197,8 @@ Measured 1920x1080 live GPU presentation speed on an Apple M5 Ultra (release bui
 ## Limits
 
 - Offline movie exports (`AppleMovie`, `AppleTimedMovie`, `AppleEditMovie`) run `CompositeStack` layers (including `agx` and `agxPunchy` view transforms with Rec.709 / sRGB tags, `.cube` LUT resolution via `assetRoot`, deterministic per-frame `grain` via the output frame index, and a shared `PassTracer` whenever a grade requests `object` or `depth` passes). When no grade is active, `Compositor.apply` and `PassTracer` are skipped completely.
-- Inside an edit, a master `Edit.grade` that requests `object` or `depth` passes traces the highest-weight clip at the start of the frame window during a dissolve.
+- An edit's master grade runs once on the blended scene-linear image after the shutter closes. Each clip first supplies its own object coverage and depth at the exact pose and camera used for beauty. The compositor evaluates each layer’s full mask on that clip, weights it by the dissolve or fade and the shutter sample, then divides by the total shutter exposure. An object in the outgoing shot cannot pass a depth test using the incoming shot’s depth. Mist evaluates its falloff at each contributing depth. A clip with 25% picture weight contributes 25% coverage at fully covered pixels, even if the shot has a display exposure offset. This applies to preview, frame sequences and movies. See [edit passes](FilmOutput.md#edit-passes) for the data stored in EXR.
 - Contact sheets and animatics apply per-clip grades to each clip's held still; the live interactive Metal viewport runs the active enabled grade on GPU for both raster and path-traced modes when `Live grade` is enabled (and uses `Refresh Preview` in Look & Grade for CPU split/side-by-side comparison).
-- In the live GPU viewport, Cryptomatte `objects`/`exclude` masks use 1-sample-per-pixel binary coverage (no multi-sample subpixel antialiasing inside the mask), and `MetalRayRenderer`'s primary-guide pass treats triangles as opaque without re-evaluating `alphaCutoff` textures (raster renderers honor `alphaCutoff`). Offline `render`, `compositeFrame` and movie exports continue to trace full multi-rank Cryptomatte coverage.
+- Choose **Mask rays → Through glass** in the Studio grade panel or set `"passPolicy":"visible"` on the grade to follow fractional opacity and smooth transmission. This opts into the export CPU tracer for object and depth masks, including the lens. It defaults to 9 rays per pixel. Set `passSamples` on the grade to override this budget or to sample a first-surface mask. The opt-in preview uploads four ID/coverage pairs and linear depth as needed, which can reduce frame rate. Native first-surface mode keeps glass pickable and uses raster or centre-ray depth. The viewport shows the current pose. Sequence output integrates shutter poses and uses frame-specific seeds. See [sampled passes](FilmOutput.md#sampled-passes).
 - `lut3d` supports 3D `.cube` files only (`LUT_3D_SIZE` `2...65`). 1D `.cube` LUTs and `LUT_3D_INPUT_RANGE` are rejected.
 - `lut3d` evaluates directly against scene-linear values using the file's `DOMAIN_MIN` / `DOMAIN_MAX`; a display-referred LUT designed for log footage should be preceded by a matching curve or shaper.

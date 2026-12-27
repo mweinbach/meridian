@@ -1,8 +1,22 @@
 import Foundation
 
+/// A layer identifier and the optional prim within it. Empty identifiers
+/// name the current layer stack, empty targets use the layer's defaultPrim.
+struct USDArc: Equatable {
+    var file = ""
+    var target = ""
+    var offset = 0.0
+    var scale = 1.0
+}
+
+struct USDArcEdit {
+    let operation: String
+    let arcs: [USDArc]
+}
+
 indirect enum USDValue: Equatable {
     case number(Double), string(String), asset(String), path(String), token(String)
-    case tuple([USDValue]), list([USDValue]), dictionary([String: USDValue]), none
+    case tuple([USDValue]), list([USDValue]), dictionary([String: USDValue]), arc(USDArc), none
 
     var number: Double? { if case .number(let v) = self { v } else { nil } }
     var text: String? {
@@ -82,11 +96,20 @@ struct USDAttribute {
 
 final class USDPrim {
     let specifier, type, name, path: String
+    var arcs: [String: [USDArcEdit]] = [:]
+    var variants: [String: [String: USDPrim]] = [:]
     var metadata: [String: USDValue] = [:]
     var attributes: [String: USDAttribute] = [:]
     var relationships: [String: [String]] = [:]
     var children: [USDPrim] = []
     weak var parent: USDPrim?
+
+    /// Rebase prim and property paths together, without matching siblings
+    /// whose name merely starts with the prototype or reference name.
+    static func remap(_ path: String, from root: String, to destination: String) -> String {
+        guard !root.isEmpty, path == root || path.hasPrefix(root + "/") || path.hasPrefix(root + ".") else { return path }
+        return destination + String(path.dropFirst(root.count))
+    }
 
     init(specifier: String, type: String, name: String, path: String) {
         self.specifier = specifier
@@ -97,6 +120,7 @@ final class USDPrim {
 }
 
 struct USDLayer {
+    var prototypes: Set<String> = []
     var metadata: [String: USDValue] = [:]
     var prims: [USDPrim] = []
     var warnings: [String] = []

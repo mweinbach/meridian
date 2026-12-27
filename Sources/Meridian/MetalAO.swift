@@ -26,7 +26,8 @@ vertex AOScreen aoFullscreen(uint id [[vertex_id]]) {
 inline float aoLinearDepth(depth2d<float> depth, int2 p, float2 invDepth) {
     float d = depth.read(uint2(p));
     if (d <= 0.0f) return 65504.0f;
-    return 1.0f / fma(d, invDepth.x, invDepth.y);
+    float value = fma(d, invDepth.x, invDepth.y);
+    return invDepth.x < 0.0f ? value : 1.0f / value;
 }
 
 inline float3 aoViewDelta(depth2d<float> depth, int2 p, int2 offset, int2 size,
@@ -34,6 +35,7 @@ inline float3 aoViewDelta(depth2d<float> depth, int2 p, int2 offset, int2 size,
     int2 q = clamp(p + offset, int2(0), size - 1);
     float qz = aoLinearDepth(depth, q, invDepth);
     float diff = qz - z;
+    if (invDepth.x < 0.0f) return float3(float2(q - p) / focal, diff);
     float2 xy = (float2(p) + 0.5f - float2(size) * 0.5f) * diff + float2(q - p) * qz;
     return float3(xy / focal, diff);
 }
@@ -71,8 +73,9 @@ fragment float gtaoTrace(AOScreen in [[stage_in]],
 
     float2 halfSize = float2(size) * 0.5f;
     float2 centered = float2(p) + 0.5f - halfSize;
-    float3 viewPos = float3(centered * (z / focal), z);
-    float3 V = normalize(-viewPos);
+    bool parallel = invDepth.x < 0.0f;
+    float3 viewPos = float3(centered * ((parallel ? 1.0f : z) / focal), z);
+    float3 V = parallel ? float3(0,0,-1) : normalize(-viewPos);
 
     int span = clamp(int(round(focal / 480.0f)), 1, 12);
     float3 l = aoViewDelta(depth, p, int2(-span, 0), size, z, focal, invDepth);
@@ -87,7 +90,7 @@ fragment float gtaoTrace(AOScreen in [[stage_in]],
 
     float noiseSpatial = aoIGN(float2(p));
     float noiseOffset = aoIGN(float2(p) + float2(7.0f, 13.0f));
-    float screenRadius = clamp(radius * focal / z, 2.0f, 256.0f);
+    float screenRadius = clamp(radius * focal / (parallel ? 1.0f : z), 2.0f, 256.0f);
     float stepPx = screenRadius / float(steps);
     float invRadius = 1.0f / radius;
 
@@ -125,6 +128,7 @@ fragment float gtaoTrace(AOScreen in [[stage_in]],
                 float qz1 = aoLinearDepth(depth, q1, invDepth);
                 if (qz1 > 0.0001f && qz1 < 65000.0f) {
                     float2 dxy1 = (float2(q1) + 0.5f - halfSize) * qz1 - centered * z;
+                    if (parallel) dxy1 = float2(q1 - p);
                     float3 delta1 = float3(dxy1 / focal, qz1 - z);
                     float d2 = dot(delta1, delta1);
                     if (d2 > 1e-10f) {
@@ -141,6 +145,7 @@ fragment float gtaoTrace(AOScreen in [[stage_in]],
                 float qz2 = aoLinearDepth(depth, q2, invDepth);
                 if (qz2 > 0.0001f && qz2 < 65000.0f) {
                     float2 dxy2 = (float2(q2) + 0.5f - halfSize) * qz2 - centered * z;
+                    if (parallel) dxy2 = float2(q2 - p);
                     float3 delta2 = float3(dxy2 / focal, qz2 - z);
                     float d2 = dot(delta2, delta2);
                     if (d2 > 1e-10f) {

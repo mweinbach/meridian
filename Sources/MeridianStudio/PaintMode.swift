@@ -135,8 +135,8 @@ struct PaintMode: Equatable {
 /// and the document bytes as last written or read, to notice an agent's edits.
 @MainActor final class OpenPaint {
     let name: String
-    let folder: String
-    let root: URL
+    var folder: String
+    var root: URL
     let source: String
     let canvas: SurfacePaintCanvas
     let display: SurfacePaintDisplay
@@ -183,8 +183,6 @@ struct PaintMode: Equatable {
 /// at both ends so undo swaps tiles back instead of replaying strokes.
 struct PaintStep {
     let name: String
-    let folder: String
-    let root: URL
     let before, after: Data
     let revisions: (before: PaintRevision, after: PaintRevision)?
     /// Tile bytes this step alone keeps alive.

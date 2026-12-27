@@ -9,10 +9,12 @@ struct LiquidBody {
     let frame: Basis
     private let center, translation: D3
 
-    init(_ entity: Entity, frame: Basis, tankCenter: D3) {
-        body = RigidBody(entity)
+    init(_ entity: Entity, frame: Basis, tankCenter: D3, shape: ColliderShape? = nil) {
+        let rigid = RigidBody(entity, shape: shape)
+        body = rigid
         self.frame = frame
-        center = frame.inverse(entity.position - tankCenter)
+        // Subtract the two large translations before adding the local offset.
+        center = frame.inverse(entity.position - tankCenter + Basis(entity).rotate(rigid.shape?.center ?? .zero))
         translation = frame.inverse(entity.velocity)
     }
 

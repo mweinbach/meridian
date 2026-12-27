@@ -543,26 +543,25 @@ enum CompositeOps {
     /// 8. Depth-based mist blended toward a linear RGB color.
     static func applyMist(_ g: MistGrade, src: [V3], depth: [Float], width: Int, height: Int,
                           blend mode: CompositeBlend, opacity: Float, mask: [Float]?,
-                          threads: Int?) -> [V3] {
+                          threads: Int?, factors: [Float]? = nil) -> [V3] {
         let intensity = g.intensity ?? 1
         if intensity <= 0 {
             return mode == .normal ? src : applyPointwise(src: src, width: width, height: height, blend: mode, opacity: opacity, mask: mask, threads: threads) { $0 }
         }
-        let start = g.start ?? 0
-        let invDepth: Float = 1 / (g.depth ?? 100)
-        let falloff = g.falloff ?? .quadratic
         let color = g.color ?? V3(repeating: 1)
         return applyIndexed(src: src, width: width, height: height, blend: mode, opacity: opacity, mask: mask, threads: threads) { i, c in
-            let z = depth[i]
-            let t: Float = (z.isFinite && z < PassFrame.background) ? clamp01((z - start) * invDepth) : 1
-            let f: Float
-            switch falloff {
-            case .linear: f = t
-            case .quadratic: f = t * t
-            case .inverseQuadratic: f = t.squareRoot()
-            }
-            let w = f * intensity
+            let w = (factors?[i] ?? mistFactor(g, depth: depth[i])) * intensity
             return c * (1 - w) + color * w
+        }
+    }
+
+    @inline(__always) static func mistFactor(_ g: MistGrade, depth z: Float) -> Float {
+        let invDepth: Float = 1 / (g.depth ?? 100)
+        let t: Float = (z.isFinite && z < PassFrame.background) ? clamp01((z - (g.start ?? 0)) * invDepth) : 1
+        switch g.falloff ?? .quadratic {
+        case .linear: return t
+        case .quadratic: return t * t
+        case .inverseQuadratic: return t.squareRoot()
         }
     }
 
@@ -871,7 +870,7 @@ enum CompositeOps {
         return out
     }
 
-    private static func blurRGBFast(_ src: [V3], width: Int, height: Int, radius: Float,
+    static func blurRGBFast(_ src: [V3], width: Int, height: Int, radius: Float,
                                     threads: Int?) -> [V3] {
         var cur = src
         var cw = width, ch = height

@@ -72,6 +72,9 @@ extension AgentSession {
             let names = try game.bakePose(of: a.string("entity"), sequence: a.optionalString("sequence"), from: from, through: to,
                                           tolerance: tolerance(a))
             return changed(BakedJoints(joints: names))
+        case "removePoseBake":
+            let names = try game.removePoseBake(of: a.string("entity"), sequence: a.optionalString("sequence"))
+            return changed(BakedJoints(joints: names))
         case "setConstraintInverse":
             let id = try a.string("entity")
             let sequence = try a.optionalString("sequence")

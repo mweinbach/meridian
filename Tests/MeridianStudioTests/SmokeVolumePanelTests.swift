@@ -10,6 +10,24 @@ final class SmokeVolumePanelTests: XCTestCase {
         return editor
     }
 
+    @MainActor func testHighResolutionEditIsUndoableAndOverBudgetChangesAreRefused() async throws {
+        let editor = try makeEditor()
+        editor.addSmokeDomain()
+        let id = try XCTUnwrap(editor.entity?.id)
+        let before = editor.game.entities[id]?.smokeVolume
+        var grid = SmokeVolume(resolution: [256, 128, 128])
+        XCTAssertNil(editor.setSmokeVolume(grid))
+        XCTAssertEqual(editor.game.entities[id]?.smokeVolume, grid)
+        let count = editor.history.undo.count
+        grid.pressureIterations = 33
+        XCTAssertNotNil(editor.setSmokeVolume(grid))
+        XCTAssertEqual(editor.history.undo.count, count)
+        editor.undo()
+        XCTAssertEqual(editor.game.entities[id]?.smokeVolume, before)
+        editor.redo()
+        XCTAssertEqual(editor.game.entities[id]?.smokeVolume?.resolution, [256, 128, 128])
+    }
+
     @MainActor func testAddEditResetAndUndoSmokeDomainAndEmitter() async throws {
         let editor = try makeEditor()
 

@@ -1,4 +1,5 @@
 #if os(macOS)
+import AppKit
 import Meridian
 import SwiftUI
 
@@ -35,11 +36,22 @@ import SwiftUI
 struct MaterialEditorPanel: View {
     @ObservedObject var editor: Editor
     let name: String
+    @State private var graphWindow: NSPanel?
 
     var body: some View {
         if let look = editor.shownMaterial(name) {
             let target = AnimationTarget.material(name)
             GroupPanel("Surface", "circle.lefthalf.filled") {
+                Button {
+                    if let graphWindow { graphWindow.makeKeyAndOrderFront(nil) }
+                    else { graphWindow = ShaderGraphPanel.open(editor, name: name) }
+                } label: {
+                    Label(look.shaderGraph == nil ? "Add Live Shader Graph…" : "Edit Live Shader Graph…",
+                          systemImage: "point.3.connected.trianglepath.dotted")
+                }
+                .help("Edit connected nodes on every object that uses this material")
+                .onChange(of: name) { _, _ in graphWindow?.close(); graphWindow = nil }
+                .onDisappear { graphWindow?.close(); graphWindow = nil }
                 choice("Shader", value: look.shading?.rawValue, options: ShadingModel.allCases.map(\.rawValue), fallback: "Standard") { key in
                     change("shader") { $0.shading = key.flatMap(ShadingModel.init(rawValue:)) }
                 }

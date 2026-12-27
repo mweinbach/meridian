@@ -53,8 +53,8 @@ extension Editor {
         guard var tank = entity?.liquid else { return }
         change(&tank)
         guard tank.isValid else {
-            if !(1...4096).contains(tank.particleCount) {
-                message = "Adjust tank size, fill or spacing to fit 1–4,096 particles. Each side must fit 1–96 cells."
+            if !(1...tank.budget.particles).contains(tank.particleCount) {
+                message = "Fit 1–\(tank.budget.particles) particles within \(tank.budget.axis) cells per side and \(tank.budget.cells) cells in total. Adjust spacing, fill or budget."
             } else if let jet = tank.jet, let radius = jet.nozzleRadius,
                       radius <= 0 || radius > min(jet.radius, tank.spacing * 0.6) {
                 message = "Use a positive outlet radius up to the smaller of the intake radius and 60% of particle spacing."
@@ -130,7 +130,7 @@ extension Inspector {
                     .help("Light scattering from entrained air where breaking water mixes into the pool.")
                 Toggle("World collisions", isOn: Binding(get: { tank.collisions }, set: { on in
                     editor.updateLiquid { $0.collisions = on }
-                }))
+                })).help("Use the rigid collider, including capsules, cylinders, hulls, convex parts and triangle meshes. Triggers pass through.")
                 if tank.collisions {
                     Toggle("Push dynamic bodies", isOn: Binding(get: { tank.twoWay }, set: { enabled in
                         editor.updateLiquid { $0.twoWay = enabled }
@@ -213,8 +213,20 @@ extension Inspector {
 
     @ViewBuilder private func liquidDetails(_ tank: LiquidSettings) -> some View {
         DisclosureGroup("Simulation quality") {
+            Picker("Particle budget", selection: Binding(get: { tank.budget }, set: { value in
+                editor.updateLiquid { $0.budget = value }
+            })) {
+                Text("Real time").tag(LiquidBudget.realTime)
+                Text("Offline").tag(LiquidBudget.offline)
+            }
+            Text("\(tank.particleCount) of \(tank.budget.particles) particles")
+                .font(.caption.monospacedDigit()).foregroundStyle(Ink.muted)
+            if tank.budget == .offline {
+                Text("Large fills can slow playback. Bake a simulation cache for review.")
+                    .font(.caption).foregroundStyle(Ink.muted)
+            }
             number("Spacing · m", Double(tank.spacing)) { v in editor.updateLiquid { $0.spacing = Float(v) } }
-                .help("Smaller spacing adds particles. Each tank can hold up to 4,096.")
+                .help("Smaller spacing adds particles. This budget allows up to \(tank.budget.axis) cells per side and \(tank.budget.cells) in total.")
             Stepper("Iterations  \(tank.iterations)", value: Binding(get: { tank.iterations }, set: { v in
                 editor.updateLiquid { $0.iterations = v }
             }), in: 1...8)

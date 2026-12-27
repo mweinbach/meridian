@@ -105,9 +105,28 @@ final class BakeMotionCommandTests: XCTestCase {
         XCTAssertLessThan(hips.world.translation[1], 0.6, "The replayed hero has fallen")
     }
 
+    func testBakeCanKeepLiveCollidersUntilTheFinalSample() throws {
+        try stage()
+        let take = try send(#"{"op":"bakeMotion","sequence":"take","ticks":12,"release":false,"fit":{"mode":"tick"}}"#)
+        XCTAssertEqual(try take.at("/released"), .array([]))
+        XCTAssertEqual(try take.at("/tracks/2/path"), .string("physics.kinematic"))
+        XCTAssertEqual(session.game.entities["crate"]?.body?.kind, .dynamic)
+        try send(#"{"op":"director","action":"play","name":"take"}"#)
+        try send(#"{"op":"step","ticks":11}"#)
+        XCTAssertTrue(session.game.isKeyframed("crate"))
+        let held = try XCTUnwrap(session.game.entities["crate"])
+        XCTAssertEqual(session.game.presentedEntity("crate")?.position, held.position)
+        try send(#"{"op":"step","ticks":1}"#)
+        XCTAssertFalse(session.game.isKeyframed("crate"))
+        let free = try XCTUnwrap(session.game.entities["crate"])
+        XCTAssertLessThan(free.velocity.y, 0)
+        try send(#"{"op":"step","ticks":1}"#)
+        XCTAssertLessThan(try XCTUnwrap(session.game.entities["crate"]).position.y, free.position.y)
+        XCTAssertEqual(session.game.presentedEntity("crate")?.position, session.game.worldEntity("crate")?.position)
+    }
+
     func testPerTickKeysAndRefusals() throws {
         try stage()
-        try send(#"{"op":"bakeMotion","sequence":"take","ticks":30,"release":false}"#, error: "release: true")
         try send(#"{"op":"bakeMotion","sequence":"take","ticks":30,"ragdoll":"crate"}"#, error: "crate has no ragdoll")
         try send(#"{"op":"bakeMotion","sequence":"take","ticks":30,"bodies":["floor"]}"#, error: "not a dynamic body")
         try send(#"{"op":"bakeMotion","sequence":"nowhere","ticks":30}"#, error: "nowhere")

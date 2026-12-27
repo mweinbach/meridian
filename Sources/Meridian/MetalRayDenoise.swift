@@ -55,7 +55,7 @@ final class MetalRayDenoise {
         }
 
         func filter(_ raw: any MTLTexture, samples: Int, camera: Camera, in command: any MTLCommandBuffer) throws {
-            let pixelSize = 2 * tanf(camera.fovY * 0.5) / Float(raw.height)
+            let pixelSize = 2 * camera.verticalExtent / Float(raw.height)
             // Serial compute passes provide texture dependencies between levels.
             // Three dyadic steps give a 15×15 footprint with just 27 wavelet taps.
             func pass(_ step: Int, from source: any MTLTexture, to target: any MTLTexture) throws {
@@ -67,6 +67,8 @@ final class MetalRayDenoise {
                 bind(encoder)
                 encoder.setTexture(target, index: 3)
                 var params = V4(pixelSize, Float(samples), Float(step), step == 4 ? 1 : 0)
+                // Encode parallel views with the same last-pass bit and a negative sign.
+                if camera.isOrthographic { params.w = -1 - params.w }
                 encoder.setBytes(&params, length: MemoryLayout<V4>.stride, index: 0)
                 let w = pipeline.threadExecutionWidth, h = min(4, pipeline.maxTotalThreadsPerThreadgroup / w)
                 encoder.dispatchThreads(MTLSize(width: raw.width, height: raw.height, depth: 1),
@@ -97,10 +99,10 @@ float pathLuma(float3 rgb) { return dot(rgb, float3(0.2126f, 0.7152f, 0.0722f));
 // Reject depth discontinuities by measuring the distance to the center's
 // tangent plane, not just |z1 - z0|. Oblique floors remain filterable even at
 // grazing angles. Normals are in camera space and depth is axial, not radial.
-float guideWeight(PathGuide a, PathGuide b, float3 rayAtCenter, float2 delta, float footprint) {
+float guideWeight(PathGuide a, PathGuide b, float3 rayAtCenter, float2 delta, float footprint, bool ortho) {
     if (b.depth == 0) return 0;
-    float3 displacement = (b.depth - a.depth) * rayAtCenter + float3(delta * b.depth, 0);
-    float residual = abs(dot(a.normal, displacement)) / max(1e-9f, footprint * a.depth);
+    float3 displacement = (b.depth - a.depth) * rayAtCenter + float3(delta * (ortho ? 1.0f : b.depth), 0);
+    float residual = abs(dot(a.normal, displacement)) / max(1e-9f, footprint * (ortho ? 1.0f : a.depth));
     float3 dn = a.normal - b.normal;
     float3 da = (a.material.rgb - b.material.rgb) / (a.material.rgb + b.material.rgb);
     float ds = a.material.w - b.material.w;
@@ -132,14 +134,15 @@ kernel void pathPrepare(texture2d<float, access::read> raw [[texture(0)]],
     float4 center = illumination(original, a.material.rgb, samples);
     float2 scale = float2(params.x, -params.x);
     int2 size(raw.get_width(), raw.get_height());
-    float3 rayAtCenter = float3((float2(p) + 0.5f - 0.5f * float2(size)) * scale, 1);
+    bool ortho = params.w < 0;
+    float3 rayAtCenter = ortho ? float3(0,0,1) : float3((float2(p) + 0.5f - 0.5f * float2(size)) * scale, 1);
     float3 stats = 0;
     float weights = 0;
     for (int j = -1; j <= 1; ++j) for (int i = -1; i <= 1; ++i) {
         int2 q = int2(p) + int2(i, j);
         if ((i == 0 && j == 0) || any(q < 0) || any(q >= size)) continue;
         PathGuide b = readGuide(geometry, material, uint2(q));
-        float w = guideWeight(a, b, rayAtCenter, float2(i, j) * scale, params.x);
+        float w = guideWeight(a, b, rayAtCenter, float2(i, j) * scale, params.x, ortho);
         if (w < 0.001f) continue;
         float4 tap = illumination(raw.read(uint2(q)), b.material.rgb, samples);
         float y = pathLuma(tap.rgb);
@@ -183,7 +186,8 @@ kernel void pathWavelet(texture2d<float, access::read> source [[texture(0)]],
     }
     int2 size(source.get_width(), source.get_height());
     float2 scale = float2(params.x, -params.x);
-    float3 rayAtCenter = float3((float2(p) + 0.5f - 0.5f * float2(size)) * scale, 1);
+    bool ortho = params.w < 0;
+    float3 rayAtCenter = ortho ? float3(0,0,1) : float3((float2(p) + 0.5f - 0.5f * float2(size)) * scale, 1);
     float footprint = params.x * sqrt(params.z);
     float support = mix(0.02f / params.z, 1.0f, a.material.w);
     float y = pathLuma(center.rgb);
@@ -194,7 +198,7 @@ kernel void pathWavelet(texture2d<float, access::read> source [[texture(0)]],
         int2 q = int2(p) + offset;
         if ((i == 0 && j == 0) || any(q < 0) || any(q >= size)) continue;
         PathGuide b = readGuide(geometry, material, uint2(q));
-        float w = guideWeight(a, b, rayAtCenter, float2(offset) * scale, footprint);
+        float w = guideWeight(a, b, rayAtCenter, float2(offset) * scale, footprint, ortho);
         if (w < 0.001f) continue;
         float4 tap = source.read(uint2(q));
         float l = pathLuma(tap.rgb);
@@ -208,7 +212,7 @@ kernel void pathWavelet(texture2d<float, access::read> source [[texture(0)]],
     }
     value /= weights;
     variance /= weights * weights;
-    if (params.w > 0) value *= a.material.rgb;
+    if (params.w > 0 || params.w < -1) value *= a.material.rgb;
     outImage.write(float4(value, variance), p);
 }
 """

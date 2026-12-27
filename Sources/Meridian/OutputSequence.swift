@@ -13,6 +13,8 @@ public struct FrameRenderer {
     public var traced: ((RenderScene, RenderSettings, UInt32, Int) throws -> HDRFrame)? = nil
     /// Path tracers: render beauty together with requested expanded AOV passes in one trace.
     public var renderWithPasses: ((RenderScene, RenderSettings, UInt32, Set<RenderPass>) throws -> (HDRFrame, PassFrame))? = nil
+    /// The same trace with the beauty sample budget for a single shutter stratum.
+    public var tracedWithPasses: ((RenderScene, RenderSettings, UInt32, Int, Set<RenderPass>) throws -> (HDRFrame, PassFrame))? = nil
 
     public init(name: String, indirect: Bool, samples: Int? = nil, bounces: Int? = nil,
                 render: @escaping (RenderScene, RenderSettings, UInt32) throws -> HDRFrame) {
@@ -50,10 +52,13 @@ public struct FrameRenderer {
                                   noiseThreshold: noiseThreshold,
                                   minSamples: AdaptiveSampling.clampedMinSamples(minSamples, for: $3))
             }
-            frames.renderWithPasses = {
-                try tracer.renderWithPasses($0, settings: $1, samples: samples, bounces: bounces, seed: $2,
-                                            noiseThreshold: noiseThreshold, minSamples: minSamples, passes: $3)
+            let trace = { (scene: RenderScene, settings: RenderSettings, seed: UInt32, count: Int, passes: Set<RenderPass>) in
+                try tracer.renderWithPasses(scene, settings: settings, samples: count, bounces: bounces, seed: seed,
+                                            noiseThreshold: noiseThreshold,
+                                            minSamples: AdaptiveSampling.clampedMinSamples(minSamples, for: count), passes: passes)
             }
+            frames.tracedWithPasses = trace
+            frames.renderWithPasses = { try trace($0, $1, $2, samples, $3) }
             return frames
         case .metal, .metalPath: throw RenderJobError("The \(renderer.rawValue) renderer needs Metal on macOS")
         }
@@ -91,6 +96,9 @@ public struct RenderItemReport: Codable, Sendable {
     public var startTick: Int? = nil
     /// Time samples per frame and the cache played, for sub-tick renders.
     public var timeSamples: Int? = nil
+    /// Resolved primary visibility and requested spatial sample budget (before time splitting).
+    public var passPolicy: PassPolicy? = nil
+    public var passSamples: Int? = nil
     public var cache: String? = nil
     /// Light levels measured from a movie's frames, in cd/m².
     public var maxCLL: Int? = nil
@@ -173,32 +181,18 @@ public enum RenderSequence {
         let shot = plan.item.shot == nil ? nil : game.currentShot
         let env = game.currentEnvironment
         let activeGrade = plan.grade(for: shot, environment: env)
+        let sampling = plan.passSampling(grade: activeGrade)
         let lutRoot = Compositor.jobAssetRoot(scene: plan.item.scene, base: base)
         let look = (transform: plan.transform(for: shot, environment: env), settings: try plan.settings(for: shot))
         let startTick = game.playback?.tick
-        let schedule = MovieShutter(ticks: ticks, fps: plan.fps, degrees: plan.shutter)
-        let files = FileManager.default
-        func url(_ path: String) -> URL { URL(fileURLWithPath: path, relativeTo: base).standardizedFileURL }
+        let schedule = MovieShutter(ticks: ticks, fps: plan.fps, degrees: plan.shutter, frameAligned: plan.item.shot != nil)
         let passes = Set(plan.passes).union(activeGrade?.requiredPasses ?? [])
-        func outputs(_ frame: Int) -> [URL] {
-            [url(plan.path(frame: frame))] + (plan.passFiles ? plan.passes.map { url(plan.path(frame: frame, pass: $0)) } : [])
-        }
-        var skip = [Bool](repeating: false, count: schedule.frames)
-        for frame in 0..<schedule.frames {
-            let existing = outputs(frame).filter { files.fileExists(atPath: $0.path) }
-            if existing.isEmpty || plan.overwrite { continue }
-            guard plan.resume else { throw RenderJobError("\(existing[0].path) exists; set resume or overwrite") }
-            skip[frame] = outputs(frame).allSatisfy(FrameFile.isComplete)
-        }
-        try files.createDirectory(at: url(plan.path(frame: 0)).deletingLastPathComponent(), withIntermediateDirectories: true)
+        let store = try RenderFrameStore(plan, game: game, base: base, renderer: renderer, ticks: ticks, frames: 0..<schedule.frames)
         // Motion needs the pose one tick before each rendered frame opens.
         let motionTicks = passes.contains(.motion)
-            ? Set((0..<schedule.frames).filter { !skip[$0] }.map { schedule[$0].first - 1 }.filter { $0 >= 0 }) : []
+            ? Set((0..<schedule.frames).filter { !store.skipped.contains($0) }.map { schedule[$0].first - 1 }.filter { $0 >= 0 }) : []
         var priorScenes = [Int: RenderScene]()
-        let tracedAOVs = (renderer.renderWithPasses != nil && settings.scale == 1)
-            ? passes.intersection(RenderPass.tracedAOVs) : []
-        let requestTracedEmission = !tracedAOVs.isDisjoint(with: RenderPass.lightingAOVs) && passes.contains(.emission)
-        let requestedTraced = requestTracedEmission ? tracedAOVs.union([.emission]) : tracedAOVs
+        let requestedTraced = plan.tracedPasses(passes, renderer: renderer, sampled: sampling.samples != nil)
         let legacyPasses = passes.subtracting(requestedTraced)
         let tracer = legacyPasses.isEmpty ? nil : PassTracer()
         let names = game.entities.keys.sorted()
@@ -218,20 +212,20 @@ public enum RenderSequence {
             var rendered: HDRFrame?
             var renderedAOV: PassFrame?
             while frame < schedule.frames, schedule[frame].first <= tick {
-                let window = schedule[frame], skipping = skip[frame]
+                let window = schedule[frame], skipping = store.skipped.contains(frame)
                 if previous?.continues(into: game) != false {
                     if !skipping {
                         if exposure.samples == 0 {
                             started = clock.now
                             prior = priorScenes.removeValue(forKey: tick)
-                            if plan.passSamples != nil && tracer != nil {
-                                sampled = PassSamples(width: settings.width, height: settings.height, passes: legacyPasses)
+                            if sampling.samples != nil && tracer != nil {
+                                sampled = PassSamples(width: settings.width, height: settings.height, passes: legacyPasses, policy: sampling.policy)
                             } else {
                                 data = tracer?.render(current(), previous: prior, width: settings.width, height: settings.height,
                                                       passes: legacyPasses, matteSamples: plan.matteSamples, names: names)
                             }
                         }
-                        if let tracer, let n = plan.passSamples {
+                        if let tracer, let n = sampling.samples {
                             // Every pose the exposure integrates, with its seed and weight.
                             sampled?.add(tracer, scene: current(), previous: prior, motionScale: 1 / Float(tick - window.first + 1),
                                          samples: n, seed: FrameRenderer.seed(tick: tick), weight: window.weight(at: tick))
@@ -258,11 +252,14 @@ public enum RenderSequence {
                 }
                 if !skipping {
                     if exposure.samples > 1 { integrated += 1 }
-                    let passData = aovExposure.merge(into: sampled?.frame(names: names) ?? data, names: names)
+                    var passData = aovExposure.merge(into: sampled?.frame(names: names) ?? data, names: names)
+                    passData?.describe(plan: plan, traced: requestedTraced, poses: exposure.samples)
                     let graded = try Compositor.applyForJob(activeGrade, to: exposure.image, settings: settings,
                                                             passes: passData, frameIndex: plan.firstFrame + frame, assetRoot: lutRoot)
                     let savedPasses = activeGrade == nil ? passData : passData?.keeping(plan.passes)
-                    try write(graded, passes: savedPasses, frame: frame, plan: plan, url: url, look: look)
+                    try store.write(frame) { url in
+                        try write(graded, passes: savedPasses, frame: frame, plan: plan, url: url, look: look)
+                    }
                     written += 1
                     renderSeconds += (clock.now - started).seconds
                 }
@@ -285,6 +282,10 @@ public enum RenderSequence {
                                 integratedFrames: integrated, samples: renderer.samples, bounces: renderer.bounces,
                                 passes: plan.passes, secondsPerFrame: written > 0 ? renderSeconds / Double(written) : nil,
                                 seconds: (clock.now - began).seconds)
+        if !plan.passes.isEmpty {
+            report.passPolicy = sampling.policy
+            report.passSamples = sampling.samples
+        }
         if let shot {
             report.shot = shot.name
             report.startTick = startTick
@@ -301,21 +302,26 @@ public enum RenderSequence {
             layers.set(rgb: nil, image.resampled(to: settings).pixels)
             passes?.write(into: &layers)
             layers.store(plan.pixelType)
-            try layers.writeEXR(to: url(plan.path(frame: frame)), compression: plan.compression)
+            try plan.writeEXR(layers, to: url(plan.path(frame: frame)))
         case .png:
             let rgb = (look?.transform ?? plan.transform).rgb8(image, settings: look?.settings ?? settings)
             let data = HDRFrame.png(width: settings.width, height: settings.height, rgb: rgb, compress: true)
             try data.write(to: url(plan.path(frame: frame)), options: .atomic)
         case .movie: throw RenderJobError("movies are not frame sequences")
         }
+        try writePassFiles(passes, frame: frame, plan: plan, url: url)
+    }
+
+    static func writePassFiles(_ passes: PassFrame?, frame: Int, plan: RenderJobPlan, url: (String) -> URL) throws {
         guard let passes, plan.passFiles else { return }
+        let settings = plan.settings
         for pass in plan.passes {
             var single = passes
             for other in RenderPass.allCases where other != pass { single.clear(other) }
             var layers = ImageLayers(width: settings.width, height: settings.height)
             single.write(into: &layers)
             layers.store(plan.pixelType)
-            try layers.writeEXR(to: url(plan.path(frame: frame, pass: pass)), compression: plan.compression)
+            try layers.writeEXR(to: url(plan.path(frame: frame, pass: pass)), compression: plan.compression, tiles: plan.exrLayout.tiles)
         }
     }
 }

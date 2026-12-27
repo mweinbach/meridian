@@ -104,8 +104,7 @@ public final class SimulationCachePlayer {
     /// The game restored to frame `n`: `n` ticks after the source's start.
     @discardableResult public func seek(_ n: Int) throws -> Game {
         if frame == n && time == nil { return game }
-        try game.restoreSimulation(columns(at: n))
-        game.presentationFraction = 0
+        try restore(n, into: game)
         frame = n
         time = nil
         return game

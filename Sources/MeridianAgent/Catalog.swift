@@ -160,6 +160,7 @@ struct Catalog: Encodable {
         "camera": Operation("Patch the fly camera. Returns the complete camera.", [
             "lens": "thin lens object or null for a pinhole",
             "position": "[x,y,z]", "yaw": "float", "pitch": "float in -pi/2...pi/2; negative pitch looks from above, positive from below",
+            "orthographicHeight": "vertical span in metres, 0.00001...1e9, or null for perspective",
             "fovY": "float in 0.01...3.13", "near": "float >= 0.0001", "far": "float > near, <= 1e9"
         ]),
         "environment": Operation("Patch sun, fog, ray-traced indirect lighting or world lights. The view uses up to 32 point or spot lights including attached fixtures.", [
@@ -238,12 +239,14 @@ struct Catalog: Encodable {
             "sequence": "optional cutscene for the private simulation"
         ]),
         "shape": Operation("Build a reusable mesh in meters. Use its name as put.mesh. Saved scenes include the recipe.", required: ["name", "kind"], [
-            "name": "mesh key", "kind": (ShapeRecipe.kinds + ["mesh"]).joined(separator: " | "),
+            "name": "mesh key", "kind": (ShapeRecipe.kinds + ["mesh", "geometry"]).joined(separator: " | "),
+            "geometry": Catalog.geometryGuide,
             "edits": "optional " + Catalog.polyEditGuide,
             "source": "mesh kind only: cube, sphere, an OBJ mesh asset key, a model, or another shape whose polygons the edits start from",
             "model": "mesh kind alias for source when extracting from a registered glTF/GLB model asset",
             "sourcePart": "mesh kind with a model source: the part to start from, a zero-based index, glTF node name, or material name",
             "part": "mesh kind alias for sourcePart: zero-based index, glTF node name, or material name",
+            "preserveModel": "keep all parts, materials, skin, morphs and clips in a live model-part stack. Defaults to true on animated sources",
             "smoothing": "auto-smooth angle of an edited shape in radians, 0...π, default 0.5236",
             "radius": "XZ radius, half-width, hair root disk radius or torus centerline radius, default 0.5",
             "height": "Y span (capsule at least diameter), hair rise along +Y or plane Z depth, default 1",
@@ -257,7 +260,14 @@ struct Catalog: Encodable {
             "skin": "skin kind: {points: [x,y,z] meters, radii: one per point, links: [a,b] index pairs without loops, names: optional joint names, flatEnds: optional single-link indices cut flat, secondRadii: optional per-point through-axis radii (null matches radii)}",
             "retopology": "polygon kinds: {target, part?, offset?, symmetry?, weld?}, the surface the polygons are drawn on; see retopologyTarget"
         ]),
+        "editMeshes": Operation("Make selected objects editable and append one stack per distinct surface. Keeps all parts and animation. Returns entity IDs mapped to editable keys.", required: ["objects"], [
+            "objects": "array of distinct entity IDs", "part": "zero-based primitive index for each model, default current or 0",
+            "singleUser": "copy each object's stack to isolate edits. By default linked shapes update all their users once.",
+            "edits": Catalog.polyEditGuide
+        ]),
         "shapeEdits": Catalog.shapeEdits,
+        "geometryInfo": Catalog.geometryInfo,
+        "geometryEdit": Catalog.geometryEdit,
         "shapeTopology": Catalog.shapeTopology,
         "uvLayout": Catalog.uvLayout,
         "exportOBJ": Operation("Write local geometry of a mesh, generated shape or one model part to OBJ.", required: ["name", "path"], [
@@ -268,7 +278,7 @@ struct Catalog: Encodable {
             "time": "clip time in seconds >= 0, default current game time; omit both clip inputs for rest pose"
         ]),
         "asset": Operation("Register an OBJ mesh, glTF/GLB model, PNG, PPM or OpenEXR map or WAV clip. An OpenEXR map keeps values above one. Inspect /models for parts, animations and jointNames. Saved scenes reference source files.", required: ["name", "kind", "path"], [
-            "name": "asset key, excluding cube and sphere", "kind": "mesh | model | groom | environment (2:1 RGBE .hdr) | texture (sRGB) | normal (linear) | orm (linear) | height (linear) | audio (WAV) | font (TrueType or OpenType)", "path": "source file",
+            "name": "asset key, excluding cube and sphere", "kind": "mesh | model | groom | environment (2:1 RGBE .hdr) | texture (sRGB) | normal (linear) | orm (linear) | height (linear) | audio (WAV) | video (MOV or MP4 with optional sound) | font (TrueType or OpenType)", "path": "source file",
             "surface": "optional contact material on a color texture. put.surface overrides this per entity.",
             "physicalMaterial": "optional physical material on a color texture. An entity binding takes precedence."
         ]),
@@ -419,7 +429,7 @@ struct Catalog: Encodable {
             "path": "*.wav", "seconds": "duration in \(Catalog.soundDuration), default 1"
         ]),
         "render": Operation("Render a frame with software or Metal. Adding samples selects path tracing. Preview a sequence and advance ticks on an isolated copy. Returns timing position, renderer, dimensions, visible geometry, HDR luminance and fingerprint. A rasterised frame of a scene with emitting surfaces adds emitters: shapes found, lights kept, shapes merged and emitters shadowed.", [
-            "viewpoint": "private shot override with position, lookAt, fovY and optional lens (uses camera pitch when omitted: negative pitch looks from above, positive from below)",
+            "viewpoint": "private shot override with position, lookAt, orthographicHeight or fovY and optional lens (uses camera pitch when omitted: negative pitch looks from above, positive from below)",
             "backend": "software (portable default) or metal (Apple GPU)", "denoise": "denoise Metal path tracing", "clamp": Catalog.clampNote,
             "noiseThreshold": Catalog.noiseThresholdNote,
             "minSamples": Catalog.minSamplesNote,
@@ -450,6 +460,7 @@ struct Catalog: Encodable {
         .merging(Catalog.mechanicalCommands) { a, _ in a }
         .merging(Catalog.materialCommands) { a, _ in a }
         .merging(Catalog.usdCommands) { a, _ in a }
+        .merging(Catalog.geometryInterchange) { a, _ in a }
         .merging(Catalog.benchmarkCommands) { a, _ in a }
         .merging(Catalog.cacheCommands) { a, _ in a }
         .merging(Catalog.authoringCommands) { a, _ in a }

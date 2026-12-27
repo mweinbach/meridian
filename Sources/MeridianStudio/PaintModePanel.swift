@@ -320,6 +320,7 @@ private struct PaintLayerFields: View {
 private struct PaintFillFields: View {
     @ObservedObject var editor: Editor
     let layer: PaintLayer
+    @State private var graphEditor: TextureGraphEditorState?
 
     private func change(_ label: String, coalesce: String? = nil, _ update: @escaping (inout PaintFill) -> Void) {
         editor.changePaintLayer(layer.name, label, coalesce: coalesce) { l in
@@ -351,11 +352,18 @@ private struct PaintFillFields: View {
                 }.opacity(values[keyPath: key] == nil ? 0.45 : 1)
             }
         }
-        choice("Material", value: fill.material, options: editor.paintMaterialSets, labelWidth: 66) { picked in
-            change("Fill material") { $0.material = picked }
-        }
         if let graph = fill.graph {
-            Text("Texture graph · " + graph.outputs.keys.sorted().joined(separator: ", ")).font(.system(size: 11)).foregroundStyle(Ink.muted)
+            Button("Edit Texture Graph…") {
+                graphEditor = TextureGraphEditorState(editor: editor, paintLayer: layer.name)
+            }
+            .sheet(item: $graphEditor) { state in
+                TextureGraphEditorPanel(state: state).frame(minWidth: 980, minHeight: 620)
+            }
+            Text("Outputs · " + graph.outputs.keys.sorted().joined(separator: ", ")).font(.system(size: 11)).foregroundStyle(Ink.muted)
+        } else {
+            choice("Material", value: fill.material, options: editor.paintMaterialSets, labelWidth: 66) { picked in
+                change("Fill material") { $0.material = picked }
+            }
         }
         choice("Projection", value: (fill.projection ?? .uv).rawValue, options: PaintFill.Projection.allCases.map(\.rawValue),
                optional: false, labelWidth: 66) { picked in

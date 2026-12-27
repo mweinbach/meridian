@@ -507,7 +507,7 @@ extension AgentSession {
                 return surface.tree.raycast(from: ray.origin, direction: ray.direction, frontOnly: true)
                     .map { dot($0.position - ray.origin, camera.forward) }
             }.first ?? max(1e-4, dot(center - view.eye, camera.forward))
-            computedRadius = Float(share) * 2 * tanf(camera.fovY * 0.5) * hitDepth
+            computedRadius = Float(share) * camera.frameHeight(at: hitDepth)
             brushFields["radius"] = .real(1)
         }
         guard brushFields["radius"] != nil else {

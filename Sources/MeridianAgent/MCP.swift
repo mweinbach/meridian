@@ -40,6 +40,7 @@ public final class MCPServer {
         if let tool = Catalog.particleParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.areaLightParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.textureGraphParameter(name, description, operation: operation) { return tool }
+        if let tool = Catalog.geometryParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.generatorParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.formParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.splineParameter(name, description, operation: operation) { return tool }
@@ -78,7 +79,13 @@ public final class MCPServer {
         switch name {
         case "uv" where operation == "material": return schema(Catalog.mapping, name: "uvMapping", nullable: true, description: description)
         case _ where Self.interchangeOperations.contains(operation): shape = interchangeShape(name, operation: operation)
-        case "edits" where operation == "shape" || operation == "shapeEdits":
+        case "objects" where operation == "editMeshes":
+            shape = ["type": .string("array"), "minItems": .integer(1), "uniqueItems": .bool(true),
+                     "items": .object(["type": .string("string")])]
+        case "part" where operation == "editMeshes": shape = ["type": .string("integer"), "minimum": .integer(0)]
+        case "singleUser" where operation == "editMeshes", "preserveModel" where operation == "shape":
+            shape["type"] = .string("boolean")
+        case "edits" where operation == "shape" || operation == "shapeEdits" || operation == "editMeshes":
             shape = ["type": .string("array"), "maxItems": .integer(PolyEdit.maximumStack), "items": .object([
                 "type": .string("object"), "required": .array([.string("kind")]),
                 "properties": .object(["kind": .object(choices(PolyEdit.kinds)),
@@ -278,6 +285,7 @@ public final class MCPServer {
         case "nozzleRadius": shape = number(0, 2.4)
         case "iterations": shape = number(1, 8, integer: true)
         case "spacing" where operation == "liquid": shape = number(0.002, 4)
+        case "budget" where operation == "liquid": shape = choices(LiquidBudget.allCases.map(\.rawValue))
         case "substeps" where operation == "liquid": shape = number(1, 6, integer: true)
         case "radius" where operation == "garment" || operation == "stirLiquid": shape = number(0.0001, 1e6)
         case "initialOil", "oil", "warpCompliance", "weftCompliance", "shearCompliance": shape = number(0, 1)
@@ -286,8 +294,11 @@ public final class MCPServer {
         case "shelter" where operation == "breaker": shape = number(0, 1)
         case "oilMap", "selfCollision", "closedHem", "groundFeet", "shelter": shape["type"] = .string("boolean")
         case "garment": return schema(Catalog.garment, name: name, nullable: true, description: description)
-        case "parts":
-            shape = ["type": .string("array"), "minItems": .integer(1), "uniqueItems": .bool(true),
+        case "clothCollisions": shape["type"] = .string("boolean")
+        case "contactLayer": shape = number(0, 15, integer: true)
+        case "openSeam": shape = number(-Double(Float.pi), Double(Float.pi))
+        case "parts", "rigidParts":
+            shape = ["type": .string("array"), "minItems": .integer(name == "parts" ? 1 : 0), "uniqueItems": .bool(true),
                      "items": .object(["type": .string("integer"), "minimum": .integer(0)])]
         case "joint" where operation == "garmentCapsule": shape["type"] = .string("string")
         case "capsules" where operation == "garment": shape = track(Catalog.garmentCapsule, "garmentCapsule", max: 16)
@@ -574,7 +585,7 @@ public final class MCPServer {
         case "seed", "part": shape = ["type": .string("integer"), "minimum": .integer(0)]
         case "mode": shape = choices(brush ? TerrainEdit.Mode.allCases.map(\.rawValue) : ["fly", "firstPerson", "thirdPerson"])
         case "kind":
-            let kinds = operation == "shape" ? ShapeRecipe.kinds + ["mesh"] : ["mesh", "model", "groom", "environment", "texture", "normal", "orm", "height", "audio", "font"]
+            let kinds = operation == "shape" ? ShapeRecipe.kinds + ["mesh", "geometry"] : ["mesh", "model", "groom", "environment", "texture", "normal", "orm", "height", "audio", "video", "font"]
             shape = choices(kinds)
         case "body":
             shape = ["type": .array([.string("string"), .string("null")]),

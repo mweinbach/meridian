@@ -262,10 +262,11 @@ final class PoseConstraintSixNewTests: XCTestCase {
         XCTAssertThrowsError(try game.removeShape("rail"))
         XCTAssertThrowsError(try game.modelShape(ShapeRecipe(kind: "box"), as: "rail"))
 
-        // Bake replaces splineIK with keys reproducing the solved pose.
+        // A one-tick bake holds the solved pose and keeps the live spline.
         let baked = try game.bakePose(of: "actor", from: 0, through: 0)
         XCTAssertEqual(baked, ["b0", "b1", "b2"])
-        XCTAssertNil(game.entities["actor"]?.poseStack?.constraints)
+        XCTAssertEqual(game.entities["actor"]?.poseStack?.constraints?.first?.kind, .splineIK)
+        XCTAssertEqual(game.entities["actor"]?.poseStack?.bake?.joints.map(\.joint), baked)
         let after = Dictionary(uniqueKeysWithValues: try game.joints(of: "actor").map { ($0.name, $0) })
         for name in ["b0", "b1", "b2"] {
             let p0 = byName[name]!.world.translation

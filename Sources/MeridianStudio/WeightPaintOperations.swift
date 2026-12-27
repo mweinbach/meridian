@@ -133,7 +133,7 @@ import Meridian
         let invScale = D3(1 / sx, 1 / sy, 1 / sz)
         let invRot = entityPose.rotation.transposed
         let worldDir = view.ray(screen)
-        let localOriginD = invRot(view.camera.position - entityPose.position) * invScale
+        let localOriginD = invRot(view.origin(screen) - entityPose.position) * invScale
         let localDirD = invRot(worldDir) * invScale
         let localDirLen = (localDirD * localDirD).sum().squareRoot()
         guard localDirLen > 1e-12 else { return nil }

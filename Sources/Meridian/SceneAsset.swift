@@ -60,6 +60,7 @@ struct Assets {
     var renderMeshes: [String: Mesh] = [:]
     /// Landmarks and stroke counts of sculpts, by sculpt name.
     var sculptNotes: [String: SculptNotes] = [:]
+    var sculptCheckpoints: [String: [String: SavedSculptCheckpoint]] = [:]
     /// Saved material references carried by sculpts (and shapes exported from them).
     var sculptMaterials: [String: [SculptPartMaterial]] = [:]
     /// Live resolved materials per part (preserving embedded textures while in memory).
@@ -73,8 +74,11 @@ struct Assets {
     var textures: [String: Texture2D] = [:]
     var probes: [String: EnvironmentProbe] = [:]
     var sounds: [String: AudioClip] = [:]
+    var videos: [String: VideoMedia] = [:]
     var fonts: [String: FontFile] = [:]
     var files: [String: SceneAsset] = [:]
+    /// Source locations for offline render dependency checks. Scene files stay portable.
+    var fileRoots: [String: URL] = [:]
     var vibrations: [String: PreparedVibration] = [:]
     var materials: [String: VisualMaterial] = [:]
 
@@ -83,8 +87,8 @@ struct Assets {
         return shapes[key]?.kind == "hair" ? shapes[key]?.segments : nil
     }
 
-    mutating func clearFiles() {
-        for key in files.keys {
+    mutating func clearFiles(keeping unchanged: [String: SceneAsset] = [:]) {
+        for (key, file) in files where unchanged[key] != file {
             meshes[key] = nil
             grooms[key] = nil
             sculpts[key] = nil
@@ -96,20 +100,26 @@ struct Assets {
             textures[key] = nil
             probes[key] = nil
             sounds[key] = nil
+            videos[key] = nil
             fonts[key] = nil
+            files[key] = nil
+            fileRoots[key] = nil
         }
-        files.removeAll()
     }
 
     mutating func build(_ recipe: ShapeRecipe, as key: String) throws {
+        if shapes[key]?.preserveModel == true, recipe.preserveModel != true {
+            throw ModelingError("Replacing a model edit with base polygons would discard its other parts and animation")
+        }
         guard !key.isEmpty, Self.primitives[key] == nil, files[key] == nil,
-              models[key] == nil, textures[key] == nil, sounds[key] == nil else { throw SceneError.invalidAsset(key) }
+              models[key] == nil || shapes[key]?.preserveModel == true, textures[key] == nil, sounds[key] == nil else { throw SceneError.invalidAsset(key) }
         // Sources and boolean operands may be shapes; scenes build them first, in dependency order.
         try buildModeled(recipe, as: key)
     }
 
     mutating func clearShapes() {
         for key in shapes.keys {
+            if shapes[key]?.preserveModel == true { models[key] = nil }
             meshes[key] = nil
             renderMeshes[key] = nil
             shapePartMeshes[key] = nil
@@ -128,6 +138,7 @@ struct Assets {
               asset.physicalMaterial == nil || asset.kind == "texture",
               asset.recipe == nil || (asset.kind == "environment" && (try? asset.recipe?.validate()) != nil),
               sounds[key] == nil || asset.kind == "audio",
+              videos[key] == nil || asset.kind == "video",
               files[key] == nil || files[key]?.kind == asset.kind
         else { throw SceneError.invalidAsset(key) }
         let url = try SceneAsset.resolve(asset.path, root: root)
@@ -141,6 +152,9 @@ struct Assets {
             let groom = try BoundGroom(source)
             grooms[key] = groom
             meshes[key] = groom.full.mesh
+        case "video":
+            guard meshes[key] == nil, models[key] == nil, textures[key] == nil else { throw SceneError.invalidAsset(key) }
+            videos[key] = try VideoMedia(url, key: key, path: asset.path)
         case "audio":
             guard meshes[key] == nil, models[key] == nil, textures[key] == nil else { throw SceneError.invalidAsset(key) }
             sounds[key] = try AudioClip(wave: Data(contentsOf: url, options: .mappedIfSafe))
@@ -164,6 +178,7 @@ struct Assets {
             throw SceneError.invalidAsset(key)
         }
         files[key] = asset
+        fileRoots[key] = root
         try rebuildDependants(of: key)
     }
 

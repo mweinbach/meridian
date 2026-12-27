@@ -29,6 +29,9 @@ extension Camera {
     /// Infinity blur in pixels, focus in metres, physical aperture radius and
     /// the projected radius of a 3.6 mm skin diffusion profile at one metre.
     public func opticalParameters(height: Int) -> V4 {
+        // Parallel views have constant skin diffusion in screen pixels. A
+        // negative w distinguishes that radius from the unit-depth scale.
+        if let orthographicHeight { return V4(0, 1, 0, -0.0036 * Float(height) / orthographicHeight) }
         let projection = 0.5 / tanf(fovY * 0.5)
         let scale = projection * Float(height)
         let skin = scale * 0.0036
@@ -42,10 +45,10 @@ extension Camera {
     }
 
     public func needsOpticalPass(_ draws: [Draw], height: Int) -> Bool {
-        if lens != nil { return true }
-        let reach = opticalParameters(height: height).w / 0.65
+        if lens != nil && !isOrthographic { return true }
+        let reach = abs(opticalParameters(height: height).w) / 0.65
         let axis = forward
-        return draws.contains { $0.material.kind == .skin && dot($0.offset, axis) - $0.radius < reach }
+        return draws.contains { $0.material.kind == .skin && (isOrthographic || dot($0.offset, axis) - $0.radius < reach) }
     }
 }
 
@@ -136,7 +139,7 @@ enum LensFilter {
                     let base = pixels[index], z = zBuffer[index]
                     let distance = max(0.0001, abs(z))
                     let blur = min(22, optics.x * abs(1 - optics.y / distance))
-                    let diffusion = z < 0 ? min(12, optics.w / distance) : 0
+                    let diffusion = z < 0 ? min(12, optics.w < 0 ? -optics.w : optics.w / distance) : 0
                     let radius = max(blur, diffusion)
                     if radius < 0.65 {
                         destination.advanced(by: index).initialize(to: base)

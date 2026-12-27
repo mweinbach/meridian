@@ -49,6 +49,13 @@ example lists the stack, writes the maps and puts the crate in the scene.
 {"op":"put","name":"Crate","mesh":"Crate","material":"CrateWear","position":[0,0.5,0]}
 ```
 
+To change the crate's grain in Studio, select the crate, press **B**, and
+choose the **grain** fill in **CrateWear**. Click **Edit Texture Graph…**,
+select the output node, change the seed from `5` to `17`, and choose
+**Apply to Fill**. Compare the two patterns with scene Undo and Redo.
+Use **Save As** in a second project, reopen the copy, and select **grain**
+again to continue editing the nodes.
+
 What the results say:
 
 - `paintSurface` reports the stack and the number of texels the mesh covers.
@@ -288,8 +295,11 @@ project's texture folder whose `source` is the object's mesh. With none, the
 panel offers to make one: a name, a size (512 to 4096), a part for a model of
 several parts, and base colour, roughness and metallic. If the mesh has no
 texture layout, making the document first unwraps a copy of it, as
-`unwrapMesh` does, registers it as `<mesh>-unwrapped` and points the object
-at it, in one undo step. The document itself is made by the same calls
+`unwrapMesh` does, names it `<mesh>-unwrapped` and points the object
+at it, in one undo step. On an imported model this is a saved scene recipe.
+It charts only the selected parts with missing layouts and keeps the sibling
+parts, materials, skin, clips and morphs. Other objects keep the source asset.
+The document itself is made by the same calls
 `paintSurface` makes and written to the same `@textures/<name>/paint.json`.
 
 While painting, the object wears the document's maps in place of its
@@ -331,6 +341,11 @@ saved to show them.
   duplicate, delete, move up and down, and flatten a layer into tiles.
 - **Layer**: name, opacity, blend and channels. **Fill**: values, a
   registered texture set, projection, scale, rotation, box blend and box sharpness.
+  On a fill with an embedded graph, choose **Edit Texture Graph…** to open the
+  node editor. **Apply to Fill** updates the layer in `paint.json` as one paint
+  undo step. **Cancel** discards the draft. The fill keeps its projection, mask
+  and value overrides. Fill graphs have one square size (64…4096), a seed,
+  nodes and outputs. They do not publish maps or a library material.
   **Mask**: base, a layer or mask switch for painting, and the generators
   with their radius, scale, part, map, levels, invert and combine.
 - **View**: the material, or one channel shown flat: colour, roughness,
@@ -342,6 +357,17 @@ radial copy has its own ring, and the planes of symmetry show as lines
 across the surface.
 
 ### Undo and files
+
+**Save As** into another project copies the editable documents for the scene's
+meshes and models, including those without flattened maps. Studio follows
+each project's `@textures` setting. For example, a document at
+`Art/Surfaces/CrateWear/paint.json` can move to
+`Maps/Editable/CrateWear/paint.json`. Referenced layer and mask tiles go with
+it. Registered paint maps keep their keys, and the copied scene points to
+their new paths. Open documents and layer undo steps follow the copy.
+Choose a different destination if a file there already differs.
+Undo in the copy stops at a bake or an older scene snapshot that needs
+files outside the copy. The original project's files stay untouched.
 
 A stroke is one undo step from pen down to pen up, and so is each layer
 edit; dragging a slider is one step. Undo puts the canvas's tiles back as
@@ -493,12 +519,8 @@ at 128 cells with a 2048 by 2048 atlas, a 1024 by 1024 planks graph and box
 - A channel shown flat in Studio still passes through the viewport's tone
   mapping, so a value of 0.5 is close to, not exactly, middle grey. The
   eyedropper and `paintInfo` give exact values.
-- Studio edits a fill's values, texture set and projection, not its texture
-  graph. A graph written by an agent is kept and shown.
 - Studio notices an agent's edit by reading `paint.json` four times a second,
   so it appears up to a quarter of a second late.
-- Saving a scene to another folder does not copy the `@textures` folders of
-  its documents.
 - A worker draft can make a new document. It cannot repaint one the project
   already has, since merging never replaces a file that changed.
 - The renderer crashes at some camera positions, such as

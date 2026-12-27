@@ -6,6 +6,7 @@ struct DeformableRigKey: Equatable {
     let scale: V3
     let kind: Deformable.Kind
     let density: Double
+    let particleBudget: Int
     let rope: DeformableRope?
 }
 
@@ -73,7 +74,7 @@ extension Game {
     /// The compiled rest shape of a deformable at its world scale.
     func deformableRig(_ world: Entity, _ settings: Deformable) -> DeformableRig? {
         let key = DeformableRigKey(mesh: world.mesh, scale: world.scale, kind: settings.kind,
-                                   density: settings.resolvedDensity, rope: settings.rope)
+                                   density: settings.resolvedDensity, particleBudget: settings.resolvedParticleBudget, rope: settings.rope)
         if let cached = deformables.rigs[world.id], cached.key == key { return cached.rig }
         guard let rig = try? Self.deformableRig(settings, mesh: world.mesh, scale: world.scale, assets: assets)
         else { return nil }
@@ -117,6 +118,13 @@ extension Game {
     }
 
     func validateDeformable(_ entity: Entity) throws {
+        if let settings = entity.deformable, let splits = deformables.states[entity.id]?.splits,
+           let old = entities[entity.id], old.mesh == entity.mesh, old.deformable?.kind == .cloth,
+           settings.kind == .cloth, settings.particleBudget != old.deformable?.particleBudget,
+           let count = deformables.states[entity.id]?.points.count, !splits.isEmpty,
+           count > settings.resolvedParticleBudget {
+            throw SceneError.invalidEntity(entity.id, reason: "The torn cloth already has \(count) particles. Reset it before lowering its budget.")
+        }
         if let fault = Self.deformableFault(entity, in: entities, assets: assets) {
             throw SceneError.invalidEntity(entity.id, reason: fault.reason)
         }

@@ -115,7 +115,13 @@ private func fail(_ error: Error) -> Never {
     init(_ options: Options) throws {
         self.options = options
         renderer = try AppleRenderer(metalFX: options.metalFX)
-        editor = try Editor(url: options.scene, audioEnabled: options.smoke == nil)
+        if options.smoke != nil {
+            editor = try Editor(url: options.scene, audioEnabled: false)
+        } else {
+            editor = try SceneRecovery().launch(url: options.scene, decide: SceneRecovery.prompt)
+            let support = URL.applicationSupportDirectory.appendingPathComponent("Meridian Studio/Render Queue", isDirectory: true)
+            editor.renders.restore(from: support)
+        }
         if options.world || (options.physics && options.selection == nil) {
             editor.showingMission = false
             editor.choose(.world)
@@ -127,11 +133,12 @@ private func fail(_ error: Error) -> Never {
             guard (options.ticks ?? 0) < shot.duration else { throw StudioError.message("Tick must be inside the sequence.") }
             editor.sequenceName = name
         }
-        if options.sculpt {
+        // A recovered document can differ from the scene targeted by CLI tools.
+        if options.sculpt && !editor.dirty {
             guard editor.game.terrainEnabled else { throw StudioError.message("Sculpt requires a landscape scene.") }
             editor.activate(.sculpt)
         }
-        if let name = options.selection {
+        if let name = options.selection, !editor.dirty {
             guard editor.game.entities[name] != nil else { throw StudioError.message("Unknown object: \(name)") }
             editor.showingMission = false
             editor.choose(.entity(name))
@@ -156,6 +163,7 @@ private func fail(_ error: Error) -> Never {
         window = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         super.init()
         editor.window = window
+        window.isDocumentEdited = editor.dirty
         window.title = "\(editor.sceneName) — Meridian Studio"
         window.isReleasedWhenClosed = false
         window.contentMinSize = NSSize(width: 1060, height: 640)
@@ -260,6 +268,7 @@ private func fail(_ error: Error) -> Never {
         editor.cancelSequenceSeek()
         editor.exportTask?.cancel()
         editor.textureGraphWindow.close()
+        editor.geometryGraphWindow.close()
         editor.viewport?.stop()
         if FileManager.default.fileExists(atPath: editor.staging.path) {
             try? FileManager.default.removeItem(at: editor.staging)
@@ -478,7 +487,7 @@ private func fail(_ error: Error) -> Never {
 #else
 @main private struct StudioApp {
     static func main() {
-        FileHandle.standardError.write(Data("meridian-studio requires macOS\n".utf8))
+        FileHandle.standardError.write(Data("For SDL3 Studio on Linux or Windows, run swift run --package-path Desktop meridian-studio-desktop from the repository root.\n".utf8))
         exit(EXIT_FAILURE)
     }
 }

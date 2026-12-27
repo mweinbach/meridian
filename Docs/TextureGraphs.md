@@ -296,6 +296,20 @@ Meridian Studio includes a visual node editor that reads and writes the exact sa
 - **New & Open:** **New** starts from Blank, Stone / Noise, Brick / Tile, or Wood / Stripes presets. **Open** lists existing `material.json` texture graphs under `@textures` or opens any JSON graph file from disk.
 - **Save & Bake Maps:** **Save** (`⌘S`) writes `<textures>/<name>/material.json` in the exact sorted, pretty-printed format used by `generateTexture`, plus a separate `material.layout.json` sidecar for node positions so `material.json` stays untouched for strict decoders and byte-equality checks. **Bake Maps** renders full-resolution PNG/EXR maps off the main thread, writes them beside `material.json`, registers `<name>/<map>` assets into the live scene as a single undoable edit, and optionally creates or updates a matching `VisualMaterial`.
 
+On the first bake, **Create / update material on bake** creates the matching
+library material when the name is available. Rebaking fills empty map slots
+and disconnects removed outputs that still point to this graph. For example,
+remove the height output from `StudioWall` and bake again. Its generated
+`StudioWall/height` binding clears. An independently assigned height map,
+the artist's clearcoat, transmission, anisotropy and other shading settings
+remain in place for every object using the material.
+
+Use scene Undo and Redo to switch between bakes, including the pixels in
+files rendered again at the same paths. Undo leaves newly created files in
+the library. If another editor changed a file since the bake, Studio stops
+before replacing that edit. To change a graph embedded in a paint layer,
+use **Edit Texture Graph…** in the [Fill panel](SurfacePainting.md#studio).
+
 ### Studio editor limits
 
 - Node positions live in the optional `material.layout.json` sidecar; if deleted, the graph still opens with deterministic auto-layout.

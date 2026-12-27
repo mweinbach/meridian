@@ -19,7 +19,15 @@ import Meridian
             let points = corners.compactMap(project)
             guard points.count == 4 else { continue }
             let path = NSBezierPath()
-            for corner in points { path.move(to: apex); path.line(to: corner) }
+            if view.isOrthographic {
+                let back = CameraGuides.frustum(view, aspect: editor.shots.guides.aspect, distance: 0).compactMap(project)
+                guard back.count == 4 else { continue }
+                path.move(to: back[3])
+                for p in back { path.line(to: p) }
+                for i in points.indices { path.move(to: back[i]); path.line(to: points[i]) }
+            } else {
+                for corner in points { path.move(to: apex); path.line(to: corner) }
+            }
             path.move(to: points[3])
             for corner in points { path.line(to: corner) }
             // The up marker: a small triangle over the top edge.

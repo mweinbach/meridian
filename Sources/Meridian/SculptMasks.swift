@@ -258,7 +258,7 @@ extension Sculpt {
             let high = outline.reduce(outline[0]) { pointwiseMax($0, $1) }
             each { view, v, old in
                 guard let at = frame.project(old.xyz), at.x >= low.x, at.x <= high.x, at.y >= low.y, at.y <= high.y,
-                      !front || dot(view.normal(v), frame.eye - old.xyz) > 0, SculptLens.inside(at, outline) else {
+                      !front || dot(view.normal(v), frame.ortho ? -frame.forward / frame.scale : frame.eye - old.xyz) > 0, SculptLens.inside(at, outline) else {
                     return combined(old.w, 0)
                 }
                 return combined(old.w, 1)

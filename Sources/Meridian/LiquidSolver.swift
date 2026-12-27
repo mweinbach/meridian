@@ -6,13 +6,13 @@ struct LiquidSolver {
     private struct Sample {
         var previous = V3.zero, gradient = V3.zero, delta = V3.zero, incoming = V3.zero
         var density: Float = 0, squared: Float = 0, pressure: Float = 0
-        var next = -1
+        var cell = 0
     }
 
     /// Each unordered pair is visited once. The gradient is a scalar times
     /// the separation vector, so the pair cache needs no vector storage.
     private struct Pair {
-        let a, b: UInt16
+        let a, b: UInt32
         var slope: Float = 0
         var separationRatio: Float = 0
     }
@@ -25,7 +25,11 @@ struct LiquidSolver {
     private(set) var viscousHeat = 0.0
     private let limit: V3
     private let row, plane: Int
-    private var heads: [Int]
+    private struct Bin {
+        var first = 0, end = 0
+    }
+    private var bins: [Bin]
+    private var ordered: [Int]
     private var samples: [Sample]
     private var pairs = [Pair]()
     private var constraints = [LiquidConstraint]()
@@ -106,7 +110,8 @@ struct LiquidSolver {
         let grid = settings.size / (spacing * 2.2)
         row = Int(grid.x) + 3
         plane = row * (Int(grid.y) + 3)
-        heads = Array(repeating: -1, count: plane * (Int(grid.z) + 3))
+        bins = Array(repeating: Bin(), count: plane * (Int(grid.z) + 3))
+        ordered = Array(repeating: 0, count: settings.particleCount)
         samples = Array(repeating: Sample(), count: settings.particleCount)
         pairs.reserveCapacity(18 * samples.count)
     }
@@ -393,36 +398,49 @@ struct LiquidSolver {
         return point
     }
 
-    /// Dense cell heads with a one-cell halo, and one linked list per
-    /// occupied cell. Insert after querying so pairs stay unique and ordered.
+    /// Counting sort into contiguous cell ranges. Fill backwards while
+    /// querying, preserving the original newest-first order inside each
+    /// cell, without chasing pointers through the pressure scratch array.
     private mutating func index(_ positions: [V3]) {
         pairs.removeAll(keepingCapacity: true)
-        heads.withUnsafeMutableBufferPointer { $0.update(repeating: -1) }
+        bins.withUnsafeMutableBufferPointer { $0.update(repeating: Bin()) }
         let width = spacing * 2.2, start = settings.size * 0.5
         for i in positions.indices {
-            let point = positions[i], p = (point + start) / width
+            let p = (positions[i] + start) / width
             let cell = (Int(p.z) + 1) * plane + (Int(p.y) + 1) * row + Int(p.x) + 1
+            samples[i].cell = cell
+            bins[cell].end += 1
+        }
+        var total = 0
+        for cell in bins.indices {
+            total += bins[cell].end
+            bins[cell].end = total
+            bins[cell].first = total
+        }
+        // Keep both candidate scans and stored pairs linear even when a
+        // moving solid compresses the entire fill into a single cell.
+        let maximum = 96
+        for i in positions.indices {
+            let point = positions[i], cell = samples[i].cell
             let first = pairs.count
             layers: for z in -1...1 {
                 for y in -1...1 {
                     let middle = cell + z * plane + y * row
                     for bin in (middle - 1)...(middle + 1) {
-                        var j = heads[bin]
-                        while j >= 0 {
+                        let range = bins[bin]
+                        for k in range.first..<min(range.end, range.first + maximum) {
+                            let j = ordered[k]
                             let d = point - positions[j]
                             if dot(d, d) < width * width {
-                                pairs.append(Pair(a: UInt16(i), b: UInt16(j)))
-                                // Bound work when an oversized solid crushes
-                                // the entire fill against a wall.
-                                if pairs.count - first == 96 { break layers }
+                                pairs.append(Pair(a: UInt32(i), b: UInt32(j)))
+                                if pairs.count - first == maximum { break layers }
                             }
-                            j = samples[j].next
                         }
                     }
                 }
             }
-            samples[i].next = heads[cell]
-            heads[cell] = i
+            bins[cell].first -= 1
+            ordered[bins[cell].first] = i
         }
     }
 

@@ -360,14 +360,16 @@ Lengths are metres and angles radians unless a field says degrees. A point, wher
 | `sculptStrokes` | surface, mask or groups | `strokes`, 1...256, each `{brush, stroke, path}` and brush settings; `symmetry` `{mirror: ["x"], radial, axis, pivot}` for strokes that give none |
 | `sculptFilter` | surface | `filter` `{kind, strength 0...1, count 1...200, groups, distance, size, octaves, seed}`; kinds `smooth`, `volumeSmooth`, `relax`, `sharpen`, `inflate`, `noise`, `sphere`, `flattenFacets` |
 | `sculptMask` | mask | `mask` `{kind, combine, invert, value, count, selector, from, to, direction, angle, strength, groups, outline, lens, view, preview, frontOnly}` |
-| `sculptGroups` | face groups and session visibility | `groups` `{kind, group, angle, count, from}`; kinds `parts`, `shells`, `mask`, `flood`, `grow`, `shrink`, `set`. Visibility (not saved): `hide` `[groups]`, `show` `[groups]`, `isolate` `group`, `showAll` `true` |
+| `sculptGroups` | face groups and saved visibility | `groups` `{kind, group, angle, count, from}`; kinds `parts`, `shells`, `mask`, `flood`, `grow`, `shrink`, `set`. Visibility (saved per sculpt): `hide` `[groups]`, `show` `[groups]`, `isolate` `group`, `showAll` `true` |
 | `sculptSymmetrize` | surface and mask | `axis` `x`, `y` or `z` (default `x`); `keep` `positive` (default) or `negative`; `pivot` point (default `[0, 0, 0]`) |
 | `sculptTransform` | surface, through the mask | `transform` `{move, axis, angle, scale, pivot, groups}` |
 | `sculptExtract` | adds a sculpt | `as`; `path`; `thickness` 0 for a sheet, positive outward or negative inward metres for a closed shell; `subdivide` 0...6 |
 | `sculptForm` | rebuilds the skin | `form` (signed distance node) or `source` (shape, sculpt, model with `part`, or mesh, with `position`, `yaw`, `pitch`, `roll`, `scale`); `mode` `add`, `carve` or `intersect`; `blend` metres, 0 or more; `size` voxel metres; `symmetry` `x`, `y` or `z`; `sharpAngle` 0...180 degrees; `smooth` 0...100; `group` |
 | `sculptRemesh` | rebuilds the skin | `size`, `resolution` 4...2048 or `faces` 8...1,048,576 for a voxel remesh; `quads` 6...120,000 or `edgeLength` for a retopology, with `adaptive` 0...1; `subdivide` 0...6, alone to subdivide in place; `sharpAngle`, `project` 0...1, `smooth` 0...100, `adaptivity` 0...1, `symmetry` |
 | `sculptLandmarks` | landmarks | `set` `{name: point}`, `remove` `[names]`. A view name (`front`, `top` and so on) is not a landmark name |
-| `sculptCheckpoint` | session history | `checkpoint` name |
+| `sculptCheckpoint` | save or replace a persistent state | `checkpoint` name |
+| `sculptRestore` | restore a persistent state in one undo step | `checkpoint`, optional `previewOnly`, `preview` |
+| `sculptRemoveCheckpoint` | delete one persistent state | `checkpoint` |
 | `sculptUndo`, `sculptRedo` | the sculpt | `count`, or `to` a checkpoint |
 | `sculptInfo` | nothing | `pivot` for the mirror planes |
 | `sculptProbe` | nothing | `points`, 1...64 |
@@ -381,7 +383,7 @@ A stroke is `{brush, stroke: {radius or pictureRadius, strength 0...1 (default 0
 
 `sculptInfo` reports vertices, faces, bounds, edge lengths, mask coverage, each face group's size, centre and box, whether the skin is closed, its volume, how far it is from mirror symmetry across each axis (`symmetric` is true when no mirrored vertex lands more than a quarter of the mean edge from the surface), landmarks, strokes, file size, and what can be undone and redone. `sculptProbe` reports, for each point, the surface point, its normal, face group, mask, curvature (1/m, above 0 on a bump, 1/r on a ball, fitted over three mean edges) and thickness straight through; for up to eight points the distance and normal angle of every pair; and the angle at each point between its neighbours in the list. `sculptCompare` lays the sculpt's outline over a reference picture's for one view and lists where they part: where the surface is, where it should be, how far, and the move that closes the gap. Its picture is kept under the name `compare`, so a stroke can aim with `pixels: [from, to], preview: "compare"`.
 
-History belongs to the session: the last 256 changes of each sculpt, and named checkpoints. Undo uses the engine's change records, so undoing a stroke on a million vertices costs what the stroke touched. A worker draft can run every sculpt operation; changed .sculpt files are staged in the draft and replace the project's files when the draft merges, and are put back if the merge fails. A work task that sculpts needs `/assets/<name>`, `/sculpts` and `/sculptNotes` in its scopes.
+The last 256 changes per sculpt belong to the session. Named checkpoints are saved with the scene. Undo uses the engine's change records, so undoing a stroke on a million vertices costs what the stroke touched. A worker draft can run every sculpt operation; changed .sculpt files are staged in the draft and replace the project's files when the draft merges, and are put back if the merge fails. A work task that sculpts needs `/assets/<name>`, `/sculpts`, `/sculptNotes` and `/sculptCheckpoints` in its scopes.
 
 ### Aiming from pictures
 
@@ -541,7 +543,7 @@ The panel replaces the inspector while the mode is on. From the top:
 - **Form.** Pick a primitive (sphere, ellipsoid, box, capsule, cylinder, cone or torus) or another shape, mesh, model or sculpt asset. Place, turn and size it in the viewport with the gizmo while seeing it as a translucent ghost, choose add, carve or intersect, blend, group, voxel size, smoothing, symmetry and sharp angle, and apply.
 - **Remesh.** Switch between voxel remesh (by size, resolution or faces, with project, smooth, adaptivity, symmetry, sharp angle, cell preview and optional post-subdivision), quad retopology (by quads or edge length, adaptive, sharp angle, symmetry and optional post-subdivision, keeping masks and face groups) and subdivide alone (1...6 Catmull-Clark levels). Retopologise makes a quad cage of the wanted count as a new object beside the sculpt.
 - **Landmarks.** Toggle landmark pins on the surface, place a named pin by clicking with the Landmark tool, drag an existing pin along the surface, rename, frame or remove pins. Landmarks are saved with the scene and shared with the agent.
-- **Checkpoints.** Save a named checkpoint of the current undo position, see all checkpoints for the sculpt (also tagged in the History popover), click one to jump back or forward to it, or remove it. Checkpoints belong to the session and are not saved with the scene, matching the agent.
+- **Checkpoints.** Name the current state, restore it or remove it. Names stay with the sculpt in the saved scene. An undo position is a shortcut for the current session. A saved state outside that history restores as one undoable edit.
 - **Measure.** With the Measure tool active, hover to read position, normal, face group, mask, curvature and thickness under the pointer, and click points on the surface to display distances, normal angles and corner angles.
 - **Reference pictures.** A picture pinned in front of, beside or above the object, with opacity and scale. It shows when the view looks along its side within 30 degrees. Click Compare to run the outline comparison for that side (with fit, tolerance, size and max gaps) and draw missing/extra regions and numbered move arrows over the viewport.
 
@@ -561,7 +563,7 @@ Brush settings, symmetry and reference pictures are workspace preferences, kept 
 | voxel, quad or subdivide remesh | `VoxelRemeshOptions`, `QuadRemeshOptions` or level count | the surfaces and notes before and after |
 | Form (add, carve, intersect) | `SculptFormAction` | the surfaces and notes before and after |
 | Landmark add, move, rename, remove | `SculptNotes` | the notes before and after |
-| Checkpoint | named undo index in session `History` | jumps along undo/redo; not saved |
+| Checkpoint | named surface and notes | session undo shortcut or one-step restore |
 | Sculpt this, Retopologise, Extract | a scene edit | a scene checkpoint |
 
 A change holds only the pages the edit touched, so undoing a stroke costs what the stroke touched however large the sculpt is. A remesh makes a new surface that shares nothing with the old one, so its step keeps both.
@@ -628,7 +630,7 @@ Every sculpt capability calls one engine function in `Sources/Meridian`. Given t
 | Mask edits | `sculptMask` (`clear`, `fill`+`value`, `invert`, `blur`/`sharpen`/`grow`/`shrink`+`count`, `select`+`selector`, `gradient`+`from`/`to`, `normal`+`direction` or `view`/`preview`+`angle`, `cavity`+`strength`, `group`+`groups`, `combine`, `invert`) | Mask panel (Clear, Fill, Invert, Blur, Sharpen, Grow, Shrink, Gradient, Mask by cavities / facing the view / paint group), `⇧6` two-point viewport drag (Command subtracts), ⌥M, ⌃I, ⌃B, ⌃⇧B, ⌃=, ⌃-, ⌃-click group | `Sculpt.apply(_: SculptMask)` |
 | Extract masked part | `sculptExtract` (`name`, `as`, `path`, `thickness` ±m, `subdivide` 0...6) | Mask panel -> Extract (`As`, `Path`, `Thickness`, `Subdivide`) | `Sculpt.extractMask(thickness:)`, `Game.createSculpt` |
 | Face group edits | `sculptGroups` (`groups`: `parts`, `shells`, `mask`+`group`, `flood`+`angle`, `grow`/`shrink`+`group`/`count`, `set`+`group`/`from`) | Face groups panel (Make groups from parts / shells / creases / mask, Grow, Shrink, Clear to 0) | `Sculpt.apply(_: SculptGroups)` |
-| Hide / isolate face groups | `sculptGroups` (`hide`, `show`, `isolate`, `showAll`); session-only, also reflected in `sculptInfo.hiddenGroups`, `preview`, raycasts and edits | Face groups list (eye, scope, Show all), `H`, `⇧H`, `⌥H`; session-only | `Sculpt.visibleGroups(in:hiding:)`, `Sculpt.mesh(tints:hiding:)`, `Sculpt.raycast(..., hiding:)` |
+| Hide / isolate face groups | `sculptGroups` (`hide`, `show`, `isolate`, `showAll`); saved with the scene, also reflected in `sculptInfo.hiddenGroups`, `preview`, raycasts and edits | Face groups list (eye, scope, Show all), `H`, `⇧H`, `⌥H`; saved with the scene | `Sculpt.visibleGroups(in:hiding:)`, `Sculpt.mesh(tints:hiding:)`, `Sculpt.raycast(..., hiding:)` |
 | Filter | `sculptFilter` (`kind`, `strength`, `count`, `groups`, `distance`, `size`, `octaves`, `seed`) | Filter panel (all 7 kinds, strength with live drag preview, passes, distance, size, octaves, seed) | `Sculpt.apply(_: SculptFilter)` |
 | Masked transform | `sculptTransform` (`move`, `axis`, `angle`, `scale`, `pivot`, `groups`, `spaceScale`) | Transform tool (`R`) gizmo and Transform panel (pivot, move, turn, scale) | `Sculpt.apply(_: SculptTransform)` |
 | Make symmetric | `sculptSymmetrize` (`axis`, `keep`, `pivot`) | Symmetry panel -> Make symmetric (+X onto -X, etc.) using symmetry pivot | `Sculpt.apply(_: SculptSymmetrize)` |
@@ -638,7 +640,7 @@ Every sculpt capability calls one engine function in `Sources/Meridian`. Given t
 | Subdivide in place | `sculptRemesh` (`subdivide` 1...6 alone) | Remesh panel -> Subdivide (levels 1...6) | `Sculpt.subdivided(levels:)` |
 | Retopologise to cage | `retopologizeMesh` (`source` naming a sculpt, `as: shape\|model`, `quads` / `edgeLength`, `adaptive`, `sharpAngle`, `symmetry`, ...) | Remesh panel -> Retopologise (new polygon cage object beside sculpt) | `Sculpt.retopologized(_:)` |
 | Landmarks | `sculptLandmarks` (`set`, `remove`), saved in `SculptNotes` | Landmark tool (`P`) click to place and drag to move, Landmarks panel (show toggle, rename, frame, remove), saved in `SculptNotes` | `Game.sculptNotes(_:)`, `Game.setSculptNotes(_:for:)`, `Sculpt.validateLandmarkName(_:)` |
-| Checkpoints and undo/redo | `sculptCheckpoint` (`checkpoint`), `sculptUndo` / `sculptRedo` (`count` or `to`); session-only, not saved | Checkpoints panel (save, jump, remove) and History popover tags; session-only, not saved | `Sculpt.undo(_:)`, `Sculpt.redo(_:)`, `Sculpt.validateCheckpointName(_:)` |
+| Checkpoints and undo/redo | `sculptCheckpoint`, `sculptRestore`, `sculptRemoveCheckpoint` and `sculptUndo` / `sculptRedo` | Checkpoints panel and History | `Game.saveSculptCheckpoint`, `Game.restoreSculptCheckpoint` |
 | Measure / probe | `sculptProbe` (`points` 1...64); answers per ray with `hit`, reporting `miss` (`outside`, `hidden`, `behind`), `nearest` and `distance` on misses and refusing only when every ray misses | Measure tool (`I`) hover readout and clicked point chain, Measure panel | `Sculpt.probe(_:)`, `Sculpt.measureProbes(_:)`, `Sculpt.castRay(from:direction:frontOnly:hiding:)`, `Sculpt.closest(toRayFrom:direction:hiding:)`, `SculptFormat` |
 | Compare outline | `sculptCompare` (`reference`, `view`, `background`, `tolerance`, `fit`, `size`, `gaps`, `png`) | Reference pictures -> Compare (per side, with fit, tolerance, size, gaps, snap view and viewport overlay) | `Sculpt.sideView(_:size:)`, `Sculpt.compare(sculpt:to:in:background:tolerance:fit:most:)` |
 | Dynamic topology on or off | `sculptDynamicTopology` (`enabled`, `symmetry`) | Dynamic topology panel -> Enable, Compact | `Sculpt.enableDynamicTopology(symmetry:)`, `Sculpt.disableDynamicTopology()` |
@@ -647,7 +649,7 @@ Every sculpt capability calls one engine function in `Sources/Meridian`. Given t
 | Box / lasso trim | `sculptTrim` (`box` or `outline`, `view` or `lens` with optional `scale`, `mode`, `orthographic`, `detail`, `group`) | Box trim (`⇧B`), Lasso trim (`⇧L`), Trim panel | `Sculpt.apply(_: SculptTrim)` |
 | Inspect sculpt | `sculptInfo` (`pivot`, `preview`) | Panel header counts, Shading bar, Mask/Group toggles, Landmarks, Checkpoints | `Sculpt.statistics()`, `Sculpt.symmetry(axis:pivot:)` |
 
-Checkpoints are never saved with the scene in either Studio or the agent; they belong to the session's undo history and are cleared when a new scene is opened, or dropped if later edits discard the redo branch or trim past the history budget.
+Only named states and per-sculpt visibility persist. The undo stack and preview pictures expire with the session.
 
 A short script exercising the operations added for parity (`SculptParityAgentTests` runs every `jsonl` line of this section):
 
@@ -748,16 +750,39 @@ Memory is lower than a plain `Sculpt` of the same triangle count because 12-byte
 - `SculptTrim` requires a closed sculpt and a simple non-self-intersecting outline, and refuses cuts that would remove the entire surface. Untouched faces (including degenerate or coincident-position faces away from the cut, such as those produced when `sculptSymmetrize` projects unpaired asymmetric vertices) are left intact. If the sculpt crosses itself directly where the cutter passes and the arrangement cannot resolve it, trim refuses the cut with the approximate location and advises smoothing, voxel-remeshing, or moving the trim line.
 - When `detail` is omitted on a dynamic sculpt, `SculptTrim` caps using `max(edgeLength, span / 256)`, where `edgeLength` is the sculpt's recorded mean edge length (which can be finer than coarse regions of a mixed-density sculpt).
 - While dynamic topology is active, `vertexCount` and `faceCount` count live elements; `vertexSlotCount`, `faceSlotCount`, `isVertexAlive(_:)` and `isFaceAlive(_:)` inspect the underlying paged slots, which may contain dead slots until `disableDynamicTopology()`.
-- A sculpt with subdivision levels (see `Docs/Multires.md`) refuses dynamic topology, detail flood, trim, and strokes with `detail` or the `simplify` brush in both Studio and the agent, because they rebuild its faces. Export a level first.
+- On a multires sculpt, opt into the active-level conversion described below before changing topology.
+
+## Named checkpoints and topology changes
+
+In Studio choose **Multiresolution → Allow topology edit…**, check the active level and give a new checkpoint name. **Cancel conversion** disarms the next edit. Applying a remesh, subdivision, trim, form, dynamic-topology entry, detail flood or dynamic brush saves the entire original hierarchy and edits the active level as a plain sculpt. The operation and conversion form one undo step. Undo restores the levels. Redo returns to the edited surface. The backup remains available in **Checkpoints** across branches and after reopening. Use a new name for the next conversion.
+
+For agent requests, include `topologyCheckpoint` with a fresh name on `sculptRemesh`, `sculptTrim`, `sculptForm`, `sculptDynamicTopology`, `sculptDetailFlood`, or `sculptStrokes` with dynamic detail or Simplify. The default still refuses a topology change on multires. Select the level with `multiresLevel` first. A failed edit or `previewOnly` leaves the hierarchy and the saved names alone.
+
+The [topology example](../Examples/Models/SculptTopology.jsonl) edits a masked box at two levels, saves its remeshed branch and restores the hierarchy. For an existing clay sculpt, send this command to the agent.
+
+```jsonl
+{"op":"sculptRemesh","name":"clay","size":0.08,"topologyCheckpoint":"original levels"}
+```
+
+Save the scene and its sculpt files normally. To recover all levels in a new session, send `{"op":"sculptRestore","name":"clay","checkpoint":"original levels"}`. Save the edited plain version under another name first if you want both. `sculptInfo.checkpoints` lists saved names. The value is the session undo position, or -1 for a state outside that stack. `sculptUndo` and `sculptRedo` with `to` use the session mark when available and restore the saved snapshot otherwise. To discard a backup, use `sculptRemoveCheckpoint`. The snapshot also restores landmarks, stroke count and hidden groups. Empty visibility and absent checkpoints add no new fields to existing scenes.
+
+Subdivision displacements are defined on their original cage and tangent frames. Cutting faces, merging disconnected regions or splitting a vertex destroys the correspondence required to transport them exactly. The active surface retains positions, sampled mask and groups as input to the ordinary plain-sculpt tool. Its transfer rules apply to rebuilt areas and newly exposed faces. The saved hierarchy keeps every original level, its active level and its exact displacement, mask and group data. Restoring it replaces the edited surface without transferring the new cuts. Where the two surfaces correspond, use Reproject explicitly on a separate cage for approximate detail transfer. A modifier that requires a multires cage can prevent conversion. A failed dependency check leaves the scene unchanged.
+
+Each named snapshot adds one existing binary sculpt or multires file as base64 data to the optional scene checkpoint table. The combined binary payload is limited to 256 MiB per sculpt and grows when more names are saved. Base64 increases the encoded size by about a third. Remove obsolete names when finished. Dynamic snapshots save the compact fixed-triangle surface, matching ordinary sculpt file saves. Re-enable dynamic topology to continue refining. The existing .sculpt codecs and unnamed undo logs are unchanged.
+
+### Solid trees and selector masks in Studio
+
+In **Form**, choose **Primitive**, enable **Solid tree**, then select an example or combine a shape with the tree using union, intersection or subtraction. Edit children in the text field or paste the node from an agent's `form`. The gizmo and position, rotation and scale settings place the entire tree. **Preview tree** evaluates the real combine. Cancel drops the preview. Applying the tree creates one undo step. For example, use this object to cut a bore through a box before adding it to a sculpt.
+
+`{"kind":"subtract","children":[{"kind":"box","size":1},{"kind":"cylinder","radius":0.22,"height":1.5}]}`
+
+Open **Mask → Polygon selection** to choose an example or paste a `PolySelector` such as `{"kind":"normal","direction":[0,1,0],"angle":0.8}`. Choose Replace, Add, Subtract or Multiply and optionally invert. Preview without committing, cancel, or apply once. Selection indices belong to the active level. The engine validates the selector and resolves it on that level's polygon surface. Recipes and selectors use the same fields and units as the agent. Studio edits the tree and selector drafts during the session, and saves the resulting surface and mask.
 
 ## Limits
 
 - In fixed-topology mode the number of vertices and how they join never changes under a brush. Enable dynamic topology (`SculptDetail` / `sculptDynamicTopology`) for local refinement and coarsening under the brush.
 - A voxel rebuild makes at most 1,048,576 quads, so a form on a sculpt of about a million faces needs a coarser `size` than its own.
-- Undo history, checkpoints and hidden face groups belong to the session and are not saved in either Studio or the agent.
-- Studio's Form panel builds single primitive nodes or combines an existing asset; multi-node CSG `FormNode` trees are authored through `sculptForm` or `generateForm` first.
-- Studio's `sculptMask` UI covers the direct mask operations, box/lasso outlines, and the two-point `gradient` drag (`⇧6`, or **Gradient** in the Mask panel); `select` (by `PolySelector`) remains an agent-only field of `sculptMask`.
-- Strokes do not multiply across subdivision levels. `subdivided` makes a new, denser sculpt; there is no stack of levels to step down again.
+- Plain subdivision builds one fixed surface. For an editable hierarchy, create a multires sculpt or use Convert to multires.
 - `polyMesh()`, and so a shape that takes a sculpt as its `source`, stops at 2,097,152 triangles. Drawing a sculpt by name has no such limit.
 - A sculpt is registered as one mesh with no detail levels.
 - `restore` returns to the form the sculpt was created or last saved with (`keepForm()`), not to an arbitrary earlier state. Use undo for that.

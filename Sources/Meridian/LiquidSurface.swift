@@ -71,7 +71,7 @@ public enum LiquidSurface {
                 low = pointwiseMin(low, p)
                 high = pointwiseMax(high, p)
             }
-            for resolution in stride(from: quality.samples, through: 2, by: -1) {
+            for resolution in stride(from: quality.samples, through: 1, by: -1) {
                 let step = spacing / Float(resolution)
                 // Anchor to the tank's lattice. Pad by a full kernel plus the
                 // two samples needed for an exterior crossing and its gradient.
@@ -83,7 +83,10 @@ public enum LiquidSurface {
                 // Require enough precision for even the closest edge crossing.
                 let extent = max(abs(start.min()), abs(end.max()))
                 let paddedWidth = (size.x / 4).rounded(.up) * 4
-                guard extent.ulp < Self.edgeInset, paddedWidth * size.y * size.z <= 1_048_576 else { continue }
+                // Very wide offline fills can exceed the normal grid even
+                // at live quality. Retain a bounded one-sample fallback.
+                let budget: Float = resolution == 1 ? 2_097_152 : 1_048_576
+                guard extent.ulp < Self.edgeInset, paddedWidth * size.y * size.z <= budget else { continue }
                 origin = start
                 cell = step
                 samples = resolution

@@ -97,6 +97,29 @@ final class MaterialCommandTests: XCTestCase {
         XCTAssertEqual(try look("Lamp").roughness, 0.25)
     }
 
+    func testShaderGraphAgentRoundTripAndAtomicInputEdits() throws {
+        try call(#"{"op":"material","action":"set","name":"Panel","shaderGraph":{"nodes":{"bands":{"kind":"wave","frequency":6},"r":{"kind":"scalar","value":0.1},"finish":{"kind":"add","a":"bands","b":"r"}},"outputs":{"roughness":"finish"}}}"#)
+        try call(#"{"op":"put","name":"Part","visualMaterial":"Panel"}"#)
+        let initial = try call(#"{"op":"material","action":"get","name":"Panel"}"#)
+        XCTAssertEqual(try initial.at("/shaderGraph/nodes/bands/frequency"), .integer(6))
+        try call(#"{"op":"material","action":"set","name":"Panel","shaderInputs":{"bands":{"frequency":3},"finish":{"a":"finish"}}}"#, ok: false)
+        try call(#"{"op":"material","action":"set","name":"Panel","shaderInputs":{"r":{"unknown":null}}}"#, ok: false)
+        try call(#"{"op":"material","action":"set","name":"Panel","shaderGraph":{"nodes":{"im":{"kind":"image","texture":"Missing"}},"outputs":{"color":"im"}}}"#, ok: false)
+        XCTAssertEqual(try call(#"{"op":"material","action":"get","name":"Panel"}"#), initial)
+        try call(#"{"op":"material","action":"set","name":"Panel","shaderInputs":{"bands":{"frequency":3},"finish":{"b":null}}}"#)
+        try call(#"{"op":"material","action":"set","name":"Panel","color":[0.8,0.9,1]}"#)
+        try call(#"{"op":"save"}"#)
+        let path = try XCTUnwrap(session.link?.scene)
+        try call(#"{"op":"reset"}"#)
+        try call(#"{"op":"load","path":"\#(path)"}"#)
+        let edited = try call(#"{"op":"material","action":"get","name":"Panel"}"#)
+        XCTAssertEqual(try edited.at("/shaderGraph/nodes/bands/frequency"), .integer(3))
+        XCTAssertNil(try edited.at("/shaderGraph/nodes/finish/b"))
+        XCTAssertEqual(try edited.at("/shaderGraph/outputs/roughness"), .string("finish"))
+        try call(#"{"op":"material","action":"set","name":"Panel","shaderGraph":null}"#)
+        XCTAssertNil(session.game.visualMaterials["Panel"]?.shaderGraph)
+    }
+
     func testMCPDescribesMaterialFields() throws {
         let server = MCPServer(session: session)
         func request(_ method: String, _ parameters: String = "{}") throws -> JSON {

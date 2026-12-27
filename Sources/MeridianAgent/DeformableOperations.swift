@@ -29,6 +29,12 @@ extension AgentSession {
             let kind: Deformable.Kind = op == "clothBody" ? .cloth : .soft
             var settings = entity.deformable?.kind == kind ? entity.deformable! : Deformable(kind: kind)
             try material(&settings, a)
+            if let value = a.fields["particleBudget"] {
+                settings.particleBudget = value == .null ? nil : try a.integer("particleBudget", default: 0)
+                guard settings.particleBudget.map((1...Deformable.maximumParticles).contains) != false else {
+                    throw Fault("particleBudget must be 1...\(Deformable.maximumParticles)")
+                }
+            }
             settings.plasticYield = try setting(a, "plasticYield", settings.plasticYield, 0...2)
             settings.plasticRate = try setting(a, "plasticRate", settings.plasticRate, 0...1)
             settings.plasticLimit = try setting(a, "plasticLimit", settings.plasticLimit, 0...5)

@@ -51,6 +51,32 @@ final class StudioPhysicsTests: XCTestCase {
         XCTAssertEqual(editor.entity, item)
     }
 
+    @MainActor func testLiquidBudgetGuardsInspectorEditsAndUndo() throws {
+        let editor = try stage()
+        editor.addLiquid()
+        let original = try XCTUnwrap(editor.entity?.liquid)
+        XCTAssertEqual(original.budget, .realTime)
+        func widen(_ tank: inout LiquidSettings) {
+            tank.jet = nil
+            tank.size = V3(4, 2, 3)
+            tank.spacing = 0.125
+            tank.fillMax = V3(repeating: 1)
+        }
+        editor.updateLiquid(widen)
+        XCTAssertEqual(editor.entity?.liquid, original)
+        editor.updateLiquid { $0.budget = .offline }
+        editor.updateLiquid(widen)
+        let large = try XCTUnwrap(editor.entity?.liquid)
+        XCTAssertEqual(large.particleCount, 12_288)
+        editor.updateLiquid { $0.budget = .realTime }
+        XCTAssertEqual(editor.entity?.liquid, large)
+        editor.undo()
+        XCTAssertEqual(editor.entity?.liquid?.budget, .offline)
+        XCTAssertEqual(editor.entity?.liquid?.particleCount, original.particleCount)
+        editor.undo()
+        XCTAssertEqual(editor.entity?.liquid, original)
+    }
+
     @MainActor func testLiquidChangesRejectInvalidDomainsAndClearOnMeshChange() throws {
         let editor = try stage()
         editor.addLiquid()

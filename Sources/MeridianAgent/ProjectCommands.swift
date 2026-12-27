@@ -3,6 +3,26 @@ import Meridian
 
 extension Catalog {
     static let projectCommands: [String: Operation] = [
+        "libraryEntities": Operation("List the object IDs in a saved library scene or nested Meridian project.", required: ["source"], [
+            "source": "project-relative .scene.json, project directory or manifest"
+        ]),
+        "linkAsset": Operation("Link an entity and its dependencies from a saved Meridian scene. Edits to the instance stay local. Save to persist.", required: ["source", "entity", "name"], [
+            "source": "project-relative library scene or nested project",
+            "entity": "library entity ID", "name": "new local entity ID"
+        ]),
+        "assetLinks": Operation("Report source revisions, dependencies, local overrides, missing sources, cycles and conflicts without changing the scene.", [
+            "name": "local instance name, omit for every link"
+        ]),
+        "refreshAsset": Operation("Apply the latest source revision, keeping local overrides. Fails on locally changed geometry.", required: ["name"], [
+            "name": "linked local instance"
+        ]),
+        "relinkAsset": Operation("Point an instance at a replacement source and refresh it without changing its identity.", required: ["name", "source"], [
+            "name": "linked local instance", "source": "project-relative replacement library scene or nested project",
+            "entity": "new source entity ID, defaults to the previous one"
+        ]),
+        "makeAssetUnique": Operation("Detach a linked instance, keeping its private files, scene assets and overrides. Works offline.", required: ["name"], [
+            "name": "linked local instance"
+        ]),
         "createProject": Operation("Create a portable project and blank entry scene in the workspace. Link this session to it.", required: ["path"], [
             "path": "workspace-relative directory or .", "name": "display name, defaults to directory name",
             "remember": "make this the default project for future MCP connections in this workspace",
@@ -38,7 +58,7 @@ extension Catalog {
             "name": "asset or shape name"
         ]),
         "importAsset": Operation("Copy a workspace file and its local glTF dependencies into the project, then register it. Identical files can be reused.", required: ["source", "kind", "name"], [
-            "source": "workspace-relative source file", "kind": "model, mesh, groom, environment, texture, normal, orm, height or audio",
+            "source": "workspace-relative source file", "kind": "model, mesh, groom, environment, texture, normal, orm, height, audio or video",
             "name": "asset library key", "path": "optional project destination, e.g. @models/actors/pilot.glb"
         ]),
         "packageScene": Operation("Package the live scene and its resources in a new, self-contained directory.", [
@@ -62,8 +82,8 @@ extension AgentSession {
         guard case .string(let name) = fields["op"] else { throw Fault("Command \(line) has no op") }
         guard let definition = catalog.operations[name] else { throw Fault("Unknown op \(name) at \(line)") }
         let controls = ["build", "test", "createProject", "linkProject", "configureProject", "editScene", "writeScript"]
-        let external = ["runScript", "importAsset", "packageScene", "save", "load", "render", "previewAsset", "sound", "exportOBJ", "exportSmokeVDB", "renderMovie", "movieReport",
-                        "renderJob", "exportUSD", "importUSD", "generateEnvironment", "captureEnvironment"]
+        let external = ["linkAsset", "refreshAsset", "relinkAsset", "runScript", "importAsset", "packageScene", "save", "load", "render", "previewAsset", "sound", "exportOBJ", "exportSmokeVDB", "renderMovie", "movieReport",
+                        "renderJob", "exportUSD", "importUSD", "importFBX", "exportFBX", "importAlembic", "exportAlembic", "generateEnvironment", "captureEnvironment"]
         guard Catalog.workCommands[name] == nil, !controls.contains(name),
               script || (!external.contains(name) && Catalog.authoringCommands[name] == nil) else {
             throw Fault("\(name) is unavailable in this command group")

@@ -77,32 +77,62 @@ extension AgentSession {
                 if backwards { try sculpt.undo(change) } else { try sculpt.redo(change) }
             }) != nil
         }
-        if !stepped { try game.setSculpt(target, named: name) }
+        if !stepped {
+            if entry.multiresBefore != nil || entry.multiresAfter != nil { try game.setPlainSculpt(target, named: name) }
+            else { try game.setSculpt(target, named: name) }
+        }
         try game.setSculptNotes(backwards ? entry.notesBefore : entry.notesAfter, for: name)
     }
 
-    func sculptCheckpoint(_ a: Arguments, renderer: AgentRenderer) throws -> any Encodable {
+    func sculptCheckpoint(_ a: Arguments, remove: Bool, renderer: AgentRenderer) throws -> any Encodable {
         let name = try a.string("name"), label = try a.string("checkpoint")
         try Sculpt.validateCheckpointName(label)
         var history = try sculptHistory(name)
-        history.checkpoints[label] = history.position
+        var report = try sculptReport(name, sculptNamed(name), since: nil, notes: game.sculptNotes(name), a, renderer: renderer)
+        if remove {
+            guard game.sculptCheckpointNames(name).contains(label) else { throw Fault("No checkpoint named \(label)") }
+            game.removeSculptCheckpoint(label, for: name)
+            history.checkpoints[label] = nil
+        } else {
+            try game.saveSculptCheckpoint(label, for: name)
+            history.checkpoints[label] = history.position
+        }
         sculptDesk.histories[name] = history
-        let sculpt = game.sculpt(name)!
-        var report = try sculptReport(name, sculpt, since: nil, notes: game.sculptNotes(name), a, renderer: renderer)
         report.history(history)
-        return report
+        return changed(report)
+    }
+
+    /// Restoring a named state after reload (or a branch) is one new, undoable edit.
+    func restoreCheckpoint(_ label: String, _ a: Arguments, renderer: AgentRenderer) throws -> any Encodable {
+        let name = try a.string("name"), history = try sculptHistory(name)
+        let before = try game.sculptState(name), after = try game.sculptCheckpoint(label, for: name)
+        var report = try sculptReport(name, after.sculpt, since: before.sculpt, notes: after.notes, a, renderer: renderer)
+        report.level = after.multires?.activeLevel
+        report.maxLevel = after.multires?.maxLevel
+        report.hiddenGroups = after.notes.hiddenGroups.isEmpty ? nil : after.notes.hiddenGroups.sorted()
+        if try a.bool("previewOnly", default: false) {
+            report.previewOnly = true
+            return report
+        }
+        try game.restoreSculpt(after, named: name)
+        recordSculpt(name, label: "Restore \(label)", before: before.sculpt, notesBefore: before.notes, history: history,
+                     multiresBefore: before.multires, multiresAfter: after.multires)
+        if let recorded = sculptDesk.histories[name] { report.history(recorded) }
+        return changed(report)
     }
 
     func sculptUndo(_ a: Arguments, redo: Bool, renderer: AgentRenderer) throws -> any Encodable {
         let name = try a.string("name")
         var history = try sculptHistory(name)
-        let start = game.sculpt(name)!
+        let start = try sculptNamed(name)
         var steps = try a.integer("count", default: 1)
         if let label = try a.optionalString("to") {
             guard a.fields["count"] == nil else { throw Fault("Give count or to, one of them") }
             guard let mark = history.checkpoints[label] else {
-                let known = history.checkpoints.keys.sorted().joined(separator: ", ")
-                throw Fault("No checkpoint named \(label) in this session" + (known.isEmpty ? "" : "; there are \(known)"))
+                let saved = game.sculptCheckpointNames(name)
+                if saved.contains(label) { return try restoreCheckpoint(label, a, renderer: renderer) }
+                let known = saved.joined(separator: ", ")
+                throw Fault("No checkpoint named \(label) on this sculpt" + (known.isEmpty ? "" : "; there are \(known)"))
             }
             steps = redo ? mark - history.position : history.position - mark
             guard steps >= 0 else {

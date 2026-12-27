@@ -47,8 +47,8 @@ enum StudioError: LocalizedError {
     /// Still geometry for element snapping, gathered once per transform.
     var snapCache: SnapScene?
     var pending: Baseline?
-    private var beforePlay: Checkpoint?
-    private var physicsOrigin: (game: Game, mode: ViewMode)?
+    private(set) var beforePlay: Checkpoint?
+    private(set) var physicsOrigin: (game: Game, mode: ViewMode)?
     private var previousImpact: ContactSoundEvent?
     private var previousLoad: (tick: Int, load: LiquidResonance)?
     @Published var soloSelected = false
@@ -65,6 +65,7 @@ enum StudioError: LocalizedError {
     @Published private(set) var resumeAfterSeek: Bool?
     var token = UUID()
     private var savedToken: UUID
+    var recovery: SceneRecovery?
     private(set) var game: Game
     let audioEnabled: Bool
     private(set) var document: URL?
@@ -140,6 +141,7 @@ enum StudioError: LocalizedError {
     @Published var showingDirector = false
     @Published var showingDrivers = false
     @Published var showingCompositor = false
+    @Published var gradeScope: GradeScope = .scene
     @Published var showingHistory = false
     /// Non-nil when older sculpt undo steps were dropped to stay under the sculpt undo budget.
     @Published var historyNotice: String?
@@ -150,6 +152,7 @@ enum StudioError: LocalizedError {
     let assetBrowserThumbnails = AssetBrowserThumbnails()
     /// Floating visual node editor for `TextureGraph` assets; see TextureGraphEditorPanel.swift.
     let textureGraphWindow = TextureGraphWindow()
+    let geometryGraphWindow = GeometryGraphWindow()
     @Published var sequenceName = "" { didSet { invalidate() } }
     @Published var sequenceTick = 0 { didSet { invalidate() } }
     @Published var showingTimeline = false { didSet { invalidate() } }
@@ -319,6 +322,7 @@ enum StudioError: LocalizedError {
         showingDirector = false
         showingDrivers = false
         showingCompositor = false
+        gradeScope = .scene
         sequenceName = opening?.name ?? next.cutscenes.keys.sorted().first ?? ""
         sequenceTick = opening?.tick ?? 0
         timeline.reset()
@@ -385,12 +389,20 @@ enum StudioError: LocalizedError {
         changed()
     }
 
+    /// Keep the document's original save guard across a restart.
+    func markRecovered(original: Data?) {
+        documentBytes = original
+        token = UUID()
+        changed()
+    }
+
     func invalidate() { viewport?.needsFrame = true }
     func focusViewport() {
         if let viewport { window?.makeFirstResponder(viewport) }
     }
 
     private func changed() {
+        recovery?.changed(self)
         window?.isDocumentEdited = dirty
         window?.title = "\(sceneName) — Meridian Studio"
         objectWillChange.send()
@@ -437,12 +449,12 @@ enum StudioError: LocalizedError {
     }
 
     /// Load a full scene image. The free camera is a view, not document state, so it stays.
-    func restore(_ image: Checkpoint, keepingCamera: Bool = true) throws {
+    func restore(_ image: Checkpoint, keepingCamera: Bool = true, reloadFiles: Bool = false) throws {
         let camera = game.camera
         // Reuse decoded models and textures. Only crossing an import boundary needs disk I/O.
         Game.keep(sculpts: image.sculpts)
         Game.keep(multires: image.multires)
-        if image.files == game.meridianAssets { try game.load(image.data) }
+        if !reloadFiles && image.files == game.meridianAssets { try game.load(image.data) }
         else {
             let unsaved = try unsavedSculpts(of: image)
             defer { if let unsaved { try? FileManager.default.removeItem(at: unsaved) } }
@@ -508,6 +520,13 @@ enum StudioError: LocalizedError {
                 try restore(image)
                 if backwards { apply(record.before) } else { apply(record.after) }
                 record.change = .scene(current)
+            case .bake(let image, let files):
+                let current = try checkpoint()
+                try files.apply(at: image.root, backwards ? .undo : .redo) {
+                    try restore(image, reloadFiles: true)
+                }
+                apply(backwards ? record.before : record.after)
+                record.change = .bake(current, files)
             case .paint(let step):
                 try travelPaint(step, backwards: backwards)
             case .groom(let step):
@@ -523,6 +542,7 @@ enum StudioError: LocalizedError {
                 apply(backwards ? record.before : record.after)
             }
             if backwards { history.pushRedo(record) } else { history.pushUndo(record) }
+            recovery?.changed(self)
         } catch {
             if backwards { history.pushUndo(record) } else { history.pushRedo(record) }
             report(error)
@@ -1111,6 +1131,7 @@ enum StudioError: LocalizedError {
         let aspect = Float(max(1, size.width) / max(1, size.height))
         let extent = max(wall.scale.x / aspect, wall.scale.y)
         let distance = max(1, 0.7 * extent / tanf(camera.fovY / 2)) + wall.scale.z / 2
+        if camera.isOrthographic { camera.orthographicHeight = max(0.5, 1.4 * extent) }
         camera.position = wall.position - D3(camera.forward * distance)
         navigate(camera)
     }
@@ -1216,6 +1237,7 @@ enum StudioError: LocalizedError {
                 try game.setAvatar(avatar)
             }
             game.renameEntityInCollections(id, to: replacement)
+            game.moveAssetLink(from: id, to: replacement)
             guard game.remove(id) else { throw SceneError.invalidEntity(id, reason: "is still used by the avatar, the mission, a trigger, a joint, a deformable pin, a sequence, a loop, a pose constraint or a camera focus; remove that use first") }
             if let mission {
                 var steps = mission.steps
@@ -1254,7 +1276,12 @@ enum StudioError: LocalizedError {
                 radius = Meridian.length(tank.size) * 0.5
             } else { radius = meshSize(item.mesh) * world.visualScale.max() }
         }
-        let distance = max(1, radius * 1.3 / sinf(camera.fovY * 0.5))
+        let distance = camera.isOrthographic
+            ? min(camera.far - radius, max(camera.near + radius, 2 * radius))
+            : max(1, radius * 1.3 / sinf(camera.fovY * 0.5))
+        if camera.isOrthographic {
+            camera.orthographicHeight = min(Camera.heightRange.upperBound, max(0.5, 2.6 * radius))
+        }
         camera.position = point - D3(camera.forward * distance)
         navigate(camera)
         focusViewport()

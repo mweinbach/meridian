@@ -166,7 +166,7 @@ public struct ContactExcitation: Codable, Equatable, Sendable {
 /// Retain the resolved materials and dimensions at the instant of impact.
 /// An object may fracture, despawn or leave the listener's view before
 /// the host asks for the next audio snapshot.
-public struct ContactSoundEvent: Sendable, Encodable {
+public struct ContactSoundEvent: Sendable, Codable {
     public let tick: Int
     public let a, b: String
     public let point: D3
@@ -229,9 +229,13 @@ extension Game {
     /// Collision manifolds have already been coalesced by the rigid solver.
     /// Keep the most energetic four events per tick in stable contact order.
     /// This small history bridges hosts publishing less than once per tick.
-    func recordContactSounds() {
+    func recordContactSounds(_ baked: [ContactSoundEvent]? = nil) {
         if let oldest = recentContactSounds.first, tick - oldest.tick >= 4 {
             recentContactSounds.removeAll { tick - $0.tick >= 4 }
+        }
+        if let baked {
+            recentContactSounds += baked
+            return
         }
         guard !physicsSleeping, !contacts.isEmpty else { return }
         let start = recentContactSounds.count

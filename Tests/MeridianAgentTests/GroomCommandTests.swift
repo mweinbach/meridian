@@ -24,6 +24,28 @@ final class GroomCommandTests: XCTestCase {
         return try XCTUnwrap(JSONDecoder().decode(JSON.self, from: reply.response).at("/result"), file: file, line: line)
     }
 
+    func testWearableContactsSceneCommands() throws {
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let relative = "Examples/Models"
+        let models = root.appendingPathComponent(relative)
+        try FileManager.default.createDirectory(at: models, withIntermediateDirectories: true)
+        for name in ["Courier.gltf", "Atlas.gltf"] {
+            try FileManager.default.copyItem(at: repo.appendingPathComponent(relative).appendingPathComponent(name),
+                                             to: models.appendingPathComponent(name))
+        }
+        let commands = try String(contentsOf: repo.appendingPathComponent("Examples/WearableContacts.jsonl"),
+                                  encoding: .utf8)
+        for command in commands.split(separator: "\n") { try run(String(command)) }
+        let coat = try XCTUnwrap(session.game.entities["Walker"]?.garment)
+        XCTAssertEqual(coat.openSeam, 0)
+        XCTAssertTrue(coat.collisions && coat.selfCollision)
+        XCTAssertEqual(coat.contactLayer, 1)
+        XCTAssertTrue(session.game.entities["Locks"]?.hair?.clothCollisions == true)
+        XCTAssertTrue(session.game.entities["Locks"]?.hair?.collisions == true)
+        XCTAssertEqual(session.game.tick, 24)
+    }
+
     func testGrowStrokesPreviewAndPictureAiming() throws {
         _ = try run(#"{"op":"shape","name":"Head","kind":"sphere","radius":0.14,"segments":24}"#)
         _ = try run(#"{"op":"generateHairAtlas","name":"HairMap","size":512,"seed":3,"color":[0.18,0.09,0.03]}"#)

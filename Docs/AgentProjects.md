@@ -111,6 +111,10 @@ Start the render on a freshly loaded level at tick zero. Each worker should use 
 | `meridian://scene/state` | Current in-memory scene and simulation |
 | `meridian://engine/schema` | Operation names, required fields and nested types |
 
+## Share an object between scenes
+
+Use [linked asset libraries](AssetLibraries.md) when several scenes should follow one saved prop. The [two-scene example](../Examples/LinkedLibrary.jsonl) creates a source and two consumers, moves the instances independently, changes the source mesh and refreshes each consumer explicitly. It also detaches the second copy.
+
 ## Choose how to edit
 
 Use `sceneGraph` with `component:"vibration"` to find parts with solved geometry, `component:"dynamicBody"` for mass owners or `component:"fixture"` for attached contacts. The `material` filter resolves explicit and inherited physical material names. For example, `{"op":"sceneGraph","root":"No 4","component":"fixture","material":"Bell bronze"}` finds the eight faces welded to the floating assembly in Sluice. Each node names its dynamic owner where applicable. `assetInfo` includes objects using a separate vibration proxy.

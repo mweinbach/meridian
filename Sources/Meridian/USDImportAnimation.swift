@@ -25,7 +25,7 @@ extension USDImportPlan {
                 moves = !source.resets(p)
                 for (attribute, value) in p.attributes where attribute.hasPrefix("xformOp:") { set.formUnion(value.sampleTimes) }
             }
-            if e.camera?.focalLength != nil {
+            if e.camera?.focalLength != nil || e.camera?.orthographicHeight != nil {
                 for attribute in Self.lensAttributes { set.formUnion(prim.attributes[attribute]?.sampleTimes ?? []) }
             }
             if e.areaLight != nil, let areaPrim = areaLightPrims[e.id].flatMap({ source.layer.index[$0] }) {
@@ -85,7 +85,7 @@ extension USDImportPlan {
                     } else {
                         areaSample = nil
                     }
-                    keys[e.id, default: []].append((tick(t), posed, e.camera?.focalLength != nil ? rig(prim, at: t) : nil, areaSample))
+                    keys[e.id, default: []].append((tick(t), posed, e.camera != nil ? rig(prim, at: t) : nil, areaSample))
                 }
             }
         }
@@ -111,13 +111,17 @@ extension USDImportPlan {
             }
             let rigs = samples.compactMap(\.2)
             if let lens = e.camera, rigs.count == samples.count, rigs.allSatisfy({ $0.problem == nil }) {
-                add("camera.focalLength", rest: lens.focalLength.map { [Double($0)] }, rigs.map { [Double($0.focalLength!)] })
-                add("camera.sensorHeightMM", rest: [Double(lens.gate)], rigs.map { [Double($0.gate)] })
-                if rigs.allSatisfy({ $0.fStop != nil }) {
-                    add("camera.fStop", rest: lens.fStop.map { [Double($0)] }, rigs.map { [Double($0.fStop!)] })
-                }
-                if lens.focusTarget == nil, rigs.allSatisfy({ $0.focusDistance != nil }) {
-                    add("camera.focusDistance", rest: lens.focusDistance.map { [Double($0)] }, rigs.map { [Double($0.focusDistance!)] })
+                if let height = lens.orthographicHeight, rigs.allSatisfy({ $0.orthographicHeight != nil }) {
+                    add("camera.orthographicHeight", rest: [Double(height)], rigs.map { [Double($0.orthographicHeight!)] })
+                } else if rigs.allSatisfy({ $0.focalLength != nil }) {
+                    add("camera.focalLength", rest: lens.focalLength.map { [Double($0)] }, rigs.map { [Double($0.focalLength!)] })
+                    add("camera.sensorHeightMM", rest: [Double(lens.gate)], rigs.map { [Double($0.gate)] })
+                    if rigs.allSatisfy({ $0.fStop != nil }) {
+                        add("camera.fStop", rest: lens.fStop.map { [Double($0)] }, rigs.map { [Double($0.fStop!)] })
+                    }
+                    if lens.focusTarget == nil, rigs.allSatisfy({ $0.focusDistance != nil }) {
+                        add("camera.focusDistance", rest: lens.focusDistance.map { [Double($0)] }, rigs.map { [Double($0.focusDistance!)] })
+                    }
                 }
             } else if !rigs.isEmpty {
                 report.warnings.append("\(e.id): lens samples outside Meridian's camera range are not animated")
@@ -159,7 +163,7 @@ extension USDImportPlan {
         // A camera key has no roll of its own.
         if let roll = eye.roll { tracks.append(PropertyTrack(target: .camera, path: "roll", keys: [(0, [Double(roll)])], interpolation: .linear)) }
         var cut = Cutscene(duration: duration, cameras: [CameraKey(tick: 0, position: eye.position, yaw: eye.yaw, pitch: eye.pitch,
-                                                                    fovY: eye.fovY, lens: eye.lens)], tracks: tracks)
+                                                                    fovY: eye.fovY, lens: eye.lens, orthographicHeight: eye.orthographicHeight)], tracks: tracks)
         if let lead = cameraIDs.first { cut.shots = [Shot(name: lead, start: 0, end: duration, camera: lead)] }
         sequence = cut
     }

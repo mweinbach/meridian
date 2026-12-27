@@ -2,9 +2,14 @@ import Foundation
 
 /// Every animatable property, addressed by target and dotted path.
 public enum AnimationRegistry {
+    /// A timeline control, consumed by the fixed step. It never rewrites the
+    /// authored material, mass or body kind on an entity.
+    public static let kinematic = AnimatableProperty("physics.kinematic", .toggle, 0...1,
+        "1 drives local rigid transforms and carried colliders, 0 returns control to physics")
+
     public static func properties(for target: AnimationTarget) -> [AnimatableProperty] {
         switch target {
-        case .entity: entity.map(\.property)
+        case .entity: entity.map(\.property) + [kinematic]
         case .light: light.map(\.property)
         case .environment: environment.map(\.property)
         case .camera: camera.map(\.property)
@@ -14,7 +19,7 @@ public enum AnimationRegistry {
 
     public static func property(_ path: String, on target: AnimationTarget) -> AnimatableProperty? {
         switch target {
-        case .entity: entityAccess(path)?.property
+        case .entity: path == kinematic.path ? kinematic : entityAccess(path)?.property
         case .light: lightPaths[path]?.property
         case .environment: environmentPaths[path]?.property
         case .camera: cameraPaths[path]?.property
@@ -122,7 +127,8 @@ public enum AnimationRegistry {
     ]
 
     static let rig: [PropertyAccess<CameraRig>] = [
-        scalar("fovY", 0.01...3.13, "vertical field of view in radians", { $0.focalLength == nil ? $0.verticalFieldOfView : nil }) {
+        scalar("orthographicHeight", 0.00001...1e9, "vertical span in metres", { $0.orthographicHeight }) { $0.orthographicHeight = $1 },
+        scalar("fovY", 0.01...3.13, "vertical field of view in radians", { $0.focalLength == nil && $0.orthographicHeight == nil ? $0.verticalFieldOfView : nil }) {
             $0.fovY = $1
         },
         scalar("focalLength", 1...5000, "focal length in mm", { $0.focalLength }) { $0.focalLength = $1 },
@@ -179,6 +185,7 @@ public enum AnimationRegistry {
                        read: { $0.position.channels }, write: { $0.position = D3(channels: $1) }),
         scalar("yaw", -1e6...1e6, "radians", kind: .angle, { $0.yaw }, { $0.yaw = $1 }),
         scalar("pitch", -(Double.pi / 2)...(Double.pi / 2), "radians", kind: .angle, { $0.pitch }, { $0.pitch = $1 }),
+        scalar("orthographicHeight", 0.00001...1e9, "vertical span in metres", { $0.orthographicHeight }, { $0.orthographicHeight = $1 }),
         scalar("fovY", 0.01...3.13, "vertical field of view in radians", { $0.fovY }, { $0.fovY = $1 }),
         scalar("roll", -1e6...1e6, "radians about the view axis, positive turns the picture clockwise; default 0", kind: .angle,
                { $0.roll ?? 0 }, { $0.roll = $1 == 0 ? nil : $1 }),

@@ -1,6 +1,6 @@
 import Foundation
 
-public struct MeshUnwrapOptions: Sendable, Equatable {
+public struct MeshUnwrapOptions: Sendable, Equatable, Codable {
     public enum Method: String, Codable, Sendable, CaseIterable {
         /// Cut only along the supplied seams.
         case seams
@@ -113,11 +113,11 @@ public extension Mesh {
         for i in charts.indices { charts[i].align() }
         _ = try MeshUnwrapPacking.pack(&charts, margin: Double(options.margin) / Double(options.resolution))
 
-        // Split vertices: one per chart-local vertex and distinct normal.
+        // Split by chart and source vertex, keeping each render seam distinct.
         struct Key: Hashable {
             let chart, vertex: Int32
-            let normal: SIMD3<UInt32>
-            let extra: SIMD4<Int16>
+            // Coincident render vertices can still have different weights or target deltas.
+            let source: UInt32
         }
         var slots = [SIMD2<Int32>](repeating: .zero, count: indices.count), chartOfFace = [UInt32](repeating: 0, count: indices.count / 3)
         for (c, chart) in charts.enumerated() {
@@ -130,8 +130,8 @@ public extension Mesh {
         order.reserveCapacity(indices.count)
         for (slot, index) in indices.enumerated() {
             var vertex = vertices[Int(index)]
-            let place = slots[slot], n = vertex.normal
-            let key = Key(chart: place.x, vertex: place.y, normal: SIMD3(n.x.bitPattern, n.y.bitPattern, n.z.bitPattern), extra: vertex.liquid)
+            let place = slots[slot]
+            let key = Key(chart: place.x, vertex: place.y, source: index)
             if let known = lookup[key] { order.append(known) }
             else {
                 // Texture rows run downward, as in the engine's own shapes.

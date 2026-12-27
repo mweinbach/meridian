@@ -33,6 +33,7 @@ enum SoftwareParticles {
         let up: V3
         let invExtentX: Float
         let invExtentY: Float
+        let orthographic: Bool
         let near: Float
         let far: Float
         let sunDirection: V3
@@ -72,6 +73,7 @@ enum SoftwareParticles {
             up: up,
             invExtentX: 1.0 / max(1e-6, extent.x),
             invExtentY: 1.0 / max(1e-6, extent.y),
+            orthographic: scene.camera.isOrthographic,
             near: near,
             far: far,
             sunDirection: scene.sunDirection,
@@ -195,13 +197,13 @@ enum SoftwareParticles {
 
     @inline(__always)
     private static func project(_ v: ClipVertex, _ ctx: Context) -> ScreenVertex {
-        let invZ = 1.0 / v.viewZ
+        let invZ: Float = ctx.orthographic ? 1 : 1 / v.viewZ
         let ndcX = v.viewX * invZ * ctx.invExtentX
         let ndcY = v.viewY * invZ * ctx.invExtentY
         let sx = (0.5 + 0.5 * ndcX) * ctx.wf
         let sy = (0.5 - 0.5 * ndcY) * ctx.hf
         return ScreenVertex(
-            x: sx, y: sy, invZ: invZ,
+            x: sx, y: sy, invZ: ctx.orthographic ? v.viewZ : invZ,
             uOverZ: v.uv.x * invZ, vOverZ: v.uv.y * invZ,
             nxOverZ: v.normal.x * invZ, nyOverZ: v.normal.y * invZ, nzOverZ: v.normal.z * invZ,
             relYOverZ: v.rel.y * invZ
@@ -313,12 +315,13 @@ enum SoftwareParticles {
                 let b0 = w0 * invArea
                 let b1 = w1 * invArea
                 let b2 = w2 * invArea
-                let invZ = b0 * v0.invZ + b1 * v1.invZ + b2 * v2.invZ
+                let interpolated = b0 * v0.invZ + b1 * v1.invZ + b2 * v2.invZ
+                let invZ = ctx.orthographic ? 1 / interpolated : interpolated
                 guard invZ >= invFar else { continue }
                 let idx = rowBase + x
                 if invZ < depth[idx] { continue }
 
-                let z = 1.0 / invZ
+                let z: Float = ctx.orthographic ? 1 : 1 / invZ
                 if ctx.clipWater {
                     let relY = (b0 * v0.relYOverZ + b1 * v1.relYOverZ + b2 * v2.relYOverZ) * z
                     if relY < ctx.waterYRel { continue }
@@ -357,7 +360,7 @@ enum SoftwareParticles {
                 } else {
                     shaded = V3(r, g, b)
                     if !isMesh && isAdditive && fog > 0 {
-                        shaded *= expf(-fog * z)
+                        shaded *= expf(-fog * (ctx.orthographic ? interpolated : z))
                     }
                 }
 

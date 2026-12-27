@@ -263,7 +263,7 @@ final class SculptParityTests: XCTestCase {
         editor.undo()
         XCTAssertEqual(editor.game.sculptNotes(name), exactNotes)
 
-        // Checkpoints: save, edit, undo(to:), redo(to:), not saved in scene, cleared on branch overwrite.
+        // Checkpoints: save, edit, undo(to:), redo(to:), saved across edits and undo branches.
         let startKey = try XCTUnwrap(editor.game.sculpt(name)).key
         editor.setSculptCheckpoint("base")
         XCTAssertEqual(editor.history.checkpointLabels(at: editor.history.undo.count), ["base"])
@@ -282,13 +282,12 @@ final class SculptParityTests: XCTestCase {
         XCTAssertEqual(editor.game.sculpt(name)?.key, inflatedKey)
         editor.jumpToSculptCheckpoint("base")
         XCTAssertEqual(editor.game.sculpt(name)?.key, startKey)
-        // Not saved in scene JSON.
+        // A branch drops future undo positions but keeps named states.
         let saved = try editor.game.save()
-        XCTAssertNil(saved.range(of: Data("puffy".utf8)))
-        // New edit drops future checkpoint "puffy".
+        XCTAssertNotNil(saved.range(of: Data("puffy".utf8)))
         editor.sculptEdit("Inflate 2", .filter(SculptFilter(.inflate, distance: -0.05)))
         XCTAssertNotEqual(editor.game.sculpt(name)?.key, smoothKey)
-        XCTAssertEqual(editor.sculptCheckpoints.map(\.name), ["base"])
+        XCTAssertEqual(editor.sculptCheckpoints.map(\.name).sorted(), ["base", "puffy"].sorted())
         // Reset to start for compare/probe.
         editor.undoSculpt(to: "base")
 

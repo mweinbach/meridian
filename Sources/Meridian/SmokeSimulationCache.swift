@@ -23,8 +23,9 @@ struct CachedSmokeGrid: Codable, Equatable, Sendable {
     static func packHalfPlanes(_ values: [Float]) -> Data {
         let count = values.count
         guard count > 0 else { return Data() }
-        var bytes = [UInt8](repeating: 0, count: count * 2)
-        bytes.withUnsafeMutableBufferPointer { dst in
+        var bytes = Data(count: count * 2)
+        bytes.withUnsafeMutableBytes { raw in
+            let dst = raw.bindMemory(to: UInt8.self)
             values.withUnsafeBufferPointer { src in
                 guard let dp = dst.baseAddress, let sp = src.baseAddress else { return }
                 let hi = dp + count
@@ -35,7 +36,7 @@ struct CachedSmokeGrid: Codable, Equatable, Sendable {
                 }
             }
         }
-        return Data(bytes)
+        return bytes
     }
 
     static func unpackHalfPlanes(_ data: Data, into target: inout [Float]) -> Bool {
@@ -153,11 +154,16 @@ extension SmokeGridState {
     }
 
     init?(cached: CachedSmokeGrid) {
-        guard SmokeVolume.axisRange.contains(cached.nx),
-              SmokeVolume.axisRange.contains(cached.ny),
-              SmokeVolume.axisRange.contains(cached.nz) else { return nil }
-        let total = Int64(cached.nx) * Int64(cached.ny) * Int64(cached.nz)
-        guard total <= Int64(SmokeVolume.maximumCells) else { return nil }
+        let (x, y, z) = (cached.nx, cached.ny, cached.nz)
+        guard SmokeVolume.validGrid(x, y, z) else { return nil }
+        // Reject malformed planes before allocating any Float32 buffers.
+        let scalarBytes = x * y * z * 2
+        guard cached.smokeDensity.count == scalarBytes,
+              cached.smokeTemperature.count == scalarBytes,
+              cached.smokeFuel == nil || cached.smokeFuel?.count == scalarBytes,
+              cached.smokeU.count == (x + 1) * y * z * 2,
+              cached.smokeV.count == x * (y + 1) * z * 2,
+              cached.smokeW.count == x * y * (z + 1) * 2 else { return nil }
         var state = SmokeGridState(nx: cached.nx, ny: cached.ny, nz: cached.nz)
         guard CachedSmokeGrid.unpackHalfPlanes(cached.smokeDensity, into: &state.density),
               CachedSmokeGrid.unpackHalfPlanes(cached.smokeTemperature, into: &state.temperature),
@@ -190,25 +196,31 @@ enum ExactSmokeCheckpoint {
     private static let magic = Array("MSMK".utf8)
     private static let version: UInt8 = 1
     static let headerSize = 9 // 4-byte magic + u8 version + u32 entry count
+    private static let fixedEntryBytes = 4 * 3 + 8 + 8 + 4 + 4 + 1
 
     static func encode(_ states: [String: SmokeGridState]) -> [UInt8]? {
         guard !states.isEmpty else { return nil }
         let ids = states.keys.sorted()
         guard let count = UInt32(exactly: ids.count) else { return nil }
+        // Reserve the carried planes once. Growing this byte array one plane
+        // at a time can temporarily require a second full checkpoint.
+        var capacity = headerSize
+        for (id, state) in states {
+            let faces = state.u.count + state.v.count + state.w.count
+            capacity += 4 + id.utf8.count + fixedEntryBytes + 4 * (3 * state.density.count + faces)
+        }
         var out = magic
+        out.reserveCapacity(capacity)
         out.append(version)
         out.appendLE(count)
         for id in ids {
             let idBytes = Array(id.utf8)
             guard let state = states[id],
-                  SmokeVolume.axisRange.contains(state.nx),
-                  SmokeVolume.axisRange.contains(state.ny),
-                  SmokeVolume.axisRange.contains(state.nz),
+                  SmokeVolume.validGrid(state.nx, state.ny, state.nz),
                   state.stepTick >= 0,
                   let idLen = UInt32(exactly: idBytes.count) else { return nil }
             let cells = state.nx * state.ny * state.nz
-            guard Int64(cells) <= Int64(SmokeVolume.maximumCells),
-                  state.density.count == cells,
+            guard state.density.count == cells,
                   state.temperature.count == cells,
                   state.fuel.count == cells,
                   state.u.count == (state.nx + 1) * state.ny * state.nz,
@@ -245,7 +257,6 @@ enum ExactSmokeCheckpoint {
         var cursor = headerSize
         var out = [String: SmokeGridState]()
         out.reserveCapacity(count)
-        let fixedEntryBytes = 4 * 3 + 8 + 8 + 4 + 4 + 1
         for _ in 0..<count {
             guard bytes.count - cursor >= 4,
                   let idLen = Int(exactly: bytes.readLE(UInt32.self, at: cursor)) else { return nil }
@@ -267,14 +278,13 @@ enum ExactSmokeCheckpoint {
             guard flags <= 3,
                   rawTick >= 0, let stepTick = Int(exactly: rawTick),
                   preRMS.isFinite, postRMS.isFinite,
-                  SmokeVolume.axisRange.contains(nx),
-                  SmokeVolume.axisRange.contains(ny),
-                  SmokeVolume.axisRange.contains(nz),
-                  Int64(nx) * Int64(ny) * Int64(nz) <= Int64(SmokeVolume.maximumCells),
+                  SmokeVolume.validGrid(nx, ny, nz),
                   let settings = game.entities[id]?.smokeVolume,
                   settings.nx == nx, settings.ny == ny, settings.nz == nz else { return nil }
-            var state = SmokeGridState(nx: nx, ny: ny, nz: nz)
             let hasFuel = (flags & 2) != 0
+            let fields = (hasFuel ? 6 : 5) * nx * ny * nz + nx * ny + nx * nz + ny * nz
+            guard fields * 4 <= bytes.count - cursor else { return nil }
+            var state = SmokeGridState(nx: nx, ny: ny, nz: nz)
             guard unpackFloatPlanes(bytes, cursor: &cursor, into: &state.density),
                   unpackFloatPlanes(bytes, cursor: &cursor, into: &state.temperature),
                   (!hasFuel || unpackFloatPlanes(bytes, cursor: &cursor, into: &state.fuel)),
@@ -357,7 +367,7 @@ extension Game {
             guard let settings = entities[id]?.smokeVolume,
                   let state = smokeStates[id],
                   state.nx == settings.nx, state.ny == settings.ny, state.nz == settings.nz else { continue }
-            out[id] = state
+            out[id] = state.checkpointState()
         }
         return out.isEmpty ? nil : out
     }

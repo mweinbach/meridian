@@ -251,13 +251,18 @@ extension Game {
                 assets.sculpts[name] = next
                 return
             }
-            if (try? multi.commit(next)) != nil {
-                try setMultires(multi, named: name)
-                return
-            }
+            try multi.commit(next)
+            try setMultires(multi, named: name)
+            return
         }
+        try setPlainSculpt(sculpt, named: name)
+    }
+
+    /// Explicit replacement for a conversion, snapshot restore or undo across a hierarchy boundary.
+    package func setPlainSculpt(_ sculpt: Sculpt, named name: String) throws {
+        guard var old = assets.sculpts[name] else { throw ModelingError("No sculpt named \(name)") }
         var next = sculpt
-        guard next.contentKey() != old.contentKey() else {
+        guard assets.multires[name] != nil || next.contentKey() != old.contentKey() else {
             // The same surface: keep this copy, whose pages the caller's undo steps name.
             assets.sculpts[name] = next
             return
@@ -307,6 +312,7 @@ extension Game {
         updated.sculpts[name] = nil
         updated.multires[name] = nil
         updated.sculptNotes[name] = nil
+        updated.sculptCheckpoints[name] = nil
         updated.clearSculptMaterials(for: name)
         updated.meshes[name] = nil
         updated.files[name] = nil

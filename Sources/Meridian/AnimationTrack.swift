@@ -43,6 +43,8 @@ struct PoseSample: Hashable, Sendable {
     var keys: [JointSample] = []
     var driverJoints: [DriverJointSample] = []
     var constraints: [ConstraintSample] = []
+    var worldBake: [JointSample] = []
+    var sequenceBake: [JointSample] = []
     var ragdoll: RagdollSample?
     /// Shape key values set on the entity, in name order.
     var shapeKeys: [ShapeKeySample] = []
@@ -213,7 +215,8 @@ extension GLTFScene {
 
 extension Model {
     public var animationDurations: [String: Float] {
-        Dictionary(uniqueKeysWithValues: (scene?.clips ?? []).map { ($0.name, $0.duration) })
+        if let alembic, alembic.duration > 0 { return [AlembicCache.clip: Float(alembic.duration)] }
+        return Dictionary(uniqueKeysWithValues: (scene?.clips ?? []).map { ($0.name, $0.duration) })
     }
 
     func pose(_ sample: PoseSample, binding: Retarget?, source: Model?) throws -> [GLTFPose] {
@@ -225,7 +228,8 @@ extension Model {
             // A retarget returns its joints as matrices, which layers, joint keys
             // and constraints skip as fixed. It only turns and moves a rest
             // transform, so the components can be recovered without loss.
-            if !sample.layers.isEmpty || !sample.keys.isEmpty || !sample.driverJoints.isEmpty || !sample.constraints.isEmpty {
+            if !sample.layers.isEmpty || !sample.keys.isEmpty || !sample.driverJoints.isEmpty || !sample.constraints.isEmpty
+                || !sample.worldBake.isEmpty || !sample.sequenceBake.isEmpty {
                 for n in local.indices where local[n].matrix != nil && scene.poses[n].matrix == nil {
                     local[n].setLocal(local[n].transform)
                 }
@@ -244,13 +248,20 @@ extension Model {
             let pose = LimbPose(rig, local: local)
             try pose.reach(chain, target: goal.target, pole: goal.pole, weight: reach.weight, local: &local)
         }
+        if !sample.worldBake.isEmpty {
+            try scene.layer(PoseSample(current: sample.current, keys: sample.worldBake), onto: &local)
+        }
         try scene.constrain(sample.constraints, local: &local)
+        if !sample.sequenceBake.isEmpty {
+            try scene.layer(PoseSample(current: sample.current, keys: sample.sequenceBake), onto: &local)
+        }
         scene.apply(sample.shapeKeys, to: &local)
         if let ragdoll = sample.ragdoll { scene.apply(ragdoll, to: &local) }
         return local
     }
 
     func parts(sample: PoseSample, binding: Retarget?, source: Model?, useControl: Bool = false) -> [Part] {
+        if let alembic { return alembic.parts(for: sample, rest: parts) }
         guard let scene else { return parts }
         let rest = useControl ? control?.parts ?? parts : parts
         return (try? scene.bake(local: pose(sample, binding: binding, source: source), rest: rest)) ?? rest

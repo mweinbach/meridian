@@ -1,7 +1,7 @@
 import Foundation
 
 /// OpenEXR as a texture: the float maps `generateTexture` writes for emission
-/// and height, or any single-part scanline file of HALF or FLOAT channels.
+/// and height, or a single flat scanline or tiled file of HALF or FLOAT channels.
 /// Values are scene-linear and keep their range, so an emission map above 1
 /// reaches the renderers as written.
 enum TextureEXR {

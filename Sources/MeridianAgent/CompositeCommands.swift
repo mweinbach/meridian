@@ -4,15 +4,21 @@ import Meridian
 extension Catalog {
     static let compositeCommands: [String: Operation] = [
         "setGrade": Operation("Set or replace the scene's compositing and color grading stack, or a named shot's override when sequence and shot are given. Validates every field and referenced .cube LUT before mutating the scene. See Docs/Compositing.md.", required: ["grade"], [
-            "grade": "compositeStack object {enabled?, transform?, exposure?, layers: [{id?, name?, enabled?, opacity?, blend?, mask?, kind, ...}]} (up to \(CompositeStack.maximumLayers) layers)",
+            "grade": "compositeStack {enabled?, transform?, exposure?, passPolicy?, passSamples?, layers?, graph?: {nodes, output}}. See Docs/Compositing.md.",
+            "edit": "named edit master, or its clip when clip is supplied. Omit sequence and shot.",
+            "clip": "zero-based clip index inside edit",
             "sequence": "optional cutscene name when setting a shot's override (requires shot)",
             "shot": "optional shot name inside sequence whose grade override to replace (requires sequence)"
         ]),
-        "clearGrade": Operation("Remove the scene's compositing grade, or a named shot's override when sequence and shot are given.", [
+        "clearGrade": Operation("Remove the grade at exactly one scope. The default is the scene.", [
+            "edit": "named edit master, or its clip when clip is supplied. Omit sequence and shot.",
+            "clip": "zero-based clip index inside edit",
             "sequence": "optional cutscene name when clearing a shot's override (requires shot)",
             "shot": "optional shot name inside sequence whose grade override to clear (requires sequence)"
         ]),
-        "gradeReport": Operation("Inspect the active compositing grade (scene or named shot), its required passes, effective precedence and available display transforms.", [
+        "gradeReport": Operation("Inspect the stored grade and node graph at scene, shot, clip or master scope, required passes, precedence and display transforms.", [
+            "edit": "named edit master, or its clip when clip is supplied. Omit sequence and shot.",
+            "clip": "zero-based clip index inside edit",
             "sequence": "optional cutscene name (requires shot)",
             "shot": "optional shot name inside sequence (requires sequence)"
         ]),
@@ -35,7 +41,7 @@ extension Catalog {
             "clamp": "path-tracer indirect firefly clamp, > 0 and <= 65504 (requires samples)",
             "sequence": "optional cutscene to start on an isolated copy (live render only)",
             "ticks": "advance the live preview copy by 0...216000 ticks (live render only)",
-            "viewpoint": "private camera override {position, lookAt, fovY?, lens?} (live render only)",
+            "viewpoint": "private camera override {position, lookAt, orthographicHeight?, fovY?, lens?} (live render only)",
             "matteSamples": "Cryptomatte coverage samples per pixel axis, 1...8, default 3 (live render only)"
         ]),
         "inspectLUT": Operation("Parse and validate an Adobe/Iridas 3D .cube LUT file inside the workspace, returning title, size, domain bounds and SHA-256 digest.", required: ["path"], [
@@ -58,6 +64,36 @@ extension Catalog {
                 "enabled": .object(["type": .string("boolean")]),
                 "transform": .object(choices(DisplayTransform.allCases.map(\.rawValue))),
                 "exposure": .object(number(-24, 24)),
+                "graph": .object([
+                    "type": .string("object"), "additionalProperties": .bool(false),
+                    "required": .array([.string("nodes"), .string("output")]),
+                    "properties": .object([
+                        "output": .object(["type": .string("string")]),
+                        "nodes": .object([
+                            "type": .string("array"), "minItems": .integer(1), "maxItems": .integer(CompositeGraph.maximumNodes),
+                            "items": .object([
+                                "type": .string("object"), "required": .array([.string("id"), .string("kind")]),
+                                "properties": .object([
+                                    "id": .object(["type": .string("string")]),
+                                    "kind": .object(choices(CompositeNode.Kind.allCases.map(\.rawValue))),
+                                    "input": .object(["type": .string("string")]),
+                                    "foreground": .object(["type": .string("string")]),
+                                    "factor": .object(["type": .string("string")]),
+                                    "path": .object(["type": .string("string")]),
+                                    "pass": .object(choices(RenderPass.allCases.filter { $0 != .object }.map(\.rawValue))),
+                                    "layer": .object(["type": .string("object")]),
+                                    "mask": .object(["type": .string("object")]),
+                                    "blend": .object(choices(CompositeBlend.allCases.map(\.rawValue))),
+                                    "opacity": .object(number(0, 1)), "radius": .object(number(0, 128)),
+                                    "x": .object(number(-32768, 32768)), "y": .object(number(-32768, 32768)),
+                                    "scale": .object(number(0.01, 100)), "angle": .object(number(-360, 360))
+                                ])
+                            ])
+                        ])
+                    ])
+                ]),
+                "passPolicy": .object(choices(PassPolicy.allCases.map(\.rawValue))),
+                "passSamples": .object(number(1, 256, integer: true)),
                 "layers": .object([
                     "type": .string("array"), "maxItems": .integer(CompositeStack.maximumLayers),
                     "items": .object([
@@ -76,7 +112,8 @@ extension Catalog {
             ])]
         case "transform": shape = choices(DisplayTransform.allCases.map(\.rawValue))
         case "exposure": shape = number(-24, 24)
-        case "frameIndex": shape = ["type": .string("integer")]
+        case "frameIndex", "clip": shape = ["type": .string("integer")]
+        case "edit": shape = ["type": .string("string")]
         case "width", "height": shape = number(1, 16384, integer: true)
         case "scale": shape = number(0.1, 4)
         case "backend": shape = choices(["software", "metal"])
@@ -121,6 +158,9 @@ private struct GradeLayerSummary: Encodable {
 
 private struct SetGradeResult: Encodable {
     let scope: String
+    let edit: String?
+    let clip: Int?
+    let graph: CompositeGraph?
     let sequence: String?
     let shot: String?
     let enabled: Bool
@@ -133,6 +173,8 @@ private struct SetGradeResult: Encodable {
 
 private struct ClearGradeResult: Encodable {
     let scope: String
+    let edit: String?
+    let clip: Int?
     let sequence: String?
     let shot: String?
     let cleared: Bool
@@ -140,6 +182,8 @@ private struct ClearGradeResult: Encodable {
 
 private struct GradeReportResult: Encodable {
     let scope: String
+    let edit: String?
+    let clip: Int?
     let sequence: String?
     let shot: String?
     let grade: CompositeStack?
@@ -196,14 +240,48 @@ extension AgentSession {
         }
     }
 
-    private func gradeScope(_ a: Arguments) throws -> (sequence: String, shot: String)? {
+    private struct GradeTarget {
+        let sequence, shot, edit: String?
+        let clip: Int?
+        var name: String {
+            if edit != nil { return clip == nil ? "master" : "clip" }
+            return shot == nil ? "scene" : "shot"
+        }
+    }
+
+    private func gradeScope(_ a: Arguments) throws -> GradeTarget {
         let sequence = try a.optionalString("sequence")
         let shot = try a.optionalString("shot")
-        switch (sequence, shot) {
-        case (nil, nil): return nil
-        case (.some(let s), .some(let t)): return (s, t)
-        default: throw Fault("Specify both sequence and shot to target a shot grade, or omit both for the scene grade")
+        let edit = try a.optionalString("edit")
+        let clip = try a.fields["clip"].map { _ in try a.integer("clip", default: -1) }
+        guard (sequence == nil) == (shot == nil), sequence == nil || edit == nil, edit != nil || clip == nil else {
+            throw Fault("Specify sequence and shot, edit with optional clip, or omit all targets for scene")
         }
+        if let edit {
+            guard let cut = game.edits[edit] else { throw Fault("Unknown edit \(edit)", code: "notFound") }
+            if let clip, !cut.clips.indices.contains(clip) { throw Fault("Invalid clip index \(clip) in \(edit)") }
+        }
+        return GradeTarget(sequence: sequence, shot: shot, edit: edit, clip: clip)
+    }
+
+    private func writeGrade(_ stack: CompositeStack?, to target: GradeTarget) throws {
+        if let name = target.edit {
+            guard var edit = game.edits[name] else { throw Fault("Unknown edit \(name)", code: "notFound") }
+            if let i = target.clip { edit.clips[i].grade = stack } else { edit.grade = stack }
+            try game.setEdit(edit, named: name)
+        } else if let sequence = target.sequence, let name = target.shot {
+            guard var shot = game.cutscenes[sequence]?.shot(named: name) else {
+                throw Fault("Sequence \(sequence) has no shot named \(name)", code: "notFound")
+            }
+            shot.grade = stack
+            try game.setShot(shot, named: name, in: sequence)
+        } else {
+            var environment = game.environment
+            environment.grade = stack
+            guard environment.isValid else { throw Fault("Invalid environment grade") }
+            game.environment = environment
+        }
+        frame = nil
     }
 
     func decodeGrade(_ value: JSON) throws -> CompositeStack {
@@ -217,18 +295,32 @@ extension AgentSession {
         } catch let error as DecodingError {
             throw Fault(error.localizedDescription)
         }
-        for i in stack.layers.indices {
-            if case .lut3d(var lut) = stack.layers[i].kind, lut.path.hasPrefix("@") {
-                lut.path = try expanded(lut.path)
-                stack.layers[i].kind = .lut3d(lut)
-            }
-        }
+        try expandGradeAssets(&stack)
         do {
             try stack.validate()
         } catch let error as CompositeError {
             throw Fault(error.message)
         }
         return stack
+    }
+
+    func expandGradeAssets(_ stack: inout CompositeStack) throws {
+        func expand(_ layer: inout CompositeLayer) throws {
+            if case .lut3d(var lut) = layer.kind, lut.path.hasPrefix("@") {
+                lut.path = try expanded(lut.path)
+                layer.kind = .lut3d(lut)
+            }
+        }
+        for i in stack.layers.indices { try expand(&stack.layers[i]) }
+        guard var graph = stack.graph else { return }
+        for i in graph.nodes.indices {
+            if let path = graph.nodes[i].path, path.hasPrefix("@") { graph.nodes[i].path = try expanded(path) }
+            if var layer = graph.nodes[i].layer {
+                try expand(&layer)
+                graph.nodes[i].layer = layer
+            }
+        }
+        stack.graph = graph
     }
 
     private func validateLUTs(in stack: CompositeStack, includeDisabled: Bool) throws {
@@ -246,26 +338,15 @@ extension AgentSession {
         guard let raw = a.fields["grade"] else { throw Fault("Missing field: grade") }
         let stack = try decodeGrade(raw)
         try validateLUTs(in: stack, includeDisabled: true)
-        if let scope {
-            guard let timeline = game.cutscenes[scope.sequence] else {
-                throw Fault("No sequence named \(scope.sequence)", code: "notFound")
-            }
-            guard var shot = timeline.shot(named: scope.shot) else {
-                throw Fault("Sequence \(scope.sequence) has no shot named \(scope.shot)", code: "notFound")
-            }
-            shot.grade = stack
-            try game.setShot(shot, named: scope.shot, in: scope.sequence)
-        } else {
-            var environment = game.environment
-            environment.grade = stack
-            guard environment.isValid else { throw Fault("Invalid environment grade") }
-            game.environment = environment
+        for path in Set(stack.graph?.nodes.compactMap(\.path) ?? []) {
+            do { _ = try Compositor.loadImage(path, root: root) }
+            catch let error as CompositeError { throw Fault(error.message) }
         }
-        frame = nil
+        try writeGrade(stack, to: scope)
         return SetGradeResult(
-            scope: scope == nil ? "scene" : "shot",
-            sequence: scope?.sequence,
-            shot: scope?.shot,
+            scope: scope.name, edit: scope.edit, clip: scope.clip, graph: stack.graph,
+            sequence: scope.sequence,
+            shot: scope.shot,
             enabled: stack.isEnabled,
             transform: stack.transform?.rawValue,
             exposure: stack.exposure,
@@ -277,54 +358,38 @@ extension AgentSession {
 
     private func clearGrade(_ a: Arguments) throws -> ClearGradeResult {
         let scope = try gradeScope(a)
-        if let scope {
-            guard let timeline = game.cutscenes[scope.sequence] else {
-                throw Fault("No sequence named \(scope.sequence)", code: "notFound")
-            }
-            guard var shot = timeline.shot(named: scope.shot) else {
-                throw Fault("Sequence \(scope.sequence) has no shot named \(scope.shot)", code: "notFound")
-            }
-            shot.grade = nil
-            try game.setShot(shot, named: scope.shot, in: scope.sequence)
-        } else {
-            game.environment.grade = nil
-        }
-        frame = nil
-        return ClearGradeResult(scope: scope == nil ? "scene" : "shot", sequence: scope?.sequence, shot: scope?.shot, cleared: true)
+        try writeGrade(nil, to: scope)
+        return ClearGradeResult(scope: scope.name, edit: scope.edit, clip: scope.clip,
+                                sequence: scope.sequence, shot: scope.shot, cleared: true)
     }
 
     private func gradeReport(_ a: Arguments) throws -> GradeReportResult {
         let scope = try gradeScope(a)
         let targetGrade: CompositeStack?
-        let shotObj: Shot?
-        if let scope {
-            guard let timeline = game.cutscenes[scope.sequence] else {
-                throw Fault("No sequence named \(scope.sequence)", code: "notFound")
-            }
-            guard let shot = timeline.shot(named: scope.shot) else {
-                throw Fault("Sequence \(scope.sequence) has no shot named \(scope.shot)", code: "notFound")
-            }
-            shotObj = shot
-            targetGrade = shot.grade
-        } else {
-            shotObj = nil
-            targetGrade = game.environment.grade
-        }
         let sceneGrade = game.environment.grade
-        let effective = Compositor.activeGrade(item: nil, shot: shotObj?.grade, environment: sceneGrade)
+        let effective: CompositeStack?
         let source: String
-        if let s = shotObj?.grade {
-            source = s.isEnabled ? "shot" : "none"
-        } else if let e = sceneGrade, e.isEnabled {
-            source = "scene"
+        let effectiveTransform: DisplayTransform
+        if let name = scope.edit, let cut = game.edits[name], scope.clip == nil {
+            targetGrade = cut.grade
+            effective = Compositor.activeEditGrade(item: nil, edit: cut.grade)
+            source = effective == nil ? "none" : "master"
+            effectiveTransform = effective?.transform ?? (cut.grade == nil ? sceneGrade?.transform : nil) ?? .filmic
         } else {
-            source = "none"
+            let clip = scope.clip.flatMap { index in scope.edit.flatMap { game.edits[$0]?.clips[index] } }
+            let sequence = clip?.sequence ?? scope.sequence
+            let shotName = clip?.shot ?? scope.shot
+            let shot = shotName.flatMap { name in sequence.flatMap { game.cutscenes[$0]?.shot(named: name) } }
+            if let shotName, shot == nil { throw Fault("No shot named \(shotName)", code: "notFound") }
+            if let clip { targetGrade = clip.grade } else if let shot { targetGrade = shot.grade } else { targetGrade = sceneGrade }
+            effective = Compositor.activeClipGrade(item: nil, clip: clip?.grade, shot: shot?.grade, environment: sceneGrade)
+            source = effective == nil ? "none" : (clip?.grade != nil ? "clip" : (shot?.grade != nil ? "shot" : "scene"))
+            effectiveTransform = shot?.transform ?? effective?.transform ?? .filmic
         }
-        let effectiveTransform = shotObj?.transform ?? effective?.transform ?? .filmic
         return GradeReportResult(
-            scope: scope == nil ? "scene" : "shot",
-            sequence: scope?.sequence,
-            shot: scope?.shot,
+            scope: scope.name, edit: scope.edit, clip: scope.clip,
+            sequence: scope.sequence,
+            shot: scope.shot,
             grade: targetGrade,
             effectiveSource: source,
             effectiveGrade: effective,
@@ -452,7 +517,8 @@ extension AgentSession {
                 sourcePasses = nil
             } else {
                 sourcePasses = PassTracer().render(scene, previous: nil, width: settings.width, height: settings.height,
-                                                   passes: needed, matteSamples: matteSamples, names: view.entities.keys.sorted())
+                                                   passes: needed, matteSamples: matteSamples, names: view.entities.keys.sorted(),
+                                                   policy: chosenGrade?.passPolicy ?? .surface, samples: chosenGrade?.passSamples)
             }
             sourceLayers = nil
             frameIndex = a.fields["frameIndex"] == nil ? view.tick : try a.integer("frameIndex", default: 0)
@@ -533,7 +599,8 @@ extension AgentSession {
         let needed = grade.requiredPasses
         let passes = needed.isEmpty ? nil : PassTracer().render(
             scene, previous: nil, width: settings.width, height: settings.height,
-            passes: needed, matteSamples: 3, names: game.entities.keys.sorted()
+            passes: needed, matteSamples: 3, names: game.entities.keys.sorted(),
+            policy: grade.passPolicy ?? .surface, samples: grade.passSamples
         )
         let graded: HDRFrame
         do {

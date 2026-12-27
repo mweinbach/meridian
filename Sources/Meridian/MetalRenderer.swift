@@ -78,9 +78,10 @@ public final class MetalRenderer {
     private let particleCache = MetalParticleCache()
     private var objectIDPipeline: (any MTLRenderPipelineState)?
     private var objectIDTexture: (any MTLTexture)?
+    private var objectDepth: (any MTLTexture)?
     /// Most recent live composite LUT load/validation error, or `nil`.
     public private(set) var lastCompositeError: String?
-    var debugCompositeTextureCount: Int { post.debugCompositeTextureCount + (objectIDTexture == nil ? 0 : 1) }
+    var debugCompositeTextureCount: Int { post.debugCompositeTextureCount + (objectIDTexture == nil ? 0 : 2) }
     var debugAOTextureCount: Int { post.debugAOTextureCount }
     var debugHasObjectIDTexture: Bool { objectIDTexture != nil }
     var debugCurveUploads: Int { post.debugCurveUploads }
@@ -406,6 +407,12 @@ public final class MetalRenderer {
         // The opaque surface's variant: 0 plain, 1 a blended box projection, 2 forked.
         var layer = MetalLayer.opaque, variant = 0
         var shadowHasCustomAlbedo = false
+        var graphBound = false
+        var disabled = V4.zero
+        if !shadowsOnly && !exitsOnly {
+            encoder.setFragmentBytes(&disabled, length: MemoryLayout<V4>.stride, index: 7)
+            for i in 0..<ShaderGraph.maxTextures { encoder.setFragmentTexture(white, index: 27 + i) }
+        }
         if shadowsOnly { encoder.setFragmentTexture(white, index: 0) }
         for draw in draws where draw.mesh.indexCount > 0 {
             if !shadowsOnly && !exitsOnly && layer != draw.metalLayer {
@@ -469,6 +476,14 @@ public final class MetalRenderer {
                 encoder.setFragmentTexture(try texture(material.normalMap), index: 1)
                 encoder.setFragmentTexture(try texture(material.orm), index: 2)
                 encoder.setFragmentTexture(try texture(material.emissionMap), index: 11)
+                if material.shader != nil || graphBound {
+                    let words = material.shader?.words ?? [.zero]
+                    words.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 7) }
+                    for i in 0..<ShaderGraph.maxTextures {
+                        encoder.setFragmentTexture(try texture(material.shaderImage(i)), index: 27 + i)
+                    }
+                    graphBound = material.shader != nil
+                }
                 encoder.setFragmentTexture(try texture(draw.irradiance?.texture), index: 5)
                 if variant == 4 {
                     encoder.setFragmentTexture(try texture(material.clearcoatMap), index: 15)
@@ -625,37 +640,41 @@ public final class MetalRenderer {
         blit.endEncoding()
     }
 
-    private func encodeObjectID(_ frame: MetalFrame, target: MetalTargets, keepDepth: Bool,
+    private func encodeObjectID(_ frame: MetalFrame, target: MetalTargets,
                                 into command: any MTLCommandBuffer) throws -> any MTLTexture {
         if objectIDPipeline == nil {
             let lib = try device.makeLibrary(source: meridianCompositeObjectIDSource, options: nil)
             objectIDPipeline = try Self.pipeline(lib, vertex: "compObjectIDVertex", fragment: "compObjectID",
                                                  format: .r32Uint, depth: true, layout: MetalMesh.descriptor())
         }
-        let w = target.depth.width, h = target.depth.height
-        if objectIDTexture?.width != w || objectIDTexture?.height != h {
-            objectIDTexture = try metalTarget(.r32Uint, width: w, height: h, device: device, usage: .shaderRead)
+        let grid = metalMaskGrid(target.depth.width, target.depth.height)
+        let w = target.depth.width * grid, h = target.depth.height * grid
+        if objectIDTexture?.width != w || objectIDTexture?.height != h || objectDepth == nil {
+            let ids = try metalTarget(.r32Uint, width: w, height: h, device: device, usage: .shaderRead)
+            objectDepth = try metalTarget(.depth32Float, width: w, height: h, device: device, usage: [])
+            objectIDTexture = ids
         }
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = objectIDTexture
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
         pass.colorAttachments[0].storeAction = .store
-        pass.depthAttachment.texture = target.depth
-        pass.depthAttachment.loadAction = .load
-        pass.depthAttachment.storeAction = keepDepth ? .store : .dontCare
+        pass.depthAttachment.texture = objectDepth
+        pass.depthAttachment.loadAction = .clear
+        pass.depthAttachment.clearDepth = 0
+        pass.depthAttachment.storeAction = .dontCare
         guard let encoder = command.makeRenderCommandEncoder(descriptor: pass)
         else { throw MetalFailure("Cannot encode object-ID pass") }
         encoder.label = "Object ID"
         defer { encoder.endEncoding() }
         encoder.setRenderPipelineState(objectIDPipeline!)
-        encoder.setDepthStencilState(readDepth)
+        encoder.setDepthStencilState(reversedDepth)
         var constants = frame.main
         encoder.setVertexBytes(&constants, length: MemoryLayout<FrameUniforms>.stride, index: 1)
         encoder.setFragmentTexture(white, index: 0)
         var customAlbedo = false
         for list in [frame.draws, frame.oceans, frame.liquids, frame.panes, frame.translucent] {
-            for draw in list where draw.mesh.indexCount > 0 && draw.metalLayer == .opaque {
+            for draw in list where draw.mesh.indexCount > 0 {
                 let mesh = try meshes.resource(for: draw.mesh, device: device, live: liveBuffers(for: draw.mesh))
                 var object = ObjectUniforms(draw)
                 var oid = draw.object
@@ -754,7 +773,7 @@ public final class MetalRenderer {
         activeVolumes = hasVolumes ? try volumeCache.prepare(scene.volumes, device: device) : nil
         defer { activeVolumes = nil }
         let hasParticles = !scene.particles.isEmpty
-        let keepDepth = frame.keepDepth || hasVolumes || hasParticles || needsDepth || needsObjectID
+        let keepDepth = frame.keepDepth || hasVolumes || hasParticles || needsDepth
         try encodeView(frame.draws, frame: frame.main, target: target, mirror: reflection?.color,
                        panorama: frame.panorama, shoreline: frame.shoreline,
                        saveDepth: keepDepth || frame.hasTransmission, into: command)
@@ -836,7 +855,7 @@ public final class MetalRenderer {
         }
         if hasParticles {
             try particleCache.encode(
-                scene: scene, target: target, saveDepth: frame.keepDepth || needsDepth || needsObjectID,
+                scene: scene, target: target, saveDepth: frame.keepDepth || needsDepth,
                 reversedDepth: reversedDepth, readDepth: readDepth,
                 meshes: &meshes, texture: { try self.texture($0) }, into: command
             )
@@ -845,13 +864,14 @@ public final class MetalRenderer {
                                     drawAO: { try self.runComposite($0, into: command) })
         if !frame.overlays.isEmpty {
             try encodeView(frame.overlays, frame: frame.main, target: MetalTargets(color: color, depth: target.depth),
-                           mirror: nil, panorama: frame.panorama, saveDepth: needsDepth || needsObjectID, overlay: true, strandGrade: frame.grade, into: command)
+                           mirror: nil, panorama: frame.panorama, saveDepth: needsDepth, overlay: true, strandGrade: frame.grade, into: command)
         }
         let oid: (any MTLTexture)?
         if needsObjectID {
-            oid = try encodeObjectID(frame, target: target, keepDepth: needsDepth, into: command)
+            oid = try encodeObjectID(frame, target: target, into: command)
         } else {
             objectIDTexture = nil
+            objectDepth = nil
             oid = nil
         }
         return (color, frame.main.inverseDepth, oid)
@@ -938,15 +958,17 @@ public final class MetalRenderer {
             if !committed { distantCache.reset() }
         }
         let req = grade.activeRequiredPasses
-        let needsDepth = req.contains(.depth)
-        let needsObject = req.contains(.object)
+        let reference = try grade?.referenceGuides(scene, width: settings.renderWidth, height: settings.renderHeight, device: device)
+        let needsDepth = reference == nil && req.contains(.depth)
+        let needsObject = reference == nil && req.contains(.object)
         let encoded = try encode(scene, settings: settings, headroom: headroom,
                                  needsDepth: needsDepth, needsObjectID: needsObject, into: command)
         guard let destination = output.acquire() else { return nil }
-        let depthInput: MetalCompositeDepth? = needsDepth ? targets.map { .raster(depth: $0.depth, inverseDepth: encoded.inverseDepth) } : nil
+        let depthInput: MetalCompositeDepth? = reference?.depth ?? (needsDepth ? targets.map { .raster(depth: $0.depth, inverseDepth: encoded.inverseDepth) } : nil)
         try post.present(encoded.color, to: destination.texture, enabled: scene.bloomEnabled,
                          exposure: settings.exposure, headroom: headroom,
-                         transform: transform, grade: grade, depth: depthInput, objectID: encoded.objectID,
+                         transform: transform, grade: grade, depth: depthInput, objectID: reference?.objects ?? encoded.objectID,
+                         maskGrid: reference == nil ? metalMaskGrid(settings.renderWidth, settings.renderHeight) : 0,
                          frameIndex: frameIndex, assetRoot: assetRoot,
                          draw: { try fullscreen($0, into: command) },
                          drawComposite: { try self.runComposite($0, into: command) })

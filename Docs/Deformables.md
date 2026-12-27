@@ -65,7 +65,7 @@ The 5 kg crate starts level with the pin and swings down on a 2 m line. After 45
 
 A rope whose `length` is more than its path starts already hanging in a sag between its ends. The cable is 3.6 m strung between posts 3 m apart: it starts with its lowest point at 1.01 m and no link stretched more than 0.1%.
 
-A rope that does not stretch (`stretchCompliance` 0, the default) between two held ends is kept from exceeding its length directly, between the holders, as well as link by link. That is what lets a 0.2 kg rope hold a 5 kg crate. A rope between two dynamic bodies pulls on both, and what it takes from one it gives the other.
+A rope with zero `stretchCompliance` (the default) constrains the distance between held ends as well as each individual link. When the rope bears against a post, the distance follows the supported path. Each holder feels the load along its outgoing rope, and the post takes the reaction. For stretchable rope, the links themselves carry the tension.
 
 ## Soft bodies
 
@@ -128,7 +128,15 @@ Contact with a dynamic body goes both ways. The particles are pushed out of the 
 
 ### Face-vs-rigid-body collision
 
-For cloth and soft bodies, each substep also runs a deterministic triangle-vs-rigid-body pass (`DeformableFaceContact.swift`) in sorted `(deformableID, rigidID, triIndex)` order after the particle pass. It covers spheres, capsules, oriented boxes (all 8 corners plus interior triangle-edge piercing), cylinders, convex hulls, and compound hulls against both static/kinematic and dynamic rigid bodies. Triangles whose three corners were already resolved against that exact convex collider in the particle pass are skipped to avoid double-counting. Penetrations are distributed across the three vertices by clamped barycentric coordinates using XPBD inverse-mass weighting, with equal-and-opposite normal impulses and end-of-tick Coulomb friction applied to dynamic rigid bodies (waking sleeping bodies on contact). Small rigid objects, such as a `0.2 m` box dropped onto an 8-vertex `1.5 m` soft cube or a `0.2 m` box/sphere dropped onto a coarse 2x2 pinned cloth hammock, therefore rest stably on the open faces without falling through, and thin static pegs catch a falling coarse cloth. Scenes with no deformables pay zero cost, and ropes skip the face pass.
+For cloth and soft bodies, each substep also runs a deterministic triangle-vs-rigid-body pass (`DeformableFaceContact.swift`) in sorted `(deformableID, rigidID, triIndex)` order after the particle pass. It covers spheres, capsules, oriented boxes (all 8 corners plus interior triangle-edge piercing), cylinders, convex hulls, and compound hulls against both static/kinematic and dynamic rigid bodies. Triangles whose three corners were already resolved against that exact convex collider in the particle pass are skipped to avoid double-counting. Penetrations are distributed across the three vertices by clamped barycentric coordinates using XPBD inverse-mass weighting, with equal-and-opposite normal impulses and end-of-tick Coulomb friction applied to dynamic rigid bodies (waking sleeping bodies on contact). Small rigid objects, such as a `0.2 m` box dropped onto an 8-vertex `1.5 m` soft cube or a `0.2 m` box/sphere dropped onto a coarse 2x2 pinned cloth hammock, therefore rest stably on the open faces without falling through, and thin static pegs catch a falling coarse cloth.
+
+### Contact between particles
+
+A small mesh post can hit the middle of a cloth triangle, a soft body's face or a rope link even when every particle misses. The solver queries the scenery mesh's bounds tree with the swept element in collider axes. It advances the nearest edge and face features using relative motion and projects on the incoming side. It respects one-sided mesh winding. Dense surfaces use a second, refitted bounds tree for nearby obstacles. Candidates are sorted in element order before projection.
+
+For a rope, the two endpoint weights come from the closest point on the **whole link**. The same inverse-mass projection, normal impulse and friction used by surface triangles act on the two ends. Broken links do not collide across the break. Dynamic posts receive both impulse and torque. Mesh scenery follows the rigid solver's static and kinematic restrictions.
+
+On a held span with zero stretch compliance the solver rebuilds a path through nearby supports at the start of each tick. Each holder feels the tangent of its own end. A post carries the difference between the incoming and outgoing tangents. A moving support changes path length, and a dynamic support contributes its mass and inertia. A straight span keeps its original direct solve. The solver reconstructs the path from saved particle positions and colliders, so a replay needs no separate wrapping state.
 
 ### Self collision
 
@@ -174,7 +182,7 @@ The 2 m cloth rests cleanly over the 1.2 m soft-body sphere: its top sits at `1.
 
 After the press lifts away, the clay stays permanently flattened at `0.511 m` (down from `0.91 m`) with `maxPlasticStrain` `0.456`, and comes to rest asleep.
 
-**Tearing** (cloth and ropes): set `tearStrain` (`0.01...10`) to break links whose tensile strain `(L - L0) / L0` passes the threshold. A torn rope snaps into separate capped tube runs and drops tethers crossing the break. A torn cloth splits the higher-stress vertex across the plane perpendicular to the stretched edge (conserving mass by rest triangle area, up to 20,000 particles, processed deterministically by descending strain then link index), duplicating only the split render vertices and isolating smooth normals across the rip.
+**Tearing** (cloth and ropes): set `tearStrain` (`0.01...10`) to break links whose tensile strain `(L - L0) / L0` passes the threshold. A torn rope snaps into separate capped tube runs and drops tethers crossing the break. A torn cloth splits the higher-stress vertex across the plane perpendicular to the stretched edge (conserving mass by rest triangle area, up to the authored particle budget, processed deterministically by descending strain then link index), duplicating only the split render vertices and isolating smooth normals across the rip.
 
 ```jsonl
 {"op":"reset","terrain":false}
@@ -222,6 +230,7 @@ Every field is optional. `null` returns a field to its default; a field left out
 | `plasticLimit` | 0.5 | Cloth and soft only: maximum cumulative plastic strain, `0...5` |
 | `tearStrain` | none | Cloth and rope only: tensile strain `(L - L0) / L0` above which a link tears, `0.01...10` |
 | `pins` | none | Up to 64 pins |
+| `particleBudget` | 20,000 | Cloth or soft body, 1…100,000 welded particles. Includes tears. Pass null to restore the default. |
 
 `clothBody`, `rope` and `softBody` change an existing deformable when called again: the fields given change and the particles stay where they are. Changing the mesh, the kind, a rope's path, or the entity's place, turn or scale starts the particles again from the rest shape at the entity's place. `"remove":true` makes the entity an ordinary one again.
 
@@ -254,7 +263,7 @@ Workers in a [parallel session](ParallelAuthoring.md) may use `clothBody`, `rope
 | `tornCount` | Torn rope segments or cloth vertex splits (`0` when intact) |
 | `maxPlasticStrain`, `meanPlasticStrain` | Largest and mean permanent strain relative to the undeformed rest shape (`0` when elastic) |
 
-`"points":true` adds every particle's world position. A mesh that cannot be a deformable is refused with the reason: a model instead of a single mesh, a soft body whose mesh is open, more than 20,000 particles, a pin on a vertex that does not exist, an `attach` to something that is not a dynamic body.
+`"points":true` adds every particle's world position. A mesh that cannot be a deformable is refused with the reason: a model instead of a single mesh, a soft body whose mesh is open, more particles than its budget allows, a pin on a vertex that does not exist, an `attach` to something that is not a dynamic body.
 
 ## In Studio
 
@@ -318,17 +327,25 @@ Simulation time per 60 Hz tick from `Examples/DeformableBenchmark.jsonl` (the `s
 
 A tick is 16.7 ms. Cost grows in proportion to particles and to `substeps`. Debug builds are 30 to 50 times slower than release for this code, so use a release build for anything but a small deformable.
 
+### Dense meshes and offline simulation
+
+Choose **Particle budget** on cloth or soft bodies in Studio or set it on `clothBody` or `softBody`. When a mesh already exceeds the default, Studio's first conversion sets the budget to the welded count. Increase it further to allow tearing. The engine rejects oversized meshes before building the constraint graph. Existing scenes without this field keep the 20,000 limit and omit the field when resaved.
+
+The [dense fixture](../Examples/DeformableOffline.jsonl) builds a 143×143 quad grid (20,736 particles, 40,898 triangles), four narrow supports, and a three-frame cache. Run it in a temporary project with write access to its Caches folder. The authored sheet uses one substep in live play. The offline bake requests eight, and a 50,000 particle-step budget allows two. The [cache settings](SimulationCache.md) also apply to ropes and soft bodies.
+
+The opt-in test `DeformableDenseTests.testMeasureDenseOfflineBake` runs the same resolution with eight localized obstacles. Set `MERIDIAN_MEASURE_DEFORMABLES=1` for the test run. It measures wall time and cache bytes, records process peak resident memory on macOS, compares candidate visits with exhaustive counts, and checks cache seeking against the same solver stepped directly. Peak resident memory includes the test runner. The budget controls integration work and does not reserve memory or guarantee a target frame time.
+
 ## Limits
 
-- **Rope links and triangle-mesh colliders.** Cloth and soft-body triangles collide directly against primitive, capsule, cylinder, hull, and compound rigid bodies (including small objects resting on coarse meshes such as an 8-vertex soft cube), while rope-vs-rigid-body and deformable-vs-triangle-mesh collisions remain particle-based.
+- **Swept contacts.** A sweep uses up to 24 conservative steps along the relative chord. Extremely glancing impacts or rapid rotation may need more substeps. A coarse link can hit a post midway, but it still bends only at its particles. Add links for a tighter wrap. Terrain height samples remain particle based.
 - **A thin, light, fast body can pass through.** Against static and kinematic colliders and heavy bodies a particle is put outside at once. Against a body much lighter than the particles it meets, the particles give way slowly and the body is pushed off them over a few ticks, since a body only moves between ticks. A light body thinner than twice the distance it travels in a substep can end up on the far side.
 - **A light body sinks a few millimetres into what carries it.** It is held by being pushed off the particles a little each tick, so it rests slightly inside their `thickness`: 1 mm for the slab above, 6 mm for a 600 kg slab on a soft cube.
 - **Default `stiffness` is mass-dependent.** When `shapeCompliance` is left unset, `stiffness` keeps its legacy ratio-per-tick behaviour for backward compatibility with existing scenes; set `shapeCompliance` when stiffness must be independent of mass and substep count.
-- **A taut rope pulls in a straight line between its held ends.** A rope that does not stretch, bent round an obstacle between two holders, lies on the obstacle but pulls on its holders along the straight line between them, as if the obstacle were not there. Give such a rope a small `stretchCompliance`: the links then carry the load round the obstacle, and a heavy load stretches it (and is also required for a static hanging load to stretch a rope past `tearStrain`).
+- **Wrap resolution.** The load path uses one support per intact link and a common tension along the supported span. Closely spaced guides on a single link need more segments. Stretchable ropes still transmit loads through their compliant links.
 - **Ropes stretch a little under a heavy swinging load**: 0.3% in the example, with one link at the body up to 3%.
 - **A nearly still deformable is brought to rest.** Once nothing in it moves faster than 0.08 m/s it loses 5% of its speed each tick, so the creep of a draped cloth dies in about a second instead of carrying on for ten. A steady slide slower than that, driven by less than about a hundredth of gravity, is stopped by it too.
-- **Tearing and inter-deformable scope.** Soft bodies do not tear (only cloth and ropes); ropes do not yield plastically (only cloth and soft bodies). Cloth tearing splits existing vertices (at most 16 per substep, capped at 20,000 total particles) rather than bisecting triangles. Inter-deformable collision runs on one thread only between deformables that both set `collideOthers: true`, using particle-vs-triangle and rope-segment-vs-segment contacts.
-- **Sizes.** At most 20,000 particles and 64 pins per deformable, and 2,048 links in a rope.
+- **Tearing and inter-deformable scope.** Soft bodies do not tear (only cloth and ropes); ropes do not yield plastically (only cloth and soft bodies). Cloth tearing splits existing vertices (at most 16 per substep, capped by the authored particle budget) rather than bisecting triangles. Inter-deformable collision runs on one thread only between deformables that both set `collideOthers: true`, using particle-vs-triangle and rope-segment-vs-segment contacts.
+- **Sizes.** Cloth and soft bodies default to 20,000 particles and accept up to 100,000. Each deformable takes at most 64 pins, and 2,048 links in a rope.
 - **Studio picks points on screen.** A click or box picks every particle that projects there, those hidden behind the surface too. Points are picked on the rest shape, or on a saved scene's particles, never mid-test.
 
 ## Files
@@ -338,7 +355,7 @@ A tick is 16.7 ms. Cost grows in proportion to particles and to `substeps`. Debu
 | `Deformable.swift` | Settings, pins, saved state |
 | `DeformableRig.swift`, `DeformableMesh.swift`, `DeformableRope.swift` | Compiling a mesh or a path into particles and constraints; drawing |
 | `DeformableSolver.swift`, `DeformableDistance.swift`, `DeformableSolid.swift` | The step, edge and bend constraints, volume and shape |
-| `DeformableContact.swift`, `DeformableFaceContact.swift`, `DeformableStrike.swift`, `DeformableSelf.swift`, `DeformablePairContact.swift` | Colliders and terrain, triangle-vs-rigid-body face collision, contact with dynamic bodies, self collision, inter-deformable collision |
+| `DeformableContact.swift`, `DeformableFaceContact.swift`, `DeformableSurfaceContact.swift`, `DeformableStrike.swift`, `DeformableSelf.swift`, `DeformablePairContact.swift` | Colliders and terrain, triangle-vs-rigid-body face collision, contact with dynamic bodies, self collision, inter-deformable collision |
 | `DeformablePlasticity.swift`, `DeformableTear.swift` | Plastic yielding of rest lengths and shapes; deterministic cloth and rope tearing |
 | `DeformableTies.swift`, `DeformableBind.swift` | Attachments, tethers, pins |
 | `DeformableAdvance.swift`, `DeformableScene.swift`, `DeformableReport.swift` | Stepping inside the game, sleeping, validation, reports |

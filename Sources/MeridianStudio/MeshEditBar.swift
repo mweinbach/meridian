@@ -15,13 +15,30 @@ struct MeshEditBar: View {
                     active: editor.meshShown != nil, action: editor.toggleMeshEdit)
             .disabled(editor.meshEdit == nil && !editor.canEnterMeshEdit)
         if let session = editor.meshShown {
+            if !session.peers.isEmpty {
+                Menu(session.entity) {
+                    ForEach(session.targets, id: \.key) { target in
+                        Button("\(target.entity) · \(target.selection.indices.count) selected") { editor.activateMeshTarget(target) }
+                    }
+                }.fixedSize().disabled(session.operation != nil)
+            }
+            if let model = editor.game.model(session.key), model.parts.count > 1 {
+                let current = try? session.recipe.modelPart(in: model)
+                Menu("Part \(current ?? 0)") {
+                    ForEach(model.parts.indices, id: \.self) { index in
+                        let part = model.parts[index]
+                        Button("\(index) · \(part.nodeName ?? part.materialName ?? "Unnamed")") { editor.editModelPart(index) }
+                            .disabled(index == current)
+                    }
+                }.fixedSize().disabled(session.operation != nil)
+            }
             HStack(spacing: 2) {
                 ForEach(Self.kinds, id: \.0) { kind, symbol, hint in
                     GlyphButton(symbol, hint, active: session.element == kind) { editor.setMeshElement(kind) }
                 }
             }.padding(2).well()
             GlyphButton("circle.dotted.circle", "X-ray: pick and show elements behind the surface  Z", active: session.xray) {
-                session.xray.toggle()
+                for target in session.targets { target.xray.toggle() }
                 editor.meshChanged()
             }
             UVEditorToggle(editor: editor)
@@ -91,6 +108,11 @@ struct MeshEditEntry: View {
         HStack {
             Text(edits == 0 ? "No polygon edits" : "\(edits) polygon edit\(edits == 1 ? "" : "s")").foregroundStyle(Ink.muted)
             Spacer()
+            if editor.meshInstances(of: item.mesh) > 1 {
+                Button("Edit a copy") { editor.enterMeshEdit(part: nil, singleUser: true) }
+                    .controlSize(.small).disabled(obstacle != nil)
+                    .help("Give every selected object its own editable stack")
+            }
             Button("Edit mesh") { editor.enterMeshEdit() }.controlSize(.small).disabled(obstacle != nil).help("Edit vertices, edges and faces  Tab")
         }
         if let obstacle { Text(obstacle).font(.system(size: 10)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true) }

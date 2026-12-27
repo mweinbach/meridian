@@ -20,7 +20,7 @@ extension Editor {
         guard !displaced else { return nil }
         let ray = D3(camera.ray(through:uv,aspect:aspect))
         let ahead = min(Double(camera.far), max(Double(camera.near), 6))
-        return (camera.position + ray * ahead, String(format: "%.1f m ahead", ahead), nil)
+        return (camera.rayOrigin(through: uv, aspect: aspect) + ray * ahead, String(format: "%.1f m ahead", ahead), nil)
     }
 
     func addBreakerInView() {

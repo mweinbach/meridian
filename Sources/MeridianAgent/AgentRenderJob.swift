@@ -5,12 +5,12 @@ extension Catalog {
     static let clampNote = "cap on the bounced light one path sample adds past its first blurry surface, above 0; biased, omit for the true image"
     static let noiseThresholdNote = "relative standard error threshold 0.0001...1.0 for deterministic adaptive path sampling; requires samples, omit to trace every sample"
     static let minSamplesNote = "minimum path samples per pixel 1...samples when noiseThreshold is set; defaults to min(samples, 16)"
-    static let renderJob = Operation("Run an ordered render job: EXR or PNG frame sequences with optional passes, and movies. Items without a scene render a copy of the live session. Sequences resume by skipping complete frames. Software and cpuPath sequences run in-process on any platform; Metal renderers and movies use meridian-metal beside the CLI. Returns per-item frames written, skipped, seconds per frame and samples. See Docs/FilmOutput.md.", [
+    static let renderJob = Operation("Run an ordered render job: EXR or PNG frame sequences with optional passes, and movies. Items without a scene render a copy of the live session. Sequences reuse only verified frames from matching render inputs. Software and cpuPath sequences run in-process on any platform; Metal renderers and movies use meridian-metal beside the CLI. Returns per-item frames written, skipped, seconds per frame and samples. See Docs/FilmOutput.md.", [
         "job": "renderJob object {items:[renderJobItem]}; paths are project-relative",
         "path": "project-relative .json render job file; use instead of job"
     ])
 
-    static let renderJobItem = Operation("One shot of a render job. Only output is required.", required: ["output"], [
+    static let renderJobItem = Operation("One render job item. Only output is required.", required: ["output"], [
         "output": "frame pattern ending .exr or .png with one run of # for the number (e.g. @renders/shot.####.exr), or a .mov/.mp4 movie",
         "name": "label for progress and the report", "scene": "scene, project folder or manifest; omit for the live session",
         "sequence": "cutscene to play from its start", "startTick": "ticks to advance before the first frame, 0...216000",
@@ -24,13 +24,15 @@ extension Catalog {
         "clamp": Catalog.clampNote,
         "noiseThreshold": Catalog.noiseThresholdNote,
         "minSamples": Catalog.minSamplesNote,
-        "passes": "any of " + RenderPass.allCases.map(\.rawValue).joined(separator: ", ") + " for sequences",
+        "passes": "any of " + RenderPass.allCases.map(\.rawValue).joined(separator: ", ") + " for EXR or PNG sequences including full edits. Omit for movies, animatics and contact sheets",
         "passFiles": "also write each pass as its own EXR (always on for PNG sequences with passes)",
         "matteSamples": "object coverage samples per pixel axis 1...8, default 3",
-        "passSamples": "rays per pixel 1...256 for passes sampled like the beauty: its sub-pixel offsets, lens and shutter samples; omit for pixel centres",
+        "passSamples": "rays per pixel 1...256 for lens and shutter passes. Omit for pixel centres with surface or 9 rays with visible",
+        "passPolicy": "surface (default) selects the first alpha-tested interface. visible samples opacity and follows transmission",
         "codec": "movie codec h264, hevc10, prores422HQ or prores4444", "transform": "filmic, filmicRec709, agx, agxPunchy, pq, hlg or linear (EXR default)",
         "grade": "optional compositeStack object overriding shot and scene grade for this item; see setGrade",
-        "compression": "EXR none, rle, zip or piz (default zip where available)",
+        "compression": "EXR none, rle, zips, zip or piz (default zip where available)",
+        "exrLayout": "EXR scanline (default), tiled, multipart or tiledMultipart. Multipart needs one or more passes alongside beauty",
         "pixelType": "store every EXR channel as half or float; omit for half colour and normals with float depth and motion (Cryptomatte is always float)",
         "masteringPrimaries": "mastering display gamut rec709, p3D65 or rec2020 with D65 white, for a pq or hlg movie; needs masteringLuminance",
         "masteringChromaticities": "instead of masteringPrimaries: CIE xy of red, green, blue and white, eight numbers 0...1",
@@ -38,7 +40,8 @@ extension Catalog {
         "maxCLL": "content light level in cd/m² for a pq or hlg movie, with maxFALL", "maxFALL": "frame-average light level in cd/m², with maxCLL",
         "measureLightLevel": "compute maxCLL and maxFALL from the encoded frames instead; the report states them",
         "firstFrame": "number of the first frame, default 1",
-        "resume": "skip complete frames, default true", "overwrite": "re-render existing frames or replace a movie, default false",
+        "resume": "reuse frames with matching settings, scene, assets and output hashes, default true",
+        "overwrite": "replace existing outputs, including unverified files, default false",
         "audio": "movie soundtrack, default true", "hud": "movie captions and objectives, SDR only",
         "shot": "shot of sequence with its handles, or * for every shot of the sequence or edit; name outputs with {shot}",
         "edit": "named edit to render with its transitions, instead of a sequence",
@@ -73,12 +76,7 @@ extension AgentSession {
             if let scene = job.items[i].scene { job.items[i].scene = try project.resolve(expanded(scene)).path }
             if let cache = job.items[i].cache { job.items[i].cache = try project.resolve(expanded(cache)).path }
             if var grade = job.items[i].grade {
-                for l in grade.layers.indices {
-                    if case .lut3d(var lut) = grade.layers[l].kind, lut.path.hasPrefix("@") {
-                        lut.path = try expanded(lut.path)
-                        grade.layers[l].kind = .lut3d(lut)
-                    }
-                }
+                try expandGradeAssets(&grade)
                 job.items[i].grade = grade
             }
         }

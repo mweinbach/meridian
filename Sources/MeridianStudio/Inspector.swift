@@ -340,6 +340,16 @@ struct Inspector: View {
         }
         if item.camera != nil { CameraPanel(editor: editor, item: item) }
         GroupPanel("Transform", "move.3d") {
+            if editor.keyingActive, editor.poseTimelineClip == nil, editor.carriesCollider(item.id) {
+                let path = AnimationRegistry.kinematic.path
+                let held = editor.timelineDocument?.track(.entity(item.id), path)?.sample(at: editor.keyTick) == [1]
+                Button(held ? "Release to physics" : "Drive colliders") {
+                    editor.keyColliderControl(item.id, driven: !held)
+                }
+                .controlSize(.small)
+                .help("Key rigid motion for this object and its fixtures. Dynamic bodies keep the final linear and angular velocity when released.")
+                .keyable(editor, .entity(item.id), path)
+            }
             vector("Position · m", item.position) { axis, value in editor.modify { $0.position[axis] = value } }
                 .keyable(editor, .entity(item.id), "position")
             if item.fracture != nil || item.isFluid {
@@ -436,6 +446,7 @@ struct Inspector: View {
             }
         } else if let model = editor.game.model(item.mesh) {
             ModelGeometryPanel(model: model) {
+                MeshEditEntry(editor: editor, item: item)
                 SculptEntry(editor: editor, item: item)
                 Button("Bake detail onto this…", action: editor.openDetailBake).controlSize(.small)
             }
@@ -687,17 +698,26 @@ struct Inspector: View {
             vector("Position · m", game.camera.position) { axis, v in updateCamera { $0.position[axis] = v } }
             number("Yaw · °", Double(game.camera.yaw) * 180 / .pi) { v in updateCamera { $0.yaw = Float(v * .pi / 180) } }
             number("Pitch · °", Double(game.camera.pitch) * 180 / .pi) { v in updateCamera { $0.pitch = Float(v * .pi / 180) } }
-            number("Vertical FOV · °", Double(game.camera.fovY) * 180 / .pi) { v in updateCamera { $0.fovY = Float(v * .pi / 180) } }
+            Toggle("Orthographic", isOn: Binding(get: { game.camera.isOrthographic }, set: { enabled in
+                updateCamera { $0.orthographicHeight = enabled ? $0.frameHeight(at: 10) : nil }
+            }))
+            if let height = game.camera.orthographicHeight {
+                number("Vertical span · m", Double(height)) { v in updateCamera { $0.orthographicHeight = Float(v) } }
+            } else {
+                number("Vertical FOV · °", Double(game.camera.fovY) * 180 / .pi) { v in updateCamera { $0.fovY = Float(v * .pi / 180) } }
+            }
             number("Near clip · m", Double(game.camera.near)) { v in updateCamera { $0.near = Float(v) } }
             number("Far clip · m", Double(game.camera.far)) { v in updateCamera { $0.far = Float(v) } }
-            LensPanel(lens: game.camera.lens, targeted: false) { lens in updateCamera { $0.lens = lens } }
+            if !game.camera.isOrthographic {
+                LensPanel(lens: game.camera.lens, targeted: false) { lens in updateCamera { $0.lens = lens } }
+            }
         }
     }
 
     private func updateCamera(_ change: (inout Camera) -> Void) {
         var camera = editor.game.camera
         change(&camera)
-        guard camera.isValid else { editor.message = "Invalid camera. Check pitch, FOV and clipping planes."; return }
+        guard camera.isValid else { editor.message = "Check the camera angles, projection and clipping planes."; return }
         editor.edit { $0.camera = camera }
     }
 
@@ -824,6 +844,12 @@ private struct ShapeFields: View {
     var body: some View {
         Text("\(recipe.kind.capitalized) · Edits apply to every instance.").font(.system(size: 10)).foregroundStyle(Ink.muted)
         if recipe.kind == "mesh" { MeshSourceFields(editor: editor, key: key, recipe: recipe) }
+        else if let graph = recipe.geometry {
+            Button("Edit Geometry Nodes…") { editor.geometryGraphWindow.show(editor: editor, key: key) }
+                .disabled(editor.playing)
+            Text("\(graph.nodes.count) nodes · \(graph.groups?.count ?? 0) groups · \(graph.output)")
+                .font(.caption).foregroundStyle(.secondary)
+        }
         else if recipe.isGenerated { GeneratedShapeFields(editor: editor, key: key, recipe: recipe) }
         else if recipe.base == nil { primitiveFields }
         if recipe.kind != "hair" { SmoothingField(editor: editor, key: key, recipe: recipe) }

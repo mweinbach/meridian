@@ -42,6 +42,8 @@ public struct PortableHUD: Sendable {
 
     public init() {}
 
+    @_spi(Studio) public init(scale: Float) { self.scale = scale }
+
     /// Normalized window coordinates, independent of software render scale.
     public func touchAction(at uv: V2) -> Action? {
         for button in buttons where uv.x >= button.min.x && uv.x < button.max.x
@@ -51,13 +53,13 @@ public struct PortableHUD: Sendable {
         return nil
     }
 
-    private mutating func line(_ a: V2, _ b: V2, _ thickness: Float, _ color: V4) {
+    @_spi(Studio) public mutating func line(_ a: V2, _ b: V2, _ thickness: Float, _ color: V4) {
         let radius = max(0.52, thickness * scale * 0.5)
         strokes.append(Stroke(endpoints: V4(a.x, a.y, b.x, b.y) * scale,
                               shape: V4(0, 0, radius, 0), color: color))
     }
 
-    private mutating func box(_ x: Float, _ y: Float, _ w: Float, _ h: Float, _ radius: Float, _ color: V4) {
+    @_spi(Studio) public mutating func box(_ x: Float, _ y: Float, _ w: Float, _ h: Float, _ radius: Float, _ color: V4) {
         let center = V2(x + w / 2, y + h / 2) * scale
         strokes.append(Stroke(endpoints: V4(center.x, center.y, center.x, center.y),
                               shape: V4(w / 2 - radius, h / 2 - radius, radius, 0) * scale, color: color))
@@ -303,10 +305,10 @@ extension PortableHUD {
     static func penPath(_ character: Character) -> String { glyphs[character] ?? glyphs["?"]! }
 }
 
-private extension PortableHUD {
+extension PortableHUD {
     // Single-line lettering on a 6 x 8 grid. Each pair is an x,y coordinate;
     // spaces lift the pen. These strokes scale continuously on both renderers.
-    static let glyphs: [Character: String] = [
+    private static let glyphs: [Character: String] = [
         "A":"083068 1555", "B":"08005061534404 445465675808", "C":"6150100107185867",
         "D":"08004062664808", "E":"60000868 0454", "F":"600008 0454", "G":"61501001071858676434",
         "H":"0008 6068 0464", "I":"1050 3038 1858", "J":"10606758280706", "K":"0008 0660 2468",
@@ -324,7 +326,7 @@ private extension PortableHUD {
         "’":"3032", "‘":"3032", "–":"0464", "—":"0464", "…":"0808 3838 6868",
     ]
 
-    mutating func label(_ text: String, _ x: Float, _ y: Float, _ size: Float, _ color: V4) {
+    @_spi(Studio) public mutating func label(_ text: String, _ x: Float, _ y: Float, _ size: Float, _ color: V4) {
         let unit = size / 8
         var origin = V2(x + unit, y)
         for char in text {

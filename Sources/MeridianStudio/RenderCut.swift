@@ -42,22 +42,20 @@ struct RenderCut: Equatable {
             if contactSheet {
                 item.contactSheet = true
                 item.fps = nil
-                item.codec = nil; item.audio = nil; item.hud = nil; item.compression = nil; item.passes = nil
+                item.codec = nil; item.audio = nil; item.hud = nil; item.compression = nil
                 item.transform = item.transform == .linear ? nil : item.transform
             } else {
                 item.animatic = true
-                item.passes = nil
             }
         }
     }
 
     /// Ticks the job covers for one shot, a sequence, or an edit; nil when the core decides.
     func ticks(sequence name: String?, in game: Game, rate: FrameRate) -> Int? {
-        if let edit, !everyShot { return game.edits[edit].flatMap { try? $0.timeline(game.cutscenes).duration } }
+        if let edit, !everyShot { return try? game.editTimeline(edit).duration }
         guard let name, let sequence = game.cutscenes[name] else { return nil }
         if let shot, let take = sequence.shot(named: shot) {
-            let pad = Int(rate.tick(frame: Double(handles)))
-            return min(sequence.duration, take.end + pad) - max(0, take.start - pad)
+            return rate.grid.padded(take, handles: rate.grid.tick(handles), duration: sequence.duration).count
         }
         return nil
     }
@@ -68,7 +66,7 @@ extension RenderJobPlan {
     func length(in game: Game) throws -> Int {
         if contactSheet { return 1 }
         if RenderEdit.handles(self) {
-            do { return try RenderEdit.edit(for: self, in: game).timeline(game.cutscenes).duration }
+            do { return try RenderEdit.edit(for: self, in: game).timeline(game.cutscenes, videos: game.videos).duration }
             catch let error as TrackError { throw RenderJobError("\(name): \(error.message)") }
         }
         if let name = item.sequence, let sequence = game.cutscenes[name] {

@@ -11,8 +11,15 @@ extension Assets {
         var updated = models, dirty = false
         for key in models.keys.sorted() {
             guard let model = models[key], model.scene != nil else { continue }
-            let wanted = byModel[key] ?? [:]
-            guard changed.contains(key) || Set(model.authoredClipNames) != Set(wanted.keys) else { continue }
+            // Derived parts use the same rig and morph channels. Include clips authored
+            // on the source even on reload, when shapes build before the clip library.
+            var wanted = byModel[key] ?? [:], source = key, recompile = changed.contains(key)
+            while let recipe = shapes[source], recipe.preserveModel == true, let parent = recipe.source {
+                if let clips = byModel[parent] { wanted.merge(clips) { local, _ in local } }
+                recompile = recompile || changed.contains(parent)
+                source = parent
+            }
+            guard recompile || Set(model.authoredClipNames) != Set(wanted.keys) else { continue }
             updated[key] = model.attaching(wanted)
             dirty = true
         }

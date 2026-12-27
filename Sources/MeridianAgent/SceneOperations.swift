@@ -105,6 +105,7 @@ extension Catalog {
     ])
     static let cameraKey = Operation("Director camera key.", required: ["tick", "position"], [
         "tick": "60 Hz time from the start", "position": "world position or local offset in meters from anchor",
+        "orthographicHeight": "vertical span in metres for parallel projection",
         "yaw": "radians", "pitch": "radians", "fovY": "vertical field of view in radians",
         "anchor": "entity to follow", "target": "look at this entity", "aimOffset": "world offset from target",
         "interpolation": "outgoing segment, default linear", "lens": "thin lens or omit for a pinhole"
@@ -169,7 +170,9 @@ extension Catalog {
     ])
     static let hairInput = Operation("Local guide dynamics for a hair mesh.", [
         "stiffness": "shape recovery 0...1", "damping": "velocity loss 0...1", "gravity": "multiplier 0...4",
-        "windResponse": "wind multiplier 0...4", "capsules": "up to 16 local collision capsules"
+        "windResponse": "wind multiplier 0...4", "capsules": "up to 16 local collision capsules",
+        "collisions": "contact with terrain and solid props, default false",
+        "clothCollisions": "contact with solved garments and sheets, default false"
     ])
     static let clothInput = Operation("Simulate a nonsolid plane with 3 to 32 segments per side.", [
         "pins": "top seam, left seam, two upper corners, or full border",
@@ -259,13 +262,19 @@ extension Arguments {
                     }
                 case "clips" where path == "edit":
                     for (i, entry) in try args.array(name).enumerated() { try validate(entry, operation: Catalog.editClip, at: "clips[\(i)]") }
+                case "videoTracks" where path == "edit":
+                    for (i, entry) in try args.array(name).enumerated() {
+                        try validate(entry, operation: Catalog.editVideoClip, at: "videoTracks[\(i)]")
+                    }
+                case "clip" where path.hasPrefix("videoTracks["):
+                    try validate(item, operation: Catalog.editClip, at: nested)
                 case "overlays" where path == "edit":
                     for (i, entry) in try args.array(name).enumerated() { try validate(entry, operation: Catalog.editOverlay, at: "overlays[\(i)]") }
                 case "audioTracks" where path == "edit":
                     for (i, entry) in try args.array(name).enumerated() { try validate(entry, operation: Catalog.editAudioClip, at: "audioTracks[\(i)]") }
                 case "gainCurve" where path.hasPrefix("audioTracks["):
                     try validate(item, operation: Catalog.curve, at: nested)
-                case "speedCurve" where path.hasPrefix("clips["):
+                case "speedCurve" where path.hasPrefix("clips[") || path.hasPrefix("videoTracks["):
                     try validate(item, operation: Catalog.curve, at: nested)
                 case "actors", "clips", "reaches":
                     guard case .object(let tracks) = item else { throw Fault("\(name) must be an object") }

@@ -2,7 +2,8 @@ import Foundation
 import Meridian
 
 extension Catalog {
-    static let cameraRig = Operation("Camera component: the entity is a viewpoint, never drawn. Give fovY or focalLength, not both.", [
+    static let cameraRig = Operation("Camera component: the entity is a viewpoint, never drawn. Choose orthographicHeight, fovY or focalLength.", [
+        "orthographicHeight": "parallel projection, vertical span in metres, 0.00001...1e9",
         "fovY": "vertical field of view in radians, 0.01...3.13, default 1.05",
         "focalLength": "lens focal length in mm, 1...5000, with sensorHeightMM", "sensorHeightMM": "vertical gate in mm 1...70, default 24",
         "fStop": "aperture 0.7...64 for depth of field; omit for a pinhole", "focusDistance": "meters 0.01...1e9, default 5",
@@ -18,8 +19,9 @@ extension Catalog {
         "lens": "lens override", "shadowRadius": "sun shadow half width in meters 0.1...1000",
         "hide": "entity IDs hidden during the shot", "show": "entity IDs shown during the shot"
     ])
-    static let editClip = Operation("One clip: a sequence shot or tick range, trimmed, with an optional transition in, speed and per-clip grade.",
-                                    required: ["sequence"], [
+    static let editClip = Operation("One clip. Give either a sequence or a registered video, with optional trims, retiming and grade.", [
+        "video": "registered movie key instead of sequence/shot. Ticks count from the first video sample. Omit end for whole movie",
+        "gain": "linked source audio level 0...4, default 1, zero mutes",
         "name": "label", "sequence": "source sequence", "shot": "shot of the sequence; or give start and end",
         "start": "first source tick", "end": "tick after the last", "trimStart": "ticks removed from the head",
         "trimEnd": "ticks removed from the tail", "dissolve": "cross-dissolve ticks from the previous clip, which runs on past its out",
@@ -57,9 +59,16 @@ extension Catalog {
         "gainCurve": "optional curve object over clip-local ticks multiplying gain, clamped 0...4",
         "loop": "wrap around the source clip until duration or edit end, default false"
     ])
-    static let sceneEdit = Operation("An ordered cut of sequence shots and ranges, stored with the scene.", required: ["clips"], [
+    static let editVideoClip = Operation("Independent composited picture clip with linked audio. Tracks draw above the main cut, before titles.",
+                                         required: ["clip", "at", "track"], [
+        "clip": "editClip with a video or sequence, optional trims, speed, speedCurve, fades, grade and gain. No dissolve",
+        "at": "first record tick at 60 Hz", "track": "lane 1...63. Higher lanes draw over lower lanes. Ties follow array order",
+        "position": "normalized center [x,y] from top left", "scale": "picture scale 0.01...4", "opacity": "opacity 0...1"
+    ])
+    static let sceneEdit = Operation("An ordered cut of sequence shots and registered movies, stored with the scene.", required: ["clips"], [
+        "videoTracks": "independent editVideoClip objects. Each has at (record tick), track (1...63), clip, optional position [x,y], opacity and scale. Each can extend edit duration",
         "clips": "1...1024 editClip objects in record order", "fps": "conform rate 24 (default), 25, 30 or 60",
-        "handles": "default handle ticks for shot renders and conform exports, 0...216000",
+        "handles": "handle duration in 60 Hz ticks for shot renders and conform, 0...216000. Round frames × 60 / fps once (one frame is 3 at 24 fps, 2 at 25).",
         "grade": "optional master compositeStack object applied once after clip blending and before overlays",
         "overlays": "optional array of up to \(EditOverlay.maximumCount) editOverlay objects",
         "audioTracks": "optional array of up to \(EditAudioClip.maximumCount) editAudioClip objects"
@@ -108,7 +117,15 @@ extension Catalog {
 }
 
 struct EditSample: Encodable {
-    struct Clip: Encodable { let clip: Int; let name, sequence: String; let shot: String?; let source, record: [Int]; let speed: Double?; let speedCurve: Curve? }
+    struct Clip: Encodable {
+        let clip: Int
+        let name, sequence: String
+        let shot, video: String?
+        let placement: EditVideoClip?
+        let source, record: [Int]
+        let speed: Double?
+        let speedCurve: Curve?
+    }
     struct Layer: Encodable { let clip: Int; let tick: Int; let sourceTick: Double; let weight: Double }
     struct Voice: Encodable { let clip: Int; let tick: Int; let gain: [Double] }
     struct Overlay: Encodable { let index: Int; let name: String; let kind: EditOverlayKind; let track: Int?; let opacity: Float }
@@ -178,32 +195,30 @@ extension AgentSession {
             let name = try a.string("name")
             var edit: Edit? = try a.patch("edit", nil, schema: Catalog.sceneEdit)
             if var parsed = edit {
-                func expandLUTs(_ stack: inout CompositeStack) throws {
-                    for i in stack.layers.indices {
-                        if case .lut3d(var lut) = stack.layers[i].kind, lut.path.hasPrefix("@") {
-                            lut.path = try expanded(lut.path)
-                            stack.layers[i].kind = .lut3d(lut)
-                        }
-                    }
-                }
-                if var master = parsed.grade { try expandLUTs(&master); parsed.grade = master }
+                if var master = parsed.grade { try expandGradeAssets(&master); parsed.grade = master }
                 for i in parsed.clips.indices where parsed.clips[i].grade != nil {
                     var clipGrade = parsed.clips[i].grade!
-                    try expandLUTs(&clipGrade)
+                    try expandGradeAssets(&clipGrade)
                     parsed.clips[i].grade = clipGrade
+                }
+                for i in (parsed.videoTracks ?? []).indices {
+                    if var look = parsed.videoTracks?[i].clip.grade {
+                        try expandGradeAssets(&look)
+                        parsed.videoTracks?[i].clip.grade = look
+                    }
                 }
                 edit = parsed
             }
             try game.setEdit(edit, named: name)
             guard let edit else { return changed(edit) }
-            let warnings = try edit.timeline(game.cutscenes).handleWarnings(edit.handles ?? 0)
+            let warnings = try edit.timeline(game.cutscenes, videos: game.videos).handleWarnings(edit.handles ?? 0)
             guard !warnings.isEmpty, case .object(var reply) = try JSONDecoder().decode(JSON.self, from: JSONEncoder().encode(edit))
             else { return changed(edit) }
             reply["warnings"] = .array(warnings.map(JSON.string))
             return changed(JSON.object(reply))
         case "sampleEdit":
             let chosen = try chosenEdit(a)
-            let timeline = try chosen.timeline(game.cutscenes)
+            let timeline = try chosen.timeline(game.cutscenes, videos: game.videos)
             let tick = a.fields["tick"] == nil ? nil : try a.integer("tick", default: 0)
             if let tick, !(0..<timeline.duration).contains(tick) { throw Fault("tick must be 0..<\(timeline.duration)") }
             let activeOverlays = tick.map { t in
@@ -216,8 +231,9 @@ extension AgentSession {
                     EditSample.AudioTrack(index: $0.index, name: $0.track.label, audio: $0.track.audio, gain: $0.gain)
                 }
             }
-            return EditSample(duration: timeline.duration, clips: timeline.spans.map {
+            return EditSample(duration: timeline.duration, clips: timeline.allSpans.map {
                 EditSample.Clip(clip: $0.index, name: $0.clip.label, sequence: $0.clip.sequence, shot: $0.clip.shot,
+                                video: $0.clip.video, placement: $0.videoTrack,
                                 source: [$0.source.lowerBound, $0.source.upperBound], record: [$0.record.lowerBound, $0.record.upperBound],
                                 speed: $0.clip.speed, speedCurve: $0.clip.speedCurve)
             }, tick: tick, pictures: tick.map { timeline.layers(at: $0).map { EditSample.Layer(clip: $0.clip, tick: $0.tick, sourceTick: $0.sourceTick, weight: $0.weight) } },
@@ -232,7 +248,7 @@ extension AgentSession {
             conform.firstFrame = try a.integer("firstFrame", default: 1)
             let otio = path.lowercased().hasSuffix(".otio")
             let url = try file(path, suffix: otio ? ".otio" : ".edl")
-            let data = otio ? try EditExport.otio(edit, sequences: game.cutscenes, conform: conform)
+            let data = otio ? try EditExport.otio(edit, game: game, assetRoot: root, conform: conform)
                 : Data(try EditExport.edl(edit, sequences: game.cutscenes, conform: conform).utf8)
             try data.write(to: url, options: .atomic)
             let events = try EditExport.events(edit, sequences: game.cutscenes, conform: conform)
@@ -300,6 +316,7 @@ extension AgentSession {
             if let subject {
                 guard var entity = game.entities[subject], entity.parent == nil else { throw Fault("\(subject) must be a root camera entity") }
                 entity.position = eye.position
+                if let height = eye.orthographicHeight { entity.camera?.orthographicHeight = height }
                 entity.yaw = eye.yaw
                 entity.pitch = eye.pitch == 0 ? nil : eye.pitch
                 if entity.camera?.focusTarget == nil, eye.lens != nil { entity.camera?.focusDistance = eye.lens?.focusDistance }
@@ -308,7 +325,7 @@ extension AgentSession {
                 guard let sequence, let tick, var timeline = game.cutscenes[sequence] else {
                     throw Fault("apply needs a camera entity, or a sequence and tick for a camera key")
                 }
-                var key = CameraKey(tick: tick, position: eye.position, yaw: eye.yaw, pitch: eye.pitch, fovY: eye.fovY, lens: eye.lens)
+                var key = CameraKey(tick: tick, position: eye.position, yaw: eye.yaw, pitch: eye.pitch, fovY: eye.fovY, lens: eye.lens, orthographicHeight: eye.orthographicHeight)
                 if let old = timeline.cameras.first(where: { $0.tick == tick }) { key.interpolation = old.interpolation }
                 timeline.cameras.removeAll { $0.tick == tick }
                 timeline.cameras.append(key)

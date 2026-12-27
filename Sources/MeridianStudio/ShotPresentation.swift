@@ -34,7 +34,12 @@ extension Editor {
     func framed(_ eye: Camera) -> Camera {
         var eye = eye
         if let size = viewport?.bounds.size, size.height > 0 {
-            eye.fovY = CameraGuides.viewFOV(eye.fovY, frame: outputFrame(in: size), in: size)
+            let frame = outputFrame(in: size)
+            if let height = eye.orthographicHeight, frame.height > 0 {
+                eye.orthographicHeight = min(Camera.heightRange.upperBound, height * Float(size.height / frame.height))
+            } else {
+                eye.fovY = CameraGuides.viewFOV(eye.fovY, frame: frame, in: size)
+            }
         }
         return eye
     }

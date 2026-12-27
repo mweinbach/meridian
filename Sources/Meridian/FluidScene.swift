@@ -7,6 +7,8 @@ public extension Entity {
 
 public struct LiquidReport: Encodable, Sendable {
     public let tick, particles: Int
+    public let budget: LiquidBudget
+    public let particleLimit: Int
     public let center: D3
     public let peakSpeed, meanSpeed, volume: Float
     public let lower, upper: V3
@@ -56,7 +58,8 @@ extension Game {
         }
         let count = state.positions.count
         let position = tank.position + frame.rotate(center / Double(count))
-        return LiquidReport(tick: tick, particles: count, center: position, peakSpeed: peak, meanSpeed: sum / Float(count),
+        return LiquidReport(tick: tick, particles: count, budget: settings.budget, particleLimit: settings.budget.particles,
+                            center: position, peakSpeed: peak, meanSpeed: sum / Float(count),
                             volume: Float(count) * powf(settings.spacing, 3), lower: minP, upper: maxP,
                             gravity: frame.rotate(D3(settings.gravity)), momentum: frame.rotate(momentum) * parcel,
                             angularMomentum: frame.rotate(moment) * parcel, density: settings.massDensity,
@@ -104,7 +107,11 @@ extension Game {
                 for key in colliders {
                     guard let solid = worldEntity(key), solid.body?.kind != .trigger else { continue }
                     let motion = solid.parent == nil ? nil : Physics.inheritedMotion(solid, in: entities)
-                    var obstacle = LiquidObstacle(solid, relativeTo: tank, inherited: motion)
+                    let shape = colliderShape(of: solid)
+                    // Never seal an opening with a fallback box if an asset
+                    // is unavailable while the scene is being edited.
+                    if solid.body?.shape?.needsMesh == true, shape == nil { continue }
+                    var obstacle = LiquidObstacle(solid, relativeTo: tank, inherited: motion, shape: shape)
                     if !slideVelocities.isEmpty {
                         // A slide drives its entire hierarchy. Its prescribed
                         // translation is independent of child scale and yaw.
@@ -125,7 +132,8 @@ extension Game {
                            let body = entities[owner] {
                             if owners[owner] == nil {
                                 owners[owner] = bodies.count
-                                bodies.append(LiquidBody(body, frame: frame, tankCenter: tank.position))
+                                bodies.append(LiquidBody(body, frame: frame, tankCenter: tank.position,
+                                                         shape: owner == key ? shape : colliderShape(of: body)))
                             }
                             obstacle.bodyIndex = owners[owner]
                         }

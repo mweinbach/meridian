@@ -88,6 +88,14 @@ extension Game {
         if let bound = entity.visualMaterial.flatMap(visualMaterial(named:)) {
             material.physicalMaterial = bound.physicalMaterial
             material.copyLayers(from: bound)
+            // The captured scalar already includes the object's inline override.
+            // Neutralizing the entity must not silently reactivate that socket.
+            if let graph = bound.shaderGraph, entity.overridesRoughness || entity.overridesMetallic {
+                var outputs = graph.outputs
+                if entity.overridesRoughness { outputs["roughness"] = nil }
+                if entity.overridesMetallic { outputs["metallic"] = nil }
+                material.shaderGraph = try ShaderGraph(nodes: graph.nodes, outputs: outputs)
+            }
         }
         try setVisualMaterial(material, named: key)
         neutral.visualMaterial = key

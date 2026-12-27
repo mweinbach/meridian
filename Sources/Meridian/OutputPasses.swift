@@ -68,10 +68,13 @@ public struct PassFrame: Sendable {
     /// Indirect / bounced / background scene-linear radiance (`indirect.R/G/B`).
     public var indirect = [V3]()
     public var names = [String]()
+    /// Actual primary-data sampling, distinct from lighting accumulated alongside beauty.
+    public var sampling = [String: String]()
 
     /// Add channels and Cryptomatte metadata to a multi-layer image.
     public func write(into image: inout ImageLayers) {
         precondition(image.width == width && image.height == height)
+        image.attributes.merge(sampling) { _, value in value }
         if !depth.isEmpty { image.set("Z", depth) }
         if !normal.isEmpty {
             image.set("N.X", normal.map(\.x))
@@ -137,12 +140,23 @@ public final class PassTracer {
 
     /// Traces pixel centers for data passes and an n×n stratified grid for matte
     /// coverage. `previous` is the scene one 60 Hz tick earlier, for motion.
+    /// Pass `samples` for lens sampling. The visible policy opts in automatically.
     public func render(_ scene: RenderScene, previous: RenderScene?, width: Int, height: Int,
-                       passes: Set<RenderPass>, matteSamples: Int = 3, names: [String] = []) -> PassFrame {
+                       passes: Set<RenderPass>, matteSamples: Int = 3, names: [String] = [],
+                       policy: PassPolicy = .surface, samples: Int? = nil, seed: UInt32 = 0) -> PassFrame {
         precondition(RenderSettings.validSize(width, height) && (1...8).contains(matteSamples))
+        if samples != nil || policy == .visible {
+            precondition(samples.map { (1...256).contains($0) } ?? true)
+            let filter = PassSamples(width: width, height: height, passes: passes, policy: policy)
+            filter.add(self, scene: scene, previous: previous, samples: samples ?? PassPolicy.defaultVisibleSamples, seed: seed)
+            return filter.frame(names: names)
+        }
         var frame = PassFrame(width: width, height: height)
         frame.names = names
         guard !passes.isEmpty else { return frame }
+        frame.sampling["meridian/passPolicy"] = PassPolicy.surface.rawValue
+        frame.sampling["meridian/passFilter"] = "pinhole"
+        if passes.contains(.object) { frame.sampling["meridian/matteGrid"] = String(matteSamples) }
         let world = cache.world(scene.allDraws)
         let trace = PassTrace(scene, previous: previous, world: world, width: width, height: height)
         let count = width * height
@@ -176,9 +190,9 @@ public final class PassTracer {
                     let i = y * width + x
                     let center = V2(Float(x) + 0.5, Float(y) + 0.5)
                     let ray = trace.ray(center)
-                    let hit = world.hit(origin: .zero, direction: ray.direction, minimum: ray.minimum, maximum: ray.maximum)
+                    let hit = world.hit(origin: ray.origin, direction: ray.direction, minimum: ray.minimum, maximum: ray.maximum)
                     if let hit {
-                        let position = ray.direction * hit.distance
+                        let position = ray.origin + ray.direction * hit.distance
                         let z = dot(position, trace.forward)
                         if !output.0.isEmpty { output.0[i] = z }
                         if let aov = aovBuffers {
@@ -192,12 +206,12 @@ public final class PassTracer {
                         if let lighting {
                             let draw = world.draws[hit.draw]
                             let surface = SoftwareSurface.traced(hit, draw: draw, view: -ray.direction, position: position,
-                                                                 footprint: hit.distance * trace.pixelSize, lighting: lighting)
+                                                                 footprint: (trace.orthographic ? 1 : hit.distance) * trace.pixelSize, lighting: lighting)
                             if !output.1.isEmpty { output.1[i] = normalized(surface.normal) }
                             if !output.2.isEmpty { output.2[i] = surface.base }
                             if !output.3.isEmpty {
                                 output.3[i] = draw.material.tracedEmission(hit, draw: draw, direction: ray.direction,
-                                    footprint: hit.distance * trace.pixelSize, primary: true)
+                                    footprint: (trace.orthographic ? 1 : hit.distance) * trace.pixelSize, primary: true)
                             }
                             if let aov = aovBuffers {
                                 if !aov.ao.isEmpty {
@@ -234,7 +248,7 @@ public final class PassTracer {
                             aov.indirect[i] = pointwiseMax(.zero, lighting.sky(ray.direction))
                         }
                     }
-                    if !output.4.isEmpty { output.4[i] = trace.motion(center, ray: ray.direction, hit: hit, world: world) }
+                    if !output.4.isEmpty { output.4[i] = trace.motion(center, origin: ray.origin, ray: ray.direction, hit: hit, world: world) }
                     if !output.5.isEmpty {
                         weights.removeAll(keepingCapacity: true)
                         let share = 1 / Float(matteSamples * matteSamples)
@@ -243,7 +257,7 @@ public final class PassTracer {
                                 let p = V2(Float(x) + (Float(sx) + 0.5) / Float(matteSamples),
                                            Float(y) + (Float(sy) + 0.5) / Float(matteSamples))
                                 let r = trace.ray(p)
-                                let id = world.hit(origin: .zero, direction: r.direction, minimum: r.minimum,
+                                let id = world.hit(origin: r.origin, direction: r.direction, minimum: r.minimum,
                                                    maximum: r.maximum).map { world.draws[$0.draw].object } ?? 0
                                 if let k = weights.firstIndex(where: { $0.0 == id }) { weights[k].1 += share }
                                 else { weights.append((id, share)) }
@@ -285,7 +299,9 @@ public final class PassTracer {
 /// move between the two camera frames without large world coordinates.
 struct PassTrace: Sendable {
     let forward, right, up: V3
+    let orthographic: Bool
     let pixelSize, near, far: Float
+    let waterClip: Float?
     let center: V2
     let previous: (camera: Camera, shift: V3, pixelSize: Float, draws: [Draw], match: [Int: Int])?
 
@@ -295,9 +311,11 @@ struct PassTrace: Sendable {
         right = camera.right
         up = camera.up
         center = V2(Float(width), Float(height)) * 0.5
-        pixelSize = tanf(camera.fovY * 0.5) / center.y
+        orthographic = camera.isOrthographic
+        pixelSize = camera.verticalExtent / center.y
         near = camera.near
         far = camera.far
+        waterClip = scene.clipBelowWater ? scene.waterLevel.map { Float($0 - camera.position.y) } : nil
         guard let previous else {
             self.previous = nil
             return
@@ -319,14 +337,23 @@ struct PassTrace: Sendable {
             }
         }
         let shift = V3(camera.position - previous.camera.position)
-        self.previous = (previous.camera, shift, tanf(previous.camera.fovY * 0.5) / center.y, previous.allDraws, match)
+        self.previous = (previous.camera, shift, previous.camera.verticalExtent / center.y, previous.allDraws, match)
     }
 
-    func ray(_ pixel: V2) -> (direction: V3, minimum: Float, maximum: Float) {
+    func ray(_ pixel: V2) -> (origin: V3, direction: V3, minimum: Float, maximum: Float) {
         let p = (pixel - center) * pixelSize
+        if orthographic {
+            let origin = right * p.x - up * p.y
+            var minimum = near, maximum = far
+            clip(origin: origin, direction: forward, minimum: &minimum, maximum: &maximum)
+            return (origin, forward, minimum, maximum)
+        }
         let ray = forward + right * p.x - up * p.y
         let distance = length(ray)
-        return (ray / distance, near * distance, far * distance)
+        let direction = ray / distance
+        var minimum = near * distance, maximum = far * distance
+        clip(origin: .zero, direction: direction, minimum: &minimum, maximum: &maximum)
+        return (.zero, direction, minimum, maximum)
     }
 
     /// Where the surface point at `position` was in the previous scene, in the previous camera's frame.
@@ -345,15 +372,16 @@ struct PassTrace: Sendable {
         return before.transform(p)
     }
 
-    func motion(_ pixel: V2, ray: V3, hit: RayHit?, world: RayWorld) -> V2 {
+    func motion(_ pixel: V2, origin: V3, ray: V3, hit: RayHit?, world: RayWorld) -> V2 {
         guard let previous else { return .zero }
         let camera = previous.camera
         // A sky ray is a direction at infinity and moves only with camera rotation.
-        let point = hit.map { prior(ray * $0.distance, hit: $0, world: world) } ?? ray, direction = hit == nil
+        if hit == nil && camera.isOrthographic { return .zero }
+        let point = hit.map { prior(origin + ray * $0.distance, hit: $0, world: world) } ?? ray, direction = hit == nil
         let z = dot(point, camera.forward)
         guard z > (direction ? 1e-6 : camera.near * 0.5) else { return .zero }
-        let x = center.x + dot(point, camera.right) / (z * previous.pixelSize)
-        let y = center.y - dot(point, camera.up) / (z * previous.pixelSize)
+        let x = center.x + dot(point, camera.right) / ((camera.isOrthographic ? 1 : z) * previous.pixelSize)
+        let y = center.y - dot(point, camera.up) / ((camera.isOrthographic ? 1 : z) * previous.pixelSize)
         let delta = V2(pixel.x - x, y - pixel.y)
         return delta.x.isFinite && delta.y.isFinite ? delta : .zero
     }

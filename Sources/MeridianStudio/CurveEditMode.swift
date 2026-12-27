@@ -134,9 +134,9 @@ extension Editor {
         let anchor = world(local, pose), normal = D3(view.camera.forward), d = view.ray(p)
         let denominator = (d * normal).sum()
         guard abs(denominator) > 1e-6 else { return nil }
-        let t = ((anchor - view.camera.position) * normal).sum() / denominator
+        let t = ((anchor - view.origin(p)) * normal).sum() / denominator
         guard t > 0 else { return nil }
-        return self.local(view.camera.position + d * t, pose)
+        return self.local(view.origin(p) + d * t, pose)
     }
 
     /// The nearest drawn point within a few pixels, with its spline.

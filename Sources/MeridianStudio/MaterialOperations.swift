@@ -143,6 +143,10 @@ extension Editor {
 
     func deleteMaterial(_ name: String, users removal: MaterialRemoval = .bake) {
         guard game.visualMaterials[name] != nil else { return }
+        if case .bake = removal, game.visualMaterials[name]?.shaderGraph != nil, !game.visualMaterialUsers(name).isEmpty {
+            message = "A live shader needs a library material. Reassign its users or show their own surfaces before deleting it."
+            return
+        }
         if case .reassign(let other) = removal, other == name || game.visualMaterial(named: other) == nil { return }
         edit("Delete \(name)") { game in
             let users = game.visualMaterialUsers(name)

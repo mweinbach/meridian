@@ -18,6 +18,8 @@ struct PathObject {
     device const uint *indices;
     texture2d<float> albedo, normals, orm, emissive;
     texture2d<float> clearcoatMap, sheenMap, transmissionMap, opacityMap;
+    device const float4 *sgCode;
+    texture2d<float> sgImage0, sgImage1, sgImage2, sgImage3;
     uint triangleCount;
     // First density of this draw in the emitter list, negative when it emits
     // nothing, and how finely each of its triangles is divided.
@@ -290,9 +292,11 @@ Finish pathMaterial(device const PathObject &d, PathTriangle t, PathHit hit, flo
         if (d.object.material.z > 0) orm = mix(orm, pathTexel(d.orm,other,footprint), blend);
         base = mix(base, pathTexel(d.albedo,other,footprint).rgb, blend);
     }
-    float metalness = saturate(d.object.color.w * orm.b);
-    base *= d.object.color.rgb;
-    float roughness = d.object.emission.w * orm.g;
+    GraphSurface graph = evaluateGraph(d.sgCode, d.sgImage0, d.sgImage1, d.sgImage2, d.sgImage3, t.uv,
+                                       dot(n, v), d.object.emission.w, d.object.color.w);
+    float metalness = saturate(graph.metal * orm.b);
+    base *= d.object.color.rgb * graph.tint;
+    float roughness = graph.rough * orm.g;
     bool mapped = d.object.inverseScale.w > 0;
     if (d.object.material.x == waterKind) {
         if (f.sea.x > 0) base = d.object.color.rgb;
@@ -426,7 +430,7 @@ Finish pathMaterial(device const PathObject &d, PathTriangle t, PathHit hit, flo
         base *= 1.0f-localFilm.x*(1.0f-0.54f*metalness);
         roughness = mix(roughness,min(roughness,0.13f),localFilm.y);
     }
-    rawPBR = float4(base, saturate(d.object.emission.w * orm.g));
+    rawPBR = float4(base, saturate(graph.rough * orm.g));
     rawMetal = metalness;
     return {base * (1 - metalness), n, mix(float3(cornea ? 0.021f : 0.04f), base, metalness), clamp(roughness, 0.05f, 1.0f),
             saturate(orm.r), d.object.material.x, saturate(orm.a), profile};
@@ -1172,7 +1176,7 @@ inline void blendAOV3(device float *buf, uint base, int off, float3 value, uint 
 // register frame (inlining with principled direct-lighting shadow queries
 // intermittently zeroed a single RGB channel across a 32-lane SIMDgroup).
 __attribute__((noinline))
-float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acceleration_structure world,
+float3 tracePath(float3 origin, float3 direction, constant Frame &f, uint bounces, instance_acceleration_structure world,
                  device const PathObject *objects, uint count, thread uint &state,
                  bool firstSample, thread PathFirstHit &guide, texture2d<float> panorama,
                  texture2d<float> shoreline, constant SeaMedium &seaMedium,
@@ -1182,7 +1186,6 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
                  constant AreaLights &areaLights, float cap,
                  constant VolumeBatch &volumeBatch, array<texture3d<float>, 8> volumeTextures,
                  uint aovMask, float aoRadius, uint aoSeed, thread PathAOVSample &aov) {
-    float3 origin = 0;
     if (f.optics.z > 0) {
         float2 iris = pathDisk(state) * f.optics.z;
         origin = f.right.xyz * iris.x + f.up.xyz * iris.y;
@@ -1197,6 +1200,7 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
     bool pending = false, blurred = false;
     float total = lights.total;
     float cone = 2 * f.up.w * f.viewport.y, width = 0, previousPDF = 0;
+    if (parallelView(f)) { width = cone; cone = 0; }
     bool submerged = f.effects.x < 0 && f.effects.z > 0;
     bool inSea = submerged && f.sea.x > 1;
     const float3 defaultMedium(0.015f,0.09f,0.11f);
@@ -1370,7 +1374,7 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
                 }
                 float z = dot(p,f.forward.xyz);
                 float behind = z + (foamBed-hit.distance)*dot(r.direction,f.forward.xyz);
-                layer.a *= whitewaterContact(behind,z,2*f.up.w*f.viewport.y*z);
+                layer.a *= whitewaterContact(behind,z,2*f.up.w*f.viewport.y*cameraW(z,f));
             }
             result += throughput*layer.rgb*layer.a;
             throughput *= 1-layer.a;
@@ -1722,7 +1726,7 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
 // Pixel/ordinal seeds, not dispatch order, determine each path. Offline bands
 // and progressive presentation therefore use exactly the same sample sequence.
 // A sequence seed of zero keeps the still-capture streams unchanged.
-float3 pathDirection(uint2 pixel, uint ordinal, uint seed, constant Frame &f, thread uint &state) {
+float3 pathDirection(uint2 pixel, uint ordinal, uint seed, constant Frame &f, thread uint &state, thread float3 &origin) {
     state = pathHash(pixel.x | (pixel.y << 16)) ^ pathHash(ordinal + 1) ^ (seed == 0 ? 0u : pathHash(seed ^ 0x5bd1e995u));
     float2 jitter = float2(0.5f);
     if (ordinal != 0) {
@@ -1730,7 +1734,9 @@ float3 pathDirection(uint2 pixel, uint ordinal, uint seed, constant Frame &f, th
         jitter.y = variate(state);
     }
     float2 xy = (float2(pixel) + jitter) * f.viewport.xy * float2(2, -2) + float2(-1, 1);
-    return unit(f.forward.xyz + xy.x * f.right.w * f.right.xyz + xy.y * f.up.w * f.up.xyz);
+    float3 offset = pixelOffset(xy,f);
+    origin = parallelView(f) ? offset : float3(0);
+    return parallelView(f) ? f.forward.xyz : unit(f.forward.xyz + offset);
 }
 void addPaths(texture2d<float, access::read_write> image, uint2 pixel, float4 sum, uint4 batch) {
     if (batch.x > 0) sum += image.read(pixel) * float(batch.x);
@@ -1761,18 +1767,19 @@ kernel void pathSky(constant Frame &f [[buffer(0)]], constant uint4 &batch [[buf
     float3 indSum = 0;
     for (uint i = 0; i < batch.y; ++i) {
         uint state;
-        float3 rayDir = pathDirection(pixel, batch.x + i, seed, f, state);
+        float3 origin;
+        float3 rayDir = pathDirection(pixel, batch.x + i, seed, f, state, origin);
         float areaT = 0.0f;
         float3 areaEmit = float3(0.0f);
         bool hitArea = areaLights.counts.x > 0u &&
-            intersectAreaLights(float3(0.0f), rayDir, f.forward.w, f.sun.w, true, 0.0f, areaLights, areaT, areaEmit);
-        float3 bg = hitArea ? areaEmit : (skyBackground(rayDir, f, panorama) + scatteredLight(float3(0), rayDir, 1e20f, f));
+            intersectAreaLights(origin, rayDir, f.forward.w, f.sun.w, true, 0.0f, areaLights, areaT, areaEmit);
+        float3 bg = hitArea ? areaEmit : (skyBackground(rayDir, f, panorama) + scatteredLight(origin, rayDir, 1e20f, f));
         if (pathHasVolumes) {
             float cosView = max(1e-5f, dot(rayDir, f.forward.xyz));
             float tMin = f.forward.w / cosView;
             float tMax = hitArea ? areaT : (f.sun.w / cosView);
             if (tMax > tMin) {
-                float4 vol = integrateVolumes(float3(0.0f), rayDir, tMin, tMax, variate(state), f, volumeBatch, volumeTextures);
+                float4 vol = integrateVolumes(origin, rayDir, tMin, tMax, variate(state), f, volumeBatch, volumeTextures);
                 bg = bg * vol.a + vol.rgb;
             }
         }
@@ -1869,11 +1876,12 @@ kernel void pathIntegrate(constant Frame &f [[buffer(0)]], constant uint4 &batch
     for (uint i = 0; i < batch.y; ++i) {
         uint ordinal = batch.x + i;
         uint state;
-        float3 direction = pathDirection(pixel, ordinal, seed, f, state);
+        float3 origin;
+        float3 direction = pathDirection(pixel, ordinal, seed, f, state, origin);
         uint aoSeed = pathHasAOVs ? (pathHash(pixel.x | (pixel.y << 16)) ^ pathHash(ordinal + 1u) ^ pathHash(seed ^ 0x414f5f31u)) : 0u;
         PathAOVSample aov = {float3(0.0f), float2(0.0f), 1.0f, 1.0f, 1.0f,
                              float3(0.0f), float3(0.0f), float3(0.0f), float3(0.0f), false};
-        float3 color = tracePath(direction, f, batch.z, world, objects, count, state, ordinal == 0u, guide, panorama,
+        float3 color = tracePath(origin, direction, f, batch.z, world, objects, count, state, ordinal == 0u, guide, panorama,
                                  shoreline, seaMedium, lights, patches, densities, environment, environmentRows,
                                  environmentColumns, environmentDensity, areaLights, limit, volumeBatch, volumeTextures,
                                  aovMask, aoRadius, aoSeed, aov);

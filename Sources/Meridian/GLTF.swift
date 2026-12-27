@@ -20,7 +20,9 @@ public struct Model: Sendable {
     public let parts: [Part]
     let control: ControlPose?
     let scene: GLTFScene?
-    public var animations: [String] { scene?.clips.map(\.name) ?? [] }
+    package var hasAnimationData: Bool { scene != nil || alembic != nil }
+    var alembic: AlembicCache?
+    public var animations: [String] { scene?.clips.map(\.name) ?? ((alembic?.duration ?? 0) > 0 ? [AlembicCache.clip] : []) }
     /// Indices into `parts` that have a joint skin and can drive attachments.
     public var skinnedPartIndices: [Int] { scene?.skinnedPartIndices ?? [] }
 
@@ -30,22 +32,42 @@ public struct Model: Sendable {
         scene = nil
     }
 
+    init(editing source: Model, changes: [Int: ModelPartChange]) throws {
+        var edited = source.parts, updated = source.scene
+        for index in changes.keys.sorted() {
+            let part = source.parts[index], change = changes[index]!
+            try updated?.replacePart(index, with: change)
+            edited[index] = Part(mesh: change.mesh, material: part.material,
+                                 materialName: part.materialName, nodeName: part.nodeName)
+        }
+        scene = updated
+        parts = edited
+        control = updated.flatMap { ControlPose(edited, refinements: $0.refinements) }
+    }
+
     /// Decode a glTF 2.0 JSON or binary container. `baseURL` is the trusted
     /// directory for external resources. PNG works everywhere; JPEG needs ImageIO.
     /// The default scene is baked into right-handed, Y-up model coordinates.
     ///
-    /// Meridian uses one UV mapping with repeat sampling per material and
-    /// reconstructs tangent frames from the surface. Vertex colors are not used.
-    /// An emissive map on the shared mapping lights texel by texel; one with
-    /// its own mapping contributes its linear mean. BLEND uses a 50% cutout.
+    /// Maps with different UV sets or transforms are baked into a shared
+    /// layout using each map's own repeat coordinates. Tangent frames are
+    /// reconstructed from the surface. Vertex colors are not used. BLEND uses a 50% cutout.
     /// MASK materials retain their specified alpha test.
     /// Skins opt in to dual-quaternion blending with
     /// `extras.meridianSkinning = "dualQuaternion"`. The default is linear
     /// blending, also used for any pose whose palette includes scale or shear.
     public init(data: Data, baseURL: URL) throws {
+        if data.starts(with: "Ogawa".utf8) {
+            let cache = try AlembicCache(data)
+            parts = cache.sample(0, loop: false)
+            scene = nil
+            control = nil
+            alembic = cache
+            return
+        }
         let loaded = try GLTFScene(GLTFSource(data, root: baseURL))
         let baked = try loaded.bake()
-        let isStatic = loaded.clips.isEmpty && loaded.rig == nil
+        let isStatic = loaded.clips.isEmpty && loaded.rig == nil && loaded.poses.allSatisfy { $0.weights.isEmpty }
         parts = isStatic ? Self.preparingDetail(baked) : baked
         control = isStatic ? nil : ControlPose(baked, refinements: loaded.refinements)
         scene = isStatic ? nil : loaded
@@ -54,6 +76,7 @@ public struct Model: Sendable {
     /// Sample a looping clip in seconds. Unknown clips and non-finite sample
     /// times return the rest pose. Static parts retain their original meshes.
     public func parts(animation: String, time: Float) -> [Part] {
+        if let alembic, time.isFinite, animation == AlembicCache.clip { return alembic.sample(time, loop: true) }
         guard time.isFinite, let scene, let clip = scene.clips.first(where: { $0.name == animation })
         else { return parts }
         // A degenerate interpolated quaternion or overflow in an animated
@@ -65,7 +88,7 @@ public struct Model: Sendable {
 struct GLTFScene: Sendable {
     private struct Instance: Sendable {
         let node: Int
-        let primitives: [GLTFPrimitive]
+        var primitives: [GLTFPrimitive]
         let skin: Int?
     }
     var clips: [GLTFClip]
@@ -76,7 +99,7 @@ struct GLTFScene: Sendable {
     /// Rotation limits the joints carry themselves; constraints apply them
     /// to every joint they do not limit explicitly.
     let jointLimits: [JointLimit]
-    private let instances: [Instance]
+    private var instances: [Instance]
     private let skins: [Int: GLTFSkin]
     private let dualAtRest: Set<Int>
     private let poseWorkerLimit: Int
@@ -331,6 +354,23 @@ struct GLTFScene: Sendable {
 }
 
 extension GLTFScene {
+    /// Work on the instance, since two nodes can share the same imported primitive.
+    mutating func replacePart(_ part: Int, with change: ModelPartChange) throws {
+        var offset = part
+        for index in instances.indices {
+            if offset < instances[index].primitives.count {
+                let node = instances[index].node
+                let world = transforms(poses, trackMotion: false).world
+                let palette = instances[index].skin.flatMap { skins[$0]?.palette(world) }
+                try instances[index].primitives[offset].remap(change, transform: world[node],
+                                                             weights: poses[node].weights, palette: palette)
+                return
+            }
+            offset -= instances[index].primitives.count
+        }
+        throw ModelingError("Invalid model part \(part)")
+    }
+
     /// Each baked part's node, skin and primitive, in bake order, for exporters.
     var exportParts: [(node: Int, skin: GLTFSkin?, primitive: GLTFPrimitive)] {
         instances.flatMap { instance in instance.primitives.map { (instance.node, instance.skin.flatMap { skins[$0] }, $0) } }

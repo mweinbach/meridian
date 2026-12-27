@@ -1,100 +1,183 @@
 import Foundation
 
 extension ImageLayers {
-    /// Reads single-part scanline OpenEXR files of HALF and FLOAT channels
-    /// without compression, or with RLE, ZIP or PIZ: every file this engine
-    /// writes. `half` names the channels the file stored as HALF.
+    /// Read a single flat scanline or tiled image. Select parts explicitly via
+    /// OpenEXR.read for multipart files, and keep deep counts and samples intact.
     public init(exr data: Data) throws {
-        let bytes = [UInt8](data)
-        var cursor = 0
-        func fail(_ reason: String) -> EXRFailure { .malformed(reason) }
-        func u32(_ at: Int) throws -> UInt32 {
-            guard at >= 0, at + 4 <= bytes.count else { throw fail("truncated") }
-            return UInt32(bytes[at]) | UInt32(bytes[at + 1]) << 8 | UInt32(bytes[at + 2]) << 16 | UInt32(bytes[at + 3]) << 24
-        }
-        func string() throws -> String {
-            guard let end = bytes[cursor...].firstIndex(of: 0) else { throw fail("unterminated name") }
-            defer { cursor = end + 1 }
-            return String(decoding: bytes[cursor..<end], as: UTF8.self)
-        }
-        guard try u32(0) == 20_000_630, try u32(4) & 0xff == 2, try u32(4) & 0x200 == 0 else {
-            throw EXRFailure.unsupported("tiled, deep or multi-part files")
-        }
-        cursor = 8
-        var names = [String](), words = [Int](), compression = EXRCompression.none
-        var window: (Int, Int, Int, Int)?
-        var strings = [String: String]()
-        while cursor < bytes.count, bytes[cursor] != 0 {
-            let key = try string(), type = try string()
-            let size = Int(try u32(cursor))
-            cursor += 4
-            let value = cursor
-            guard size >= 0, value + size <= bytes.count else { throw fail("attribute \(key) overruns the file") }
-            switch (key, type) {
-            case ("channels", "chlist"):
-                var at = value
-                while at < value + size, bytes[at] != 0 {
-                    guard let end = bytes[at..<(value + size)].firstIndex(of: 0) else { throw fail("channel list") }
-                    names.append(String(decoding: bytes[at..<end], as: UTF8.self))
-                    let type = try u32(end + 1)
-                    guard type == 1 || type == 2, try u32(end + 9) == 1, try u32(end + 13) == 1 else {
-                        throw EXRFailure.unsupported("integer or subsampled channels")
-                    }
-                    words.append(Int(type))
-                    at = end + 17
-                }
-            case ("compression", "compression"):
-                guard let codec = EXRCompression(code: bytes[value]) else { throw EXRFailure.unsupported("compression \(bytes[value])") }
-                compression = codec
-            case ("dataWindow", "box2i"):
-                window = (Int(Int32(bitPattern: try u32(value))), Int(Int32(bitPattern: try u32(value + 4))),
-                          Int(Int32(bitPattern: try u32(value + 8))), Int(Int32(bitPattern: try u32(value + 12))))
-            case (_, "string"): strings[key] = String(decoding: bytes[value..<(value + size)], as: UTF8.self)
-            default: break
-            }
-            cursor = value + size
-        }
-        cursor += 1
-        guard let window, !names.isEmpty else { throw fail("missing channels or data window") }
-        let width = window.2 - window.0 + 1, height = window.3 - window.1 + 1
-        guard RenderSettings.validSize(width, height) else { throw fail("invalid data window") }
-        self.init(width: width, height: height)
-        attributes = strings
-        guard compression.isAvailable else { throw EXRFailure.unsupported("\(compression.rawValue) compression") }
-        let lines = compression.linesPerBlock, blocks = (height + lines - 1) / lines
-        var planes = [[Float]](repeating: [Float](repeating: 0, count: width * height), count: names.count)
-        for block in 0..<blocks {
-            let at = cursor + block * 8
-            guard at + 8 <= bytes.count else { throw fail("truncated offset table") }
-            let offset = Int(try u32(at)) | Int(try u32(at + 4)) << 32
-            let top = block * lines, shape = EXRBlock(width: width, rows: min(lines, height - top), words: words)
-            let size = Int(try u32(offset + 4))
-            guard Int(Int32(bitPattern: try u32(offset))) == top + window.1, size >= 0,
-                  offset + 8 + size <= bytes.count else { throw fail("scanline block \(block)") }
-            guard let raw = compression.decompress(bytes[(offset + 8)..<(offset + 8 + size)], size: shape.bytes, block: shape)
-            else { throw fail("scanline block \(block) does not decode") }
-            var i = 0
-            for y in top..<(top + shape.rows) {
-                for c in names.indices {
-                    for x in 0..<width {
-                        if words[c] == 1 {
-                            planes[c][y * width + x] = HalfFloat.value(UInt16(raw[i]) | UInt16(raw[i + 1]) << 8)
-                        } else {
-                            let bits = UInt32(raw[i]) | UInt32(raw[i + 1]) << 8 | UInt32(raw[i + 2]) << 16 | UInt32(raw[i + 3]) << 24
-                            planes[c][y * width + x] = Float(bitPattern: bits)
-                        }
-                        i += words[c] * 2
-                    }
-                }
-            }
-        }
-        for (name, plane) in zip(names, planes) { set(name, plane) }
-        half = Set(zip(names, words).filter { $0.1 == 1 }.map(\.0))
+        var reader = EXRReader(bytes: Array(data))
+        self = try reader.read(flatOnly: true)[0].imageLayers()
     }
 }
 
-/// Whether a frame on disk is whole: a parseable EXR whose last block ends the
-/// file, or a PNG ending in IEND. Interrupted writes never reach their final
+struct EXRReader {
+    let bytes: [UInt8]
+    // All parts stay resident. Bound decoded storage independently of the
+    // compressed file size, including deep tables, before allocating planes.
+    private var remaining = 4 * 1024 * 1024 * 1024
+
+    init(bytes: [UInt8]) { self.bytes = bytes }
+
+    mutating func read(flatOnly: Bool = false) throws -> [EXRPart] {
+        var input = EXRCursor(bytes: bytes[...])
+        guard try input.int() == 20_000_630 else { throw EXRFailure.malformed("incorrect magic number") }
+        let flags = try input.int()
+        guard flags & ~0x1e00 == 2 else { throw EXRFailure.unsupported("version or flags") }
+        let multi = flags & 0x1000 != 0, deep = flags & 0x800 != 0, tiled = flags & 0x200 != 0
+        if flatOnly && (multi || deep) {
+            throw EXRFailure.unsupported("multipart or deep data as ImageLayers. Use OpenEXR.read to access all parts and samples")
+        }
+        guard !(tiled && (multi || deep)) else { throw EXRFailure.malformed("inconsistent file flags") }
+        var headers = [EXRHeader]()
+        repeat {
+            headers.append(try input.header(multi: multi, tiled: tiled, nonImage: deep))
+        } while multi && input.bytes.first != 0
+        if multi {
+            _ = try input.take(1)
+            guard Set(headers.compactMap(\.name)).count == headers.count,
+                  headers.allSatisfy({ $0.displayWindow == headers[0].displayWindow }) else {
+                throw EXRFailure.malformed("duplicate names or different multipart display windows")
+            }
+        }
+        guard deep == headers.contains(where: { $0.deep }) else { throw EXRFailure.malformed("inconsistent deep flag") }
+        let endOfTables = input.bytes.startIndex + headers.reduce(0) { $0 + $1.chunkCount * 8 }
+        guard endOfTables <= bytes.count else { throw EXRFailure.malformed("truncated offset table") }
+        var parts = [EXRPart]()
+        for (part, h) in headers.enumerated() {
+            let table = try input.take(h.chunkCount * 8)
+            let index: Int? = multi ? part : nil
+            parts.append(try decode(h, table: table, index: index, firstChunk: endOfTables))
+        }
+        return parts
+    }
+
+    private mutating func allocate(_ count: Int, bytesPerValue: Int) throws {
+        guard count <= remaining / bytesPerValue else { throw EXRFailure.unsupported("more than 4 GiB of decoded planes or counts") }
+        remaining -= count * bytesPerValue
+    }
+
+    private mutating func decode(_ h: EXRHeader, table: ArraySlice<UInt8>, index: Int?, firstChunk: Int) throws -> EXRPart {
+        let words = h.words, sampleBytes = words.reduce(0, +) * 2
+        let pixels = h.width * h.height
+        if !h.deep && h.compression == .none && pixels > (bytes.count - firstChunk) / sampleBytes {
+            throw EXRFailure.malformed("truncated uncompressed image")
+        }
+        var offsets: [Int]?
+        if h.deep {
+            // Tiles can arrive in any physical order. Decode counts first, then
+            // compute global prefix sums so edge tiles scatter to the right samples.
+            try allocate(pixels + 1, bytesPerValue: MemoryLayout<Int>.stride)
+            var starts = [Int](repeating: 0, count: pixels + 1)
+            var cursor = EXRCursor(bytes: table)
+            for i in 0..<h.chunkCount {
+                let area = h.chunk(i)
+                var chunk = try chunkCursor(&cursor, index: index, area: area, firstChunk: firstChunk)
+                let countSize = try chunk.size(), packed = try chunk.size(), size = try chunk.size()
+                guard countSize > 0, packed <= size, size == 0 || packed > 0,
+                      h.compression != .none || size == packed else {
+                    throw EXRFailure.malformed("invalid deep payload sizes")
+                }
+                let counts = try chunk.take(countSize)
+                _ = try chunk.take(packed)
+                let tableSize = area.width * area.rows * 4
+                // OpenEXR can write the entire nominal tile's raw count buffer,
+                // including padding beyond the clipped pixels at the right/bottom.
+                let padded = h.chunkWidth * h.chunkHeight * 4
+                var raw: EXRCursor
+                if counts.count == padded {
+                    raw = EXRCursor(bytes: counts.prefix(tableSize))
+                } else {
+                    guard let data = h.compression.decompress(counts, size: tableSize) else {
+                        throw EXRFailure.malformed("deep count table does not decode")
+                    }
+                    raw = EXRCursor(bytes: data[...])
+                }
+                var samples = 0
+                for row in 0..<area.rows {
+                    var previous = 0
+                    for p in area.pixels(row: row, stride: h.width) {
+                        let end = try raw.int()
+                        guard end >= previous else { throw EXRFailure.malformed("decreasing deep sample count") }
+                        starts[p + 1] = end - previous
+                        previous = end
+                    }
+                    samples += previous
+                }
+                guard samples <= Int(Int32.max), samples * sampleBytes == size else {
+                    throw EXRFailure.malformed("sample counts disagree with deep data size")
+                }
+            }
+            for i in 1...pixels {
+                guard starts[i] <= Int(Int32.max) - starts[i - 1] else { throw EXRFailure.unsupported("over 2 billion samples") }
+                starts[i] += starts[i - 1]
+            }
+            offsets = starts
+        }
+        let samples = offsets?.last ?? pixels
+        try allocate(samples, bytesPerValue: h.names.count * MemoryLayout<Float>.stride)
+        var planes = h.names.map { _ in [Float](repeating: 0, count: samples) }
+        var cursor = EXRCursor(bytes: table)
+        for i in 0..<h.chunkCount {
+            let area = h.chunk(i)
+            var chunk = try chunkCursor(&cursor, index: index, area: area, firstChunk: firstChunk)
+            let shape = EXRBlock(width: area.width, rows: area.rows, words: words)
+            let packed: Int, size: Int
+            if h.deep {
+                let countSize = try chunk.size()
+                packed = try chunk.size()
+                size = try chunk.size()
+                _ = try chunk.take(countSize)
+            } else {
+                packed = try chunk.int()
+                size = shape.bytes
+            }
+            let payload = try chunk.take(packed)
+            guard packed <= size, size == 0 || packed > 0,
+                  let raw = h.compression.decompress(payload, size: size, block: shape) else {
+                throw EXRFailure.malformed("chunk \(i) does not decode")
+            }
+            var at = 0
+            for row in 0..<area.rows {
+                let samples = area.samples(row: row, stride: h.width, offsets: offsets)
+                for c in h.names.indices {
+                    if words[c] == 1 {
+                        for p in samples {
+                            planes[c][p] = HalfFloat.value(UInt16(raw[at]) | UInt16(raw[at + 1]) << 8)
+                            at += 2
+                        }
+                    } else {
+                        for p in samples {
+                            let bits = UInt32(raw[at]) | UInt32(raw[at + 1]) << 8 | UInt32(raw[at + 2]) << 16 | UInt32(raw[at + 3]) << 24
+                            planes[c][p] = Float(bitPattern: bits)
+                            at += 4
+                        }
+                    }
+                }
+            }
+        }
+        let counts: [Int]?
+        if var starts = offsets {
+            offsets = nil
+            for i in 0..<pixels { starts[i] = starts[i + 1] - starts[i] }
+            starts.removeLast()
+            counts = starts
+        } else { counts = nil }
+        return EXRPart(header: h, channels: Dictionary(uniqueKeysWithValues: zip(h.names, planes)), sampleCounts: counts)
+    }
+
+    private func chunkCursor(_ table: inout EXRCursor, index: Int?, area: EXRChunk, firstChunk: Int) throws -> EXRCursor {
+        let offset = try table.size()
+        guard (firstChunk..<bytes.count).contains(offset) else { throw EXRFailure.malformed("invalid chunk offset") }
+        var cursor = EXRCursor(bytes: bytes[offset...])
+        if let index, try cursor.int() != index { throw EXRFailure.malformed("chunk belongs to the wrong part") }
+        for coordinate in area.coordinates {
+            guard try cursor.int() == coordinate else { throw EXRFailure.malformed("incorrect chunk coordinates") }
+        }
+        return cursor
+    }
+}
+
+/// Whether a frame on disk is whole: every part and chunk of an EXR decodes,
+/// or a PNG ends in IEND. Interrupted writes never reach their final
 /// name, but this also rejects files truncated or replaced by other tools.
 public enum FrameFile {
     public static func isComplete(_ url: URL) -> Bool {
@@ -103,7 +186,7 @@ public enum FrameFile {
         case "png":
             return data.starts(with: [137, 80, 78, 71, 13, 10, 26, 10])
                 && data.suffix(12).elementsEqual([0, 0, 0, 0, 73, 69, 78, 68, 0xae, 0x42, 0x60, 0x82])
-        case "exr": return (try? ImageLayers(exr: data)) != nil
+        case "exr": return (try? OpenEXR.read(data)) != nil
         default: return false
         }
     }

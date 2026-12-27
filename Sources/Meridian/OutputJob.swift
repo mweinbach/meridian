@@ -86,7 +86,8 @@ extension RenderJob {
         "transform": DisplayTransform.allCases.map(\.rawValue), "compression": EXRCompression.allCases.map(\.rawValue),
         "pixelType": EXRPixelType.allCases.map(\.rawValue), "subTick": SubTickMode.allCases.map(\.rawValue),
         "shutterCurve": ShutterCurve.allCases.map(\.rawValue), "masteringPrimaries": MasteringPrimaries.allCases.map(\.rawValue),
-        "passes": RenderPass.allCases.map(\.rawValue)
+        "passes": RenderPass.allCases.map(\.rawValue), "exrLayout": EXRLayout.allCases.map(\.rawValue),
+        "passPolicy": PassPolicy.allCases.map(\.rawValue)
     ]
 }
 
@@ -141,6 +142,7 @@ public struct RenderJobItem: Codable, Sendable, Equatable {
     public var matteSamples: Int?
     /// Rays per pixel for passes sampled like the beauty, 1...256. Omit for one ray through each pixel centre.
     public var passSamples: Int?
+    public var passPolicy: PassPolicy?
     /// `name.####.exr`/`.png` sequence pattern, or a `.mov`/`.mp4` movie.
     public var output: String
     public var codec: MovieCodec?
@@ -156,12 +158,14 @@ public struct RenderJobItem: Codable, Sendable, Equatable {
     public var maxCLL, maxFALL: Int?
     public var measureLightLevel: Bool?
     public var compression: EXRCompression?
+    /// Flat EXR frame storage. Omit for one scanline image with all passes.
+    public var exrLayout: EXRLayout?
     /// Store every EXR channel as `half` or `float`. Omit for half colour with float depth and motion.
     public var pixelType: EXRPixelType?
     public var firstFrame: Int?
-    /// Skip sequence frames already complete on disk. Default true.
+    /// Reuse only frames with matching render inputs and verified output hashes. Default true.
     public var resume: Bool?
-    /// Replace an existing movie, or re-render complete frames. Default false.
+    /// Explicitly replace existing output, including unverified sequence files. Default false.
     public var overwrite: Bool?
     public var audio, hud: Bool?
     /// A shot of `sequence`, or `*` for every shot of the sequence or edit.
@@ -288,11 +292,16 @@ public struct RenderJobPlan: Sendable, Equatable {
         passes = Array(Set(item.passes ?? [])).sorted()
         try check(passes.count == item.passes?.count ?? 0, "passes must not repeat")
         passFiles = item.passFiles ?? (format == .png && !passes.isEmpty)
+        try check(format != .png || passes.isEmpty || passFiles, "PNG passes need separate EXR files; omit passFiles or set it true")
         matteSamples = item.matteSamples ?? 3
         try check((1...8).contains(matteSamples), "matteSamples must be 1...8")
         try check(item.matteSamples == nil || passes.contains(.object), "matteSamples needs the object pass")
         try Self.checkPassSamples(item)
         try Self.checkPixelType(item)
+        if let layout = item.exrLayout {
+            try check(format == .exr, "exrLayout applies to EXR frames")
+            try check(!layout.isMultipart || !passes.isEmpty, "multipart EXR needs at least one pass beside beauty")
+        }
         try Self.checkHDR(item)
         if let grade = item.grade {
             do { try grade.validate() } catch let error as CompositeError { throw RenderJobError("grade: \(error.message)") }
@@ -356,7 +365,9 @@ public struct RenderJobPlan: Sendable, Equatable {
     }
 
     /// Frames for a clip of this many ticks at this plan's rate.
-    public func frames(ticks: Int) -> Int { MovieShutter(ticks: ticks, fps: fps, degrees: shutter).frames }
+    public func frames(ticks: Int) -> Int {
+        MovieShutter(ticks: ticks, fps: fps, degrees: shutter, frameAligned: item.edit != nil || item.shot != nil).frames
+    }
 }
 
 extension RenderJobPlan {
@@ -373,10 +384,9 @@ extension RenderJobPlan {
         try check((0...216_000).contains(item.handles ?? 0), "handles must be 0...216000 ticks")
         try check(item.handles == nil || item.shot != nil, "handles apply to shot renders")
         if every { try check(item.output.contains("{shot}"), "rendering every shot needs {shot} in output") }
-        let composite = item.edit != nil && item.shot == nil
-        if composite || item.animatic == true {
-            try check(item.passes == nil && item.passFiles == nil && item.matteSamples == nil,
-                      "passes need single-shot renders; an edit mixes several")
+        if item.animatic == true || item.contactSheet == true {
+            try check(item.passes == nil && item.passFiles == nil && item.matteSamples == nil && item.passSamples == nil,
+                      "animatics and contact sheets render beauty only; omit passes and pass settings")
         }
         if item.animatic == true {
             try check(item.edit != nil || item.sequence != nil, "animatic needs an edit or a sequence")
@@ -393,7 +403,7 @@ extension RenderJobPlan {
 
     /// The ticks a shot render covers: the shot plus handles, inside the sequence.
     public func range(of shot: Shot, in sequence: Cutscene) -> Range<Int> {
-        max(0, shot.start - handles)..<min(sequence.duration, shot.end + handles)
+        EditFrameGrid(fps).padded(shot, handles: handles, duration: sequence.duration)
     }
 
     /// Shots and grades select their own transform unless the item names one.

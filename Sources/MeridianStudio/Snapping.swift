@@ -98,8 +98,7 @@ struct SnapScene {
         let near = shapes.filter { shape in
             guard let c = view.project(shape.center) else { return false }
             let d = c - cursor
-            let reach = Float(shape.radius) * 0.5 * view.size.y / tanf(view.camera.fovY * 0.5)
-                / max(0.1, dot(V3(shape.center - view.camera.position), view.camera.forward))
+            let reach = Float(shape.radius / view.metres(at: shape.center))
             return (d.x * d.x + d.y * d.y).squareRoot() <= reach + settings.radius
         }
         var best: (hit: SnapHit, distance: Float)?
@@ -129,7 +128,7 @@ struct SnapScene {
             }
         }
         if let best { return best.hit }
-        if targets.contains(.face), let hit = raycast(view.ray(cursor), from: view.camera.position, among: near) {
+        if targets.contains(.face), let hit = raycast(view.ray(cursor), from: view.origin(cursor), among: near) {
             return SnapHit(kind: .face, point: hit.point, normal: hit.normal)
         }
         if targets.contains(.terrain), let point = terrain?(cursor / view.size) {
@@ -138,9 +137,10 @@ struct SnapScene {
         if targets.contains(.grid) {
             let d = view.ray(cursor), denominator = (d * plane.normal).sum()
             guard abs(denominator) > 1e-4 else { return nil }
-            let t = ((plane.point - view.camera.position) * plane.normal).sum() / denominator
-            guard t > 0 else { return nil }
-            return SnapHit(kind: .grid, point: Self.grid(view.camera.position + d * t, step: settings.grid))
+            let origin = view.origin(cursor)
+            let t = ((plane.point - origin) * plane.normal).sum() / denominator
+            guard t >= Double(view.camera.near), t <= Double(view.camera.far) else { return nil }
+            return SnapHit(kind: .grid, point: Self.grid(origin + d * t, step: settings.grid))
         }
         return nil
     }

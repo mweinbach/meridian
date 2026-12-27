@@ -1,7 +1,7 @@
 import Foundation
 
-/// A reader for the text `.usda` syntax. Composition arcs (references,
-/// payloads, sublayers, variants) are reported, not resolved.
+/// Read one text layer. Keep composition arcs and unselected variants as
+/// authored opinions until the stronger layers and their selections are known.
 struct USDParser {
     private enum Token: Equatable {
         case word(String), number(Double), string(String), asset(String), path(String), mark(UInt8), end
@@ -145,8 +145,6 @@ struct USDParser {
         case .string(let s): try advance(); return .string(s)
         case .asset(let s):
             try advance()
-            // A reference may name a prim inside the asset: @file.usda@</Prim>.
-            if case .path = token { try advance() }
             return .asset(s)
         case .path(let s): try advance(); return .path(s)
         case .word(let w): try advance(); return w == "None" ? .none : w == "true" ? .number(1) : w == "false" ? .number(0) : .token(w)
@@ -195,7 +193,33 @@ struct USDParser {
         return out
     }
 
-    private mutating func metadata() throws -> [String: USDValue] {
+    private mutating func arcs() throws -> [USDArc] {
+        if token == .word("None") { try advance(); return [] }
+        let list = isMark("[")
+        if list { try advance() }
+        var items: [USDArc] = []
+        while !list || !isMark("]") {
+            var arc = USDArc()
+            if case .asset(let file) = token { arc.file = file; try advance() }
+            if case .path(let path) = token { arc.target = path; try advance() }
+            guard !arc.file.isEmpty || !arc.target.isEmpty else { throw failure("Expected an asset or prim path") }
+            if isMark("(") {
+                let fields = try metadata()
+                arc.offset = fields["offset"]?.number ?? 0
+                arc.scale = fields["scale"]?.number ?? 1
+                guard arc.offset.isFinite, arc.scale.isFinite, arc.scale > 0 else { throw failure("Invalid layer offset or scale") }
+            }
+            items.append(arc)
+            if !list { break }
+            if isMark(",") { try advance() }
+        }
+        if list { try advance() }
+        return items
+    }
+
+    private mutating func metadata(in prim: USDPrim? = nil) throws -> [String: USDValue] {
+        try nest()
+        defer { depth -= 1 }
         try advance()
         var out: [String: USDValue] = [:]
         while !isMark(")") {
@@ -203,15 +227,23 @@ struct USDParser {
             case .string(let doc): out["doc"] = .string(doc); try advance()
             case .word(var key):
                 try advance()
+                var operation = "explicit"
                 if ["prepend", "append", "add", "delete", "reorder"].contains(key), case .word(let next) = token {
+                    operation = key
                     key = next
                     try advance()
                 }
                 if isMark("=") {
                     try advance()
-                    out[key] = try value()
+                    if ["references", "payload", "subLayers"].contains(key) {
+                        let values = try arcs()
+                        prim?.arcs[key, default: []].append(USDArcEdit(operation: operation, arcs: values))
+                        out[key] = .list(values.map(USDValue.arc))
+                    } else {
+                        out[key] = try value()
+                    }
                 }
-            case .mark(UInt8(ascii: ";")): try advance()
+            case .mark(UInt8(ascii: ";")), .mark(UInt8(ascii: ",")): try advance()
             default: throw failure("Unexpected metadata")
             }
         }
@@ -232,8 +264,8 @@ struct USDParser {
         try advance()
         let prim = USDPrim(specifier: specifier, type: type, name: name, path: (parent?.path ?? "") + "/" + name)
         prim.parent = parent
-        if isMark("(") { prim.metadata = try metadata() }
-        for arc in ["references", "payload", "inherits", "specializes", "subLayers"] where prim.metadata[arc] != nil {
+        if isMark("(") { prim.metadata = try metadata(in: prim) }
+        for arc in ["inherits", "specializes", "subLayers"] where prim.metadata[arc] != nil {
             layer.warnings.append("\(prim.path): \(arc) are not resolved")
         }
         try expect("{")
@@ -266,12 +298,24 @@ struct USDParser {
             return
         }
         if word == "variantSet" {
-            layer.warnings.append("\(prim.path): variant sets are ignored")
-            while !isMark("{") {
-                guard token != .end else { throw failure("Unterminated variant set") }
+            try nest()
+            defer { depth -= 1 }
+            try advance()
+            guard case .string(let set) = token else { throw failure("Expected a variant set name") }
+            try advance()
+            try expect("=")
+            try expect("{")
+            while !isMark("}") {
+                guard case .string(let name) = token else { throw failure("Expected a variant name") }
                 try advance()
+                let variant = USDPrim(specifier: "over", type: "", name: prim.name, path: prim.path)
+                if isMark("(") { variant.metadata = try metadata(in: variant) }
+                try expect("{")
+                while !isMark("}") { try statement(in: variant) }
+                try advance()
+                prim.variants[set, default: [:]][name] = variant
             }
-            try skipBlock()
+            try advance()
             return
         }
         try advance()

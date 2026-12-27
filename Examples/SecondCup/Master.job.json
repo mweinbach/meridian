@@ -1,0 +1,18 @@
+{
+  "items": [
+    {
+      "name": "Second Cup UHD",
+      "scene": "Scenes/main.scene.json",
+      "edit": "Second Cup",
+      "output": "Renders/SecondCup.mov",
+      "width": 3840,
+      "height": 2160,
+      "fps": 30,
+      "renderer": "metal",
+      "codec": "prores422HQ",
+      "transform": "filmicRec709",
+      "audio": true,
+      "hud": true
+    }
+  ]
+}

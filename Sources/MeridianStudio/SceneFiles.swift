@@ -20,7 +20,9 @@ extension Editor {
         case .alertFirstButtonReturn:
             if playing { togglePlay() }
             return save()
-        case .alertThirdButtonReturn: return true
+        case .alertThirdButtonReturn:
+            recovery?.discard(for: self)
+            return true
         default: return false
         }
     }
@@ -127,18 +129,37 @@ extension Editor {
             throw StudioError.message("The scene changed on disk. Reload it or use Save As to keep both versions.")
         }
         let folder = project?.root ?? (projectPrefix(for: destination) == nil ? destination.deletingLastPathComponent() : root)
-        let data = try game.save(startingWith: opening)
-        if folder.standardizedFileURL != root.standardizedFileURL {
-            for asset in game.meridianAssets.values where asset.kind != "sculpt" {
+        let moving = folder.standardizedFileURL != root.standardizedFileURL
+        let transfer = moving ? try paintTransfer(to: folder, project: project) : PaintDocumentTransfer()
+        let oldPaths = game.meridianAssets.filter { transfer.maps[$0.key] != nil }.mapValues(\.path)
+        if moving {
+            for (key, asset) in game.meridianAssets where asset.kind != "sculpt" && transfer.maps[key] == nil {
                 let source = try SceneAsset.resolve(asset.path, root: root)
                 let target = try SceneAsset.resolve(asset.path, root: folder)
                 try SceneAsset.copy(from: source, to: target)
             }
         }
-        try game.writeSculpts(assetRoot: folder)
-        try data.write(to: destination, options: .atomic)
-        savePaintCaches()
+        game.relocatePaintMaps(transfer.maps)
+        do {
+            let data = try game.save(startingWith: opening)
+            try transfer.copy {
+                try game.writeSculpts(assetRoot: folder)
+                try data.write(to: destination, options: .atomic)
+            }
+        } catch {
+            game.relocatePaintMaps(oldPaths)
+            throw error
+        }
+        if moving {
+            updateHistory { $0.followCopy(to: folder, assets: game.meridianAssets) }
+            for open in paintBook.open {
+                guard let path = transfer.folders[open.name] else { continue }
+                open.folder = path
+                open.root = folder
+            }
+        }
         didSave(destination, root: folder)
+        savePaintCaches(missingOnly: moving)
     }
 
     func importPanel(kind: String = "mesh", motionOnly: Bool = false, assign: Bool = true) {
@@ -146,8 +167,10 @@ extension Editor {
         let geometry = kind == "mesh"
         let panel = NSOpenPanel()
         let extensions = kind == "environment" ? ["hdr", "exr"] : kind == "audio" ? ["wav"] : motionOnly ? ["glb", "gltf"] : geometry ? ["obj", "glb", "gltf", "json"] : ["png", "ppm", "exr"]
-        panel.allowedContentTypes = extensions.compactMap { UTType(filenameExtension: $0) }
+        let types = kind == "video" ? ["mov", "mp4", "m4v"] : extensions
+        panel.allowedContentTypes = types.compactMap { UTType(filenameExtension: $0) }
         panel.title = kind == "environment" ? "Import HDR or EXR panorama" : kind == "audio" ? "Import WAV audio" : motionOnly ? "Import animated glTF" : geometry ? "Import OBJ, glTF or groom" : "Import \(kind.uppercased()) map"
+        if kind == "video" { panel.title = "Import MOV or MP4 footage" }
         guard panel.runModal() == .OK, let source = panel.url else { return }
         importAsset(source, kind: kind, motionOnly: motionOnly, assign: assign)
     }
@@ -163,7 +186,7 @@ extension Editor {
             let folder: String
             if let project = try? GameProject(opening: root) {
                 let role = geometry ? "models" : kind == "environment" ? "environments" : (kind == "audio" ? "audio" : "textures")
-                folder = try project.manifest.expand("@" + role)
+                folder = try project.manifest.expand(kind == "video" ? "@video" : "@" + role)
             } else { folder = (document.flatMap { projectPrefix(for: $0) } ?? "") + "Assets" }
             let relative = folder + "/\(UUID().uuidString)/\(source.lastPathComponent)"
             let destination = try SceneAsset.resolve(relative, root: root)
@@ -183,7 +206,7 @@ extension Editor {
                     }
                 } else if geometry { try insert(mesh: key) }
                 else if kind == "environment" { game.environment.skyLight = SkyLight(map: key) }
-                else if assign, var item = entity {
+                else if assign, kind != "video", var item = entity {
                     switch type {
                     case "audio": item.audio = SoundEmitter(clip: key, startTick: game.tick)
                     case "texture": item.texture = key

@@ -20,7 +20,7 @@ public struct GameProject: Sendable {
     }
 
     public static let defaults = [
-        "scenes": "Scenes", "models": "Models", "textures": "Textures", "audio": "Audio",
+        "scenes": "Scenes", "models": "Models", "textures": "Textures", "audio": "Audio", "video": "Video",
         "environments": "Environments", "scripts": "Scripts", "renders": "Renders", "builds": "Builds"
     ]
 
@@ -53,9 +53,11 @@ public struct GameProject: Sendable {
     private init(at root: URL, manifest: Manifest) throws {
         self.root = root.standardizedFileURL
         self.manifest = manifest
+        // Version-one manifests written before movie import have no video folder.
+        if self.manifest.folders["video"] == nil { self.manifest.folders["video"] = Self.defaults["video"] }
         self.manifest.entryScene = try manifest.expand(manifest.entryScene)
         guard manifest.version == 1, !manifest.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              Set(manifest.folders.keys) == Set(Self.defaults.keys),
+              Set(self.manifest.folders.keys) == Set(Self.defaults.keys),
               self.manifest.entryScene.lowercased().hasSuffix(".scene.json") else {
             throw SceneError.invalidSnapshot(reason: "The project manifest needs version 1, a nonblank name, the standard folders and an entry scene ending in .scene.json")
         }

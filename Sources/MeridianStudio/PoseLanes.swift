@@ -9,12 +9,14 @@ import Meridian
 /// the document writes them back where they came from.
 enum PoseLane: Hashable {
     case joint(String, PoseChannel), jointWeight(String), layer(Int), constraint(Int), morph(String, Int)
+    case baked(String, PoseChannel)
 
     private static let prefix = "pose·"
 
     var path: String {
         switch self {
         case .joint(let name, let channel): "\(Self.prefix)joint·\(channel.rawValue)·\(name)"
+        case .baked(let name, let channel): "\(Self.prefix)baked·\(channel.rawValue)·\(name)"
         case .jointWeight(let name): "\(Self.prefix)joint·weight·\(name)"
         case .layer(let i): "\(Self.prefix)layer·\(i)"
         case .constraint(let i): "\(Self.prefix)constraint·\(i)"
@@ -30,6 +32,9 @@ enum PoseLane: Hashable {
         case ("joint", 3):
             if parts[1] == "weight" { self = .jointWeight(parts[2]) }
             else if let channel = PoseChannel(rawValue: parts[1]) { self = .joint(parts[2], channel) } else { return nil }
+        case ("baked", 3):
+            guard let channel = PoseChannel(rawValue: parts[1]) else { return nil }
+            self = .baked(parts[2], channel)
         case ("layer", 2): guard let i = Int(parts[1]) else { return nil }; self = .layer(i)
         case ("constraint", 2): guard let i = Int(parts[1]) else { return nil }; self = .constraint(i)
         case ("morph", 3): guard let i = Int(parts[1]) else { return nil }; self = .morph(parts[2], i)
@@ -41,15 +46,15 @@ enum PoseLane: Hashable {
 
     var kind: PropertyKind {
         switch self {
-        case .joint(_, .rotation): .rotation
-        case .joint: .vector
+        case .joint(_, .rotation), .baked(_, .rotation): .rotation
+        case .joint, .baked: .vector
         default: .scalar
         }
     }
 
     var joint: String? {
         switch self {
-        case .joint(let name, _), .jointWeight(let name): name
+        case .joint(let name, _), .baked(let name, _), .jointWeight(let name): name
         default: nil
         }
     }
@@ -60,6 +65,7 @@ enum PoseLane: Hashable {
     func title(layers: [PoseLayer] = [], constraints: [PoseConstraint] = []) -> String {
         switch self {
         case .joint(let name, let channel): "\(Self.short(name)) · \(channel.rawValue)"
+        case .baked(let name, let channel): "\(Self.short(name)) · baked \(channel.rawValue)"
         case .jointWeight(let name): "\(Self.short(name)) · weight"
         case .layer(let i): "Layer \(i + 1)\(layers.indices.contains(i) ? " · \(layers[i].clip)" : "") · weight"
         case .constraint(let i): "\(constraints.indices.contains(i) ? constraints[i].kind.title : "Constraint") \(i + 1) · influence"
@@ -136,11 +142,13 @@ extension Cutscene {
     static func tracks(of stack: PoseStack, on id: String) -> [PropertyTrack] {
         let target = AnimationTarget.entity(id)
         var result = [PropertyTrack]()
-        for track in stack.joints ?? [] {
-            for (channel, curves) in [(PoseChannel.rotation, track.rotation), (.translation, track.translation), (.scale, track.scale)] {
-                if let curves { result.append(PropertyTrack(target: target, path: PoseLane.joint(track.joint, channel).path, channels: curves)) }
+        for (tracks, lane) in [(stack.joints, PoseLane.joint), (stack.bake?.joints, PoseLane.baked)] {
+            for track in tracks ?? [] {
+                for (channel, curves) in [(PoseChannel.rotation, track.rotation), (.translation, track.translation), (.scale, track.scale)] {
+                    if let curves { result.append(PropertyTrack(target: target, path: lane(track.joint, channel).path, channels: curves)) }
+                }
+                if let weight = track.weight { result.append(PropertyTrack(target: target, path: PoseLane.jointWeight(track.joint).path, channels: [weight])) }
             }
-            if let weight = track.weight { result.append(PropertyTrack(target: target, path: PoseLane.jointWeight(track.joint).path, channels: [weight])) }
         }
         for (i, layer) in (stack.layers ?? []).enumerated() {
             if let weight = layer.weight { result.append(PropertyTrack(target: target, path: PoseLane.layer(i).path, channels: [weight])) }
@@ -171,6 +179,16 @@ extension Cutscene {
             }
             joints.removeAll { $0.rotation == nil && $0.translation == nil && $0.scale == nil }
             stack.joints = joints.isEmpty ? nil : joints
+        }
+        if var bake = stack.bake {
+            for i in bake.joints.indices {
+                let name = bake.joints[i].joint
+                bake.joints[i].rotation = curves[.baked(name, .rotation)]
+                bake.joints[i].translation = curves[.baked(name, .translation)]
+                bake.joints[i].scale = curves[.baked(name, .scale)]
+            }
+            bake.joints.removeAll { $0.rotation == nil && $0.translation == nil && $0.scale == nil }
+            stack.bake = bake.joints.isEmpty ? nil : bake
         }
         for i in (stack.layers ?? []).indices { stack.layers![i].weight = curves[.layer(i)]?.first }
         for i in (stack.constraints ?? []).indices { stack.constraints![i].influence = curves[.constraint(i)]?.first }

@@ -25,11 +25,15 @@ extension PhysicsWorld {
                 for piece in fractureColliders(entity) { bodies.append(RigidBody(piece)) }
             } else {
                 let motion: RigidMotion?
-                if entity.parent == nil {
-                    motion = mechanisms.prescribed.isEmpty ? nil : mechanisms.prescribed[id]
-                    if motion != nil { quiet = false }
-                }
-                else if let root = Physics.dynamicOwner(entity, in: entities) {
+                let target = mechanisms.prescribed.isEmpty ? nil : mechanisms.prescribed[id]
+                if let target {
+                    // A keyed fixture has its own world-space endpoints, even
+                    // when a dynamic root is temporarily under key control.
+                    motion = target
+                    quiet = false
+                } else if entity.parent == nil {
+                    motion = nil
+                } else if let root = Physics.dynamicOwner(entity, in: entities) {
                     // This pose is already at the START of the dynamic
                     // step. Rewinding by its owner's velocity would lag
                     // one tick behind and miss a fast advancing fixture.
@@ -37,7 +41,10 @@ extension PhysicsWorld {
                     motion = RigidMotion()
                 } else { motion = Physics.inheritedMotion(entity, in: entities) }
                 let shape = entity.body?.shape?.needsMesh == true ? shapes?.shape(for: entity) : nil
-                var body = RigidBody(entity, prescribed: motion, shape: shape)
+                var body = RigidBody(entity, prescribed: motion, shape: shape, driven: target != nil)
+                if target != nil, let path = keyedSweeps[id] {
+                    body.follow(path, step: 0, dt: Game.timeStep / Double(settings.substeps))
+                }
                 if wet, body.material.displacesWater {
                     quiet = false
                     if rest.sleeping(id) { rest.wake(id) }

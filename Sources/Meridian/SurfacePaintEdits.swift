@@ -123,6 +123,16 @@ extension SurfacePaintCanvas {
 }
 
 extension Game {
+    /// Save As can move the same registered paint maps to another project's
+    /// texture folder. Keep the decoded textures and all their metadata.
+    package func relocatePaintMaps(_ paths: [String: String]) {
+        for (key, path) in paths {
+            guard let asset = assets.files[key] else { continue }
+            assets.files[key] = SceneAsset(kind: asset.kind, path: path, surface: asset.surface,
+                                           physicalMaterial: asset.physicalMaterial, recipe: asset.recipe)
+        }
+    }
+
     /// The asset kind each map of a paint document registers as.
     public static let paintMapKinds = ["color": "texture", "normal": "normal", "orm": "orm", "height": "height", "emission": "texture"]
 

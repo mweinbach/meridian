@@ -25,10 +25,10 @@ vertex StrandSample strandVertex(uint id [[vertex_id]], device const StrandVerte
     float3 width = yaw((b.position - a.position) * o.scale.xyz, o.offset.w, o.scale.w);
     float3 n = unit(yaw((a.normal + b.normal) * o.inverseScale.xyz, o.offset.w, o.scale.w));
     float3 tangent = unit(cross(n, width));
-    float z = dot(p, f.forward.xyz), distance = max(z, f.forward.w);
+    float z = dot(p, f.forward.xyz), distance = cameraW(max(z, f.forward.w),f);
     float2 xy = float2(dot(p, f.right.xyz), dot(p, f.up.xyz));
     float2 axis = float2(dot(tangent, f.right.xyz), dot(tangent, f.up.xyz))
-                - xy * (dot(tangent, f.forward.xyz) / distance);
+                - xy * (parallelView(f) ? 0.0f : dot(tangent, f.forward.xyz) / distance);
     float2 side = float2(-axis.y, axis.x) * rsqrt(max(dot(axis, axis), 1e-16f));
     // Hair has one texture coordinate along the fiber. Derive its sampling
     // footprint from projected arc length. Screen derivatives across a
@@ -44,8 +44,8 @@ vertex StrandSample strandVertex(uint id [[vertex_id]], device const StrandVerte
     float support = sqrt(1.0f + 1.5f * coc * coc);
     float offset = (2.0f * float(column) / float(columns - 1) - 1.0f) * (radius + support);
     float2 projected = xy / float2(f.right.w, f.up.w) + side * (2.0f * offset * distance) * f.viewport.xy;
-    float depth = f.forward.w * ((f.sun.w - z) / (f.sun.w - f.forward.w));
-    return {float4(projected, depth, z), p, n, tangent, (a.uv + b.uv) * 0.5f,
+    float depth = cameraW(f.forward.w,f) * ((f.sun.w - z) / (f.sun.w - f.forward.w));
+    return {float4(projected, depth, cameraW(z,f)), p, n, tangent, (a.uv + b.uv) * 0.5f,
             float2(offset, radius) / support, vPerPixel};
 }
 
@@ -74,7 +74,7 @@ fragment float4 \(emitters ? "strandFragmentLit" : "strandFragment")(StrandSampl
     if (f.effects.y > 0 && fiber.point.y + f.effects.x < 0) discard_fragment();
     float2 s = fiber.strip;
     float coverage = strandCDF(s.x + s.y) - strandCDF(s.x - s.y);
-    float3 v = -unit(fiber.point), n = unit(fiber.normal);
+    float3 v = -viewDirection(fiber.point,f), n = unit(fiber.normal);
     if (dot(n, v) < 0) n = -n;
     float4 factors = o.material.z > 0 ? (fiber.vPerPixel > 0
         ? orm.sample(tiled, fiber.uv, gradient2d(float2(0, fiber.vPerPixel), float2(0)))

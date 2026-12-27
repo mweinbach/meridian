@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 /// `Game.edits` edited from the edit panel: one undo step per change, and one
 /// per drag. Drags apply each change to the edit as it was when the drag began.
 extension Editor {
-    var editOperations: EditOperations { EditOperations(sequences: game.cutscenes) }
+    var editOperations: EditOperations { EditOperations(sequences: game.cutscenes, videos: game.videos) }
     var openEdit: Edit? { shots.edit.flatMap { game.edits[$0] } }
 
     func openEditNamed(_ name: String?) {
@@ -73,6 +73,10 @@ extension Editor {
     /// Add a shot to the open edit, after the picked clip or at `index`; with no edit open, start one.
     func appendClip(_ reference: ShotReference, at index: Int? = nil) {
         guard let clip = clip(for: reference) else { return }
+        appendPicture(clip, at: index)
+    }
+
+    func appendPicture(_ clip: EditClip, at index: Int? = nil) {
         shots.showingEdit = true
         guard shots.edit != nil, openEdit != nil else {
             var n = game.edits.count + 1
@@ -429,7 +433,7 @@ extension Editor {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             let conform = EditConform(title: name, fps: cut.fps ?? 24, handles: cut.handles ?? 0)
-            if otio { try EditExport.otio(cut, sequences: game.cutscenes, conform: conform).write(to: url) }
+            if otio { try EditExport.otio(cut, game: game, assetRoot: root, conform: conform).write(to: url) }
             else { try EditExport.edl(cut, sequences: game.cutscenes, conform: conform).write(to: url, atomically: true, encoding: .utf8) }
         } catch { report(error) }
     }

@@ -630,14 +630,21 @@ public struct CompositeStack: Codable, Equatable, Sendable {
     public var enabled: Bool?
     public var transform: DisplayTransform?
     public var exposure: Float?
+    /// Optional high-fidelity primary guides for live and offline masks.
+    public var passPolicy: PassPolicy?
+    public var passSamples: Int?
     public var layers: [CompositeLayer]
+    public var graph: CompositeGraph?
 
     public init(enabled: Bool? = nil, transform: DisplayTransform? = nil, exposure: Float? = nil,
-                layers: [CompositeLayer] = []) {
+                passPolicy: PassPolicy? = nil, passSamples: Int? = nil, layers: [CompositeLayer] = [], graph: CompositeGraph? = nil) {
         self.enabled = enabled
         self.transform = transform
         self.exposure = exposure
+        self.passPolicy = passPolicy
+        self.passSamples = passSamples
         self.layers = layers
+        self.graph = graph
     }
 
     public var isEnabled: Bool { enabled != false }
@@ -647,14 +654,23 @@ public struct CompositeStack: Codable, Equatable, Sendable {
     /// Auxiliary render passes needed by the enabled, nonzero-opacity layers of this stack.
     public var requiredPasses: Set<RenderPass> {
         guard isEnabled else { return [] }
-        return layers.reduce(into: Set<RenderPass>()) { $0.formUnion($1.requiredPasses) }
+        let nodes = graph?.activeNodes ?? []
+        var passes = Set<RenderPass>()
+        if graph == nil || nodes.contains(where: { $0.kind == .stack }) {
+            for layer in layers { passes.formUnion(layer.requiredPasses) }
+        }
+        for node in nodes { passes.formUnion(node.requiredPasses) }
+        return passes
     }
 
     /// Every unique `.cube` LUT path referenced by enabled layers, in first-seen order.
     public func lutPaths(includeDisabled: Bool = false) -> [String] {
         var seen = Set<String>()
         var result = [String]()
-        for layer in layers where includeDisabled || (isEnabled && layer.isEnabled && layer.effectiveOpacity > 0) {
+        let nodes = includeDisabled ? graph?.nodes ?? [] : graph?.activeNodes ?? []
+        let useStack = includeDisabled || graph == nil || nodes.contains { $0.kind == .stack }
+        let referenced = (useStack ? layers : []) + nodes.compactMap(\.layer)
+        for layer in referenced where includeDisabled || (isEnabled && layer.isEnabled && layer.effectiveOpacity > 0) {
             if case .lut3d(let lut) = layer.kind, seen.insert(lut.path).inserted {
                 result.append(lut.path)
             }
@@ -664,7 +680,7 @@ public struct CompositeStack: Codable, Equatable, Sendable {
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: AnyCodingKey.self)
-        try container.rejectUnknown(["enabled", "transform", "exposure", "layers"], context: "grade")
+        try container.rejectUnknown(["enabled", "transform", "exposure", "passPolicy", "passSamples", "layers", "graph"], context: "grade")
         enabled = try container.decodeIfPresent(Bool.self, forKey: AnyCodingKey("enabled"))
         if let rawTransform = try container.decodeIfPresent(String.self, forKey: AnyCodingKey("transform")) {
             guard let parsed = DisplayTransform(rawValue: rawTransform) else {
@@ -674,7 +690,10 @@ public struct CompositeStack: Codable, Equatable, Sendable {
             transform = parsed
         }
         exposure = try container.decodeIfPresent(Float.self, forKey: AnyCodingKey("exposure"))
+        passPolicy = try container.decodeIfPresent(PassPolicy.self, forKey: AnyCodingKey("passPolicy"))
+        passSamples = try container.decodeIfPresent(Int.self, forKey: AnyCodingKey("passSamples"))
         layers = try container.decodeIfPresent([CompositeLayer].self, forKey: AnyCodingKey("layers")) ?? []
+        graph = try container.decodeIfPresent(CompositeGraph.self, forKey: AnyCodingKey("graph"))
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -682,12 +701,18 @@ public struct CompositeStack: Codable, Equatable, Sendable {
         try container.encodeIfPresent(enabled, forKey: AnyCodingKey("enabled"))
         try container.encodeIfPresent(transform, forKey: AnyCodingKey("transform"))
         try container.encodeIfPresent(exposure, forKey: AnyCodingKey("exposure"))
+        try container.encodeIfPresent(passPolicy, forKey: AnyCodingKey("passPolicy"))
+        try container.encodeIfPresent(passSamples, forKey: AnyCodingKey("passSamples"))
         try container.encode(layers, forKey: AnyCodingKey("layers"))
+        try container.encodeIfPresent(graph, forKey: AnyCodingKey("graph"))
     }
 
     public func validate() throws {
         if let exposure {
             try CompositeValidation.finite(exposure, in: Self.exposureRange, field: "exposure")
+        }
+        if let passSamples, !(1...256).contains(passSamples) {
+            throw CompositeError("grade.passSamples must be 1...256")
         }
         guard layers.count <= Self.maximumLayers else {
             throw CompositeError("layers: has \(layers.count) layers; allowed 0...\(Self.maximumLayers)")
@@ -695,6 +720,7 @@ public struct CompositeStack: Codable, Equatable, Sendable {
         for (i, layer) in layers.enumerated() {
             try layer.validate(index: i)
         }
+        try graph?.validate()
     }
 }
 
@@ -706,7 +732,7 @@ enum CompositeValidation {
     }
 }
 
-private struct AnyCodingKey: CodingKey {
+struct AnyCodingKey: CodingKey {
     let stringValue: String
     var intValue: Int? { nil }
     init(_ string: String) { stringValue = string }
@@ -714,7 +740,7 @@ private struct AnyCodingKey: CodingKey {
     init?(intValue: Int) { nil }
 }
 
-private extension KeyedDecodingContainer where Key == AnyCodingKey {
+extension KeyedDecodingContainer where Key == AnyCodingKey {
     func rejectUnknown(_ allowed: Set<String>, context: String) throws {
         for key in allKeys.sorted(by: { $0.stringValue < $1.stringValue }) where !allowed.contains(key.stringValue) {
             let valid = allowed.sorted().joined(separator: ", ")

@@ -126,6 +126,10 @@ extension Game {
         }
         var commonSteps = 1
         for entry in entries { commonSteps = max(commonSteps, entry.frame.substeps) }
+        if let simulationQuality {
+            let count = entries.reduce(0) { $0 + $1.state.points.count }
+            commonSteps = simulationQuality.deformableSteps(commonSteps, particles: count)
+        }
         var frames = entries.map(\.frame)
         var solvers = entries.map { entry in
             DeformableSolver(entry.rig, entry.settings, state: entry.state,
@@ -195,7 +199,8 @@ extension Game {
         var frame = DeformableFrame()
         frame.gravity = D3(0, -physics.gravity * (settings.gravity ?? 1), 0)
         frame.airDensity = physics.airDensity
-        frame.substeps = settings.resolvedSubsteps
+        frame.substeps = simulationQuality?.deformableSteps(settings.resolvedSubsteps, particles: state.points.count)
+            ?? settings.resolvedSubsteps
         var low = state.points[0], high = low, fastest = 0.0
         for (p, v) in zip(state.points, state.velocities) {
             low = pointwiseMin(low, p)
@@ -250,7 +255,8 @@ extension Game {
             for (a, b) in zip(held, held.dropFirst()) {
                 if !torn.isEmpty && (a.particle..<b.particle).contains(where: torn.contains) { continue }
                 frame.spans.append((a.particle, b.particle, Double(b.particle - a.particle) * rig.spacing))
-                if case .pin = a.end, case .pin = b.end { continue }
+                // Two fixed ends can still carry a dynamic pulley. An
+                // unsupported pin-to-pin span has zero effective mass.
                 for end in [a.end, b.end] {
                     if case .attachment(let k) = end { frame.attachments[k].carried = true }
                 }
@@ -262,7 +268,7 @@ extension Game {
         let dt = Self.timeStep
         let reach = D3(repeating: settings.resolvedThickness + (fastest.squareRoot() + frame.gravity.norm * dt) * dt + 0.01)
         var near = [Entity]()
-        collisionIndex.visit(self, low: low - reach, high: high + reach) { entity in
+        collisionIndex.visit(self, low: low - reach, high: high + reach, sweep: dt) { entity in
             if entity.id != world.id && entity.body?.kind != .trigger { near.append(entity) }
         }
         near.sort { $0.id < $1.id }
