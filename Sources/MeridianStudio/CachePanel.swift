@@ -40,6 +40,9 @@ struct CachePanel: View {
                 }
             }.font(.system(size: 11))
             actions(state)
+            if let plan = caches.timelines[editor.sequenceName] {
+                SolverTracks(plan: plan, state: state)
+            }
             Divider()
             Picker("Precision", selection: $caches.floatBits) {
                 Text("Lossless").tag(Int?.none)
@@ -54,7 +57,7 @@ struct CachePanel: View {
                 .help("Session only. A sequence plays from its lossless, scene-quality cache when it starts at its first tick and matches.")
         }.padding(14).frame(width: 360).background(Ink.surface).foregroundStyle(Ink.text).font(.system(size: 12))
             .toggleStyle(.checkbox).preferredColorScheme(.dark)
-            .task { await caches.refresh(editor) }
+            .task { await caches.refresh(editor, recheck: true) }
     }
 
     @ViewBuilder private func actions(_ state: CacheLaneState) -> some View {
@@ -134,6 +137,55 @@ struct CacheQualityFields: View {
                 Text("Scene's").foregroundStyle(Ink.muted)
             }
         }
+    }
+}
+/// All lanes own the same tick. Only a completed file may feed the viewport.
+private struct SolverTracks: View {
+    let plan: SimulationTimeline
+    let state: CacheLaneState
+
+    var body: some View {
+        let done = state.kind == .baking ? state.frames : plan.reusable
+        let count = state.kind == .baking ? state.needed : plan.target
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text("Simulation · 60 Hz").fontWeight(.semibold)
+                Spacer()
+                Text("Ticks 0–\(count - 1)").monospacedDigit()
+            }
+            ForEach(plan.tracks, id: \.name) { track in
+                HStack(spacing: 6) {
+                    Text(track.name).frame(width: 78, alignment: .leading)
+                    ProgressView(value: Double(min(count, done)), total: Double(count))
+                        .tint(state.kind == .stale ? Ink.mint : state.tint)
+                    Text(done == 0 ? "—" : "0–\(min(count, done) - 1)")
+                        .monospacedDigit().frame(minWidth: 56, alignment: .trailing)
+                }.help(track.entities.joined(separator: ", "))
+            }
+            if state.kind != .baking {
+                Text(plan.explanation).foregroundStyle(state.tint).fixedSize(horizontal: false, vertical: true)
+            }
+            Text("\(size(plan.decodedFrameBytes)) decoded per frame · ~\(size(plan.estimatedBytes)) on disk")
+                .foregroundStyle(Ink.muted).help("Estimate from this file's mean frame size, or raw starting columns before the first bake")
+            if plan.smokeSolverBytes > 0 {
+                Text("\(size(plan.smokeSolverBytes)) for smoke solver grids").foregroundStyle(Ink.muted)
+            }
+            DisclosureGroup("Inputs and coupled solvers") {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(plan.tracks, id: \.name) { track in
+                            Text(track.name + " · " + track.entities.joined(separator: ", ")).fontWeight(.medium)
+                            Text((["Scene", "sequence", "quality"] + track.inputs).joined(separator: " · "))
+                                .foregroundStyle(Ink.muted)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                }.frame(height: 105)
+            }
+        }.font(.system(size: 11))
+    }
+
+    private func size(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 }
 #endif

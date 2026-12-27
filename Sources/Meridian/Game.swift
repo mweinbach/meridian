@@ -1792,7 +1792,7 @@ public final class Game {
         let garmentMotion: [String: GarmentMotion]?
         let liquidStates: [String: LiquidState]?
         let basinStates: [String: BasinState]?
-        let cutscenes: [String: Cutscene]?
+        var cutscenes: [String: Cutscene]?
         let playback: CutscenePlayback?
         let footstepSounds: [String: [String]]?
         let soundEvents: [SoundEvent]?

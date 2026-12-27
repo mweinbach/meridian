@@ -16,6 +16,9 @@ public struct SimulationCacheManifest: Codable, Equatable, Sendable {
     public var sections: [String: String]
     /// Absent on presentation-only and pre-event caches.
     var gameplayStart: String?
+    /// Content of referenced geometry and exact starting grids, independent of sequence keys.
+    /// Legacy files can still be presented, but cannot seed an edited sequence.
+    var continuationKey: String? = nil
 }
 
 /// The file. A 24-byte header and the manifest come first; then one chunk
@@ -98,6 +101,9 @@ enum SimulationCacheFile {
 
 /// Time spent baking, kept across resumed sessions.
 public struct SimulationBakeStats: Codable, Equatable, Sendable {
+    /// The next footstep avoids repeating the previous choice. The live mixer
+    /// and event history remain host-owned. Missing on old and torn indexes.
+    var lastFootfall: Footfall?
     public var seconds: Double = 0
     public var sessions: Int = 0
     public init() {}
