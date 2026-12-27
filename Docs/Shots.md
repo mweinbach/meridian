@@ -91,6 +91,10 @@ A render of one shot can include handles: extra ticks before and after the shot 
 
 ## Camera moves
 
+To match a surveyed set to a film frame, see [Match a plate](CameraCalibration.md). The same measurements work in Studio, Swift and the solveCamera agent command.
+
+Director keys also accept an optional `roll` in radians. Zero is level. Smooth and linear keys take the short arc across ±π. A cut holds the earlier bank. For a full turn use a bank move, which writes intermediate angles. In Studio, edit the roll on the director key, or use the roll channel of a camera entity. The shot inspector's **Camera trim** applies `cameraOffset` in the moving eye's right, up and back axes in metres, followed by `rollOffset` in radians. This lets two shots share one rig without changing each other's framing.
+
 `cameraMove` bakes a move into ordinary property-track keys between `from` and `to`. The keys replace keys on the same paths in that range and leave the rest alone. Afterwards the move is ordinary animation: retime it, edit a key, or bake it for export.
 
 The move keys the camera entity in `camera`. A parented camera is keyed in its parent's space, so the path is right in the world even while the parent moves; roll is keyed when the parent's motion turns the view. Without one, it keys the camera of the shot at `from`, or the sequence camera (`target: "camera"`). The starting pose comes from playing a copy of the sequence, so moves layer on top of existing animation.
@@ -99,13 +103,23 @@ The move keys the camera entity in `camera`. A parented camera is keyed in its p
 | --- | --- | --- |
 | `dolly` | `distance` metres along the view (negative pulls back) | `position` |
 | `crane` | `height` metres up, optional `target` to keep framed | `position` (and `yaw`, `pitch` with a target) |
+| `rail` | `rail` with three world `[x,y,z]` points in metres for the first handle, second handle and end of a cubic Bézier. Starts at the posed eye. Optional `target` and `offset` | `position` and optional aim |
+| `bank` | `degrees` added around the optical axis | `roll` |
 | `orbit` | `target`, `degrees` counter-clockwise from above | `position`, `yaw`, `pitch` |
 | `lookAt` | `target`, optional `offset`, `damping` seconds | `yaw`, `pitch` |
 | `follow` | `target`, optional `offset` (default: keep the current offset), `damping` seconds | `position`, `yaw`, `pitch` |
 | `shake` | `amplitude` degrees, `frequency` Hz (default 2), `seed` (default 1) | `yaw`, `pitch` |
 | `focusPull` | `target` | `camera.focusDistance` or `lens.focusDistance` |
 
-Moves ease in and out (`"easing": "linear"` for constant speed) and key every 4 ticks with automatic Bézier handles (`step` changes the spacing). Shake keys every 2 ticks with linear segments. Its noise comes from the seed alone, so the same seed always shakes the same way. A focus pull racks from the current focus to the subject in diopters over the first 12 ticks, then holds the subject. A camera whose `focusTarget` already drives focus cannot be pulled.
+Moves ease in and out. Linear easing advances the path parameter uniformly. Keys default to four ticks apart. Shake samples every two ticks, or every tick above 7.5 Hz. Its optional `rollAmplitude` adds a third seeded noise channel in degrees. Seed, absolute tick and frequency determine the noise. Keep `step × frequency ≤ 30` at 60 Hz. On a moving joint use step 1 to match the pose at each tick. The keys store parent-local rest-space offsets after undoing that tick's joint motion. Set **Parent** and **Joint** in the inspector and use lock to view or **Camera move**. Start here and End here limit the replaced keys. The active shot's camera component, joint and scale survive the bake.
+
+A focus pull racks in diopters over the first 12 ticks and then holds the plane through the target plus its world offset. For an attached camera, set an f-stop, choose distance focus and clear fixed shot focus overrides. Continuous target focus also supports a world offset. Framing guides include a centred 9:16 extraction inside the delivery frame. `shotReport.optics` gives the posed gate and focal length in millimetres, bank and field of view in radians, focus in metres and clipping planes. Pinhole cameras keep their physical gate without acquiring blur. Parallel cameras report vertical span instead of focal length.
+
+```json
+{"op":"cameraMove","sequence":"Last shift","camera":"Mane cam","kind":"rail","rail":[[1,2,4],[3,2,2],[3,1,1]],"from":144,"to":239,"target":"Copper mane","offset":[0,0.25,0]}
+{"op":"cameraMove","sequence":"Last shift","camera":"Mane cam","kind":"bank","from":144,"to":239,"degrees":-12}
+{"op":"cameraMove","sequence":"Last shift","camera":"Mane cam","kind":"shake","from":144,"to":239,"amplitude":0.4,"rollAmplitude":0.1,"frequency":3,"seed":12}
+```
 
 ```json
 {"op":"cameraMove","sequence":"Last shift","kind":"dolly","camera":"Mane cam","from":144,"to":299,"distance":1.2}
@@ -332,7 +346,8 @@ Then import `.meridian/shots/cut-a.otio` with `renders/{shot}/{shot}.####.exr` m
 | --- | --- |
 | `put` with `camera` | Add, change or remove (`null`) a camera component. |
 | `shot` | Set, replace or remove one shot of a sequence. |
-| `cameraMove` | Bake a dolly, crane, orbit, look-at, follow, shake or focus pull into tracks. |
+| `cameraMove` | Bake a dolly, crane, rail, orbit, bank, look-at, follow, shake or focus pull into tracks. |
+| `solveCamera` | [Fit a perspective plate](CameraCalibration.md), inspect errors in pixels and optionally key the shot's camera. |
 | `frameShot` | Place a camera so entities fill part of the frame; optionally apply it. |
 | `shotReport` | Entities in frame by coverage, and depth of field at subjects. |
 | `edit` | Set or remove a named edit. |

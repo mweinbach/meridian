@@ -9,6 +9,9 @@ public struct Shot: Codable, Equatable, Sendable {
     public var start, end: Int
     /// Camera entity. Nil keeps the sequence's camera keys and camera tracks.
     public var camera: String?
+    /// Trim a shared rig for this cut. Metres along its right, up and back axes, then bank in radians.
+    public var cameraOffset: D3?
+    public var rollOffset: Float?
     /// Environment preset used as the base look, under sky keys and tracks.
     public var environment: String?
     /// Display exposure in stops, added to the output's own exposure.
@@ -55,11 +58,35 @@ public struct Shot: Codable, Equatable, Sendable {
         return (hide ?? []).map { toggle($0, 1) } + (show ?? []).map { toggle($0, 0) }
     }
 
-    /// Apply the lens override to the shot's view.
+    /// Apply framing after motion and before the lens override. Preserve the focus
+    /// plane when the camera moves along its optical axis.
     func adjust(_ eye: inout Camera) {
+        if let offset = cameraOffset {
+            eye.position += displacement(offset, in: eye)
+            if let distance = eye.lens?.focusDistance {
+                eye.lens?.focusDistance = min(1e9, max(0.01, distance + Float(offset.z)))
+            }
+        }
+        if let rollOffset { eye.roll = (eye.roll ?? 0) + rollOffset }
         guard var lens else { return }
         if lens.focusDistance == nil { lens.focusDistance = eye.lens?.focusDistance }
+        if lens.sensorHeightMM == nil { lens.sensorHeightMM = eye.lens?.sensorHeightMM ?? eye.pinholeSensorHeightMM }
+        eye.pinholeSensorHeightMM = nil
         eye.lens = lens
+    }
+
+    /// Convert a composed viewport pose back to the shared camera's frame.
+    /// Undo the bank first since the trim is specified before that turn.
+    public func untrimmedPose(_ view: Camera) -> Camera {
+        var eye = view
+        if let rollOffset { eye.roll = (eye.roll ?? 0) - rollOffset }
+        if let cameraOffset { eye.position -= displacement(cameraOffset, in: eye) }
+        return eye
+    }
+
+    private func displacement(_ offset: D3, in eye: Camera) -> D3 {
+        let side = D3(eye.right) * offset.x + D3(eye.up) * offset.y
+        return side - D3(eye.forward) * offset.z
     }
 
     /// The base environment for the shot. The world keeps its ocean, lights
@@ -126,6 +153,9 @@ extension Cutscene {
                 do { try grade.validate() } catch let error as CompositeError { throw fail("\(label) grade: \(error.message)") }
             }
             guard shot.lens?.isValid != false else { throw fail("\(label) has an invalid lens") }
+            guard (shot.cameraOffset ?? .zero).norm <= 1e6, abs(shot.rollOffset ?? 0) <= 1e6 else {
+                throw fail("\(label) needs a finite cameraOffset and rollOffset within 1e6 metres and radians")
+            }
             guard (0.1...1000).contains(shot.shadowRadius ?? 60) else { throw fail("\(label) shadowRadius must be 0.1...1000 m") }
             let hidden = shot.hide ?? [], shown = shot.show ?? []
             guard hidden.count <= 256, shown.count <= 256, Set(hidden).count == hidden.count, Set(shown).count == shown.count,

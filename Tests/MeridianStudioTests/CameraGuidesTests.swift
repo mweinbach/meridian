@@ -5,6 +5,17 @@ import Meridian
 
 /// Window-independent geometry behind the viewport's camera drawing and picking.
 final class CameraGuidesTests: XCTestCase {
+    func testPortraitCropStaysInsideTheDeliveryFrame() {
+        for aspect in [2.39, 16.0 / 9, 0.42] {
+            let frame = CameraGuides.frame(in: CGSize(width: 1280, height: 720), aspect: aspect)
+            let crop = CameraGuides.portraitCrop(frame)
+            XCTAssertEqual(crop.midX, frame.midX, accuracy: 1e-6)
+            XCTAssertEqual(crop.midY, frame.midY, accuracy: 1e-6)
+            XCTAssertEqual(crop.width / crop.height, 9.0 / 16, accuracy: 1e-6)
+            XCTAssertLessThanOrEqual(crop.width, frame.width + 1e-6)
+            XCTAssertLessThanOrEqual(crop.height, frame.height + 1e-6)
+        }
+    }
     func testOutputFrameFitsTheTighterSideWithAPassepartout() {
         let wide = CameraGuides.frame(in: CGSize(width: 1000, height: 400), aspect: 16.0 / 9, margin: 0.05)
         XCTAssertEqual(wide.height, 360, accuracy: 1e-6, "a wide view is limited by its height")

@@ -23,7 +23,7 @@ struct USDCameraCurves {
     static let tenthsOfAMetre: Float = 0.01
 
     mutating func add(_ eye: Camera, time: Int, placement: Bool) {
-        let gate = units ? (eye.lens?.sensorHeightMM ?? CameraRig.defaultSensorHeightMM) : 24
+        let gate = units ? eye.gateHeightMM : 24
         let scale = units ? Self.tenthsOfAMetre : 1
         clipping.add(time, [Double(eye.near), Double(eye.far)])
         focal.add(time, [Double(gate * 0.5 / tanf(eye.fovY * 0.5) * scale)])

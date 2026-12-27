@@ -192,6 +192,8 @@ public enum AnimationRegistry {
         PropertyAccess(AnimatableProperty("aim", .vector, -1e13...1e13, "world point to look at, applied after position"),
                        read: { ($0.position + D3($0.forward) * Double($0.lens?.focusDistance ?? 5)).channels },
                        write: { $0.aim(at: D3(channels: $1), autofocus: false) }),
+        scalar("pinholeSensorHeightMM", 1...70, "vertical gate metadata in mm, keeping a pinhole",
+               { $0.pinholeSensorHeightMM ?? CameraRig.defaultSensorHeightMM }) { $0.pinholeSensorHeightMM = $1 },
         scalar("lens.fStop", 0.7...64, "aperture; adds a lens if absent", { $0.lens?.fStop }) {
             if $0.lens == nil { $0.lens = CameraLens(fStop: $1) } else { $0.lens?.fStop = $1 }
         },

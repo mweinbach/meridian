@@ -5,31 +5,36 @@ import Foundation
 public struct CameraKey: Codable, Equatable, Sendable, TimelineKey {
     public var tick: Int
     public var position: D3
-    public var yaw, pitch, fovY: Float?
+    public var yaw, pitch, roll, fovY: Float?
     public var orthographicHeight: Float?
     public var anchor, target: String?
     public var aimOffset: D3?
     public var lens: CameraLens?
+    public var pinholeSensorHeightMM: Float?
     public var interpolation: Interpolation?
 
     public init(tick: Int, position: D3, yaw: Float = 0, pitch: Float = 0, fovY: Float = 1.05,
-                anchor: String? = nil, target: String? = nil, aimOffset: D3? = nil,
-                interpolation: Interpolation = .linear, lens: CameraLens? = nil, orthographicHeight: Float? = nil) {
+                roll: Float? = nil, anchor: String? = nil, target: String? = nil, aimOffset: D3? = nil,
+                interpolation: Interpolation = .linear, lens: CameraLens? = nil, orthographicHeight: Float? = nil,
+                pinholeSensorHeightMM: Float? = nil) {
         self.tick = tick
         self.position = position
         self.yaw = yaw
         self.pitch = pitch
+        self.roll = roll
         self.fovY = fovY
         self.orthographicHeight = orthographicHeight
         self.anchor = anchor
         self.target = target
         self.aimOffset = aimOffset
         self.lens = lens
+        self.pinholeSensorHeightMM = pinholeSensorHeightMM
         self.interpolation = interpolation
     }
 
     var isValid: Bool {
         Camera(position: position, yaw: yaw ?? 0, pitch: pitch ?? 0, fovY: fovY ?? 1.05, orthographicHeight: orthographicHeight).isValid
+            && (1...70).contains(pinholeSensorHeightMM ?? 24) && roll?.isFinite != false
             && aimOffset?.inWorld != false && (target != nil || aimOffset == nil) && lens?.isValid != false
     }
 
@@ -41,7 +46,8 @@ public struct CameraKey: Codable, Equatable, Sendable, TimelineKey {
         result.fovY = fovY ?? game.camera.fovY
         result.orthographicHeight = orthographicHeight
         result.lens = lens
-        result.roll = nil
+        result.pinholeSensorHeightMM = pinholeSensorHeightMM
+        result.roll = roll
         if let anchor, let parent = game.presentedEntity(anchor) {
             let p = parent.position + Basis(parent).rotate(position)
             result.position = p.inWorld ? p : parent.position

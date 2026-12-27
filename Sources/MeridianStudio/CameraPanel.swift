@@ -71,13 +71,17 @@ struct CameraPanel: View {
             guard let gate = CameraGuides.gates.first(where: { $0.name == name }) else { return }
             editor.updateRig(id, label: "Set gate") { $0.sensorHeightMM = gate.heightMM == CameraRig.defaultSensorHeightMM ? nil : gate.heightMM }
         }
+        number("Gate height · mm", Double(rig.gate)) { value in
+            editor.updateRig(id) { $0.sensorHeightMM = Float(value) }
+        }.keyable(editor, .entity(id), "camera.sensorHeightMM")
         number("f-stop (0 = pinhole)", Double(rig.fStop ?? 0)) { v in editor.updateRig(id) { $0.fStop = v <= 0 ? nil : Float(v) } }
             .keyable(editor, .entity(id), "camera.fStop")
         HStack(spacing: 4) {
             choice("Focus on", value: rig.focusTarget, options: editor.game.entities.keys.filter { $0 != id }.sorted(), fallback: "Distance") { target in
                 editor.updateRig(id, label: target.map { "Focus \(id) on \($0)" } ?? "Focus \(id) by distance") {
                     $0.focusTarget = target
-                    if target != nil { $0.focusDistance = nil } else if $0.focusDistance == nil { $0.focusDistance = 5 }
+                    if target != nil { $0.focusDistance = nil }
+                    else { $0.focusOffset = nil; $0.focusDistance = $0.focusDistance ?? 5 }
                 }
             }
             GlyphButton("scope", "Pick the focus target in the viewport", active: editor.shots.pickingFocus == id) {
@@ -85,7 +89,15 @@ struct CameraPanel: View {
                 editor.focusViewport()
             }
         }
-        if rig.focusTarget == nil {
+        if rig.focusTarget != nil {
+            vector("Focus offset · m", rig.focusOffset ?? .zero) { axis, value in
+                editor.updateRig(id) { rig in
+                    var offset = rig.focusOffset ?? .zero
+                    offset[axis] = value
+                    rig.focusOffset = offset == .zero ? nil : offset
+                }
+            }
+        } else {
             number("Focus · m", Double(rig.focusDistance ?? 0)) { v in editor.updateRig(id) { $0.focusDistance = v <= 0 ? nil : Float(v) } }
                 .keyable(editor, .entity(id), "camera.focusDistance")
         }
@@ -135,6 +147,7 @@ struct GuidesPanel: View {
             Toggle("Golden ratio", isOn: $editor.shots.guides.composition.goldenRatio)
             Toggle("Center cross", isOn: $editor.shots.guides.composition.centerCross)
             Toggle("Diagonals", isOn: $editor.shots.guides.composition.diagonal)
+            Toggle("9:16 crop", isOn: $editor.shots.guides.composition.portraitCrop)
             Toggle("Lens readout", isOn: $editor.shots.guides.focus)
         }
     }

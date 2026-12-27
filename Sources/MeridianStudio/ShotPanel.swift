@@ -125,6 +125,20 @@ private struct ShotDetail: View {
                 }
             }
             number("End · f", rate.frame(Double(shot.end))) { v in editor.retimeShot(name, start: shot.start, end: Int(rate.tick(frame: v.rounded()))) }
+            DisclosureGroup("Camera trim") {
+                ForEach(0..<3, id: \.self) { axis in
+                    number(["Right · m", "Up · m", "Back · m"][axis], (shot.cameraOffset ?? .zero)[axis]) { v in
+                        editor.updateShot(name, label: "Reframe \(name)") { take in
+                            var offset = take.cameraOffset ?? .zero
+                            offset[axis] = v
+                            take.cameraOffset = offset == .zero ? nil : offset
+                        }
+                    }
+                }
+                number("Roll · °", Double(shot.rollOffset ?? 0) * 180 / .pi) { v in
+                    editor.updateShot(name, label: "Bank \(name)") { $0.rollOffset = v == 0 ? nil : Float(v * .pi / 180) }
+                }
+            }
             number("Exposure · EV", Double(shot.exposure ?? 0)) { v in editor.updateShot(name, label: "Exposure of \(name)") { $0.exposure = v == 0 ? nil : Float(v) } }
             choice("Look", value: shot.environment, options: editor.game.environmentPresets.keys.sorted(), fallback: "World") { look in
                 editor.updateShot(name, label: "Look of \(name)") { $0.environment = look }

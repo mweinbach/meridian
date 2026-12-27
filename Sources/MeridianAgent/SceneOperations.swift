@@ -104,9 +104,10 @@ extension Catalog {
         "wireRadius": "optional visible connection radius in meters", "wireColor": "linear RGB for the connection"
     ])
     static let cameraKey = Operation("Director camera key.", required: ["tick", "position"], [
+        "pinholeSensorHeightMM": "physical gate metadata in mm for a camera without an aperture",
         "tick": "60 Hz time from the start", "position": "world position or local offset in meters from anchor",
         "orthographicHeight": "vertical span in metres for parallel projection",
-        "yaw": "radians", "pitch": "radians", "fovY": "vertical field of view in radians",
+        "yaw": "radians", "pitch": "radians", "roll": "bank in radians, shortest arc", "fovY": "vertical field of view in radians",
         "anchor": "entity to follow", "target": "look at this entity", "aimOffset": "world offset from target",
         "interpolation": "outgoing segment, default linear", "lens": "thin lens or omit for a pinhole"
     ])

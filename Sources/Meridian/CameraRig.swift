@@ -128,6 +128,7 @@ extension Game {
                          pitch: Float(asin(min(1, max(-1, forward.y)))), fovY: rig.verticalFieldOfView,
                          near: rig.near ?? camera.near, far: rig.far ?? camera.far, orthographicHeight: rig.orthographicHeight)
         eye.roll = Camera.roll(of: basis, level: eye)
+        if rig.fStop == nil && !eye.isOrthographic { eye.pinholeSensorHeightMM = rig.sensorHeightMM }
         if let fStop = rig.fStop {
             var focus = rig.focusDistance ?? 5
             if let id = rig.focusTarget, let subject = presentedEntity(id) {
