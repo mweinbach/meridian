@@ -11,11 +11,13 @@ public struct PlayerAvatar: Codable, Equatable, Sendable {
     /// Adapt both animated legs to local ground. Each foot must name an
     /// ankle joint below a knee and thigh on the same character rig.
     public var groundFeet: Bool?
+    /// Optional gameplay graph. Omit for the original idle/walk/run driver.
+    public var locomotion: LocomotionGraph?
 
     public init(entity: String, idle: String, walk: String, run: String? = nil, air: String? = nil,
                 leftFoot: String? = nil, rightFoot: String? = nil,
                 walkStride: Float = 1.36, runStride: Float = 2.68, yawOffset: Float = .pi,
-                groundFeet: Bool? = nil) {
+                groundFeet: Bool? = nil, locomotion: LocomotionGraph? = nil) {
         self.entity = entity
         self.idle = idle
         self.walk = walk
@@ -27,6 +29,7 @@ public struct PlayerAvatar: Codable, Equatable, Sendable {
         self.runStride = runStride
         self.yawOffset = yawOffset
         self.groundFeet = groundFeet
+        self.locomotion = locomotion
     }
 
     func validate(_ actor: Entity?, assets: Assets) throws {
@@ -57,6 +60,7 @@ public struct PlayerAvatar: Codable, Equatable, Sendable {
         if groundFeet == true && !model.canGroundFeet(left: leftFoot, right: rightFoot) {
             throw fail("avatar groundFeet needs leftFoot and rightFoot, each an ankle below a knee and a thigh of \(actor.mesh)")
         }
+        try locomotion?.validate(on: model)
     }
 
     private static func list(_ names: [String]) -> String {
@@ -90,8 +94,11 @@ extension Game {
             }
             try value.validateHierarchy(entities, assets: assets)
         }
-        if avatar?.entity != value?.entity { invalidateOcean() }
-        else if avatar != value { invalidateOceanFrame() }
+        if avatar != value {
+            locomotionPlayer = try Self.makeLocomotion(value, in: entities, assets: assets)
+            if avatar?.entity != value?.entity { invalidateOcean() }
+            else { invalidateOceanFrame() }
+        }
         avatar = value
         footPoseCache = nil
     }
@@ -122,7 +129,9 @@ extension Game {
             return ClipSample(clip: clip, time: phase * duration, loop: true)
         }
         let pose: PoseSample
-        if !player.grounded && !player.swimming, let air = avatar.air {
+        if let locomotionPlayer {
+            pose = locomotionPlayer.sample
+        } else if !player.grounded && !player.swimming, let air = avatar.air {
             pose = PoseSample(current: ClipSample(clip: air, time: seconds, loop: true))
         } else if effort < 0.002 {
             pose = PoseSample(current: idle)

@@ -214,7 +214,7 @@ public final class Game {
 
     public internal(set) var assetLinks: [String: AssetLink] = [:]
     private var remainder = 0.0
-    private var levelStart: (state: Snapshot, library: Assets)?
+    private var levelStart: (state: Snapshot, library: Assets, motion: LocomotionPlayer?)?
     private var moving = Set<String>()
     private var renderOrder: [String]? { didSet { if renderOrder == nil { worldPager = nil } } }
     private var colliderIDs: [String]?
@@ -403,6 +403,7 @@ public final class Game {
     }
     public private(set) var player: CharacterController?
     public internal(set) var avatar: PlayerAvatar?
+    public internal(set) var locomotionPlayer: LocomotionPlayer?
     var footPoseCache: FootPoseCache?
     /// Active dependencies only. Camera evaluation may reenter with a fresh clock.
     var resolvingPoseTargets = Set<PoseDependency>()
@@ -519,6 +520,7 @@ public final class Game {
             player = CharacterController(mode: mode, feet: D3(p.x, y, p.z))
         }
         if spawn, let avatar, let actor = entities[avatar.entity] { player?.face(actor.yaw - avatar.yawOffset) }
+        if spawn { locomotionPlayer?.restart() }
         updatePlayer(Input(), dt: 0)
         recordMissionStart()
     }
@@ -585,7 +587,15 @@ public final class Game {
                        strideLengths: avatar.map { V2($0.walkStride, $0.run == nil ? $0.walkStride : $0.runStride) },
                        physics: physics, current: flow)
         if !pushable.isEmpty, let player, player.grounded { pushBodies(pushable, from: player, input: input) }
-        if dt > 0 { recordFootfall(from: previous, input: input, carry: carry) }
+        if dt > 0 {
+            if var motion = locomotionPlayer, let current = player {
+                motion.advance(from: previous, to: current, carry: carry, moving: input.move.x != 0 || input.move.z != 0)
+                updateLocomotionPlant(&motion, player: current, carry: carry)
+                player?.synchronizePlants(motion.cursor.phase)
+                locomotionPlayer = motion
+            }
+            recordFootfall(from: previous, input: input, carry: carry)
+        }
     }
 
     /// Step-time writes by code that owns a collider between ticks, as the
@@ -695,6 +705,10 @@ public final class Game {
         let rebuilt = [key] + ShapeDependencies.dependants(of: key, in: updated.shapes)
         guard (try? validateDeformables(using: rebuilt, assets: updated)) != nil else { return false }
         guard (try? validateConcaveSolids(using: rebuilt, assets: updated)) != nil else { return false }
+        if let avatar, avatar.locomotion != nil, let actor = entities[avatar.entity], rebuilt.contains(actor.mesh) {
+            do { locomotionPlayer = try updatedLocomotion(using: updated) }
+            catch { return false }
+        }
         for name in rebuilt where name != key { resetDeformables(using: name) }
         invalidateDeformations(using: key)
         poses.removeAll(keepingCapacity: true)
@@ -805,7 +819,10 @@ public final class Game {
         var updated = replacement
         try updated.prepareVibrations(in: entities, materials: physicalMaterials)
         try validateConcaveSolids(using: [key], assets: updated)
+        let motion = avatar.flatMap { entities[$0.entity] }?.mesh == key
+            ? try updatedLocomotion(using: updated) : locomotionPlayer
         try publish()
+        locomotionPlayer = motion
         assets = updated
         if drivers != nil { rebuildDriverPlan() }
         invalidateDeformations(using: key)
@@ -889,6 +906,9 @@ public final class Game {
                 || (old.audio != nil) != (entity.audio != nil) || old.camera != entity.camera {
                 driverPlan = try validateDrivers(drivers, entities: entities, assets: assets,
                                                  lights: environment.lights.count, cutscenes: cutscenes)
+            }
+            if avatar?.entity == entity.id, old?.mesh != entity.mesh {
+                locomotionPlayer = try updatedLocomotion(using: assets)
             }
         } catch {
             entities[entity.id] = old
@@ -1839,6 +1859,7 @@ public final class Game {
         let environmentPresets: [String: SceneEnvironment]?
         let player: CharacterController?
         let avatar: PlayerAvatar?
+        var locomotion: LocomotionCursor?
         var shapes: [String: ShapeRecipe]?
         let mission: Mission?
         let terrainEdits: [TerrainEdit]?
@@ -1928,7 +1949,7 @@ public final class Game {
                                 footwear: footwear, usesRecordedAudio: usesRecordedAudio ? nil : false,
                                 environment: environment,
                                 environmentPresets: environmentPresets.isEmpty ? nil : environmentPresets,
-                                player: player, avatar: avatar, shapes: shapes,
+                                player: player, avatar: avatar, locomotion: locomotionPlayer?.cursor, shapes: shapes,
                                 mission: mission, terrainEdits: terrainEdits.isEmpty ? nil : terrainEdits,
                                 fractures: fractureEvents.isEmpty ? nil : fractureEvents,
                                 oceanSpray: oceanSpray.isEmpty ? nil : oceanSpray,
@@ -1983,7 +2004,7 @@ public final class Game {
     /// Mark a host's play session after the authored level is ready. The
     /// checkpoint shares immutable resources and never nests inside save files.
     public func markLevelStart() throws {
-        levelStart = (try snapshot(startingWith: playback), assets)
+        levelStart = (try snapshot(startingWith: playback), assets, locomotionPlayer)
     }
 
     /// Replay the opening, restore destructible geometry, physics and all
@@ -1993,7 +2014,7 @@ public final class Game {
         guard let levelStart else { return restartMission() }
         let state = levelStart.state
         let restored = Dictionary(uniqueKeysWithValues: state.entities.map { ($0.id, $0) })
-        install(state, library: levelStart.library, restored: restored)
+        install(state, library: levelStart.library, restored: restored, motion: levelStart.motion)
         return true
     }
 
@@ -2002,7 +2023,8 @@ public final class Game {
     public func fork(suspendingGameplay: Bool = false) throws -> sending Game {
         let copy = Game(seed: seed, terrain: false)
         copy.terrain = terrain?.fork()
-        copy.install(try snapshot(startingWith: playback), library: assets, restored: entities, prewarmParticles: false)
+        copy.install(try snapshot(startingWith: playback), library: assets, restored: entities,
+                     motion: locomotionPlayer, prewarmParticles: false)
         copy.physicsWorld.changes = physicsWorld.changes
         if suspendingGameplay {
             // Stop driving the pose, but keep the exact visibility and
@@ -2042,7 +2064,8 @@ public final class Game {
         // Only commit after decoding, loading every file and checking all references.
         var canonical = snapshot
         canonical.collections = validatedCollections
-        install(canonical, library: library, restored: restored, continuing: sequence)
+        let motion = try Self.makeLocomotion(canonical.avatar, in: restored, assets: library, saved: canonical.locomotion)
+        install(canonical, library: library, restored: restored, motion: motion, continuing: sequence)
     }
 
     private func corrupt(_ reason: String) -> SceneError {
@@ -2292,7 +2315,8 @@ public final class Game {
         try snapshot.mission?.validate(in: restored, cutscenes: shots)
     }
 
-    func install(_ snapshot: Snapshot, library: Assets, restored: [String: Entity], prewarmParticles: Bool = true,
+    func install(_ snapshot: Snapshot, library: Assets, restored: [String: Entity],
+                 motion: LocomotionPlayer?, prewarmParticles: Bool = true,
                  continuing sequence: BakedTick? = nil) {
         assets = library
         worldStreaming = snapshot.worldStreaming
@@ -2378,6 +2402,7 @@ public final class Game {
         jointMeshes.removeAll()
         player = snapshot.player
         avatar = snapshot.avatar
+        locomotionPlayer = motion
         physics = snapshot.physics ?? WorldPhysics()
         environment = snapshot.environment ?? SceneEnvironment()
         oceanState = snapshot.oceanVolumeState

@@ -62,6 +62,7 @@ struct PlayerModelPanel: View {
                 number("Walk stride · m", Double(avatar.walkStride)) { v in editor.updatePlayer { $0.walkStride = Float(v) } }
                 number("Run stride · m", Double(avatar.runStride)) { v in editor.updatePlayer { $0.runStride = Float(v) } }
                 number("Facing · °", Double(avatar.yawOffset) * 180 / .pi) { v in editor.updatePlayer { $0.yawOffset = Float(v * .pi / 180) } }
+                LocomotionPanel(editor: editor, avatar: avatar, model: model).id(avatar.entity)
                 Button("Unbind player") { editor.edit { try $0.setAvatar(nil) } }
             } else {
                 Button("Use as player", action: editor.bindPlayer)
