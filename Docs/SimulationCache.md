@@ -27,7 +27,59 @@ Bakes resume. If a bake is interrupted, whether killed, crashed or cancelled, th
 | `quality` | the scene's | Offline rate and solver work. See below. |
 | `floatBits` | exact | Lossy frames keep this many mantissa bits (4…22) of each changed `Float` |
 | `keyInterval` | 30 | Frames between full key frames (1…600). Random access decodes at most this many frames. |
-| `replace` | false | Discard a stale or damaged cache |
+| `replace` | false | Rebuild a stale or damaged cache, retaining a verified prefix if possible |
+
+## Simulation timeline and late edits
+
+In Studio open a sequence, then open **Cache** above its tracks. The panel
+shows the shared 60 Hz span, solver rows, coupled inputs and progress. Expand
+the inputs to find a pin carrier, parent, collider, force field or wet
+surface. The green part of a stale lane is a candidate for Rebake. The file
+stays stale for playback until the job finishes. The decoded-frame number is
+the raw column payload, excluding scene objects, scratch buffers and the
+renderer. The disk estimate uses the existing average bytes per tick, or the
+raw starting columns before Bake. Smoke grids have a separate solver estimate.
+
+For a reproducible edit, drive a rigid body with a linear position track
+keyed at ticks 0, 20 and 40. Bake a 48-tick sequence, move the last key,
+then choose **Rebake** at the same lossless quality. The old curve affects
+the segment starting at 20. Allowing one tick for velocity and collider
+sweeps leaves ticks 0–18 reusable. The writer updates the sequence in those
+saves without stepping, restores the coupled world at 18 and simulates
+19–48. Earlier seeks now show the new authored keys. Editing a rope's
+anchor, collider, topology, initial state or solver work requires starting
+at zero. A Bézier edit can reach back an extra segment.
+
+Headless callers can inspect the plan without touching the document.
+
+```swift
+let plan = try SimulationCache.timeline(of: file, scene: game, source: source, frames: 49)
+let report = try SimulationCache.bake(game, source: source, frames: 49, to: file,
+                                      options: .init(replace: true),
+                                      progress: showTick, cancelled: shouldStop)
+```
+
+The proposed range is half-open. The report's `resumedAt` is the first
+newly simulated frame. `continuation` explains a decision independently of
+the stale reasons. Inspection predicts a boundary. Import checks each
+retained chunk, tick, playback clock and solver event record before accepting
+it. All solvers move together through the earliest influence. A single pin can
+couple two bodies in both directions. The comparison covers the entire
+original start snapshot with only the active sequence substituted. Identity
+also includes the source and shot binding, precision, quality, exact initial
+grids, live geometry, registered files and sidecars. Other files in the
+folder do not participate. A pinned shot, old manifest, lossy picture,
+changed structure, particle history or missing exact smoke state forces a
+full simulation after an edit. Smoke can continue from an exact terminal
+checkpoint when the whole old partial bake precedes the edit.
+
+The first bake can leave a resumable partial file. Extending or replacing an
+existing file with a frame target writes to a temporary sibling and installs
+the completed index in one filesystem operation. Cancelling during prefix
+copying or simulation discards the staged file and keeps the previous
+generation. The low-level streaming writer still supports explicit in-place
+append and torn-file recovery. Simulation caches do not write or delete
+render frame receipts.
 
 ## Stale caches
 
@@ -164,7 +216,7 @@ A cache is one little-endian file, `MRDNSIMC` version 1:
 
 ```
 header (24 bytes): magic "MRDNSIMC", u32 version, u32 manifest length, u32 manifest CRC-32, u32 reserved
-manifest: JSON {format, key, source, quality, floatBits, keyInterval, sections, gameplayStart?}
+manifest: JSON {format, key, source, quality, floatBits, keyInterval, sections, gameplayStart?, continuationKey?}
 frame chunks, one per tick
 optional smoke checkpoint chunk (finalized smoke caches only)
 index chunk

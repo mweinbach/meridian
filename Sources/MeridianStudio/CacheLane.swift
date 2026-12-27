@@ -64,6 +64,11 @@ struct CacheLane: View {
         switch state.kind {
         case .stale, .damaged:
             context.fill(Path(roundedRect: band, cornerRadius: 2), with: .color(state.tint.opacity(0.45)))
+            if state.frames > 0 {
+                var reusable = band
+                reusable.size.width = axis.x(Double(state.frames)) - axis.x(0)
+                context.fill(Path(roundedRect: reusable, cornerRadius: 2), with: .color(Ink.mint))
+            }
         case .ready, .partial, .baking:
             var filled = band
             filled.size.width = axis.x(Double(state.frames)) - axis.x(0)
@@ -88,7 +93,7 @@ struct CacheActions: View {
             if bake.sequence == editor.sequenceName {
                 Text(progress(bake)).font(.system(size: 10.5)).monospacedDigit().foregroundStyle(Ink.muted).lineLimit(1)
             }
-            GlyphButton("xmark.circle", bake.cancelling ? "Stopping after this tick" : "Cancel the bake; Resume continues it",
+            GlyphButton("xmark.circle", bake.cancelling ? "Stopping after this tick" : "Cancel and keep the previous cache",
                         action: caches.cancelBake).disabled(bake.cancelling)
         } else {
             switch state.kind {

@@ -21,7 +21,7 @@ public enum SimulationCache {
             let reader = try SimulationCacheReader(url: url)
             let current = try expected(scene: scene, source: source, quality: options.effectiveQuality ?? reader.manifest.quality,
                                        floatBits: options.floatBits ?? reader.manifest.floatBits)
-            guard current.key == reader.manifest.key else {
+            guard reader.manifest.matches(current) else {
                 return .stale(SimulationCacheKey.reasons(cached: reader.manifest, current: current))
             }
             return .ready(frames: reader.frameCount, finished: reader.finalized)
@@ -54,10 +54,8 @@ public enum SimulationCache {
         let start = try scene.cacheStart(source)
         start.simulationQuality = quality
         let columns = try start.simulationColumns()
-        return SimulationCacheManifest(format: SimulationCacheManifest.format,
-                                       key: try SimulationCacheKey.key(start: columns, source: source, quality: quality, floatBits: floatBits),
-                                       source: source, quality: quality, floatBits: floatBits, keyInterval: 0,
-                                       sections: try SimulationCacheKey.sections(columns))
+        return try makeManifest(start, source: source, start: columns,
+                                options: SimulationBakeOptions(quality: quality, floatBits: floatBits))
     }
 }
 
@@ -92,7 +90,7 @@ public final class SimulationCachePlayer {
         let source = source ?? manifest.source
         let current = try SimulationCache.expected(scene: scene, source: source, quality: manifest.quality,
                                                    floatBits: manifest.floatBits)
-        guard current.key == manifest.key else {
+        guard manifest.matches(current) else {
             throw SimulationCacheError.stale(path: url.path, reasons: SimulationCacheKey.reasons(cached: manifest, current: current))
         }
         guard reader.frameCount > 0 else { throw SimulationCacheError.range("\(url.path) holds no frames yet") }
