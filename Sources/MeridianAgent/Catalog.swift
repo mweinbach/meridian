@@ -475,6 +475,7 @@ struct Catalog: Encodable {
         .merging(Catalog.curveCommands) { a, _ in a }
         .merging(Catalog.driverCommands) { a, _ in a }
         .merging(Catalog.collectionCommands) { a, _ in a }
+        .merging(Catalog.autonomyCommands) { a, _ in a }
         .merging(Catalog.splineCommands) { a, _ in a }
         .merging(Catalog.colliderCommands) { a, _ in a }
         .merging(Catalog.poseCommands) { a, _ in a }
