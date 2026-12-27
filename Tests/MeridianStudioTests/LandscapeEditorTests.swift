@@ -33,7 +33,7 @@ final class LandscapeEditorTests: XCTestCase {
         editor.gradeDraft.selected = 1
         editor.gradeDraft.add(D3(144, 1, 24), moving: true)
         editor.commitGrade()
-        XCTAssertEqual(editor.game.groundHeight(x: 144, z: 24), 1)
+        XCTAssertEqual(try XCTUnwrap(editor.game.groundHeight(x: 144, z: 24)), 1, accuracy: 1e-12)
         editor.undo()
         XCTAssertEqual(editor.game.terrainEdits, paved)
         editor.commitGrade()

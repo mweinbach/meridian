@@ -185,7 +185,8 @@ private struct GeometryInputs {
             let mesh = try polygons("mesh", budget: &budget)
             return .mesh(.mesh(try edit(node.kind, mesh, budget: budget)))
         case .curvePoints:
-            let spline = Spline(points: [SplinePoint(vector("a"), out: vector("b")), SplinePoint(vector("d"), in: vector("c"))])
+            let a = vector("a"), d = vector("d")
+            let spline = Spline(points: [SplinePoint(a, out: vector("b") - a), SplinePoint(d, in: vector("c") - d)])
             if let problem = spline.problem { throw ModelingError("Curve \(problem)") }
             guard spline.arcLength > 0 else { throw ModelingError("Curve needs positive length") }
             return .points(try spline.resampled(count: count("count")))

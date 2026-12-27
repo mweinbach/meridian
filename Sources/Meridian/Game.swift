@@ -857,6 +857,11 @@ public final class Game {
 
     public func upsert(_ entity: Entity) throws {
         let entity = try resolvingMaterial(on: entity, library: physicalMaterials)
+        try validateUpsert(entity)
+        try installEntity(entity)
+    }
+
+    private func validateUpsert(_ entity: Entity) throws {
         try assets.validate(entity)
         if assets.instanceShapes[entity.mesh] != nil { try assets.checkGeometryBudget(entities, replacing: entity) }
         try assets.validatePoseReferences(entity, in: entities)
@@ -897,6 +902,9 @@ public final class Game {
                 if let stack = shot.poses?[entity.id] { try assets.validatePoseStack(stack, on: entity, span: 0...Double(shot.duration)) }
             }
         }
+    }
+
+    private func installEntity(_ entity: Entity) throws {
         let old = entities.updateValue(entity, forKey: entity.id)
         do {
             try validateReplacement(entity, replacing: old)
@@ -940,9 +948,20 @@ public final class Game {
             }
             try budget.include(domain, for: entity.id)
         }
+        try validateEntityHierarchy(entity)
+        try validateRelationshipChanges(entity, replacing: old)
+        try validateAnimatedAncestors(entity, replacing: old)
+        try validateDescendantPlacement(entity, replacing: old)
+    }
+
+    private func validateEntityHierarchy(_ entity: Entity) throws {
+        if entity.parent == nil && entity.joint == nil { return }
         guard entity.resolved(in: entities, models: assets.models) != nil else {
             throw SceneError.invalidEntity(entity.id, reason: entity.hierarchyFault(in: entities, models: assets.models))
         }
+    }
+
+    private func validateRelationshipChanges(_ entity: Entity, replacing old: Entity?) throws {
         if let avatar, entity.id == avatar.entity || entity.collides || old?.parent != entity.parent {
             try avatar.validateHierarchy(entities, assets: assets)
         }
@@ -953,6 +972,9 @@ public final class Game {
             for (name, joint) in joints { try joint.validate(name, in: entities) }
         }
         if let old, !mechanisms.joints.isEmpty { try validateMechanisms(entity, replacing: old) }
+    }
+
+    private func validateAnimatedAncestors(_ entity: Entity, replacing old: Entity?) throws {
         if !cutscenes.isEmpty || !animations.isEmpty || !routes.isEmpty {
             let hierarchyChanged = old?.parent != entity.parent || old?.body?.kind != entity.body?.kind
             let affected = hierarchyChanged ? subtree(entity.id) : [entity.id]
@@ -980,6 +1002,9 @@ public final class Game {
                 }
             }
         }
+    }
+
+    private func validateDescendantPlacement(_ entity: Entity, replacing old: Entity?) throws {
         if let old, old.parent != entity.parent || old.scale != entity.scale || old.position != entity.position
             || old.pitch != entity.pitch || old.yaw != entity.yaw || old.roll != entity.roll
             || old.mesh != entity.mesh || old.joint != entity.joint {
@@ -1010,6 +1035,10 @@ public final class Game {
         if old?.audio != entity.audio { emitterIDs = nil }
         if old?.reverb != entity.reverb { roomIDs = nil }
         if old != nil || entity.collides { spatialIndex = nil; rainField = nil }
+        refreshSurfaceBindings(entity, replacing: old)
+    }
+
+    private func refreshSurfaceBindings(_ entity: Entity, replacing old: Entity?) {
         let meshChanged = old?.mesh != entity.mesh
         if meshChanged || old?.hair != entity.hair { resetHair(entity.id) }
         if meshChanged || old?.cloth != entity.cloth { rebindCloth(from: old, to: entity) }
@@ -1042,27 +1071,29 @@ public final class Game {
     }
 
     private func refreshPhysics(_ entity: Entity, replacing old: Entity?) {
-        if old?.body != entity.body || old?.position != entity.position || old?.velocity != entity.velocity ||
-            old?.scale != entity.scale || old?.yaw != entity.yaw || old?.pitch != entity.pitch || old?.roll != entity.roll {
+        if let old {
+            let changed = old.position != entity.position || old.velocity != entity.velocity ||
+                old.scale != entity.scale || old.yaw != entity.yaw || old.pitch != entity.pitch || old.roll != entity.roll
+            if changed || old.body != entity.body { dragWork[entity.id] = nil }
+            if old.collides != entity.collides { colliderIDs = nil }
+            forgetLoads(of: entity, replacing: old)
+            if changed || entity.collides || old.collides || old.spin != entity.spin || old.parent != entity.parent {
+                wakePhysics()
+            }
+            if old.fracture != nil || old.fragment != nil { fractureCache.remove(entity.id) }
+        } else {
             dragWork[entity.id] = nil
-        }
-        if old?.collides != entity.collides { colliderIDs = nil }
-        if let old { forgetLoads(of: entity, replacing: old) }
-        if entity.collides || old?.collides == true || old?.position != entity.position || old?.scale != entity.scale ||
-            old?.yaw != entity.yaw || old?.pitch != entity.pitch || old?.roll != entity.roll ||
-            old?.velocity != entity.velocity || old?.spin != entity.spin || old?.parent != entity.parent {
+            colliderIDs = nil
             wakePhysics()
         }
-        if old?.fracture == nil && entity.fracture != nil { wallCount += 1 }
-        if old?.fracture != nil && entity.fracture == nil { wallCount -= 1 }
-        if old?.cellFracture == nil && entity.cellFracture != nil { cellFractureCount += 1 }
-        if old?.cellFracture != nil && entity.cellFracture == nil { cellFractureCount -= 1 }
-        if old?.forceField == nil && entity.forceField != nil { forceFieldCount += 1 }
-        if old?.forceField != nil && entity.forceField == nil { forceFieldCount -= 1 }
-        if old?.areaLight == nil && entity.areaLight != nil { areaLightCount += 1 }
-        if old?.areaLight != nil && entity.areaLight == nil { areaLightCount -= 1 }
+        func change(_ wasPresent: Bool, _ isPresent: Bool) -> Int {
+            (isPresent ? 1 : 0) - (wasPresent ? 1 : 0)
+        }
+        wallCount += change(old?.fracture != nil, entity.fracture != nil)
+        cellFractureCount += change(old?.cellFracture != nil, entity.cellFracture != nil)
+        forceFieldCount += change(old?.forceField != nil, entity.forceField != nil)
+        areaLightCount += change(old?.areaLight != nil, entity.areaLight != nil)
         if old?.forceField != entity.forceField { wakePhysics() }
-        if old?.fracture != nil || old?.fragment != nil { fractureCache.remove(entity.id) }
         if entity.moves { moving.insert(entity.id) } else { moving.remove(entity.id) }
     }
 

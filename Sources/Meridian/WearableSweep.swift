@@ -69,7 +69,18 @@ struct WearableSweep {
                 }
                 let step = u * weights.x + v * weights.y + w * weights.z
                 let end = x * weights.x + y * weights.y + z * weights.z
-                var n = distance > 1e-6 ? normalized(p - (end - step * left)) : normalized(cross(m - l, r - l))
+                // Interior hits need the exact face normal. Subtracting two nearly
+                // coincident world points here produces false tangential impulses.
+                let faceNormal = normalized(cross(m - l, r - l))
+                var n = faceNormal
+                if distance > 1e-6 {
+                    let offset = p - (end - step * left)
+                    if weights.min() > 0 && faceNormal != .zero {
+                        if dot(offset, faceNormal) < 0 { n = -n }
+                    } else {
+                        n = normalized(offset)
+                    }
+                }
                 if t == 0, excluding == nil, let band = solve.band {
                     // Two fitted bands can start on the very same skinned
                     // surface. Resolve this ambiguity towards the exterior,

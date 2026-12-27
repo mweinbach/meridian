@@ -298,7 +298,9 @@ public struct LocomotionPlayer: Sendable {
                 }
                 // For in-place imports the authored velocity replaces the
                 // absent trajectory. Travelling takes also have a measured speed.
-                let speedError = take.travel == .zero ? 0 : sample.speed - cursor.input.speed
+                // Initial entry has no preceding trajectory to match. Start the
+                // best authored motion at its first frame.
+                let speedError = source == nil || take.travel == .zero ? 0 : sample.speed - cursor.input.speed
                 let trajectory = 0.2 * velocityCost(motion, input: cursor.input) + 0.04 * speedError * speedError
                 let cost = pose + trajectory
                 // Strict improvement preserves authored order, then earliest frame.
