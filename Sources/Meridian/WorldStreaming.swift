@@ -106,6 +106,8 @@ extension Game {
               e.emission == .zero, e.emissionMap == nil, e.uv == nil,
               e.visualMaterial == nil, e.alphaCutoff == nil, e.scale.min() > 0,
               e.shapeKeys == nil, e.retarget == nil,
+              // Live instances share a mesh and have their own transforms at each tick.
+              assets.instanceShapes[e.mesh] == nil,
               assets.models[e.mesh]?.hasAnimationData != true, assets.dynamicGuideCount(e.mesh) == nil else { return nil }
         let id: Set<String> = [e.id]
         guard !cutscenes.values.contains(where: { $0.references(anyOf: id) }),

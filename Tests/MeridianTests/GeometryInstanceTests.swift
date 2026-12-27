@@ -146,6 +146,32 @@ final class GeometryInstanceTests: XCTestCase {
         XCTAssertTrue(moved[0].mesh === source)
     }
 
+    func testWorldStreamingPreservesLiveInstanceTransformsAcrossTicks() throws {
+        let game = Game(terrain: false)
+        try game.modelShape(ShapeRecipe(geometry: railing()), as: "rail")
+        var fence = Entity(id: "fence", mesh: "rail", position: D3(1, 0, -8), yaw: 0.5)
+        fence.streamed = true
+        try game.upsert(fence)
+        try game.setWorldStreaming(WorldStreaming())
+
+        for (ticks, height) in [(0, Float(0)), (15, 0.5)] {
+            if ticks > 0 { game.step(ticks: ticks) }
+            let scene = game.scene(indirect: false, aspect: 1)
+            let reference = game.scene(indirect: false, aspect: 1, forRender: true)
+            XCTAssertEqual(scene.worldFrame?.directObjects, 1)
+            XCTAssertEqual(scene.allDraws.map(\.offset), reference.allDraws.map(\.offset))
+            XCTAssertEqual(scene.allDraws.map(\.scale), reference.allDraws.map(\.scale))
+            XCTAssertEqual(scene.allDraws.map(\.yaw), reference.allDraws.map(\.yaw))
+            XCTAssertEqual(scene.allDraws.map(\.material.color), reference.allDraws.map(\.material.color))
+            XCTAssertEqual(scene.draws.count, reference.draws.count)
+            XCTAssertEqual(try XCTUnwrap(scene.allDraws.first).offset.y, height, accuracy: 0.0001)
+            XCTAssertEqual(Draw.geometryRun(in: scene.allDraws, from: 0), 0..<5)
+        }
+
+        try game.applyShapeEdits("rail", upTo: 0)
+        XCTAssertEqual(game.scene(indirect: false).worldFrame?.manifestCount, 1)
+    }
+
     func testPortableRasterMatchesSnapshotAndMetalRunBoundaries() throws {
         let graph = GeometryGraph(nodes: [
             "post": GeometryNode(.box, values: ["radius": 0.18]),
