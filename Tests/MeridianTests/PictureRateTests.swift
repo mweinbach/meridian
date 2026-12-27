@@ -105,6 +105,14 @@ final class PictureRateTests: XCTestCase {
         }
         let audible = stride(from: 0, to: mix.count, by: 2).filter { mix[$0] > 0 }.map { $0 / 2 }
         XCTAssertEqual(audible, Array(2002..<4004))
+        let mixer = EditBusMixer(EditAudioMix())
+        var routed = [Int]()
+        for tick in 0..<6 {
+            var buffer = Array(repeating: Float.zero, count: 1600)
+            mixer.render([cue], at: tick, duration: 12, rate: film, into: &buffer) { _ in tone }
+            for i in 0..<800 where buffer[i * 2] > 0 { routed.append(tick * 800 + i) }
+        }
+        XCTAssertEqual(routed, audible)
         XCTAssertEqual(grid.sample(at: 1), 800, "An off-grid sound remains on its tick")
     }
 

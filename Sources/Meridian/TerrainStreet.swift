@@ -50,7 +50,7 @@ extension Game {
             }
             let size = high - low, span = Double(max(size.x, size.z))
             guard span > 0, size.y > 0 else { throw fault("the source needs a horizontal extent and height") }
-            asset = (key, D3((low.x + high.x) * 0.5, low.y, (low.z + high.z) * 0.5), span)
+            asset = (key, D3(V3((low.x + high.x) * 0.5, low.y, (low.z + high.z) * 0.5)), span)
         }
         let length = route.path.total
         let count = Int(length / layout.spacing)

@@ -17,7 +17,8 @@ struct LocomotionPanel: View {
     @State private var turn = Float.zero
     @State private var grounded = true
     @State private var error: String?
-    @State private var turnClip = "", stopClip = ""
+    @State private var turnClip = ""
+    @State private var stopClip = ""
 
     var body: some View {
         DisclosureGroup("Gameplay animation") {

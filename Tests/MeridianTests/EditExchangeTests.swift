@@ -47,6 +47,21 @@ final class EditExchangeTests: XCTestCase {
         return (cut, reader, file)
     }
 
+    func testFractionalRateRoundTripWithAudioAndIndependentPicture() throws {
+        let rate = PictureRate(24_000, denominator: 1001)
+        let grid = EditFrameGrid(rate)
+        let clip = EditClip(sequence: "film", end: grid.tick(20))
+        let track = EditVideoClip(clip: EditClip(sequence: "film", end: grid.tick(5)), at: grid.tick(3))
+        let cue = EditAudioClip(audio: "bell", start: grid.tick(1), duration: grid.tick(1))
+        let sound = try AudioClip(sampleRate: 48_000, frames: Array(repeating: .zero, count: 8_000))
+        var edit = Edit(clips: [clip], audioTracks: [cue], videoTracks: [track])
+        edit.pictureRate = rate
+        let plan = try EditOTIO(edit, sequences: sequences, conform: EditConform(title: "Sync", edit: edit))
+        let file = try plan.write { _ in (sound, URL(string: self.paths["bell"]!)) }
+        let reader = OTIOReader(sequences: sequences, videos: [:], paths: paths, sound: { _ in sound })
+        XCTAssertEqual(try reader.read(file.data).edit, edit)
+    }
+
     func testMultitrackRoundTripReadsActualStackAndAuthoredSettings() throws {
         let (cut, reader, file) = try fixture()
         XCTAssertEqual(file.events, 5)

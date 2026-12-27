@@ -94,8 +94,9 @@ public struct RenderProgress: Codable, Sendable {
 
 public struct RenderItemReport: Codable, Sendable {
     public let name, output, renderer: String
-    public let width, height, fps, ticks, frames, written, skipped, renderedPoses, integratedFrames: Int
+    public let width, height, fps: Int
     public var fpsDenominator: Int? = nil
+    public let ticks, frames, written, skipped, renderedPoses, integratedFrames: Int
     public var pictureRate: PictureRate { PictureRate(fps, denominator: fpsDenominator ?? 1) }
     public let samples, bounces: Int?
     public let passes: [RenderPass]
