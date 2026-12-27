@@ -240,8 +240,8 @@ public final class EditPlayer {
                         view: (Camera) -> Camera = { $0 }) throws -> HDRFrame {
         let master = applyMasterGrade ? Compositor.activeEditGrade(item: grade, edit: edit.grade) : nil
         let source = EditPassSource(settings, master: master, tracer: passTracer)
-        let sample = try self.sample(renderer, settings: settings, display: display, fresh: fresh, grade: grade,
-                                frameIndex: frameIndex ?? tick, assetRoot: assetRoot, passes: source, view: view)
+        let sample = try self.sample(renderer, settings: settings, display: display, forRender: false, fresh: fresh,
+                                     grade: grade, frameIndex: frameIndex ?? tick, assetRoot: assetRoot, passes: source, view: view)
         var data = EditPassExposure(master: master)
         data.add(sample.layers, weight: 1)
         _ = data.finish()
@@ -249,7 +249,7 @@ public final class EditPlayer {
     }
 
     /// Keep each layer's data with the picture until all shutters using this tick have sampled it.
-    func sample(_ renderer: FrameRenderer, settings: RenderSettings, display: Bool, fresh: Bool = true,
+    func sample(_ renderer: FrameRenderer, settings: RenderSettings, display: Bool, forRender: Bool, fresh: Bool = true,
                 grade: CompositeStack?, frameIndex frameIdx: Int, assetRoot: URL?, passes: EditPassSource,
                 view: (Camera) -> Camera = { $0 }) throws -> EditPicture {
         let activeLayers = layers.filter { $0.weight > 0 }
@@ -287,7 +287,8 @@ public final class EditPlayer {
                 continue
             }
             if fresh { game.forgetLighting() }
-            let renderScene = game.scene(indirect: renderer.indirect, from: view(game.viewCamera), aspect: settings.renderAspect)
+            let renderScene = game.scene(indirect: renderer.indirect, from: view(game.viewCamera),
+                                         aspect: settings.renderAspect, forRender: forRender)
             var (image, data) = try passes.render(renderScene, game: game, renderer: renderer,
                                                   seed: FrameRenderer.seed(tick: layer.tick), clip: layer.clip,
                                                   grade: entry.clipGrade)

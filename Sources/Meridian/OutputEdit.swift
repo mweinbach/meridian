@@ -237,7 +237,7 @@ public enum RenderEdit {
                             if let stills { mixed = held(stills, player.layers, timeline: player.timeline, settings: settings) }
                             else {
                                 do {
-                                    mixed = try player.sample(renderer, settings: settings, display: display,
+                                    mixed = try player.sample(renderer, settings: settings, display: display, forRender: true,
                                                                grade: plan.item.grade, frameIndex: plan.firstFrame + frame,
                                                                assetRoot: lutRoot, passes: source)
                                 } catch let error as CompositeError { throw RenderJobError("grade: \(error.message)") }
