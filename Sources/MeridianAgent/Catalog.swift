@@ -241,6 +241,7 @@ struct Catalog: Encodable {
         "shape": Operation("Build a reusable mesh in meters. Use its name as put.mesh. Saved scenes include the recipe.", required: ["name", "kind"], [
             "name": "mesh key", "kind": (ShapeRecipe.kinds + ["mesh", "geometry"]).joined(separator: " | "),
             "geometry": Catalog.geometryGuide,
+            "sketch": Catalog.sketchGuide,
             "edits": "optional " + Catalog.polyEditGuide,
             "source": "mesh kind only: cube, sphere, an OBJ mesh asset key, a model, or another shape whose polygons the edits start from",
             "model": "mesh kind alias for source when extracting from a registered glTF/GLB model asset",
@@ -268,6 +269,9 @@ struct Catalog: Encodable {
         "shapeEdits": Catalog.shapeEdits,
         "geometryInfo": Catalog.geometryInfo,
         "geometryEdit": Catalog.geometryEdit,
+        "sketchInfo": Catalog.sketchInfo,
+        "sketchEdit": Catalog.sketchEdit,
+        "exportSTL": Catalog.exportSTL,
         "shapeTopology": Catalog.shapeTopology,
         "uvLayout": Catalog.uvLayout,
         "exportOBJ": Operation("Write local geometry of a mesh, generated shape or one model part to OBJ.", required: ["name", "path"], [

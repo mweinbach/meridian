@@ -80,6 +80,7 @@ extension AgentSession {
             "removePoseBake", "setConstraintInverse", "switchSpace", "setDriver", "removeDriver",
             "setCollection", "removeCollection",
             "shapeRename", "shapeRemove", "shapeDependencies", "shapeModifiers", "geometryEdit", "geometryInfo",
+            "sketchEdit", "sketchInfo",
             "bodyJoint", "coupling", "ragdoll",
             "skeleton", "editSkeleton", "bind", "weights", "editWeights", "shapeKey",
             "clothBody", "rope", "softBody", "deformablePins",
