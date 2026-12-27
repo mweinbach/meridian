@@ -161,6 +161,7 @@ extension Game {
         }
         if logic[owner]?.graph.nodes.contains(where: { $0.action?.slide != nil }) == true ||
             graph?.nodes.contains(where: { $0.action?.slide != nil }) == true { invalidateOcean() }
+        if logic[owner]?.graph != graph { worldPager = nil }
         logic[owner] = graph.map(LogicComponent.init)
         logicTrace.removeAll { $0.owner == owner }
     }

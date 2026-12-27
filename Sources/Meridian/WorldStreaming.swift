@@ -113,7 +113,7 @@ extension Game {
         guard !cutscenes.values.contains(where: { $0.references(anyOf: id) }),
               !animations.values.contains(where: { $0.references(anyOf: id) }),
               !driversReference(anyOf: id),
-              mission?.references(anyOf: id) != true, !triggers.values.contains(where: { $0.references(id) }),
+              mission?.references(anyOf: id) != true,
               !deformablesReference(id), !mechanismsReference(id) else { return nil }
         // Resolve the same imported part materials as ordinary draws, but
         // leave transforms for the worker. No main-thread tilted variants.

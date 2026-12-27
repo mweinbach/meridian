@@ -417,9 +417,11 @@ public final class Game {
     public internal(set) var ragdolls: [String: Ragdoll] = [:]
     var jointMeshes: [String: (axis: V3, mesh: Mesh)] = [:]
     public internal(set) var routes: [String: ActorRoute] = [:]
-    public internal(set) var triggers: [String: TriggerBinding] = [:] { didSet { worldPager = nil } }
+    /// setTrigger and setLogic invalidate world pages when definitions change.
+    /// Runtime updates to latches and timers keep the same dependencies.
+    public internal(set) var triggers: [String: TriggerBinding] = [:]
     /// Gameplay components step alongside trigger bindings. Visits are transient diagnostics.
-    public internal(set) var logic: [String: LogicComponent] = [:] { didSet { worldPager = nil } }
+    public internal(set) var logic: [String: LogicComponent] = [:]
     public internal(set) var logicTrace: [LogicVisit] = []
 
     public internal(set) var slides: [String: SlidePlayback] = [:]
@@ -1098,7 +1100,8 @@ public final class Game {
     }
 
     func setVisibility(_ id: String, hidden: Bool?) {
-        if entities[id]?.streamed == true && entities[id]?.hidden != hidden { worldPager = nil }
+        if let pager = worldPager, entities[id]?.streamed == true, entities[id]?.hidden != hidden,
+           !pager.manifest.actionTargets.contains(id) { worldPager = nil }
         if (entities[id]?.hidden == true) != (hidden == true) {
             cachedOceanCovers = nil
             if environment.ocean?.volume != nil || visibilityAffectsBed(id) { invalidateOcean() }

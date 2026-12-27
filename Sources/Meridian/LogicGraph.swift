@@ -121,10 +121,7 @@ public struct LogicGraph: Codable, Equatable, Sendable {
     func moves(_ id: String) -> Bool { nodes.contains { $0.action?.slide?.target == id } }
 
     func references(_ ids: Set<String>) -> Bool {
-        nodes.contains { node in
-            guard let action = node.action else { return false }
-            return [action.show, action.hide, action.slide?.target].compactMap { $0 }.contains(where: ids.contains)
-        }
+        nodes.contains { $0.action?.entityTargets.contains(where: ids.contains) == true }
     }
 
     public func renaming(_ old: String, to new: String) -> Self {

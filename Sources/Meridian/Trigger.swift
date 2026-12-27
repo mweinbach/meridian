@@ -89,6 +89,8 @@ public struct TriggerAction: Codable, Equatable, Sendable {
         try slide?.validate(in: entities)
     }
 
+    var entityTargets: [String] { [show, hide, slide?.target].compactMap { $0 } }
+
     func renaming(_ old: String, to new: String) -> Self {
         var next = self
         if show == old { next.show = new }
@@ -135,9 +137,7 @@ public struct TriggerBinding: Codable, Equatable, Sendable {
     }
 
     func references(_ ids: Set<String>) -> Bool {
-        [enter, exit].compactMap { $0 }.contains {
-            [$0.show, $0.hide, $0.slide?.target].compactMap { $0 }.contains(where: ids.contains)
-        }
+        [enter, exit].compactMap { $0 }.contains { $0.entityTargets.contains(where: ids.contains) }
     }
 
     public func renaming(_ old: String, to new: String) -> Self {
@@ -159,6 +159,7 @@ extension Game {
     public func setTrigger(_ binding: TriggerBinding?, on volume: String) throws {
         try binding?.validate(volume, in: entities, shots: cutscenes, assets: assets)
         let old = triggers[volume]
+        if old?.enter != binding?.enter || old?.exit != binding?.exit { worldPager = nil }
         if old?.enter?.slide?.target != binding?.enter?.slide?.target ||
             old?.exit?.slide?.target != binding?.exit?.slide?.target { invalidateOcean() }
         triggers[volume] = binding

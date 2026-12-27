@@ -111,6 +111,53 @@ final class WorldStreamingTests: XCTestCase {
         XCTAssertEqual(denied.draws, 8)
     }
 
+    func testGameplayStepsKeepPendingAndResidentPages() throws {
+        let game = try world()
+        try game.upsert(Entity(id: "zone", position: D3(0, 1, 0), scale: V3(4, 2, 4), body: Body(kind: .trigger)))
+        var lamp = prop("lamp", D3(0, 2, -3))
+        lamp.hidden = true
+        try game.upsert(lamp)
+        try game.setTrigger(TriggerBinding(enter: TriggerAction(show: "lamp")), on: "zone")
+        try game.setLogic(LogicGraph(name: "Switch", nodes: [
+            LogicNode("press", .interact, next: "delay"),
+            LogicNode("delay", .wait, next: "off", value: .integer(2)),
+            LogicNode("off", .action, action: TriggerAction(hide: "lamp"))
+        ]), on: "zone")
+        game.setView(.firstPerson, at: .zero)
+
+        let camera = Camera(position: .zero)
+        XCTAssertEqual(game.scene(from: camera).worldFrame?.pending, 1)
+        WorldTicket.worker.sync {}
+        XCTAssertTrue(game.interact())
+        for step in 1...3 {
+            game.step()
+            let scene = game.scene(from: camera)
+            let frame = try XCTUnwrap(scene.worldFrame)
+            XCTAssertEqual(frame.cells.first?.state, .detail)
+            XCTAssertEqual(frame.loads, step == 1 ? 1 : 0)
+            XCTAssertEqual(frame.pending, 0)
+            XCTAssertEqual(scene.allDraws.contains { $0.object == ObjectMatte.id("lamp") }, step < 3)
+        }
+    }
+
+    func testEditingGameplayTargetsUpdatesStreamingEligibility() throws {
+        let game = try world()
+        try game.upsert(Entity(id: "zone", position: .zero, body: Body(kind: .trigger)))
+        let hide = TriggerAction(hide: "marker")
+        XCTAssertEqual(game.scene().worldFrame?.manifestCount, 1)
+        try game.setTrigger(TriggerBinding(enter: hide), on: "zone")
+        XCTAssertEqual(game.scene().worldFrame?.manifestCount, 0)
+        try game.setTrigger(nil, on: "zone")
+        XCTAssertEqual(game.scene().worldFrame?.manifestCount, 1)
+        try game.setLogic(LogicGraph(name: "Switch", nodes: [
+            LogicNode("enter", .enter, next: "off"),
+            LogicNode("off", .action, action: hide)
+        ]), on: "zone")
+        XCTAssertEqual(game.scene().worldFrame?.manifestCount, 0)
+        try game.setLogic(nil, on: "zone")
+        XCTAssertEqual(game.scene().worldFrame?.manifestCount, 1)
+    }
+
     func testChangingTheSceneAndEditingCannotResurrectACompletedTicket() throws {
         let game = try world()
         let old = try game.save()

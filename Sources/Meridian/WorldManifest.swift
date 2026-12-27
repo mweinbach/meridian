@@ -96,11 +96,24 @@ extension Mesh {
 
 struct WorldManifest {
     var direct = [String]()
+    var actionTargets = Set<String>()
     var cells = [WorldCell]()
     var tree = BoundsTree()
 
     init(game: Game, policy: WorldStreaming, pins: Set<String>, mask: CollectionVisibilityFilter?) {
         var keep = pins
+        // Actions can change visibility during a tick. Keep their targets direct
+        // and collect them once instead of scanning every graph for every prop.
+        for binding in game.triggers.values {
+            if let enter = binding.enter { actionTargets.formUnion(enter.entityTargets) }
+            if let exit = binding.exit { actionTargets.formUnion(exit.entityTargets) }
+        }
+        for component in game.logic.values {
+            for node in component.graph.nodes {
+                if let action = node.action { actionTargets.formUnion(action.entityTargets) }
+            }
+        }
+        keep.formUnion(actionTargets)
         // A batch has no single collection owner. Leave members of light
         // links on the path that resolves masks using the entity matte.
         if let collections = game.collections {
