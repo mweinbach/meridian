@@ -68,7 +68,7 @@ extension AgentSession {
         var recipe = Data()
         // A draft may author assets and scene records. Simulation, file
         // publication, nested work operations and host code are kept out.
-        let allowed: Set<String> = ["view", "avatar", "sculpt", "replaceTerrainEdits", "camera", "environment", "environmentPreset", "shape", "shapeEdits", "asset",
+        let allowed: Set<String> = ["view", "avatar", "sculpt", "replaceTerrainEdits", "placeStreet", "terrainHabitat", "camera", "environment", "environmentPreset", "shape", "shapeEdits", "asset",
             "quest",
             "put", "trigger", "cutscene", "animate", "footsteps", "constraint", "clone", "reparent", "remove",
             "mission", "assert", "importAsset", "writeMesh", "writeGroom", "growGroom", "groomStrokes", "groomPreview", "generateMaterial", "generateTexture", "bakeDetail", "generateHairAtlas", "paintTexture",

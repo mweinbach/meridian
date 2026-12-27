@@ -6,6 +6,7 @@ import SwiftUI
 struct TerrainBrush {
     enum Action: String, CaseIterable {
         case raise = "Raise", lower = "Lower", flatten = "Flatten", smooth = "Smooth", clear = "Clear"
+        case paint = "Biome", exclude = "Exclude", path = "Road or river"
 
         func applyingShift(_ shift: Bool) -> Action {
             if shift && self == .raise { return .lower }
@@ -20,6 +21,7 @@ struct TerrainBrush {
     var height = 0.45
     var blend = 0.5
     var removal = 1.0
+    var biome = TerrainBiome(.woodland)
     var sampleElevation = true
     var elevation = 0.0
 }
@@ -48,9 +50,13 @@ struct TerrainStroke {
         case .flatten: mode = .flatten; value = level ?? hit.y
         case .smooth: mode = .smooth; value = brush.blend
         case .clear: mode = .clear; value = brush.removal
+        case .paint: mode = .paint; value = brush.removal
+        case .exclude: mode = .exclude; value = 1
+        case .path: return
         }
         func stamp(_ center: SIMD2<Double>) throws {
-            try apply(TerrainEdit(center: center, radius: brush.radius, mode: mode, value: value, falloff: brush.falloff))
+            try apply(TerrainEdit(center: center, radius: brush.radius, mode: mode, value: value, falloff: brush.falloff,
+                                  biome: mode == .paint ? brush.biome : nil))
         }
         defer { previous = point }
         if let previous {
@@ -81,7 +87,25 @@ struct BrushPanel: View {
                 ForEach(TerrainBrush.Action.allCases, id: \.self) { action in
                     Text(action.rawValue).tag(action)
                 }
-            }.pickerStyle(.segmented).labelsHidden().controlSize(.small)
+            }.pickerStyle(.menu).controlSize(.small)
+            if editor.brush.action == .path {
+                GradePanel(editor: editor)
+            } else {
+                disk
+            }
+            Divider()
+            HStack {
+                Text("\(TerrainEdit.count(in: editor.game.terrainEdits)) / \(TerrainEdit.maximumCount) stamps + controls")
+                    .font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.muted)
+                Spacer()
+                Button("Reset terrain") { editor.edit { try $0.replaceTerrainEdits([]) } }
+                    .controlSize(.small).disabled(editor.game.terrainEdits.isEmpty)
+                    .help("Remove all terrain edits in one undoable change")
+            }
+        }
+    }
+
+    @ViewBuilder private var disk: some View {
             Canvas { context, size in
                 let center = size.width / 2
                 let base = size.height - 9
@@ -116,17 +140,54 @@ struct BrushPanel: View {
             case .clear:
                 control("Removal", $editor.brush.removal, 0.01...1)
                 help("Remove trees, shrubs and grass for roads or buildings. Rocks and elevation stay in place.")
+            case .paint:
+                presetMenu
+                Picker("Palette", selection: $editor.brush.biome.kind) {
+                    ForEach(TerrainBiome.Kind.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                }
+                control("Weight", $editor.brush.removal, 0.01...1)
+                if editor.brush.biome.kind != .natural {
+                    number("Seed", Double(editor.brush.biome.seed)) {
+                        editor.brush.biome.seed = Int(min(Double(Int32.max), max(0, $0.rounded())))
+                    }
+                    control("Density", $editor.brush.biome.density, 0...1)
+                    control("Slope ° ≤", $editor.brush.biome.maxSlope, 0...90)
+                    number("Min Y · m", editor.brush.biome.altitude.x) {
+                        editor.brush.biome.altitude.x = max(-1024, min(editor.brush.biome.altitude.y, $0))
+                    }
+                    number("Max Y · m", editor.brush.biome.altitude.y) {
+                        editor.brush.biome.altitude.y = min(1024, max(editor.brush.biome.altitude.x, $0))
+                    }
+                    control("Min wet", Binding(get: { editor.brush.biome.moisture.x }, set: {
+                        editor.brush.biome.moisture.x = min(editor.brush.biome.moisture.y, $0)
+                    }), 0...1)
+                    control("Max wet", Binding(get: { editor.brush.biome.moisture.y }, set: {
+                        editor.brush.biome.moisture.y = max(editor.brush.biome.moisture.x, $0)
+                    }), 0...1)
+                }
+                help("Drag to blend vegetation. Natural restores the original mix. The cursor reads local moisture and slope.")
+            case .exclude:
+                help("Reserve a lot. Excludes plants, rocks and street placement without changing the grade.")
+            case .path:
+                EmptyView()
             }
-            Divider()
-            HStack {
-                Text("\(editor.game.terrainEdits.count) / \(TerrainEdit.maximumCount) stamps")
-                    .font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.muted)
-                Spacer()
-                Button("Reset terrain") { editor.edit { try $0.replaceTerrainEdits([]) } }
-                    .controlSize(.small).disabled(editor.game.terrainEdits.isEmpty)
-                    .help("Remove all stamps in one undoable change")
-            }
+    }
+
+    private var presetMenu: some View {
+        let history = editor.game.terrainEdits
+        let indices = history.indices.filter { i in
+            guard let rule = history[i].biome else { return false }
+            return i == 0 || history[i - 1].biome != rule
         }
+        return Menu("Reuse a painted rule") {
+            ForEach(indices, id: \.self) { i in
+                if let biome = history[i].biome {
+                    Button("#\(i) · \(biome.kind.rawValue.capitalized) · Seed \(biome.seed)") {
+                        editor.brush.biome = biome
+                    }
+                }
+            }
+        }.controlSize(.small).disabled(indices.isEmpty)
     }
 
     private func help(_ text: String) -> some View {

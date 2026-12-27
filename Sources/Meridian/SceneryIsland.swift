@@ -45,7 +45,8 @@ extension TerrainField {
                 let width = (2.35 + mass * 2.18) * (j == 0 ? 1 : 0.61)
                 let rise = (2.1 + mass * 5.3) * (j == 0 ? 1 : 0.67)
                 // Let the footings bed into rock, but never narrow the approach.
-                if !landing(p.x, p.z, margin: Double(width) * 1.5),
+                if sculpt.thinning(center.x + p.x, center.z + p.z, vegetation: false, margin: Double(width) * 1.5) == 0,
+                   !landing(p.x, p.z, margin: Double(width) * 1.5),
                    !islandPath(p.x, p.z, margin: Double(width) * 0.62) {
                     granite.crag(local(p), width: width, rise: rise, angle: strike, seed: seed &+ UInt32(j) &* 137)
                 }
@@ -55,7 +56,8 @@ extension TerrainField {
                 let offset = j == 0 ? 0 : Double(rng.signed() * 5.6)
                 let radiusAtFoot = j == 0 ? shore : shore + Double(radius * rng.signed())
                 let p = radial * radiusAtFoot + tangent * offset
-                if islandPath(p.x, p.z, margin: Double(radius) * 1.3) { continue }
+                if islandPath(p.x, p.z, margin: Double(radius) * 1.3) ||
+                    sculpt.thinning(center.x + p.x, center.z + p.z, vegetation: false, margin: Double(radius) * 1.3) > 0 { continue }
                 let base = local(p)
                 guard base.y + Float(origin.y) > -0.61 * radius else { continue }
                 granite.boulder(base, radius, strike + Float(j), seed: seed &+ UInt32(j) &* 719, lod: lod)
