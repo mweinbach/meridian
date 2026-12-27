@@ -19,7 +19,8 @@ extension AppleMovie {
         }
     }
 
-    static func videoSettings(_ codec: MovieCodec, _ transform: DisplayTransform, _ w: Int, _ h: Int, _ fps: Int) -> [String: Any] {
+    static func videoSettings(_ codec: MovieCodec, _ transform: DisplayTransform, _ w: Int, _ h: Int, _ rate: PictureRate) -> [String: Any] {
+        let fps = rate.nominal
         var settings: [String: Any] = [AVVideoWidthKey: w, AVVideoHeightKey: h,
                                        AVVideoColorPropertiesKey: colorProperties(transform)]
         switch codec {
@@ -27,7 +28,7 @@ extension AppleMovie {
             settings[AVVideoCodecKey] = AVVideoCodecType.h264
             settings[AVVideoCompressionPropertiesKey] = [
                 AVVideoAverageBitRateKey: max(1_000_000, min(80_000_000, w * h * fps / 3)),
-                AVVideoExpectedSourceFrameRateKey: fps, AVVideoMaxKeyFrameIntervalKey: fps * 2,
+                AVVideoExpectedSourceFrameRateKey: rate.value, AVVideoMaxKeyFrameIntervalKey: fps * 2,
                 AVVideoAllowFrameReorderingKey: false,
                 AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel
             ]
@@ -35,7 +36,7 @@ extension AppleMovie {
             settings[AVVideoCodecKey] = AVVideoCodecType.hevc
             settings[AVVideoCompressionPropertiesKey] = [
                 AVVideoAverageBitRateKey: max(2_000_000, min(160_000_000, w * h * fps / 2)),
-                AVVideoExpectedSourceFrameRateKey: fps, AVVideoMaxKeyFrameIntervalKey: fps * 2,
+                AVVideoExpectedSourceFrameRateKey: rate.value, AVVideoMaxKeyFrameIntervalKey: fps * 2,
                 AVVideoAllowFrameReorderingKey: false,
                 AVVideoProfileLevelKey: kVTProfileLevel_HEVC_Main10_AutoLevel as String
             ]

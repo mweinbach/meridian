@@ -5,20 +5,27 @@ import Meridian
 /// Frames at a display rate laid over the 60 Hz tick clock. A frame starts
 /// on the nearest whole tick, so the playhead and director keys can reach it.
 struct FrameRate: Hashable, Sendable {
-    static let choices = [24, 25, 30, 60]
-    var fps: Int
+    static let choices = PictureRate.choices
+    var pictureRate: PictureRate
+    var fps: Int {
+        get { pictureRate.numerator }
+        set { pictureRate = PictureRate(newValue) }
+    }
 
-    var grid: EditFrameGrid { EditFrameGrid(fps) }
-    var ticksPerFrame: Double { 60 / Double(fps) }
-    func frame(_ tick: Double) -> Double { tick * Double(fps) / 60 }
-    func tick(frame: Double) -> Double { (frame * 60 / Double(fps)).rounded() }
+    init(fps: Int) { pictureRate = PictureRate(fps) }
+    init(_ rate: PictureRate) { pictureRate = rate }
+
+    var grid: EditFrameGrid { EditFrameGrid(pictureRate) }
+    var ticksPerFrame: Double { pictureRate.ticksPerFrame }
+    func frame(_ tick: Double) -> Double { tick * Double(pictureRate.numerator) / Double(60 * pictureRate.denominator) }
+    func tick(frame: Double) -> Double { (frame * Double(60 * pictureRate.denominator) / Double(pictureRate.numerator)).rounded() }
     func snap(_ tick: Double) -> Double { self.tick(frame: frame(tick).rounded()) }
     /// The frame boundary a step away from a tick, for arrow-key stepping.
     func step(_ tick: Double, by frames: Int) -> Double { self.tick(frame: frame(tick).rounded() + Double(frames)) }
 
     /// HH:MM:SS:FF at this rate. Frames count within the second.
     func timecode(_ tick: Int) -> String {
-        return (tick < 0 ? "-" : "") + EditExport.timecode(grid.display(abs(tick)), fps: fps)
+        return (tick < 0 ? "-" : "") + pictureRate.timecode(grid.display(abs(tick)))
     }
 }
 

@@ -22,12 +22,19 @@ extension RenderJob {
     /// Clips that use a tick range render their whole sequence, named by it.
     public func expandingShots(_ scene: (RenderJobItem) throws -> Game) throws -> RenderJob {
         var items = [RenderJobItem]()
-        for (i, item) in self.items.enumerated() {
+        for (i, original) in self.items.enumerated() {
+            var item = original
+            var loaded: Game?
+            if let name = item.edit, item.fps == nil, item.fpsDenominator == nil, item.contactSheet != true {
+                let game = try scene(item)
+                loaded = game
+                if let edit = game.edits[name], edit.fps != nil { item.pictureRate = edit.pictureRate }
+            }
             guard item.shot == "*" else {
                 items.append(item.naming(sequence: item.sequence, shot: item.shot, edit: item.edit))
                 continue
             }
-            let game = try scene(item)
+            let game = try loaded ?? scene(item)
             var targets = [(sequence: String, shot: String?)](), handles = item.handles
             if let name = item.edit {
                 guard let edit = game.edits[name] else { throw RenderJobError("items[\(i)]: no edit named \(name)") }
@@ -195,7 +202,7 @@ public enum RenderEdit {
         let masterGrade = Compositor.activeEditGrade(item: plan.item.grade, edit: player.edit.grade)
         let uniformOutput = settings.scale != 1 && player.hasAnyGrade(jobGrade: plan.item.grade)
         let transform = plan.transform(forEdit: player.edit, environment: game.currentEnvironment)
-        let schedule = MovieShutter(ticks: player.duration, fps: plan.fps, degrees: plan.animatic ? 0 : plan.shutter, frameAligned: true)
+        let schedule = plan.schedule(ticks: player.duration)
         let indices = try renderer.assignment?.frames ?? plan.editFrameRange(totalFrames: schedule.frames)
         let store = try RenderFrameStore(plan, game: game, base: base, renderer: renderer, ticks: player.duration, edit: player.edit, frames: indices)
         let stills: [EditPicture]?
@@ -281,7 +288,8 @@ public enum RenderEdit {
         }
         guard frame == indices.upperBound else { throw RenderJobError("\(plan.name): incomplete edit") }
         return RenderItemReport(name: plan.name, output: plan.output, renderer: renderer.name, width: settings.width,
-                                height: settings.height, fps: plan.fps, ticks: player.duration, frames: indices.count, written: written,
+                                height: settings.height, fps: plan.fps, fpsDenominator: plan.item.fpsDenominator,
+                                ticks: player.duration, frames: indices.count, written: written,
                                 skipped: indices.count - written, renderedPoses: renders, integratedFrames: integrated,
                                 samples: renderer.samples, bounces: renderer.bounces, passes: plan.passes,
                                 secondsPerFrame: written > 0 ? renderSeconds / Double(written) : nil, seconds: (clock.now - began).seconds)
@@ -348,7 +356,8 @@ public enum RenderContactSheet {
         try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         try HDRFrame.png(width: width, height: height, rgb: sheet, compress: true).write(to: target, options: .atomic)
         return RenderItemReport(name: plan.name, output: plan.output, renderer: renderer.name, width: width, height: height,
-                                fps: plan.fps, ticks: player.duration, frames: 1, written: 1, skipped: 0, renderedPoses: stills.count,
+                                fps: plan.fps, fpsDenominator: plan.item.fpsDenominator,
+                                ticks: player.duration, frames: 1, written: 1, skipped: 0, renderedPoses: stills.count,
                                 integratedFrames: 0, samples: renderer.samples, bounces: renderer.bounces, passes: [],
                                 secondsPerFrame: nil, seconds: (clock.now - began).seconds)
     }

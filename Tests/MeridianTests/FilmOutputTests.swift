@@ -141,7 +141,7 @@ final class FilmOutputTests: XCTestCase {
         rejects({ $0.renderer = .cpuPath; $0.denoise = true }, "CPU denoise")
         rejects({ $0.renderer = .cpuPath; $0.samples = 0 }, "zero samples")
         rejects({ $0.shutter = 90; $0.fps = 24 }, "shutter shorter than a tick")
-        rejects({ $0.fps = 50 }, "unsupported rate")
+        rejects({ $0.fps = 51 }, "unsupported rate")
         rejects({ $0.passes = [.depth, .depth] }, "repeated pass")
         rejects({ $0.matteSamples = 4 }, "matte samples without the object pass")
         rejects({ $0.width = 0 }, "empty frame")
@@ -173,7 +173,7 @@ final class FilmOutputTests: XCTestCase {
         XCTAssertEqual(message(#"{"output":"b.mov","renderer":"gpu"}"#), "items[1].renderer: expected one of metal, software, metalPath, cpuPath")
         XCTAssertTrue(message(#"{"output":"b.####.exr","passes":["depth","fog"]}"#).hasPrefix("items[1].passes[1]: expected one of "))
         for rate in ["23.976", #""24000/1001""#] {
-            XCTAssertTrue(message(#"{"output":"b.mov","fps":"# + rate + "}").hasPrefix("items[1].fps: expected 24, 25, 30 or 60, found \(rate)."))
+            XCTAssertTrue(message(#"{"output":"b.mov","fps":"# + rate + "}").hasPrefix("items[1].fps: expected an integer numerator, found \(rate)."))
         }
         XCTAssertEqual(message(#"{"output":"b.mov","fps":24.0}"#), "decoded")
     }

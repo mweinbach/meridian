@@ -140,8 +140,8 @@ struct TimelineHeader: View {
             Spacer(minLength: 6)
             if let doc { timing(doc) }
             Picker("", selection: $editor.timeline.rate) {
-                ForEach(FrameRate.choices, id: \.self) { Text("\($0) fps").tag(FrameRate(fps: $0)) }
-            }.labelsHidden().frame(width: 74).controlSize(.small).help("Display rate. Keys stay on the 60 Hz tick clock.")
+                ForEach(FrameRate.choices, id: \.self) { Text("\($0.description) fps").tag(FrameRate($0)) }
+            }.labelsHidden().frame(width: 122).controlSize(.small).help("Display rate. Keys stay on the 60 Hz tick clock.")
             Picker("", selection: $editor.timeline.mode) {
                 ForEach(TimelineState.Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.labelsHidden().pickerStyle(.segmented).frame(width: 150).controlSize(.small)

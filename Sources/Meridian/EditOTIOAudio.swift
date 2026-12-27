@@ -6,19 +6,19 @@ struct OTIOAudio {
     let period, start, end: Double
     let passes: [(offset: Double, duration: Double)]
 
-    init(_ sound: EditAudioClip, source: AudioClip?, pictureTicks: Int, pictureSeconds: Double) throws {
+    init(_ sound: EditAudioClip, source: AudioClip?, pictureTicks: Int, pictureSeconds: Double, grid: EditFrameGrid) throws {
         let trim = sound.trimStart ?? 0
         let length: Double
         if let source {
-            length = EditAudioMixer.effectiveDuration(sound, clip: source, trim: trim, editDuration: pictureTicks) / 60
+            length = EditAudioMixer.durationTicks(sound, clip: source, trim: trim, editDuration: pictureTicks, rate: grid.rate) / 60
         } else if let ticks = sound.duration, sound.loop != true {
-            length = Double(ticks) / 60
+            length = Double(grid.sample(at: grid.offset(sound.start, by: ticks)) - grid.sample(at: sound.start)) / EditAudioMixer.sampleRate
         } else {
             throw TrackError("Audio \(sound.audio) needs its source to resolve duration or looping")
         }
         let period = source?.duration ?? (trim + length)
         guard period > 0 else { throw TrackError("Audio \(sound.audio) has no samples") }
-        let start = Double(sound.start) / 60
+        let start = Double(grid.sample(at: sound.start)) / EditAudioMixer.sampleRate
         var offset = sound.loop == true ? trim.truncatingRemainder(dividingBy: period) : trim
         let audible = max(0, min(length, pictureSeconds - start, sound.loop == true ? length : period - offset))
         var remaining = audible
@@ -48,12 +48,12 @@ extension OTIOReader {
         guard (settings?.count ?? 0) <= EditAudioClip.maximumCount else {
             throw TrackError("OTIO has more than \(EditAudioClip.maximumCount) authored audio items")
         }
-        let end = Double(grid.frame(duration)) / Double(grid.fps)
+        let end = Double(grid.sample(at: duration)) / EditAudioMixer.sampleRate
         var plans = [OTIOAudio]()
         for (index, voice) in (settings ?? []).enumerated() {
             try voice.validate(index: index)
             guard let source = sound(voice.audio) else { throw TrackError("Missing audio asset '\(voice.audio)'. Register the sound before importing.") }
-            plans.append(try OTIOAudio(voice, source: source, pictureTicks: duration, pictureSeconds: end))
+            plans.append(try OTIOAudio(voice, source: source, pictureTicks: duration, pictureSeconds: end, grid: grid))
         }
         var played = Array(repeating: 0, count: plans.count)
         var extras = [EditAudioClip]()

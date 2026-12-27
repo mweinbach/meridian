@@ -152,17 +152,17 @@ final class EditBusMixer {
     func stem(_ name: String) -> [Float]? { indices[name].map { buses[$0].block } }
     func meter(_ name: String) -> EditAudioMeter? { indices[name].map { buses[$0].meter } }
 
-    func render(_ tracks: [EditAudioClip]?, at tick: Int, duration: Int, into output: inout [Float],
+    func render(_ tracks: [EditAudioClip]?, at tick: Int, duration: Int, rate: PictureRate? = nil, into output: inout [Float],
                 sound: (String) -> AudioClip?) {
         for channel in buses { channel.block.withUnsafeMutableBufferPointer { $0.update(repeating: 0) } }
         // Keep the scene's stereo sum intact, including retiming and equal-power dissolves.
         swap(&buses[indices[mix.defaultBus]!].block, &output)
         for track in tracks ?? [] {
-            guard tick >= track.start, let clip = sound(track.audio), !clip.frames.isEmpty else { continue }
+            guard tick + 1 >= track.start, let clip = sound(track.audio), !clip.frames.isEmpty else { continue }
             let destination = buses[indices[track.bus ?? mix.defaultBus]!]
             let send = track.send.map { buses[indices[$0.bus]!] }
             let level = track.send?.gain ?? 0
-            EditAudioMixer.render(track, clip: clip, at: tick, editDuration: duration) { i, sample in
+            EditAudioMixer.render(track, clip: clip, at: tick, editDuration: duration, pictureRate: rate) { i, sample in
                 destination.block[i] += sample.x
                 destination.block[i + 1] += sample.y
                 if let send {

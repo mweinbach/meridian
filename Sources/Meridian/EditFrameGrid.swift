@@ -2,16 +2,19 @@
 /// once, never by adding rounded frame lengths. At 24 fps the ticks are
 /// 0, 3, 5, 8, 10, ... and at 25 fps they are 0, 2, 5, 7, 10, 12, ...
 package struct EditFrameGrid: Equatable, Sendable {
-    package let fps: Int
+    package let rate: PictureRate
+    /// Legacy whole-rate callers. New timing math uses both rate components.
+    package var fps: Int { rate.numerator }
 
-    package init(_ fps: Int) { self.fps = fps }
+    package init(_ fps: Int) { rate = PictureRate(fps) }
+    package init(_ rate: PictureRate) { self.rate = rate }
 
     package func tick(_ frame: Int) -> Int {
-        Int((Double(frame) * 60 / Double(fps)).rounded())
+        PictureRate.nearest(frame * 60 * rate.denominator, rate.numerator)
     }
 
     package func frame(_ tick: Int) -> Int {
-        Int((Double(tick) * Double(fps) / 60).rounded())
+        PictureRate.nearest(tick * rate.numerator, 60 * rate.denominator)
     }
 
     /// Legacy scenes may contain arbitrary tick positions. Keep off-grid
@@ -22,7 +25,13 @@ package struct EditFrameGrid: Equatable, Sendable {
     }
 
     package func display(_ ticks: Int) -> Int {
-        boundary(ticks) ?? ticks * fps / 60
+        boundary(ticks) ?? ticks * rate.numerator / (60 * rate.denominator)
+    }
+
+    /// A snapped audio cue belongs to the exact picture edge. An off-grid
+    /// cue remains at its authored simulation time.
+    func sample(at tick: Int) -> Int {
+        boundary(tick).map(rate.sample) ?? tick * EditAudioMixer.framesPerTick
     }
 
     package func shifted(_ ticks: Int, by frames: Int) -> Int {

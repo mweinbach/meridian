@@ -15,6 +15,10 @@ import Meridian
     private(set) var player: EditPlayer
     /// A player waiting at the start with its first clip prepared, so a loop wraps without stalling.
     private var wrap: EditPlayer?
+    // Carry sample phase across loops, even for a one-frame preview. Seek
+    // discards the carry because it establishes a new absolute mix origin.
+    private var loopFrame = 0
+    private var leadSamples = 0
     /// A clip's source is ready this many ticks before the clip starts.
     static let lead = 6
 
@@ -53,21 +57,37 @@ import Meridian
         let target = max(0, min(target, duration))
         guard target != tick else { return }
         wrap = nil
+        loopFrame = 0
+        leadSamples = 0
         try player.seek(to: target)
     }
 
     /// One tick of playback: its sound, then the step. Looping wraps to a
     /// player prepared during the last clip.
     func advance(looping: Bool) throws -> [Float] {
-        let samples = try player.withVideoPreviews { try player.sound() }
-        try player.step()
-        if player.finished && looping {
-            player = try wrap ?? EditPlayer(base, edit: cut)
-            player.keepsSeekCheckpoints = true
-            wrap = nil
+        let frames = EditAudioMixer.framesPerTick
+        var samples = [Float]()
+        while leadSamples < frames && !player.finished {
+            var chunk = try player.withVideoPreviews { try player.sound() }
+            try player.step()
+            if player.finished, let pictures = EditFrameGrid(cut.pictureRate).boundary(duration) {
+                let next = loopFrame + pictures, rate = cut.pictureRate
+                let delta = rate.sample(next) - rate.sample(loopFrame) - duration * frames
+                if delta > 0 { chunk += player.soundtrackTail().prefix(delta * 2) }
+                if delta < 0 { chunk.removeLast(-delta * 2) }
+                loopFrame = next
+            }
+            samples += chunk
+            leadSamples += chunk.count / 2
+            if player.finished && looping {
+                player = try wrap ?? EditPlayer(base, edit: cut)
+                player.keepsSeekCheckpoints = true
+                wrap = nil
+            }
+            if !looping { wrap = nil }
+            try prepareAhead(looping: looping)
         }
-        if !looping { wrap = nil }
-        try prepareAhead(looping: looping)
+        leadSamples = max(0, leadSamples - frames)
         return samples
     }
 

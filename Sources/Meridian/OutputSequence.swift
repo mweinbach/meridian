@@ -95,6 +95,8 @@ public struct RenderProgress: Codable, Sendable {
 public struct RenderItemReport: Codable, Sendable {
     public let name, output, renderer: String
     public let width, height, fps, ticks, frames, written, skipped, renderedPoses, integratedFrames: Int
+    public var fpsDenominator: Int? = nil
+    public var pictureRate: PictureRate { PictureRate(fps, denominator: fpsDenominator ?? 1) }
     public let samples, bounces: Int?
     public let passes: [RenderPass]
     public let secondsPerFrame: Double?
@@ -119,7 +121,8 @@ extension RenderItemReport {
     public static func movie(_ plan: RenderJobPlan, renderer: FrameRenderer, ticks: Int, frames: Int,
                              integrated: Int, renders: Int, seconds: Double) -> Self {
         RenderItemReport(name: plan.name, output: plan.output, renderer: renderer.name, width: plan.settings.width,
-                         height: plan.settings.height, fps: plan.fps, ticks: ticks, frames: frames, written: frames,
+                         height: plan.settings.height, fps: plan.fps, fpsDenominator: plan.item.fpsDenominator,
+                         ticks: ticks, frames: frames, written: frames,
                          skipped: 0, renderedPoses: renders, integratedFrames: integrated, samples: renderer.samples,
                          bounces: renderer.bounces, passes: [], secondsPerFrame: frames > 0 ? seconds / Double(frames) : nil,
                          seconds: seconds)
@@ -194,7 +197,7 @@ public enum RenderSequence {
         let lutRoot = Compositor.jobAssetRoot(scene: plan.item.scene, base: base)
         let look = (transform: plan.transform(for: shot, environment: env), settings: try plan.settings(for: shot))
         let startTick = game.playback?.tick
-        let schedule = MovieShutter(ticks: ticks, fps: plan.fps, degrees: plan.shutter, frameAligned: plan.item.shot != nil)
+        let schedule = plan.schedule(ticks: ticks, origin: startTick ?? 0)
         let passes = Set(plan.passes).union(activeGrade?.requiredPasses ?? [])
         let indices = renderer.assignment?.frames ?? 0..<schedule.frames
         let store = try RenderFrameStore(plan, game: game, base: base, renderer: renderer, ticks: ticks, frames: indices)
@@ -290,7 +293,7 @@ public enum RenderSequence {
         }
         guard frame == indices.upperBound else { throw RenderJobError("\(plan.name): incomplete sequence") }
         var report = RenderItemReport(name: plan.name, output: plan.output, renderer: renderer.name,
-                                width: settings.width, height: settings.height, fps: plan.fps, ticks: ticks,
+                                width: settings.width, height: settings.height, fps: plan.fps, fpsDenominator: plan.item.fpsDenominator, ticks: ticks,
                                 frames: indices.count, written: written, skipped: indices.count - written, renderedPoses: renders,
                                 integratedFrames: integrated, samples: renderer.samples, bounces: renderer.bounces,
                                 passes: plan.passes, secondsPerFrame: written > 0 ? renderSeconds / Double(written) : nil,

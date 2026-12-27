@@ -99,10 +99,16 @@ struct OTIOReader {
         let video = tracks.first { $0["kind"] as? String == "Video" }
         let range = (video?["children"] as? [OTIOObject])?.compactMap { $0["source_range"] as? OTIOObject }.first
         let pictureRate = (range?["duration"] as? OTIOObject)?["rate"] as? Double
-        let rate = (meta["fps"] as? Double) ?? (start?["rate"] as? Double) ?? pictureRate
-        guard let rate, let fps = Int(exactly: rate) else {
-            throw TrackError("OTIO needs an integral timeline rate in global_start_time or meridian.fps")
+        let fps: PictureRate
+        if let numerator = meta["fps"] as? Int {
+            fps = PictureRate(numerator, denominator: meta["fpsDenominator"] as? Int ?? 1)
+        } else if let requested = (start?["rate"] as? Double) ?? pictureRate,
+                  let supported = PictureRate.choices.first(where: { abs($0.value - requested) < 1e-6 }) {
+            fps = supported
+        } else {
+            throw TrackError("OTIO needs a supported picture rate in global_start_time or meridian.fps")
         }
+        let rate = fps.value
         let handles = meta["handles"] as? Int ?? 0
         guard (0...216_000).contains(handles) else { throw TrackError("Invalid OTIO shot handles") }
         let grid = try EditExport.exchangeGrid(fps)
@@ -110,7 +116,7 @@ struct OTIOReader {
         if meta["fps"] == nil, start == nil {
             notes.append("No timeline rate was supplied. Used the first picture range at \(fps) fps.")
         }
-        if let start, abs(try Self.value(start, rate: 1) - 3600) > 1e-6 {
+        if let start, abs(try Self.value(start, rate: rate) - Double(fps.hour)) > 1e-6 {
             notes.append("Meridian starts record timecode at 01:00:00:00. Clip positions remain relative to timeline start.")
         }
         var picture = [[OTIOPicture]](), audio = [OTIOObject]()
@@ -138,9 +144,9 @@ struct OTIOReader {
         guard let primary = picture.first, picture.joined().count <= Edit.maximumClips else {
             throw TrackError("OTIO needs a primary video cut and up to \(Edit.maximumClips) pictures")
         }
-        let defaultRate = fps == 24 && meta["defaultFPS"] as? Bool == true
+        let defaultRate = fps == PictureRate(24) && meta["defaultFPS"] as? Bool == true
         let defaultHandles = handles == 0 && (meta["handles"] == nil || meta["defaultHandles"] as? Bool == true)
-        var edit = Edit(clips: [], fps: defaultRate ? nil : fps, handles: defaultHandles ? nil : handles)
+        var edit = Edit(clips: [], fps: defaultRate ? nil : fps.numerator, fpsDenominator: fps.denominator == 1 ? nil : fps.denominator, handles: defaultHandles ? nil : handles)
         edit.grade = try Self.decode(meta["grade"], as: CompositeStack.self)
         edit.overlays = try Self.decode(meta["overlays"], as: [EditOverlay].self)
         var placements = [(order: Int, video: EditVideoClip, item: OTIOPicture)]()
@@ -179,7 +185,7 @@ struct OTIOReader {
         let resolved = try edit.timeline(sequences, videos: videos)
         let first = meta["firstFrame"] as? Int ?? referenceFrames.first ?? 0
         guard referenceFrames.allSatisfy({ $0 == first }) else { throw TrackError("Mixed image sequence first frames are unsupported") }
-        let conform = EditConform(title: document.otioName, fps: fps, handles: handles,
+        let conform = EditConform(title: document.otioName, fps: fps.numerator, fpsDenominator: edit.fpsDenominator, handles: handles,
                                   media: referenceFrames.isEmpty ? "render.mov" : "render.####.exr", firstFrame: first)
         let moviePaths = paths.filter { videos[$0.key] != nil }
         let events = try EditExport.pictureEvents(resolved, sequences: sequences, conform: conform, moviePaths: moviePaths)

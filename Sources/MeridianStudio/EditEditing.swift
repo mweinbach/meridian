@@ -26,7 +26,7 @@ extension Editor {
         let cut = sequence.shots?.isEmpty == false ? Edit.shots(of: sequenceName, in: sequence)
             : Edit(clips: [EditClip(sequence: sequenceName, start: 0, end: sequence.duration)])
         var fresh = cut
-        fresh.fps = timeline.rate.fps
+        fresh.pictureRate = timeline.rate.pictureRate
         edit("New edit \(name)") { try $0.setEdit(fresh, named: name) }
         if game.edits[name] != nil { openEditNamed(name) }
     }
@@ -80,7 +80,9 @@ extension Editor {
         guard shots.edit != nil, openEdit != nil else {
             var n = game.edits.count + 1
             while game.edits["Edit \(n)"] != nil { n += 1 }
-            let name = "Edit \(n)", fresh = Edit(clips: [clip], fps: timeline.rate.fps)
+            let name = "Edit \(n)"
+            var fresh = Edit(clips: [clip])
+            fresh.pictureRate = timeline.rate.pictureRate
             edit("New edit \(name)") { try $0.setEdit(fresh, named: name) }
             if game.edits[name] != nil { openEditNamed(name) }
             return
@@ -116,7 +118,10 @@ extension Editor {
 
     func endEditDrag(_ label: String) { finishGesture(label: label) }
 
-    func setEditFPS(_ fps: Int) { updateEdit("Edit rate \(fps)") { var e = $0; e.fps = fps; return e } }
+    func setEditFPS(_ fps: Int) { setEditRate(PictureRate(fps)) }
+    func setEditRate(_ rate: PictureRate) {
+        updateEdit("Edit rate \(rate)") { var e = $0; e.pictureRate = rate; return e }
+    }
     func setEditHandles(_ ticks: Int) { updateEdit("Edit handles") { var e = $0; e.handles = ticks <= 0 ? nil : ticks; return e } }
 
     func setClipSpeed(_ speed: Double, on index: Int) {
@@ -462,7 +467,7 @@ extension Editor {
         panel.nameFieldStringValue = name.replacingOccurrences(of: "/", with: "-") + (otio ? ".otio" : ".edl")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            let conform = EditConform(title: name, fps: cut.fps ?? 24, handles: cut.handles ?? 0)
+            let conform = EditConform(title: name, edit: cut)
             let file = try EditExport.exchange(cut, game: game, assetRoot: root, conform: conform, format: format)
             try file.data.write(to: url, options: .atomic)
             if !file.warnings.isEmpty { message = file.warnings.joined(separator: "\n") }

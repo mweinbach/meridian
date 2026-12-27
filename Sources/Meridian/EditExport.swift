@@ -6,6 +6,10 @@ import Foundation
 public struct EditConform: Sendable {
     public var title: String
     public var fps: Int
+    public var fpsDenominator: Int?
+    public var pictureRate: PictureRate {
+        PictureRate(fps, denominator: fpsDenominator ?? 1)
+    }
     public var handles: Int
     /// A render output pattern with `{sequence}`, `{shot}` and `{edit}`,
     /// such as `renders/{shot}.####.exr` or `renders/{shot}.mov`.
@@ -13,15 +17,21 @@ public struct EditConform: Sendable {
     /// Number of the first file in an image sequence, as the render's `firstFrame`.
     public var firstFrame: Int
 
-    public init(title: String, fps: Int = 24, handles: Int = 0, media: String = "renders/{sequence}/{shot}.mov", firstFrame: Int = 1) {
+    public init(title: String, fps: Int = 24, fpsDenominator: Int? = nil, handles: Int = 0,
+                media: String = "renders/{sequence}/{shot}.mov", firstFrame: Int = 1) {
         self.title = title
         self.fps = fps
+        self.fpsDenominator = fpsDenominator
         self.handles = handles
         self.media = media
         self.firstFrame = firstFrame
     }
 
     var sequenceMedia: Bool { media.contains("#") }
+
+    public init(title: String, edit: Edit) {
+        self.init(title: title, fps: edit.fps ?? 24, fpsDenominator: edit.fpsDenominator, handles: edit.handles ?? 0)
+    }
 }
 
 /// One clip placed on the conform timeline, in whole frames.
@@ -47,15 +57,17 @@ public enum EditExport {
         guard edit.videoTracks?.isEmpty != false, !edit.clips.contains(where: { $0.video != nil }) else {
             throw TrackError("CMX supports one sequence cut. Use OpenTimelineIO for movies and independent tracks, or supply a rendered reference for a flattened EDL.")
         }
+        let fps = conform.pictureRate
+        guard fps.supported else { throw TrackError("fps must be one of \(PictureRate.options)") }
         var cut = edit
-        cut.fps = conform.fps
+        cut.pictureRate = fps
         let timeline = try cut.timeline(sequences)
         return try pictureEvents(timeline, sequences: sequences, conform: conform, moviePaths: [:])
     }
 
     static func pictureEvents(_ timeline: EditTimeline, sequences: [String: Cutscene],
                               conform: EditConform, moviePaths: [String: String]) throws -> [ConformEvent] {
-        let fps = conform.fps
+        let fps = conform.pictureRate
         let grid = try exchangeGrid(fps)
         func frames(_ ticks: Int, _ what: @autoclosure () -> String) throws -> Int {
             guard let value = grid.boundary(ticks) else {
@@ -86,7 +98,7 @@ public enum EditExport {
             }
             let first = span.clip.video == nil && conform.sequenceMedia ? conform.firstFrame : 0
             let mediaStart = try frames(media.lowerBound, "\(label) media start")
-            let mediaEnd = grid.boundary(media.upperBound) ?? (media.upperBound * fps + 59) / 60
+            let mediaEnd = grid.boundary(media.upperBound) ?? fps.covering(media.upperBound)
             let sourceIn = try frames(span.source.lowerBound, "\(label) in point") - mediaStart + first
             let sourceOut = try frames(span.source.upperBound, "\(label) out point") - mediaStart + first
             return ConformEvent(clip: span.index, name: span.clip.label, path: path, sequence: span.clip.sequence,
@@ -108,10 +120,9 @@ public enum EditExport {
         return events
     }
 
-    /// Non-drop-frame timecode for a frame count.
+    /// Whole-rate timecode. Use PictureRate.timecode(_:) for fractional clocks.
     public static func timecode(_ frame: Int, fps: Int) -> String {
-        let f = frame % fps, s = frame / fps
-        return String(format: "%02d:%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60, f)
+        PictureRate(fps).timecode(frame)
     }
 
     /// A CMX 3600 EDL. Record timecode starts at 01:00:00:00. Sources use the
@@ -119,10 +130,10 @@ public enum EditExport {
     /// conforms in Resolve and Premiere expect; black is `BL`.
     public static func edl(_ edit: Edit, sequences: [String: Cutscene], conform: EditConform) throws -> String {
         let events = try self.events(edit, sequences: sequences, conform: conform)
-        let fps = conform.fps, hour = 3600 * fps
-        func tc(_ frame: Int) -> String { timecode(frame, fps: fps) }
-        func rec(_ frame: Int) -> String { timecode(frame + hour, fps: fps) }
-        var lines = ["TITLE: \(conform.title)", "FCM: NON-DROP FRAME", ""]
+        let fps = conform.pictureRate
+        func tc(_ frame: Int) -> String { fps.timecode(frame) }
+        func rec(_ frame: Int) -> String { fps.timecode(frame + fps.hour) }
+        var lines = ["TITLE: \(conform.title)", fps.dropFrame ? "FCM: DROP FRAME" : "FCM: NON-DROP FRAME", ""]
         var number = 0
         func event(_ rows: [String], _ notes: [String]) {
             number += 1
@@ -139,7 +150,7 @@ public enum EditExport {
         func notes(_ e: ConformEvent, from: ConformEvent? = nil, fadeIn: Bool = false) -> [String] {
             var rows = [String]()
             if let speed = e.speed {
-                rows.append(String(format: "M2   AX       %.3f   ", Double(fps) * speed) + tc(e.sourceIn))
+                rows.append(String(format: "M2   AX       %.3f   ", fps.value * speed) + tc(e.sourceIn))
             }
             if let from { rows.append("* FROM CLIP NAME: \(from.name)") }
             rows.append(from != nil || fadeIn ? "* TO CLIP NAME: \(e.name)" : "* FROM CLIP NAME: \(e.name)")
@@ -186,12 +197,12 @@ public enum EditExport {
 
 extension EditOTIO {
     func write(audioSource: (String) throws -> (clip: AudioClip, url: URL?)?) throws -> EditExchangeFile {
-        let fps = Double(conform.fps)
+        let rate = conform.pictureRate, fps = rate.value
         var warnings = self.warnings
         // Audio is sample-accurate. Preserve subframe offsets and trims.
         func audioRange(_ start: Double, _ duration: Double) -> [String: Any] {
             func sample(_ seconds: Double) -> [String: Any] {
-                ["OTIO_SCHEMA": "RationalTime.1", "rate": EditAudioMixer.sampleRate, "value": seconds * EditAudioMixer.sampleRate]
+                ["OTIO_SCHEMA": "RationalTime.1", "rate": EditAudioMixer.sampleRate, "value": (seconds * EditAudioMixer.sampleRate).rounded()]
             }
             return ["OTIO_SCHEMA": "TimeRange.1", "start_time": sample(start), "duration": sample(duration)]
         }
@@ -217,7 +228,7 @@ extension EditOTIO {
                 // The last video sample can end between project frames.
                 // Do not advertise a rounded-up extra handle for a real file.
                 let duration = timeline.allSpans[e.clip].sequenceDuration
-                if EditFrameGrid(conform.fps).boundary(duration) == nil {
+                if EditFrameGrid(rate).boundary(duration) == nil {
                     available["duration"] = ["OTIO_SCHEMA": "RationalTime.1", "rate": 60, "value": duration]
                 }
                 return ["OTIO_SCHEMA": "ExternalReference.1", "name": key, "target_url": e.path,
@@ -326,7 +337,7 @@ extension EditOTIO {
             tracks.append(track)
         }
         if let audio = edit.audioTracks, !audio.isEmpty {
-            let end = Double(frames) / fps
+            let end = Double(rate.sample(frames)) / EditAudioMixer.sampleRate
             let editDuration = timeline.duration
             // A track is sequential. Fill silence with gaps and put simultaneous
             // sounds on separate tracks, reusing a lane once it is free.
@@ -334,7 +345,7 @@ extension EditOTIO {
             for (index, a) in audio.enumerated().sorted(by: { ($0.element.start, $0.offset) < ($1.element.start, $1.offset) }) {
                 let source = try audioSource(a.audio)
                 if source?.url == nil { warnings.append("Audio \(a.audio) has no file link. Relink the missing reference in the receiving editor.") }
-                let resolved = try OTIOAudio(a, source: source?.clip, pictureTicks: editDuration, pictureSeconds: end)
+                let resolved = try OTIOAudio(a, source: source?.clip, pictureTicks: editDuration, pictureSeconds: end, grid: EditFrameGrid(rate))
                 guard !resolved.passes.isEmpty else {
                     warnings.append("Audio \(a.label) has no audible samples. Only the Meridian settings retain it.")
                     continue
@@ -382,6 +393,7 @@ extension EditOTIO {
         stack["source_range"] = NSNull()
         stack["children"] = tracks
         var meta: [String: Any] = ["fps": conform.fps, "handles": conform.handles, "warnings": warnings]
+        if rate.denominator != 1 { meta["fpsDenominator"] = rate.denominator }
         if edit.fps == nil { meta["defaultFPS"] = true }
         if edit.handles == nil { meta["defaultHandles"] = true }
         if conform.sequenceMedia { meta["firstFrame"] = conform.firstFrame }
@@ -389,7 +401,7 @@ extension EditOTIO {
         if let overlays = edit.overlays { meta["overlays"] = try overlays.map(Self.object) }
         if let audio = edit.audioTracks { meta["audioTracks"] = try audio.map(Self.object) }
         let document: [String: Any] = ["OTIO_SCHEMA": "Timeline.1", "name": conform.title,
-                                       "metadata": ["meridian": meta], "global_start_time": time(3600 * conform.fps), "tracks": stack]
+                                       "metadata": ["meridian": meta], "global_start_time": time(rate.hour), "tracks": stack]
         let data = try JSONSerialization.data(withJSONObject: document, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         return EditExchangeFile(data: data, events: events.count, frames: frames, warnings: warnings)
     }

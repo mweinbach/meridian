@@ -71,7 +71,8 @@ extension RenderJobPlan {
     public var subTick: SubTickMode { item.subTick ?? ((item.shutterSamples ?? 1) > 1 ? .blend : .nearest) }
 
     public var sampler: ShutterSampler {
-        ShutterSampler(fps: fps, degrees: shutter, samples: item.shutterSamples ?? 1, curve: item.shutterCurve ?? .box)
+        ShutterSampler(fps: fps, fpsDenominator: pictureRate.denominator, degrees: shutter,
+                       samples: item.shutterSamples ?? 1, curve: item.shutterCurve ?? .box)
     }
 
     /// The cache file for `sequence`, relative to the job.
@@ -251,7 +252,7 @@ public enum RenderTimed {
         let look = (transform: plan.transform(for: shot, environment: env), settings: try plan.settings(for: shot))
         let source = try self.source(plan, game: game, ticks: ticks, base: base)
         let sampler = plan.sampler
-        let count = plan.frames(ticks: ticks)
+        let count = plan.frames(ticks: ticks, origin: clipStart(plan, game: game))
         var indices = 0..<count
         if let range = plan.item.frameRange {
             let first = range[0] - plan.firstFrame, last = range[1] - plan.firstFrame
@@ -317,7 +318,8 @@ public enum RenderTimed {
         }
         let spp = renderer.traced != nil && sampler.samples > 1 ? renderer.samples.map { max(1, $0 / sampler.samples) * sampler.samples } : renderer.samples
         var report = RenderItemReport(name: plan.name, output: plan.output, renderer: renderer.name,
-                                      width: settings.width, height: settings.height, fps: plan.fps, ticks: ticks,
+                                      width: settings.width, height: settings.height, fps: plan.fps,
+                                      fpsDenominator: plan.item.fpsDenominator, ticks: ticks,
                                       frames: indices.count, written: written, skipped: indices.count - written, renderedPoses: renders,
                                       integratedFrames: integrated, samples: spp, bounces: renderer.bounces,
                                       passes: plan.passes, secondsPerFrame: written > 0 ? renderSeconds / Double(written) : nil,

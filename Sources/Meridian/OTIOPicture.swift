@@ -140,11 +140,11 @@ extension OTIOReader {
             }
             let pattern: String
             if item.mediaSchema == "ImageSequenceReference.1" {
-                guard item.reference["frame_step"] as? Int == 1, item.reference["rate"] as? Double == Double(grid.fps),
+                guard item.reference["frame_step"] as? Int == 1, item.reference["rate"] as? Double == grid.rate.value,
                       let base = item.reference["target_url_base"] as? String,
                       let prefix = item.reference["name_prefix"] as? String, let suffix = item.reference["name_suffix"] as? String,
                       let padding = item.reference["frame_zero_padding"] as? Int, (1...32).contains(padding),
-                      item.reference["start_frame"] as? Int == (try item.mediaStart(Double(grid.fps))) else {
+                      item.reference["start_frame"] as? Int == (try item.mediaStart(grid.rate.value)) else {
                     throw TrackError("Image sequences need a matching available range, padding and unit frame steps at the timeline rate")
                 }
                 pattern = base + prefix + String(repeating: "#", count: padding) + suffix
@@ -170,7 +170,7 @@ extension OTIOReader {
         } else {
             // Plain ExternalReference cuts and earlier Meridian shot exports.
             // Reconstruct the source trim from actual OTIO times, never record ticks.
-            let origin = try item.mediaStart(Double(grid.fps))
+            let origin = try item.mediaStart(grid.rate.value)
             let first = item.sourceIn - origin + mediaStart
             let last: Int
             if let out = metadata["sourceOut"] as? Int, (0...100_000_000).contains(out) {

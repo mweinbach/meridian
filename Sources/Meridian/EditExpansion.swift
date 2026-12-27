@@ -52,7 +52,7 @@ private struct EditExpansion {
                     throw TrackError("Nested edit cycle: \((path + [name]).joined(separator: " → "))")
                 }
                 guard let child = edits[name] else { throw TrackError("Missing nested edit '\(name)'") }
-                guard (child.fps ?? 24) == (edit.fps ?? 24) else {
+                guard child.pictureRate == edit.pictureRate else {
                     throw TrackError("Nested edit \(name) must match its parent's frame rate")
                 }
                 guard child.overlays?.isEmpty != false, child.audioTracks?.isEmpty != false,

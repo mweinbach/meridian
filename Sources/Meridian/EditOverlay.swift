@@ -458,13 +458,13 @@ public enum EditAudioMixer {
 
     /// Mix all active `tracks` for `tick` into an interleaved stereo 48 kHz `buffer` (1600 floats).
     /// When `tracks` is nil or empty, leaves `buffer` bit-identical.
-    public static func mix(_ tracks: [EditAudioClip]?, at tick: Int, editDuration: Int,
+    public static func mix(_ tracks: [EditAudioClip]?, at tick: Int, editDuration: Int, rate: PictureRate? = nil,
                            into buffer: inout [Float], sound: (String) -> AudioClip?) {
         guard let tracks, !tracks.isEmpty, buffer.count == framesPerTick * 2 else { return }
         var touched = false
         for track in tracks {
-            guard tick >= track.start, let clip = sound(track.audio), !clip.frames.isEmpty else { continue }
-            render(track, clip: clip, at: tick, editDuration: editDuration) { i, sample in
+            guard tick + 1 >= track.start, let clip = sound(track.audio), !clip.frames.isEmpty else { continue }
+            render(track, clip: clip, at: tick, editDuration: editDuration, pictureRate: rate) { i, sample in
                 buffer[i] += sample.x
                 buffer[i + 1] += sample.y
                 touched = true
@@ -487,11 +487,12 @@ public enum EditAudioMixer {
 
     /// The same sample positions, loop seam, fades and local automation feed either
     /// the original direct mix or a bus and its optional post-fader send.
-    static func render(_ track: EditAudioClip, clip: AudioClip, at tick: Int, editDuration: Int,
+    static func render(_ track: EditAudioClip, clip: AudioClip, at tick: Int, editDuration: Int, pictureRate: PictureRate? = nil,
                        add: (Int, V2) -> Void) {
         let trim = track.trimStart ?? 0
-        let total = effectiveDuration(track, clip: clip, trim: trim, editDuration: editDuration)
-        let start = Double(tick - track.start)
+        let total = durationTicks(track, clip: clip, trim: trim, editDuration: editDuration, rate: pictureRate)
+        let first = pictureRate.map { EditFrameGrid($0).sample(at: track.start) } ?? track.start * framesPerTick
+        let start = Double(tick * framesPerTick - first) / Double(framesPerTick)
         guard start < total else { return }
         let rate = Double(clip.sampleRate), count = clip.frames.count
         let loops = track.loop == true
@@ -582,6 +583,18 @@ public enum EditAudioMixer {
         if let duration = track.duration { return Double(duration) }
         if track.loop == true { return Double(max(0, editDuration - track.start)) }
         return max(0, (clip.duration - trim) * 60.0)
+    }
+
+    /// A frame-aligned track can occupy different numbers of samples at
+    /// different positions in the cadence. Source trims stay in seconds.
+    static func durationTicks(_ track: EditAudioClip, clip: AudioClip, trim: Double, editDuration: Int,
+                              rate: PictureRate?) -> Double {
+        guard let rate, track.duration != nil || track.loop == true else {
+            return effectiveDuration(track, clip: clip, trim: trim, editDuration: editDuration)
+        }
+        let grid = EditFrameGrid(rate)
+        let end = track.duration.map { grid.offset(track.start, by: $0) } ?? editDuration
+        return Double(grid.sample(at: end) - grid.sample(at: track.start)) / Double(framesPerTick)
     }
 
     static func effectiveGain(_ track: EditAudioClip, localTick: Double, totalTicks: Double) -> Float {

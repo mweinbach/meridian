@@ -18,8 +18,8 @@ public enum EditExchangeFormat: Sendable {
 extension EditExport {
     /// One rate admission point for file exchange. Frame conversion and
     /// absolute boundary rounding belong to EditFrameGrid.
-    static func exchangeGrid(_ fps: Int) throws -> EditFrameGrid {
-        guard [24, 25, 30, 60].contains(fps) else { throw TrackError("fps must be 24, 25, 30 or 60") }
+    static func exchangeGrid(_ fps: PictureRate) throws -> EditFrameGrid {
+        guard fps.supported else { throw TrackError("fps must be one of \(PictureRate.options)") }
         return EditFrameGrid(fps)
     }
 
@@ -28,7 +28,7 @@ extension EditExport {
     public static func exchange(_ edit: Edit, game: Game, assetRoot: URL, conform: EditConform,
                                 format: EditExchangeFormat) throws -> EditExchangeFile {
         var cut = edit
-        cut.fps = conform.fps
+        cut.pictureRate = conform.pictureRate
         cut.handles = conform.handles
         if cut.clips.contains(where: { $0.isCompound || $0.masterAudio != nil }) {
             guard case .referenceEDL = format else {
@@ -52,23 +52,24 @@ extension EditExport {
                 warnings.append("CMX lists speed ramps in comments only. Use OTIO for the authored curve.")
             }
             return EditExchangeFile(data: Data(text.utf8), events: timeline.spans.count,
-                                    frames: EditFrameGrid(conform.fps).frame(timeline.duration), warnings: warnings)
+                                    frames: EditFrameGrid(conform.pictureRate).frame(timeline.duration), warnings: warnings)
         case .referenceEDL(let movie):
             let info = try movie.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
             guard movie.isFileURL, FileManager.default.isReadableFile(atPath: movie.path),
                   info.isRegularFile == true, (info.fileSize ?? 0) > 0 else {
                 throw TrackError("Choose an existing, nonempty rendered movie for the reference EDL")
             }
-            guard let count = EditFrameGrid(conform.fps).boundary(timeline.duration) else {
+            guard let count = EditFrameGrid(conform.pictureRate).boundary(timeline.duration) else {
                 throw TrackError("The edit ends between frames. Snap picture out before exporting a reference EDL.")
             }
-            let out = timecode(count, fps: conform.fps), recordOut = timecode(count + 3600 * conform.fps, fps: conform.fps)
+            let rate = conform.pictureRate
+            let out = rate.timecode(count), recordOut = rate.timecode(count + rate.hour)
             let title = conform.title.components(separatedBy: .newlines).joined(separator: " ")
             let text = """
             TITLE: \(title)
-            FCM: NON-DROP FRAME
+            FCM: \(rate.dropFrame ? "DROP FRAME" : "NON-DROP FRAME")
 
-            001  AX       V     C        00:00:00:00 \(out) 01:00:00:00 \(recordOut)
+            001  AX       V     C        \(rate.timecode(0)) \(out) \(rate.timecode(rate.hour)) \(recordOut)
             * FROM CLIP NAME: \(title)
             * SOURCE FILE: \(movie.absoluteString)
 
@@ -114,7 +115,7 @@ struct EditOTIO {
     init(_ edit: Edit, sequences: [String: Cutscene], conform: EditConform, timeline: EditTimeline? = nil,
          videos: [String: VideoInfo] = [:], moviePaths: [String: String] = [:]) throws {
         var cut = edit
-        cut.fps = conform.fps
+        cut.pictureRate = conform.pictureRate
         cut.handles = conform.handles
         let resolved = try timeline ?? cut.timeline(sequences, videos: videos)
         let picture = try EditExport.pictureEvents(resolved, sequences: sequences, conform: conform, moviePaths: moviePaths)

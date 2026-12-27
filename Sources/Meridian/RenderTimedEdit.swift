@@ -277,7 +277,7 @@ extension RenderEdit {
             if made.samples > 1 { integrated += 1 }
             try store.write(frame) { url in
                 if hasOverlays || transform != plan.transform {
-                    let overlayTick = min(edit.timeline.duration - 1, max(0, Int(plan.sampler.open(frame).rounded(.down))))
+                    let overlayTick = min(edit.timeline.duration - 1, EditFrameGrid(plan.pictureRate).tick(frame))
                     try writeFrame(made.image, passes: made.passes, frame: frame, overlayTick: overlayTick, edit: edit.edit,
                                    game: game, plan: plan, url: url, transform: transform)
                 } else {
@@ -292,7 +292,8 @@ extension RenderEdit {
         let sampler = plan.sampler
         let spp = renderer.traced != nil && sampler.samples > 1 ? renderer.samples.map { max(1, $0 / sampler.samples) * sampler.samples } : renderer.samples
         var report = RenderItemReport(name: plan.name, output: plan.output, renderer: renderer.name, width: settings.width,
-                                      height: settings.height, fps: plan.fps, ticks: edit.timeline.duration, frames: indices.count,
+                                      height: settings.height, fps: plan.fps, fpsDenominator: plan.item.fpsDenominator,
+                                      ticks: edit.timeline.duration, frames: indices.count,
                                       written: written, skipped: indices.count - written, renderedPoses: renders, integratedFrames: integrated,
                                       samples: spp, bounces: renderer.bounces, passes: plan.passes,
                                       secondsPerFrame: written > 0 ? renderSeconds / Double(written) : nil, seconds: (clock.now - began).seconds)

@@ -49,20 +49,23 @@ public enum ShutterCurve: String, Codable, CaseIterable, Sendable {
 /// identical and neighbouring frames do not share a pattern.
 public struct ShutterSampler: Sendable, Equatable {
     public let fps: Int
+    public let fpsDenominator: Int
+    private var rate: PictureRate { PictureRate(fps, denominator: fpsDenominator) }
     public let degrees: Double
     public let samples: Int
     public let curve: ShutterCurve
 
-    public init(fps: Int, degrees: Double, samples: Int, curve: ShutterCurve = .box) {
+    public init(fps: Int, fpsDenominator: Int = 1, degrees: Double, samples: Int, curve: ShutterCurve = .box) {
         self.fps = fps
+        self.fpsDenominator = fpsDenominator
         self.degrees = degrees
         self.samples = max(1, samples)
         self.curve = curve
     }
 
     /// Ticks between frames.
-    public var interval: Double { 60 / Double(fps) }
-    public func open(_ frame: Int) -> Double { Double(frame * 60) / Double(fps) }
+    public var interval: Double { rate.ticksPerFrame }
+    public func open(_ frame: Int) -> Double { rate.open(frame) }
     /// Ticks the shutter stays open.
     public var exposure: Double { degrees / 360 * interval }
 

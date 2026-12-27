@@ -44,10 +44,11 @@ struct DirectorPanel: View {
                             if #available(macOS 26, *) {
                                 Menu("Export movie…") {
                                     Button("720p · 30 fps") { editor.exportMovie(renderer, height: 720, fps: 30) }
-                                    Button("1080p · 24 fps") { editor.exportMovie(renderer, height: 1080, fps: 24) }
-                                    Button("1080p · 25 fps") { editor.exportMovie(renderer, height: 1080, fps: 25) }
-                                    Button("1080p · 30 fps") { editor.exportMovie(renderer, height: 1080, fps: 30) }
-                                    Button("1080p · 60 fps") { editor.exportMovie(renderer, height: 1080, fps: 60) }
+                                    ForEach(PictureRate.choices, id: \.self) { rate in
+                                        Button("1080p · \(rate.description) fps") {
+                                            editor.exportMovie(renderer, height: 1080, fps: rate.numerator, fpsDenominator: rate.denominator)
+                                        }
+                                    }
                                     Button("4K · 30 fps") { editor.exportMovie(renderer, height: 2160, fps: 30) }
                                 }.disabled(editor.exportProgress != nil)
                             }
