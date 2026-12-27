@@ -1886,9 +1886,9 @@ public final class Game {
         let rainPhase: D3?
         let surfaceWater: Double?
         let cloudPhase: SIMD2<Double>?
-        let joints: [String: DistanceJoint]?
-        let physicsRest: PhysicsRest?
-        let physicsCache: PhysicsCache?
+        var joints: [String: DistanceJoint]?
+        var physicsRest: PhysicsRest?
+        var physicsCache: PhysicsCache?
         let replay: ReplayState?
         let routes: [String: ActorRoute]?
         let triggers: [String: TriggerBinding]?
@@ -2180,10 +2180,10 @@ public final class Game {
         }
         try library.checkGeometryBudget(restored)
         if let links = snapshot.assetLinks {
+            var members = Set<String>()
             guard Set(links.values.map(\.id)).count == links.count,
                   links.allSatisfy({ name, link in
-                      restored[name] != nil && link.base.id == name && !link.original.isEmpty
-                          && link.looks.keys.allSatisfy { $0.hasPrefix(link.prefix) }
+                      restored[name] != nil && link.validateIdentity(named: name, owned: &members)
                   }) else { throw corrupt("a library instance is missing or has duplicate or inconsistent identity") }
         }
         for entity in restored.values where entity.resolved(in: restored, models: library.models) == nil {
