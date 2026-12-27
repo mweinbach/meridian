@@ -352,16 +352,35 @@ struct SoftwareVolumes: Sendable {
                     let hasSun = sunColor.x > 0 || sunColor.y > 0 || sunColor.z > 0
                     VolumeHalf.lut.withUnsafeBufferPointer { lutBuf in
                         let lut = lutBuf.baseAddress!
-                        for h in 0..<hitCount {
+                        // Split at every boundary. Within a shared interval,
+                        // combine source terms and optical depths before compositing.
+                        // Otherwise whichever box sorts first hides the other.
+                        var start = entBuf[0]
+                        for _ in 0..<(2 * hitCount) {
                             if totalTrans < Self.transmittanceCutoff { break }
-                            let vol = volumes[idxBuf[h]]
-                            let (rad, tr) = marchVolume(
-                                vol, origin: origin, direction: direction,
-                                tEnter: entBuf[h], tExit: extBuf[h],
-                                jitter: jitter, cosTheta: cosTheta, hasSun: hasSun, lut: lut
-                            )
-                            totalRadiance += rad * totalTrans
-                            totalTrans *= tr
+                            var end = Float.infinity
+                            var active = 0
+                            for h in 0..<hitCount {
+                                if entBuf[h] > start { end = min(end, entBuf[h]) }
+                                else if extBuf[h] > start { end = min(end, extBuf[h]); active += 1 }
+                            }
+                            guard end.isFinite else { break }
+                            var light = V3.zero
+                            var transmission: Float = 1
+                            for h in 0..<hitCount where entBuf[h] <= start && extBuf[h] > start {
+                                let (rad, tr) = marchVolume(
+                                    volumes[idxBuf[h]], origin: origin, direction: direction,
+                                    tEnter: start, tExit: end, jitter: jitter,
+                                    fullSpan: hitCount > 1 ? extBuf[h] - entBuf[h] : nil,
+                                    cosTheta: cosTheta, hasSun: hasSun, lut: lut
+                                )
+                                light += rad * (active > 1 ? Self.inverseEscape(tr) : 1)
+                                transmission *= tr
+                            }
+                            if active > 1 { light /= Self.inverseEscape(transmission) }
+                            totalRadiance += light * totalTrans
+                            totalTrans *= transmission
+                            start = end
                         }
                     }
                 }
@@ -370,9 +389,15 @@ struct SoftwareVolumes: Sendable {
         return (totalRadiance, totalTrans)
     }
 
+    /// Reciprocal of the mean transmittance of a homogeneous emitting slab.
+    /// Converts its integrated radiance to source power for medium mixing.
+    private static func inverseEscape(_ trans: Float) -> Float {
+        trans > 0.9999 ? 1 : -logf(max(1e-8, trans)) / (1 - trans)
+    }
+
     private func marchVolume(
         _ vol: RenderVolume, origin: V3, direction: V3,
-        tEnter: Float, tExit: Float, jitter: Float,
+        tEnter: Float, tExit: Float, jitter: Float, fullSpan: Float?,
         cosTheta: Float, hasSun: Bool, lut: UnsafePointer<Float>
     ) -> (V3, Float) {
         let oL = vol.worldToLocal.transformPoint(origin)
@@ -382,11 +407,15 @@ struct SoftwareVolumes: Sendable {
         let span = tExit - tEnter
         var ds = vol.stepSize / voxelRate
         var steps = Int(ceilf(span / max(1e-5, ds)))
-        if steps > vol.marchStepLimit {
-            steps = vol.marchStepLimit
+        // Share the original per-domain cap across all split intervals.
+        let fullSteps = fullSpan != nil
+        let budget = fullSpan.map { max(1, Int(Float(vol.marchStepLimit) * span / $0)) } ?? vol.marchStepLimit
+        if steps > budget {
+            steps = budget
             ds = span / Float(steps)
         }
         guard steps > 0 else { return (.zero, 1.0) }
+        if fullSteps { ds = span / Float(steps) }
 
         let phaseSun0 = Self.henyeyGreenstein(cosTheta, g: vol.anisotropy)
         let phaseSun1 = Self.henyeyGreenstein(cosTheta, g: vol.anisotropy * 0.35)
@@ -405,7 +434,7 @@ struct SoftwareVolumes: Sendable {
             let data = dBuf.baseAddress!
             for _ in 0..<steps {
                 if t >= tExit || trans < Self.transmittanceCutoff { break }
-                let stepLen = min(ds, tExit - t)
+                let stepLen = fullSteps ? ds : min(ds, tExit - t)
                 let uvw = oL + dL * t
                 let (dens, temp) = Self.sampleDensityAndTemp(vol, data: data, lut: lut, hasGrid: hasGrid, uvw: uvw)
                 let sigmaT = dens * densScale

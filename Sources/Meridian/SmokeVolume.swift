@@ -10,6 +10,11 @@ public enum SmokeVolumeKind: String, Codable, CaseIterable, Sendable {
     case fireAndSmoke
 }
 
+/// Maximum number of point-light samples generated from a hot domain.
+public enum SmokeFireLighting: String, Codable, CaseIterable, Sendable {
+    case off, live, offline
+}
+
 /// Emitter volume shape for a `SmokeEmitter`.
 public enum SmokeEmitterShape: String, Codable, CaseIterable, Sendable {
     case sphere
@@ -104,6 +109,8 @@ public struct SmokeVolume: Codable, Equatable, Sendable {
     /// Optional aerodynamic drag strength pushing dynamic rigid bodies and deformables
     /// toward local smoke velocity (`0...100`, default `nil` / `0`).
     public var dragStrength: Float?
+    /// Omitted in old scenes. Emission is visible without spending point lights.
+    public var fireLighting: SmokeFireLighting?
     /// Whether this domain simulates and renders (default `true`).
     public var enabled: Bool?
 
@@ -134,7 +141,8 @@ public struct SmokeVolume: Codable, Equatable, Sendable {
         noiseAmount: Float? = nil,
         noiseScale: Float? = nil,
         enabled: Bool? = nil,
-        dragStrength: Float? = nil
+        dragStrength: Float? = nil,
+        fireLighting: SmokeFireLighting? = nil
     ) {
         self.resolution = resolution
         self.kind = kind
@@ -163,6 +171,7 @@ public struct SmokeVolume: Codable, Equatable, Sendable {
         self.noiseScale = noiseScale
         self.enabled = enabled
         self.dragStrength = dragStrength
+        self.fireLighting = fireLighting
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -171,7 +180,7 @@ public struct SmokeVolume: Codable, Equatable, Sendable {
         case pressureIterations, openBounds, closedFloor
         case color, densityScale, anisotropy, emissionStrength
         case blackbodyTint, temperatureRange, stepSize
-        case ambientDensity, noiseAmount, noiseScale, enabled, dragStrength
+        case ambientDensity, noiseAmount, noiseScale, enabled, dragStrength, fireLighting
     }
 
     public init(from decoder: Decoder) throws {
@@ -203,7 +212,8 @@ public struct SmokeVolume: Codable, Equatable, Sendable {
             noiseAmount: try c.decodeIfPresent(Float.self, forKey: .noiseAmount),
             noiseScale: try c.decodeIfPresent(Float.self, forKey: .noiseScale),
             enabled: try c.decodeIfPresent(Bool.self, forKey: .enabled),
-            dragStrength: try c.decodeIfPresent(Float.self, forKey: .dragStrength)
+            dragStrength: try c.decodeIfPresent(Float.self, forKey: .dragStrength),
+            fireLighting: try c.decodeIfPresent(SmokeFireLighting.self, forKey: .fireLighting)
         )
     }
 
@@ -236,6 +246,7 @@ public struct SmokeVolume: Codable, Equatable, Sendable {
         try c.encodeIfPresent(noiseScale, forKey: .noiseScale)
         try c.encodeIfPresent(enabled, forKey: .enabled)
         try c.encodeIfPresent(dragStrength, forKey: .dragStrength)
+        try c.encodeIfPresent(fireLighting, forKey: .fireLighting)
     }
 
     public var isEnabled: Bool { enabled != false }
@@ -541,12 +552,14 @@ public struct SmokeVolumeReport: Codable, Equatable, Sendable {
     public let stepTick: Int
     public let preProjectionRMSDivergence: Float
     public let postProjectionRMSDivergence: Float
+    /// Transient topology of the last scalar advection. Rebuilt after playback.
+    public let scalarWork: SmokeBrickReport?
 
     public init(
         name: String, resolution: [Int], totalDensity: Double, totalMass: Double, totalFuel: Double,
         maxDensity: Float, maxTemperature: Float, maxSpeed: Float, activeCellCount: Int,
         solidCellCount: Int, stepTick: Int, preProjectionRMSDivergence: Float,
-        postProjectionRMSDivergence: Float
+        postProjectionRMSDivergence: Float, scalarWork: SmokeBrickReport? = nil
     ) {
         self.name = name
         self.resolution = resolution
@@ -564,6 +577,7 @@ public struct SmokeVolumeReport: Codable, Equatable, Sendable {
         self.stepTick = stepTick
         self.preProjectionRMSDivergence = preProjectionRMSDivergence
         self.postProjectionRMSDivergence = postProjectionRMSDivergence
+        self.scalarWork = scalarWork
     }
 }
 
@@ -680,8 +694,10 @@ enum VolumeHalf {
 final class RenderVolumeStorage: Sendable {
     let data: [UInt16]
     let gridNX, gridNY, gridNZ: Int
+    let bricks: SmokeBricks?
 
-    init(gridNX: Int, gridNY: Int, gridNZ: Int, data: [UInt16]) {
+    init(gridNX: Int, gridNY: Int, gridNZ: Int, data: [UInt16], bricks: SmokeBricks? = nil) {
+        self.bricks = bricks
         self.gridNX = gridNX
         self.gridNY = gridNY
         self.gridNZ = gridNZ

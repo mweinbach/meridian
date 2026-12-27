@@ -243,7 +243,8 @@ struct SmokeGridState: Sendable {
     private var vTmp: [Float] = []
     private var wTmp: [Float] = []
     private var sTmp: [Float] = []
-    private var sAux: [Float] = []
+    private(set) var scalarBricks: SmokeBricks?
+    private(set) var transportReport: SmokeBrickReport?
 
     var stepTick: Int = 0
     var revision: UInt64 = 0
@@ -280,7 +281,8 @@ struct SmokeGridState: Sendable {
         copy.vTmp = []
         copy.wTmp = []
         copy.sTmp = []
-        copy.sAux = []
+        copy.scalarBricks = nil
+        copy.transportReport = nil
         copy.cachedPacked = nil
         return copy
     }
@@ -292,8 +294,6 @@ struct SmokeGridState: Sendable {
         uTmp = [Float](repeating: 0, count: u.count)
         vTmp = [Float](repeating: 0, count: v.count)
         wTmp = [Float](repeating: 0, count: w.count)
-        sTmp = [Float](repeating: 0, count: cellCount)
-        sAux = [Float](repeating: 0, count: cellCount)
     }
 
     var cellCount: Int { nx * ny * nz }
@@ -345,7 +345,7 @@ struct SmokeGridState: Sendable {
         terrain: SmokeTerrainSampler?,
         dt: Float,
         time: Double,
-        parallel: Bool = true
+        parallel: Bool = true, sparseScalars: Bool = true
     ) {
         let sx = max(Float(1e-4), abs(domainScale.x))
         let sy = max(Float(1e-4), abs(domainScale.y))
@@ -377,21 +377,29 @@ struct SmokeGridState: Sendable {
         if hasActiveContent || !emitters.isEmpty { prepareScratch() }
 
         // 2. Advect velocity (semi-Lagrangian) and scalars (clamped MacCormack) using current divergence-free velocity.
+        let useBricks = sparseScalars && cellCount >= 32 * 32 * 32
         if hasActiveContent {
+            let support = useBricks ? (scalarBricks ?? SmokeBricks(self)) : nil
+            let work = SmokeTransport(state: self, support: support, displacement: V3(dt * invDx, dt * invDy, dt * invDz))
+            transportReport = work.report
+            if sTmp.count != work.cells { sTmp = [Float](repeating: 0, count: work.cells) }
+            // The correction can trace back outside the work list. Reuse the
+            // dense divergence plane there, with exact zero outside the halo.
+            if !work.dense { divergence.withUnsafeMutableBufferPointer { $0.update(repeating: 0) } }
             advectVelocity(invDx: invDx, invDy: invDy, invDz: invDz, dt: dt, parallel: parallel)
             Self.advectScalar(
-                &density, aux: &sAux, tmp: &sTmp, solid: solid, uVel: uTmp, vVel: vTmp, wVel: wTmp,
+                &density, work: work, aux: &divergence, tmp: &sTmp, solid: solid, uVel: uTmp, vVel: vTmp, wVel: wTmp,
                 nx: nx, ny: ny, nz: nz, invDx: invDx, invDy: invDy, invDz: invDz,
                 dt: dt, openBounds: openBounds, closedFloor: closedFloor, parallel: parallel
             )
             Self.advectScalar(
-                &temperature, aux: &sAux, tmp: &sTmp, solid: solid, uVel: uTmp, vVel: vTmp, wVel: wTmp,
+                &temperature, work: work, aux: &divergence, tmp: &sTmp, solid: solid, uVel: uTmp, vVel: vTmp, wVel: wTmp,
                 nx: nx, ny: ny, nz: nz, invDx: invDx, invDy: invDy, invDz: invDz,
                 dt: dt, openBounds: openBounds, closedFloor: closedFloor, parallel: parallel
             )
             if settings.kind != .smoke {
                 Self.advectScalar(
-                    &fuel, aux: &sAux, tmp: &sTmp, solid: solid, uVel: uTmp, vVel: vTmp, wVel: wTmp,
+                    &fuel, work: work, aux: &divergence, tmp: &sTmp, solid: solid, uVel: uTmp, vVel: vTmp, wVel: wTmp,
                     nx: nx, ny: ny, nz: nz, invDx: invDx, invDy: invDy, invDz: invDz,
                     dt: dt, openBounds: openBounds, closedFloor: closedFloor, parallel: parallel
                 )
@@ -440,7 +448,7 @@ struct SmokeGridState: Sendable {
         if settings.diffusion > 0 {
             let a = settings.diffusion * dt / max(1e-6, h * h)
             if a > 1e-7 {
-                Self.diffuseGrid(&density, scratch: &sTmp, sx: nx, sy: ny, sz: nz, a: a, iterations: 6, parallel: parallel)
+                Self.diffuseGrid(&density, scratch: &pressure, sx: nx, sy: ny, sz: nz, a: a, iterations: 6, parallel: parallel)
             }
         }
 
@@ -461,6 +469,7 @@ struct SmokeGridState: Sendable {
             dt: dt, hasEmitters: !emitters.isEmpty, parallel: parallel
         )
 
+        scalarBricks = useBricks ? SmokeBricks(self) : nil
         stepTick += 1
         revision &+= 1
         cachedPacked = nil
@@ -704,12 +713,21 @@ struct SmokeGridState: Sendable {
         swap(&w, &wTmp)
     }
 
+    private static func forEachBrick(
+        _ work: SmokeTransport, parallel: Bool, _ visit: @Sendable (SmokeTransport.Brick) -> Void
+    ) {
+        parallelSlices(work.bricks.count, parallel: parallel) { block in
+            for i in block { visit(work.bricks[i]) }
+        }
+    }
+
     private static func advectScalar(
-        _ field: inout [Float], aux sAux: inout [Float], tmp sTmp: inout [Float],
+        _ field: inout [Float], work: SmokeTransport, aux sAux: inout [Float], tmp sTmp: inout [Float],
         solid: [UInt8], uVel uTmp: [Float], vVel vTmp: [Float], wVel wTmp: [Float],
         nx: Int, ny: Int, nz: Int, invDx: Float, invDy: Float, invDz: Float,
         dt: Float, openBounds: Bool, closedFloor: Bool, parallel: Bool
     ) {
+        guard !work.bricks.isEmpty else { return }
         let ux = nx + 1, vy = ny + 1
         let strideZ = nx * ny
         let uStrideZ = ux * ny
@@ -729,18 +747,18 @@ struct SmokeGridState: Sendable {
                                 nonisolated(unsafe) let vp = vIn.baseAddress!
                                 nonisolated(unsafe) let wp = wIn.baseAddress!
                                 nonisolated(unsafe) let ap = auxOut.baseAddress!
-                                Self.parallelSlices(nz, parallel: parallel) { zRange in
-                                    for k in zRange {
+                                Self.forEachBrick(work, parallel: parallel) { brick in
+                                    for k in brick.z {
                                         let fk = Float(k) + 0.5
                                         let kBase = k * strideZ
                                         let ukBase = k * uStrideZ
                                         let vkBase = k * vStrideZ
-                                        for j in 0..<ny {
+                                        for j in brick.y {
                                             let fj = Float(j) + 0.5
                                             let row = kBase + j * nx
                                             let uRow = ukBase + j * ux
                                             let vRow = vkBase + j * nx
-                                            for i in 0..<nx {
+                                            for i in brick.x {
                                                 let idx = row + i
                                                 if sp[idx] != 0 {
                                                     ap[idx] = 0
@@ -783,21 +801,22 @@ struct SmokeGridState: Sendable {
                                     nonisolated(unsafe) let vp = vIn.baseAddress!
                                     nonisolated(unsafe) let wp = wIn.baseAddress!
                                     nonisolated(unsafe) let op = outBuf.baseAddress!
-                                    Self.parallelSlices(nz, parallel: parallel) { zRange in
-                                        for k in zRange {
+                                    Self.forEachBrick(work, parallel: parallel) { brick in
+                                        for k in brick.z {
                                             let fk = Float(k) + 0.5
                                             let kBase = k * strideZ
                                             let ukBase = k * uStrideZ
                                             let vkBase = k * vStrideZ
-                                            for j in 0..<ny {
+                                            for j in brick.y {
                                                 let fj = Float(j) + 0.5
                                                 let row = kBase + j * nx
                                                 let uRow = ukBase + j * ux
                                                 let vRow = vkBase + j * nx
-                                                for i in 0..<nx {
+                                                let outRow = brick.row(j, k)
+                                                for i in brick.x {
                                                     let idx = row + i
                                                     if sp[idx] != 0 {
-                                                        op[idx] = 0
+                                                        op[outRow + i] = 0
                                                         continue
                                                     }
                                                     let phiHat = ap[idx]
@@ -813,7 +832,7 @@ struct SmokeGridState: Sendable {
                                                         px, py, pz, openBounds: openBounds, closedFloor: closedFloor
                                                     )
                                                     if donor.hitSolid {
-                                                        op[idx] = Self.sanitizeNonNegative(phiHat)
+                                                        op[outRow + i] = Self.sanitizeNonNegative(phiHat)
                                                         continue
                                                     }
                                                     let qx = fi + dtx * vx
@@ -825,7 +844,7 @@ struct SmokeGridState: Sendable {
                                                     )
                                                     let corrected = phiHat + 0.5 * (fp[idx] - back.value)
                                                     let clamped = min(donor.hi, max(donor.lo, corrected))
-                                                    op[idx] = Self.sanitizeNonNegative(clamped)
+                                                    op[outRow + i] = Self.sanitizeNonNegative(clamped)
                                                 }
                                             }
                                         }
@@ -837,7 +856,27 @@ struct SmokeGridState: Sendable {
                 }
             }
         }
-        swap(&field, &sTmp)
+        if work.dense {
+            swap(&field, &sTmp)
+        } else {
+            // Every nonzero source cell is also in the work list, so inactive
+            // rows in the carried field already contain exactly zero.
+            field.withUnsafeMutableBufferPointer { out in
+                sTmp.withUnsafeBufferPointer { packed in
+                    nonisolated(unsafe) let dst = out.baseAddress!
+                    nonisolated(unsafe) let src = packed.baseAddress!
+                    Self.forEachBrick(work, parallel: parallel) { brick in
+                        for k in brick.z {
+                            for j in brick.y {
+                                let i = brick.x.lowerBound
+                                let row = (k * ny + j) * nx + i
+                                (dst + row).update(from: src + (brick.row(j, k) + i), count: brick.x.count)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // MARK: - Step 3: Emitters
@@ -1146,53 +1185,45 @@ struct SmokeGridState: Sendable {
             }
         }
 
-        // Pass 2: write dt * vorticity * h * (N x curl) into scalar scratch.
-        uTmp.withUnsafeBufferPointer { cxIn in
-            vTmp.withUnsafeBufferPointer { cyIn in
-                wTmp.withUnsafeBufferPointer { czIn in
+        // Pass 2 reads neighboring magnitudes, but only this cell's curl.
+        // Overwrite curl in place so scalar scratch can remain brick-sized.
+        uTmp.withUnsafeMutableBufferPointer { cxIn in
+            vTmp.withUnsafeMutableBufferPointer { cyIn in
+                wTmp.withUnsafeMutableBufferPointer { czIn in
                     pressure.withUnsafeBufferPointer { mIn in
-                        sTmp.withUnsafeMutableBufferPointer { axOut in
-                            sAux.withUnsafeMutableBufferPointer { ayOut in
-                                divergence.withUnsafeMutableBufferPointer { azOut in
-                                    nonisolated(unsafe) let cxp = cxIn.baseAddress!
-                                    nonisolated(unsafe) let cyp = cyIn.baseAddress!
-                                    nonisolated(unsafe) let czp = czIn.baseAddress!
-                                    nonisolated(unsafe) let mp = mIn.baseAddress!
-                                    nonisolated(unsafe) let axp = axOut.baseAddress!
-                                    nonisolated(unsafe) let ayp = ayOut.baseAddress!
-                                    nonisolated(unsafe) let azp = azOut.baseAddress!
-                                    Self.parallelSlices(nz, parallel: parallel) { zRange in
-                                        for k in zRange {
-                                            let kBase = k * strideZ
-                                            let interiorZ = k > 0 && k < nz - 1
-                                            for j in 0..<ny {
-                                                let row = kBase + j * nx
-                                                let interiorY = j > 0 && j < ny - 1
-                                                for i in 0..<nx {
-                                                    let idx = row + i
-                                                    if !interiorZ || !interiorY || i == 0 || i == nx - 1 {
-                                                        axp[idx] = 0; ayp[idx] = 0; azp[idx] = 0
-                                                        continue
-                                                    }
-                                                    let gx = (mp[idx + 1] - mp[idx - 1]) * halfInvDx
-                                                    let gy = (mp[idx + nx] - mp[idx - nx]) * halfInvDy
-                                                    let gz = (mp[idx + strideZ] - mp[idx - strideZ]) * halfInvDz
-                                                    let len = (gx * gx + gy * gy + gz * gz).squareRoot()
-                                                    guard len > 1e-5 else {
-                                                        axp[idx] = 0; ayp[idx] = 0; azp[idx] = 0
-                                                        continue
-                                                    }
-                                                    let inv = coeff / len
-                                                    let nxv = gx * inv
-                                                    let nyv = gy * inv
-                                                    let nzv = gz * inv
-                                                    let ox = cxp[idx], oy = cyp[idx], oz = czp[idx]
-                                                    axp[idx] = nyv * oz - nzv * oy
-                                                    ayp[idx] = nzv * ox - nxv * oz
-                                                    azp[idx] = nxv * oy - nyv * ox
-                                                }
-                                            }
+                        nonisolated(unsafe) let xp = cxIn.baseAddress!
+                        nonisolated(unsafe) let yp = cyIn.baseAddress!
+                        nonisolated(unsafe) let zp = czIn.baseAddress!
+                        nonisolated(unsafe) let mp = mIn.baseAddress!
+                        Self.parallelSlices(nz, parallel: parallel) { zRange in
+                            for k in zRange {
+                                let kBase = k * strideZ
+                                let interiorZ = k > 0 && k < nz - 1
+                                for j in 0..<ny {
+                                    let row = kBase + j * nx
+                                    let interiorY = j > 0 && j < ny - 1
+                                    for i in 0..<nx {
+                                        let idx = row + i
+                                        if !interiorZ || !interiorY || i == 0 || i == nx - 1 {
+                                            xp[idx] = 0; yp[idx] = 0; zp[idx] = 0
+                                            continue
                                         }
+                                        let gx = (mp[idx + 1] - mp[idx - 1]) * halfInvDx
+                                        let gy = (mp[idx + nx] - mp[idx - nx]) * halfInvDy
+                                        let gz = (mp[idx + strideZ] - mp[idx - strideZ]) * halfInvDz
+                                        let len = (gx * gx + gy * gy + gz * gz).squareRoot()
+                                        guard len > 1e-5 else {
+                                            xp[idx] = 0; yp[idx] = 0; zp[idx] = 0
+                                            continue
+                                        }
+                                        let inv = coeff / len
+                                        let nxv = gx * inv
+                                        let nyv = gy * inv
+                                        let nzv = gz * inv
+                                        let ox = xp[idx], oy = yp[idx], oz = zp[idx]
+                                        xp[idx] = nyv * oz - nzv * oy
+                                        yp[idx] = nzv * ox - nxv * oz
+                                        zp[idx] = nxv * oy - nyv * ox
                                     }
                                 }
                             }
@@ -1204,7 +1235,7 @@ struct SmokeGridState: Sendable {
 
         // Pass 3: gather cell-centered velocity impulse onto MAC faces.
         Self.gatherCellImpulseToFaces(
-            u: &u, v: &v, w: &w, ax: sTmp, ay: sAux, az: divergence,
+            u: &u, v: &v, w: &w, ax: uTmp, ay: vTmp, az: wTmp,
             nx: nx, ny: ny, nz: nz, parallel: parallel
         )
     }
@@ -1805,7 +1836,8 @@ struct SmokeGridState: Sendable {
             }
             outCount = count * 2
         }
-        let storage = RenderVolumeStorage(gridNX: nx, gridNY: ny, gridNZ: nz, data: data)
+        let support = cellCount >= 32 * 32 * 32 ? (scalarBricks ?? SmokeBricks(self)) : nil
+        let storage = RenderVolumeStorage(gridNX: nx, gridNY: ny, gridNZ: nz, data: data, bricks: support)
         cachedPacked = storage
         return storage
     }
@@ -1906,7 +1938,7 @@ struct SmokeGridState: Sendable {
             solidCellCount: solids,
             stepTick: stepTick,
             preProjectionRMSDivergence: preProjectionRMSDivergence,
-            postProjectionRMSDivergence: postProjectionRMSDivergence
+            postProjectionRMSDivergence: postProjectionRMSDivergence, scalarWork: transportReport
         )
     }
 
