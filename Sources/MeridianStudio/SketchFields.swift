@@ -57,7 +57,9 @@ private struct SketchPanel: View {
     @State private var kind = SketchConstraint.Kind.horizontal
     @State private var indices = ""
     @State private var length = ""
-    @State private var u = "", v = "", grid = "5 mm"
+    @State private var u = ""
+    @State private var v = ""
+    @State private var grid = "5 mm"
     @State private var snapping = true
     @State private var notice = ""
 

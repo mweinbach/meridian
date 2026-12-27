@@ -209,8 +209,16 @@ final class CompositeFootageTests: XCTestCase {
         XCTAssertEqual(measured.points[0].y, 0.375, accuracy: 0.001)
         XCTAssertEqual(try moved.image(at: -1, root: root).pixels[16 * 32 + 12], red)
         XCTAssertEqual(try moved.image(at: 900, root: root).pixels[12 * 32 + 20], red)
+        // A deployed grade needs every frame of its plate after the source disappears.
+        let game = Game(terrain: false)
+        game.environment.grade = copy
+        let bundle = root.appendingPathComponent("Relay", isDirectory: true)
+        try game.bundle(assetRoot: root, to: bundle)
+        for path in moved.paths { try FileManager.default.removeItem(at: root.appendingPathComponent(path)) }
+        XCTAssertEqual(try moved.image(at: 20, root: bundle).pixels[16 * 32 + 12], red)
+        XCTAssertEqual(try moved.image(at: 21, root: bundle).pixels[12 * 32 + 20], red)
         moved.paths[1] = "missing.exr"
-        XCTAssertThrowsError(try moved.image(at: 21, root: root))
+        XCTAssertThrowsError(try moved.image(at: 21, root: bundle))
     }
 
     func testInvalidAuthoredDataRejectedBeforeRendering() throws {
