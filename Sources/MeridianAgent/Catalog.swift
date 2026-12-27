@@ -457,6 +457,7 @@ struct Catalog: Encodable {
             "configuration": "debug (default) | release", "filter": "suite or suite/test name"
         ])
     ].merging(Catalog.projectCommands) { a, _ in a }
+        .merging(Catalog.questCommands) { a, _ in a }
         .merging(Catalog.mechanicalCommands) { a, _ in a }
         .merging(Catalog.materialCommands) { a, _ in a }
         .merging(Catalog.usdCommands) { a, _ in a }
