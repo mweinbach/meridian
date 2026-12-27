@@ -15,6 +15,7 @@ Usage: meridian-metal [--scene PATH] [--scale 0.1...4] [--exposure EV] [--edr] [
   [--frames PATH.####.exr|PATH.####.png --passes depth,normal,albedo,emission,motion,object [--pass-samples 1...256] [--pass-policy surface|visible]
    [--exr-compression none|rle|zips|zip|piz] [--exr-type half|float] [--exr-layout scanline|tiled|multipart|tiledMultipart]]
   [--job PATH.json] [--benchmark FRAMES | --benchmark-live FRAMES] [--warmup FRAMES]
+  [--farm create|worker|status|pause|resume|cancel|verify DIR ...] See Docs/SharedRendering.md.
   [--cache PATH.mcache [--bake-cache]] [--subtick nearest|blend|velocity] [--shutter-samples 1...64]
   [--shutter-curve box|triangle|cosine] [--frame-range FIRST-LAST] [--baked DIR]
 1 free flight, 2 first person, 3 third person. WASD move, Shift sprint, Space jump, Q/E fly down/up.
@@ -847,6 +848,13 @@ private struct Options {
 @main @MainActor private struct MeridianMetal {
     static func main() async {
         do {
+            if CommandLine.arguments.dropFirst().first == "--farm" {
+                try RenderFarmCommand.run(Array(CommandLine.arguments.dropFirst(2))) { plan in
+                    try frameRenderer(plan.renderer, samples: plan.samples, bounces: plan.bounces, denoise: plan.denoise,
+                                      clamp: plan.clamp, noiseThreshold: plan.noiseThreshold, minSamples: plan.minSamples)
+                }
+                return
+            }
             let options = try Options()
             if let url = options.capture {
                 try options.render(to: url)

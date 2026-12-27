@@ -192,7 +192,7 @@ public enum RenderEdit {
         let uniformOutput = settings.scale != 1 && player.hasAnyGrade(jobGrade: plan.item.grade)
         let transform = plan.transform(forEdit: player.edit, environment: game.currentEnvironment)
         let schedule = MovieShutter(ticks: player.duration, fps: plan.fps, degrees: plan.animatic ? 0 : plan.shutter, frameAligned: true)
-        let indices = try plan.editFrameRange(totalFrames: schedule.frames)
+        let indices = try renderer.assignment?.frames ?? plan.editFrameRange(totalFrames: schedule.frames)
         let store = try RenderFrameStore(plan, game: game, base: base, renderer: renderer, ticks: player.duration, edit: player.edit, frames: indices)
         let stills: [EditPicture]?
         if plan.animatic && store.skipped.count < indices.count {

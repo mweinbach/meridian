@@ -73,6 +73,8 @@ struct RenderPanel: View {
                             .disabled(form.problem != nil || editor.playing)
                             .help(editor.playing ? "Stop the preview to render the authored scene" : "Render in the background")
                     }.padding(.horizontal, 14).padding(.vertical, 10)
+                    Divider()
+                    RenderFarmControls(queue: queue)
                     if !queue.entries.isEmpty {
                         Divider()
                         Text("Queue").panelHeading().padding(.horizontal, 14).padding(.top, 10)

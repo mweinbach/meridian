@@ -5,6 +5,8 @@ import MeridianAgent
 private let usage = """
 Usage: meridian <command> [--workspace DIR] [--project PATH] [--allow-swiftpm]
 
+  \(RenderFarmCommand.usage)
+
   schema          Print the machine-readable command catalog (result.operations).
   serve           Read JSONL from stdin, one response per request. Continue after errors.
   mcp             Serve Model Context Protocol tools over stdio with inline PNG previews.
@@ -52,6 +54,7 @@ private func run() throws -> Int32 {
         print(usage)
         return 0
     }
+    if command == "farm" { try RenderFarmCommand.run(Array(args)); return 0 }
     if SetupCLI.commands.contains(command) { return try SetupCLI.run(command, Array(args), usage: usage) }
     if command == "bundle" {
         guard let input = args.popFirst(), let output = args.popFirst() else {
