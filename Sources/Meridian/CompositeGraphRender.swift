@@ -29,6 +29,17 @@ extension CompositeGraph {
                 guard let imageRoot else { throw CompositeError("graph.\(node.id): image requires an asset root") }
                 return try Compositor.loadImage(node.path!, root: imageRoot)
                     .resampled(to: RenderSettings(width: width, height: height))
+            case .plate:
+                guard let imageRoot else { throw CompositeError("graph.\(node.id): plate requires an asset root") }
+                return try node.plate!.image(at: frameIndex, root: imageRoot)
+                    .resampled(to: RenderSettings(width: width, height: height))
+            case .track:
+                return node.track!.warp(images[node.input!]!, at: frameIndex)
+            case .roto:
+                return frame(node.roto!.matte(width: width, height: height, frame: frameIndex, threads: threads))
+            case .key:
+                return node.key!.composite(background: images[node.input!], foreground: images[node.foreground!]!,
+                                           mask: node.factor.flatMap { images[$0] })
             case .pass:
                 guard let passes, passes.width == width, passes.height == height,
                       let pixels = passes.compositePixels(node.pass!), pixels.count == count else {

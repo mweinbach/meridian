@@ -117,9 +117,7 @@ extension Game {
         for case let grade? in grades where grade.isEnabled {
             paths.formUnion(grade.lutPaths())
             if let graph = grade.graph {
-                for node in graph.activeNodes where node.kind == .image {
-                    if let path = node.path { paths.insert(path) }
-                }
+                for node in graph.activeNodes { paths.formUnion(node.imagePaths) }
             }
         }
         for path in paths.sorted() {

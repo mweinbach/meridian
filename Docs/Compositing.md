@@ -101,6 +101,10 @@ The **stack** node runs the original exposure and ordered layers on the beauty i
 | --- | --- | --- |
 | `beauty`, `stack` | none | Original beauty or the exposed and graded layer stack |
 | `image` | path | Workspace-relative OpenEXR with scene-linear R/G/B, resampled to frame size |
+| `plate` | plate | Ordered workspace EXRs, one per grade frame with held ends |
+| `track` | input, track | Match move, stabilize or corner-pin from saved point observations |
+| `roto` | roto | Grayscale animated closed spline with feather and inversion |
+| `key` | input, foreground, factor?, key | Scene-linear green or blue screen over the input, matte or despilled RGB |
 | `pass` | pass | A render pass such as albedo, emission, normal, depth, AO or direct diffuse. Scalars replicate to RGB. Vector pairs use R/G with B at zero. |
 | `mask` | mask | A grayscale matte using the same object coverage, depth, invert and feather controls as a layer. Use this for object IDs. |
 | `layer` | input, layer | Apply one existing CompositeLayer object, including its optional blend and mask, to any branch |
@@ -109,6 +113,8 @@ The **stack** node runs the original exposure and ordered layers on the beauty i
 | `blend` | input, foreground, factor?, blend?, opacity? | Blend foreground over input. Opacity (default 1) is multiplied by the connected factor's luminance clamped to 0...1. Modes are normal, add, multiply, screen and overlay. |
 
 An existing EXR can supply the beauty and complete auxiliary channels to compositeFrame. A missing requested pass reports the node that needs it. Graphs request their passes through the same grade as layers. Job output includes only the passes explicitly selected for export.
+
+See [Tracked footage](TrackedFootage.md) for Studio authoring, loss correction, the moving plate fixture and backend requirements.
 
 ### Example of a branching grade
 
