@@ -23,6 +23,8 @@ Agent import validates the entire cut before changing the scene. Reusing a name 
 * OTIO represents a constant speed with a LinearTimeWarp. The clip duration is its record duration. Meridian metadata carries the actual source out, speed ramp, trims, grades, placement, overlays and mix settings. Warnings in the file and the export response identify features a receiving editor may omit. A conform never renders the final composite or mix.
 * Import reads the actual flat video and audio tracks, including explicit source ranges, gaps, linear time warps and one-sided dissolves or fades through a gap. Plain external cuts can match a unique registered project path. Meridian settings are checked against the actual cut, source ranges and audio passes. An independently changed loop, stale timing metadata, unsupported effect, centred transition, nested stack, primary gap or missing registered source stops import with a diagnostic. Marker loss is reported.
 
+For external audio without Meridian metadata, place both ends of a clip on picture frames or use whole 60 Hz ticks for its start and duration. Meridian also recognizes picture boundaries expressed as the nearest 48 kHz sample. Source trims can start between picture frames.
+
 ## CMX picture choices
 
 The usual `.edl` path describes a sequence-only picture cut. For a multilayer cut use **Export EDL from Rendered Reference** or supply an existing project movie with the agent command below.

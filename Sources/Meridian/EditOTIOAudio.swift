@@ -49,6 +49,8 @@ extension OTIOReader {
             throw TrackError("OTIO has more than \(EditAudioClip.maximumCount) authored audio items")
         }
         let end = Double(grid.sample(at: duration)) / EditAudioMixer.sampleRate
+        // The exact picture edge can fall just beyond its rounded 48 kHz sample.
+        let pictureOut = grid.boundary(duration).map { Double($0) / grid.rate.value } ?? end
         var plans = [OTIOAudio]()
         for (index, voice) in (settings ?? []).enumerated() {
             try voice.validate(index: index)
@@ -59,6 +61,14 @@ extension OTIOReader {
         var extras = [EditAudioClip]()
         // Sample comparisons allow only floating point conversion noise.
         func matches(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 1e-8 }
+        func pictureTick(_ seconds: Double) -> Int? {
+            let frame = seconds * grid.rate.value
+            let index = Int(frame.rounded())
+            // OTIO can express the same edge in frames or whole audio samples.
+            guard abs(frame - Double(index)) < 1e-6 ||
+                matches(seconds, Double(grid.rate.sample(index)) / EditAudioMixer.sampleRate) else { return nil }
+            return grid.tick(index)
+        }
         func ticks(_ seconds: Double) throws -> Int {
             let at = seconds * 60
             guard abs(at - at.rounded()) < 1e-6 else { throw TrackError("OTIO audio placement or duration is between edit ticks") }
@@ -98,9 +108,18 @@ extension OTIOReader {
                     }
                     played[index] += 1
                 } else {
+                    let out = cursor + length
                     guard let source = sound(key), offset + length <= source.duration + 1e-8,
-                          cursor + length <= end + 1e-8 else { throw TrackError("Audio '\(key)' exceeds its source or picture out") }
-                    var voice = EditAudioClip(audio: key, start: try ticks(cursor), trimStart: offset, duration: try ticks(length))
+                          out <= max(end, pictureOut) + 1e-8 else { throw TrackError("Audio '\(key)' exceeds its source or picture out") }
+                    let start, span: Int
+                    if let first = pictureTick(cursor), let last = pictureTick(out) {
+                        start = first
+                        span = grid.duration(from: first, to: last)
+                    } else {
+                        start = try ticks(cursor)
+                        span = try ticks(length)
+                    }
+                    var voice = EditAudioClip(audio: key, start: start, trimStart: offset, duration: span)
                     if let legacy = try Self.decode(meta["settings"], as: EditAudioClip.self) {
                         guard legacy.loop != true, legacy.audio == key, legacy.start == voice.start else {
                             throw TrackError("Cannot resolve the original audio passes of '\(key)' without timeline settings")

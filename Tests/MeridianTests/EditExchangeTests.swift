@@ -130,6 +130,53 @@ final class EditExchangeTests: XCTestCase {
         XCTAssertThrowsError(try OTIOReader(sequences: [:], videos: videos).read(data))
     }
 
+    /// A two-frame picture with a separate WAV cut and no Meridian metadata.
+    private func externalAudio(_ rate: PictureRate, gap: Int, length: Int, clock: Double) throws -> EditAudioClip {
+        func time(_ value: Int, _ scale: Double) -> Object {
+            ["OTIO_SCHEMA": "RationalTime.1", "value": value, "rate": scale]
+        }
+        func clip(_ key: String, trim: Object, duration: Object) -> Object {
+            ["OTIO_SCHEMA": "Clip.1", "media_reference": ["OTIO_SCHEMA": "ExternalReference.1", "target_url": paths[key]!],
+             "source_range": ["OTIO_SCHEMA": "TimeRange.1", "start_time": trim, "duration": duration]]
+        }
+        let picture = clip("rush", trim: time(0, rate.value), duration: time(2, rate.value))
+        let silence: Object = ["OTIO_SCHEMA": "Gap.1", "source_range": [
+            "OTIO_SCHEMA": "TimeRange.1", "start_time": time(0, clock), "duration": time(gap, clock)]]
+        let audio = clip("bell", trim: time(17, 48_000), duration: time(length, clock))
+        let tracks: [Object] = [
+            ["OTIO_SCHEMA": "Track.1", "kind": "Video", "children": [picture]],
+            ["OTIO_SCHEMA": "Track.1", "kind": "Audio", "children": [silence, audio]]
+        ]
+        let timeline: Object = ["OTIO_SCHEMA": "Timeline.1", "global_start_time": time(0, rate.value),
+                                "tracks": ["OTIO_SCHEMA": "Stack.1", "children": tracks]]
+        let sound = try AudioClip(sampleRate: 48_000, frames: Array(repeating: .zero, count: 8_000))
+        let reader = OTIOReader(sequences: [:], videos: videos, paths: paths, sound: { _ in sound })
+        let result = try reader.read(JSONSerialization.data(withJSONObject: timeline))
+        return try XCTUnwrap(result.edit.audioTracks?.first)
+    }
+
+    func testExternalAudioUsesBothPictureEdgesAtEveryRate() throws {
+        for rate in PictureRate.choices {
+            let grid = EditFrameGrid(rate)
+            let voice = try externalAudio(rate, gap: 1, length: 1, clock: rate.value)
+            XCTAssertEqual(voice.start, grid.tick(1))
+            XCTAssertEqual(voice.trimStart, 17.0 / 48_000)
+            let duration = try XCTUnwrap(voice.duration)
+            XCTAssertEqual(grid.offset(voice.start, by: duration), grid.tick(2))
+            XCTAssertEqual(EditAudioMixer.startSample(voice, rate: rate), rate.sample(1))
+            let samples = try externalAudio(rate, gap: rate.sample(1), length: rate.sample(2) - rate.sample(1), clock: 48_000)
+            XCTAssertEqual(samples, voice)
+        }
+    }
+
+    func testExternalAudioKeepsTickCutsAndRejectsUnrepresentableTimes() throws {
+        let voice = try externalAudio(PictureRate(24), gap: 1, length: 2, clock: 60)
+        XCTAssertEqual(voice.start, 1)
+        XCTAssertEqual(voice.duration, 2)
+        XCTAssertThrowsError(try externalAudio(PictureRate(24), gap: 1, length: 2_000, clock: 48_000))
+        XCTAssertThrowsError(try externalAudio(PictureRate(24), gap: 1, length: 2, clock: 24))
+    }
+
     func testFramePhaseAndShotHandlesSurviveRoundTrip() throws {
         for fps in [24, 25, 30, 60] {
             let grid = EditFrameGrid(fps)
