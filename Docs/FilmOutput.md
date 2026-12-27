@@ -46,6 +46,18 @@ Measured on Apple M5 Ultra (macOS 27.4, release build, warmed pipelines):
 - Adaptive sampling (`256x192`, 64 spp, 2 bounces, 1 area light, 2 cubes + floor + sky): `11.0 ms` full vs `6.2 ms` with `noiseThreshold: 0.015`, `minSamples: 4` (average `45.5 spp`, `33.4%` converged, 1.77x faster).
 - Expanded AOVs (`192x144`, 16 spp, 2 bounces): `3.5 ms` with no expanded AOVs vs `4.8 ms` writing all 8 expanded AOVs plus beauty-aligned `emission` (including per-sample AO rays and readback).
 
+### Exact picture rates
+
+Use the same clock on the edit and the render. For example, choose `30000/1001` in Studio, pass `--fps 30000/1001` to meridian-metal or set these JSON fields on the edit, exportEdit, renderMovie or render job item.
+
+```json
+{"items":[{"edit":"Interview","output":"Renders/interview.mov","fps":30000,"fpsDenominator":1001,"frameRange":[3,9]}]}
+```
+
+The range includes frames 3 through 9, numbered from 1. The movie starts at zero, lasts exactly `7 × 1001 / 30000` seconds and uses stereo samples `3203..<14414` of the original 48 kHz mix. Adjacent exports share a boundary. Each boundary rounds once from its absolute frame index. The final picture of a frame-aligned cut holds to the exact frame end, with silence beyond the last simulation buffer if the edge falls just past it. Tick-limited gameplay keeps its requested tick duration.
+
+Swift callers can set `edit.pictureRate` or `item.pictureRate` to `PictureRate(30_000, denominator: 1001)`. `PictureRate.timestamp(n)` is in units of 1/numerator second and `sample(n)` is the absolute 48 kHz sample boundary. `EditConform` and the native movie writers accept `fps:` and `fpsDenominator:`. Simulation and authored tick positions stay at 60 Hz. Integer scenes and jobs still omit the denominator.
+
 With a nonzero `--shutter`, each output frame averages the real simulation poses inside the shutter window. No in-between poses are invented. A 180° shutter at 24 fps averages two or three 60 Hz poses per frame.
 
 With `--shutter-samples N`, frames instead open at their exact times (2.5 ticks apart at 24 fps), and each frame integrates N stratified time samples between ticks. Any shutter angle from 0 to 360° then works, and the path tracers split `--samples` across the time samples. `--cache` renders from a baked simulation cache instead of stepping. See [SimulationCache.md](SimulationCache.md).
@@ -341,7 +353,8 @@ Progress is printed as one JSON line per frame, for example `{"progress":{"item"
 | `scene` | live scene (agent) | Scene file, project folder or manifest |
 | `sequence`, `startTick`, `ticks` | full scene | Cutscene to play; ticks to skip before the first frame; clip length in 60 Hz ticks |
 | `width`, `height`, `scale`, `exposure` | 1920, 1080, 1, 0 | Movie sizes must be even. `exposure` does not affect `linear` EXR. |
-| `fps`, `shutter` | 30, 0 | Rates 24, 25, 30 or 60. NTSC rates such as 23.976 are refused: frames sit on the 60 Hz tick clock, so render at 24 and retime in an editor. Without `shutterSamples`, the shutter must cover at least one tick. |
+| `fps`, `fpsDenominator` | 30, 1 | Whole rates 24, 25, 30, 50, 60. For exact fractional rates use numerator 24000, 30000 or 60000 with denominator 1001. An expanded edit job inherits the edit's explicit rate unless overridden. |
+| `shutter` | 0 | Sharp at zero. Without `shutterSamples`, an exposure must cover at least one 60 Hz tick (minimum angle = 6 × the exact picture rate). |
 | `renderer` | `metal` | `metal` (raster), `software`, `metalPath`, `cpuPath` |
 | `samples`, `bounces`, `denoise` | 64, 3, false | Path renderers only; `denoise` is for `metalPath` only |
 | `clamp` | none | Path renderers only. Cap on the bounced light a sample adds past its first blurry surface, above 0. Biased; omit for the true image. |

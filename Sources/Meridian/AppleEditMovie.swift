@@ -11,15 +11,17 @@ public enum AppleEditMovie {
     /// `hud` burns in the caption of the clip with the most picture weight.
     @discardableResult
     nonisolated(nonsending) public static func export(_ player: EditPlayer, base: Game, to url: URL, frames: FrameRenderer, settings: RenderSettings,
-                              fps: Int = 24, shutter: Double = 0, hud: Bool = false, audio: Bool = true, codec: MovieCodec = .h264,
+                              fps: Int? = nil, fpsDenominator: Int? = nil, shutter: Double = 0, hud: Bool = false, audio: Bool = true, codec: MovieCodec = .h264,
                               transform: DisplayTransform = .filmic, hdr: MovieHDR? = nil, animatic: Bool = false,
                               grade: CompositeStack? = nil, assetRoot: URL? = nil,
                               frameRange: ClosedRange<Int>? = nil,
                               progress: (Int, Int) -> Void = { _, _ in }) async throws -> AppleMovie.Report {
         let w = settings.width, h = settings.height, ticks = player.duration
+        let rate = PictureRate(fps ?? player.edit.pictureRate.numerator,
+                               denominator: fpsDenominator ?? (fps == nil ? player.edit.pictureRate.denominator : 1))
         guard url.isFileURL, ["mp4", "mov"].contains(url.pathExtension.lowercased()), player.tick == 0,
               w.isMultiple(of: 2), h.isMultiple(of: 2), (1...216000).contains(ticks),
-              [24, 25, 30, 60].contains(fps), transform != .linear, !transform.isHDR || codec.supportsHDR, !(hud && transform.isHDR),
+              rate.supported, transform != .linear, !transform.isHDR || codec.supportsHDR, !(hud && transform.isHDR),
               !codec.requiresMOV || url.pathExtension.lowercased() == "mov", hdr == nil || transform.isHDR
         else { throw AppleMovie.Failure.invalidSettings }
         let meter = hdr?.measure == true ? LightMeter(transform) : nil
@@ -28,8 +30,9 @@ public enum AppleEditMovie {
         let source = EditPassSource(settings, master: masterGrade, tracer: PassTracer())
         let hasOverlays = player.edit.overlays?.isEmpty == false
         let uniformOutput = settings.scale != 1 && player.hasAnyGrade(jobGrade: grade)
-        try MovieShutter.validate(shutter, fps: fps)
-        let schedule = MovieShutter(ticks: ticks, fps: fps, degrees: animatic ? 0 : shutter, frameAligned: true)
+        try MovieShutter.validate(shutter, fps: rate.numerator, fpsDenominator: rate.denominator)
+        let schedule = MovieShutter(ticks: ticks, fps: rate.numerator, fpsDenominator: rate.denominator,
+                                    degrees: animatic ? 0 : shutter, frameAligned: true)
         let activeRange: Range<Int>
         if let frameRange {
             guard schedule.frames > 0, frameRange.lowerBound >= 0, frameRange.upperBound < schedule.frames else {
@@ -39,8 +42,8 @@ public enum AppleEditMovie {
         } else {
             activeRange = 0..<schedule.frames
         }
-        let startSample = activeRange.lowerBound * 48_000 / fps
-        let endSample = min(ticks * 800, activeRange.upperBound * 48_000 / fps)
+        let timing = MovieTiming(schedule, frames: activeRange)
+        let startSample = timing.samples.lowerBound, endSample = timing.samples.upperBound
         let movie = url.pathExtension.lowercased() == "mov"
         let temp = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + "." + url.pathExtension)
         let files = FileManager.default
@@ -55,7 +58,10 @@ public enum AppleEditMovie {
         }
         let writer = try AVAssetWriter(outputURL: videoURL, fileType: codec.requiresMOV || (!audio && movie) ? .mov : .mp4)
         let soundtrack = try audio ? AVAssetWriter(outputURL: audioURL, fileType: .mov) : nil
-        let video = AVAssetWriterInput(mediaType: .video, outputSettings: AppleMovie.videoSettings(codec, transform, w, h, fps, hdr: hdr))
+        let video = AVAssetWriterInput(mediaType: .video, outputSettings: AppleMovie.videoSettings(codec, transform, w, h, rate, hdr: hdr))
+        writer.movieTimeScale = Int32(MovieTiming.scale)
+        video.mediaTimeScale = Int32(MovieTiming.scale)
+        soundtrack?.movieTimeScale = 48_000
         guard writer.canAdd(video) else { throw AppleMovie.Failure.unavailableEncoder }
         let deep = codec != .h264 || transform != .filmic
         let format = CVPixelBufferCreationAttributes(
@@ -80,9 +86,7 @@ public enum AppleEditMovie {
         var frame = 0, written = 0, integrated = 0, renders = stills?.count ?? 0
         var exposure = MovieExposure(), previous: EditPlayer.Pose?
         var overlay: MissionOverlay.Snapshot?
-        let end = frameRange == nil
-            ? CMTime(value: Int64(ticks), timescale: 60)
-            : CMTime(value: Int64(max(1, endSample - startSample)), timescale: 48_000)
+        let end = timing.end
         do {
             try writer.start()
             try soundtrack?.start()
@@ -148,7 +152,7 @@ public enum AppleEditMovie {
                             pixels = try autoreleasepool { try AppleMovie.pixelBuffer(pool, rgba: &rgba, width: w, height: h) }
                         }
                         let outIndex = frame - activeRange.lowerBound
-                        try await pictures.append(pixels, with: CMTime(value: Int64(outIndex), timescale: Int32(fps)))
+                        try await pictures.append(pixels, with: timing.presentation(outIndex))
                         written += 1
                         progress(outIndex, activeRange.count)
                         if exposure.samples > 1 { integrated += 1 }
@@ -161,19 +165,19 @@ public enum AppleEditMovie {
                 }
                 if let sound, tick < lastAudioTick {
                     let samples = try player.sound()
-                    if frameRange == nil {
-                        try await sound.append(AppleMovie.audioBuffer(samples, format: pcm, tick: tick))
-                    } else {
-                        try await appendTrimmedAudio(samples, tick: tick, startSample: startSample, endSample: endSample,
-                                                     format: pcm, to: sound)
-                    }
+                    try await appendTrimmedAudio(samples, tick: tick, startSample: startSample, endSample: endSample,
+                                                 format: pcm, to: sound)
                 }
                 if stills != nil && sound == nil { player.skip() } else { try player.step() }
                 if tick.isMultiple(of: 6) { await Task.yield() }
             }
             guard frame == activeRange.upperBound else { throw AppleMovie.Failure.incomplete }
+            if let sound, lastAudioTick > ticks {
+                try await appendTrimmedAudio(player.soundtrackTail(), tick: ticks, startSample: startSample,
+                                             endSample: endSample, format: pcm, to: sound)
+            }
             writer.endSession(atSourceTime: end)
-            soundtrack?.endSession(atSourceTime: end)
+            soundtrack?.endSession(atSourceTime: timing.audioEnd)
             pictures.finish()
             sound?.finish()
             await writer.finishWriting()
@@ -204,15 +208,8 @@ public enum AppleEditMovie {
         let lo = max(startSample, tickStart)
         let hi = min(endSample, tickStart + 800)
         guard lo < hi else { return }
-        let slice = Array(samples[((lo - tickStart) * 2)..<((hi - tickStart) * 2)])
-        let data = try CMBlockBuffer(length: slice.count * MemoryLayout<Float>.stride)
-        try slice.withUnsafeBytes { try data.replaceDataBytes(with: $0) }
-        let timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 48_000),
-                                        presentationTimeStamp: CMTime(value: Int64(lo - startSample), timescale: 48_000),
-                                        decodeTimeStamp: .invalid)
-        let sample = try CMSampleBuffer(dataBuffer: data, formatDescription: format, numSamples: slice.count / 2,
-                                        sampleTimings: [timing], sampleSizes: [8])
-        try await receiver.append(CMReadySampleBuffer(unsafeBuffer: sample))
+        let slice = hi - lo == 800 ? samples : Array(samples[((lo - tickStart) * 2)..<((hi - tickStart) * 2)])
+        try await receiver.append(AppleMovie.audioBuffer(slice, format: format, startSample: lo - startSample))
     }
 
     /// 16-bit big-endian ARGB with display transform, edit overlays and optional HUD applied.

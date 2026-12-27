@@ -17,7 +17,11 @@ struct RenderDraft: Equatable {
     /// nil renders to the end of the sequence.
     var frames: Int?
     var width = 1920, height = 1080
-    var fps = 30
+    var pictureRate = PictureRate(30)
+    var fps: Int {
+        get { pictureRate.numerator }
+        set { pictureRate = PictureRate(newValue) }
+    }
     var shutter = 0.0
     var renderer = RenderJobRenderer.metal
     var samples = 64, bounces = 3
@@ -38,7 +42,7 @@ struct RenderDraft: Equatable {
     var cut = RenderCut()
     var timing = RenderTiming()
 
-    var rate: FrameRate { FrameRate(fps: fps) }
+    var rate: FrameRate { FrameRate(pictureRate) }
     var movie: Bool { output == .mov || output == .mp4 }
     var supportsPasses: Bool { !movie && !(cut.whole && (cut.animatic || cut.contactSheet)) }
 
@@ -63,7 +67,7 @@ struct RenderDraft: Equatable {
         item.ticks = frames.map { Int(rate.tick(frame: Double($0))) } ?? (sequence == nil ? Int(rate.tick(frame: 1)) : nil)
         item.width = width
         item.height = height
-        item.fps = fps
+        item.pictureRate = pictureRate
         item.shutter = shutter == 0 ? nil : shutter
         item.renderer = renderer
         if renderer.traces {
@@ -100,13 +104,17 @@ struct RenderDraft: Equatable {
     /// Length in frames the job renders, given the chosen sequence.
     func frameCount(in game: Game) -> Int? {
         if cut.contactSheet && cut.whole { return 1 }
+        if let sequence, let scene = game.cutscenes[sequence], let shot = cut.shot, let take = scene.shot(named: shot) {
+            let media = rate.grid.padded(take, handles: rate.grid.tick(cut.handles), duration: scene.duration)
+            return rate.grid.length(media) ?? pictureRate.covering(media.count)
+        }
         if let ticks = cut.ticks(sequence: sequence, in: game, rate: rate) {
-            return rate.grid.boundary(ticks) ?? (ticks * fps + 59) / 60
+            return rate.grid.boundary(ticks) ?? pictureRate.covering(ticks)
         }
         if let frames, cut.source == .range { return frames }
         guard let name = sequence, let shot = game.cutscenes[name] else { return nil }
         let ticks = shot.duration - Int(rate.tick(frame: Double(startFrame)))
-        return ticks > 0 ? Int((Double(ticks) * Double(fps) / 60).rounded(.up)) : 0
+        return ticks > 0 ? pictureRate.covering(ticks) : 0
     }
 }
 #endif

@@ -69,8 +69,8 @@ struct RenderForm: View {
                 row("Width") { NumberField(value: Double(draft.width), fieldLabel: "Width") { draft.width = Int($0) }.frame(width: 110) }
                 row("Height") { NumberField(value: Double(draft.height), fieldLabel: "Height") { draft.height = Int($0) }.frame(width: 110) }
                 row("Frame rate") {
-                    Picker("", selection: $draft.fps) { ForEach(FrameRate.choices, id: \.self) { Text("\($0) fps").tag($0) } }
-                        .labelsHidden().frame(width: 100)
+                    Picker("", selection: $draft.pictureRate) { ForEach(FrameRate.choices, id: \.self) { Text("\($0.description) fps").tag($0) } }
+                        .labelsHidden().frame(width: 144)
                 }
                 row("Shutter") {
                     Picker("", selection: $draft.shutter) {

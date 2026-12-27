@@ -116,7 +116,8 @@ struct JobFailure: Error, CustomStringConvertible {
     let clock = ContinuousClock(), start = clock.now
     var last = start
     let made = try await AppleMovie.export(game, to: target, frames: frames, settings: plan.settings(for: shot), ticks: ticks,
-                                           fps: plan.fps, shutter: plan.shutter, hud: plan.hud, audio: plan.audio,
+                                           fps: plan.fps, fpsDenominator: plan.pictureRate.denominator, frameAligned: plan.item.shot != nil,
+                                           shutter: plan.shutter, hud: plan.hud, audio: plan.audio,
                                            codec: plan.codec, transform: plan.transform(for: shot, environment: env), hdr: plan.hdr,
                                            grade: plan.item.grade ?? shot?.grade, assetRoot: lutRoot,
                                            progress: { frame, count in
@@ -164,6 +165,7 @@ struct JobFailure: Error, CustomStringConvertible {
     let lutRoot = Compositor.jobAssetRoot(scene: plan.item.scene, base: base)
     let frameRange = try plan.editClosedFrameRange(totalFrames: plan.frames(ticks: player.duration))
     let made = try await AppleEditMovie.export(player, base: game, to: target, frames: frames, settings: plan.settings, fps: plan.fps,
+                                               fpsDenominator: plan.pictureRate.denominator,
                                                shutter: plan.shutter, hud: plan.hud, audio: plan.audio, codec: plan.codec,
                                                transform: editTransform, hdr: plan.hdr, animatic: plan.animatic,
                                                grade: plan.item.grade, assetRoot: lutRoot, frameRange: frameRange,

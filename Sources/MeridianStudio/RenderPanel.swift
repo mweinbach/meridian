@@ -66,7 +66,7 @@ struct RenderPanel: View {
                             Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(Ink.gold)
                                 .fixedSize(horizontal: false, vertical: true)
                         } else if let frames = form.frameCount(in: editor.game) {
-                            Text("\(frames) frames · \(form.width)×\(form.height) · \(form.fps) fps").foregroundStyle(Ink.muted)
+                            Text("\(frames) frames · \(form.width)×\(form.height) · \(form.pictureRate.description) fps").foregroundStyle(Ink.muted)
                         }
                         Spacer()
                         Button("Add to queue") { enqueue(form) }.keyboardShortcut(.defaultAction)

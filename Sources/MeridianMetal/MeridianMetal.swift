@@ -9,7 +9,7 @@ Usage: meridian-metal [--scene PATH] [--scale 0.1...4] [--exposure EV] [--edr] [
   [--metal4 | --classic] [--metalfx] [--view fly|firstPerson|thirdPerson] [--ticks N]
   [--raytrace | --cpu-trace] [--samples 1...4096] [--bounces 1...16] [--denoise | --raw]
   [--capture PATH.png|PATH.hdr|PATH.pfm|PATH.exr --size WIDTHxHEIGHT] [--portrait] [--hud] [--mute]
-  [--sequence NAME [--shot NAME|*] | --edit NAME [--animatic]] [--preset NAME] [--replay PATH.json] [--movie PATH.mp4|PATH.mov --fps 24|25|30|60 --duration SECONDS --shutter DEGREES]
+  [--sequence NAME [--shot NAME|*] | --edit NAME [--animatic]] [--preset NAME] [--replay PATH.json] [--movie PATH.mp4|PATH.mov --fps RATE --duration SECONDS --shutter DEGREES]
   [--codec h264|hevc10|prores422HQ|prores4444] [--transform filmic|filmicRec709|agx|agxPunchy|pq|hlg|linear]
   [--mastering rec709|p3D65|rec2020:BLACK:PEAK] [--light-level MAXCLL:MAXFALL|measure]
   [--frames PATH.####.exr|PATH.####.png --passes depth,normal,albedo,emission,motion,object [--pass-samples 1...256] [--pass-policy surface|visible]
@@ -42,8 +42,8 @@ clock and reuses verified matching frames. --job runs a JSON render job; see Doc
 --exr-layout defaults to scanline. Tiled layouts use 64x64 tiles. Multipart layouts require --passes.
 --exr-compression none|rle|zips|zip|piz and --exr-type half|float choose how EXR frames are stored (default zip,
 with half colour and float depth and motion).
---shutter 0 (default) samples a single pose. For motion integration, use 144...360° at 24 fps,
-150...360° at 25, 180...360° at 30 or 360° at 60. The renderer samples actual 60 Hz poses.
+--fps accepts \(PictureRate.options). The renderer samples actual 60 Hz poses.
+--shutter 0 (default) samples a single pose. For motion integration, use 6 times the picture rate through 360°.
 The default duration is the remaining sequence. F skips a skippable sequence during live play.
 --cache plays a --sequence from a baked simulation cache instead of stepping it; --bake-cache bakes or resumes it
 first. --shutter-samples renders that many stratified times per frame between 60 Hz ticks (--subtick blend by
@@ -90,7 +90,7 @@ private struct Options {
     var passes: [RenderPass]?
     var codec: MovieCodec?
     var transform: DisplayTransform?
-    var fps: Int?
+    var fps: PictureRate?
     var shutter: Double?
     var duration: Int?
     var benchmark, warmup: Int?
@@ -194,7 +194,7 @@ private struct Options {
                 guard let raw = args.next(), let value = DisplayTransform(rawValue: raw) else { throw UsageError() }
                 transform = value
             case "--fps":
-                guard let raw = args.next(), let rate = Int(raw), [24, 25, 30, 60].contains(rate) else { throw UsageError() }
+                guard let raw = args.next(), let rate = PictureRate.choices.first(where: { $0.description == raw }) else { throw UsageError() }
                 fps = rate
             case "--shutter":
                 guard let raw = args.next(), let degrees = Double(raw) else { throw UsageError() }
@@ -289,7 +289,10 @@ private struct Options {
             guard movie != nil || frames != nil, sequence != nil || edit != nil, ticks == 0, replay == nil, viewMode == nil,
                   preset == nil, !bakeCache || cache != nil else { throw UsageError() }
         } else if bakeCache || shutterCurve != nil { throw UsageError() }
-        if let shutter, shutterSamples == nil, subTick == nil || subTick == .nearest { try MovieShutter.validate(shutter, fps: fps ?? 30) }
+        if let shutter, shutterSamples == nil, subTick == nil || subTick == .nearest {
+            let rate = fps ?? PictureRate(30)
+            try MovieShutter.validate(shutter, fps: rate.numerator, fpsDenominator: rate.denominator)
+        }
         if benchmark != nil && (trace != nil || movie != nil || capture != nil || smoke || edr || mute) { throw UsageError() }
         if warmup != nil && benchmark == nil { throw UsageError() }
         if hud && capture?.pathExtension.lowercased() != "png" && movie == nil { throw UsageError() }
@@ -336,7 +339,8 @@ private struct Options {
         (item.cache, item.bake, item.subTick) = (cache, bakeCache ? true : nil, subTick)
         (item.shutterSamples, item.shutterCurve, item.frameRange) = (shutterSamples, shutterCurve, frameRange)
         (item.width, item.height, item.scale, item.exposure) = (width, height, scale, exposure)
-        (item.fps, item.shutter, item.codec, item.transform) = (fps, shutter, codec, transform)
+        if let fps { item.pictureRate = fps }
+        (item.shutter, item.codec, item.transform) = (shutter, codec, transform)
         switch trace {
         case .metal: item.renderer = .metalPath
         case .cpu: item.renderer = .cpuPath
@@ -374,7 +378,7 @@ private struct Options {
             ? " · \(report.integratedFrames)/\(report.frames) frames integrated from \(report.renderedPoses) native poses" : ""
         let quality = report.samples.map { " · \($0) spp · \(report.bounces ?? 0) bounces" } ?? ""
         let skipped = report.skipped > 0 ? " · \(report.skipped) complete frames kept" : ""
-        print("\(report.renderer)\(quality) · \(width)×\(height) · \(report.fps) fps · \(count) ticks\(sampling)\(skipped)\(report.lightLevels) · \(plan.output)")
+        print("\(report.renderer)\(quality) · \(width)×\(height) · \(report.pictureRate) fps · \(count) ticks\(sampling)\(skipped)\(report.lightLevels) · \(plan.output)")
     }
 
 
@@ -392,7 +396,7 @@ private struct Options {
             let times = report.timeSamples.map { $0 > 1 ? " · \($0) time samples" : "" } ?? ""
             let cached = report.cache.map { " · from \(($0 as NSString).lastPathComponent)" } ?? ""
             let seconds = report.secondsPerFrame.map { String(format: " · %.3f s/frame", $0) } ?? ""
-            print("\(report.renderer) · \(report.width)×\(report.height) · \(report.fps) fps · \(report.frames) frames\(range)\(times)\(cached)\(seconds)\(report.lightLevels) · \(plan.output)")
+            print("\(report.renderer) · \(report.width)×\(report.height) · \(report.pictureRate) fps · \(report.frames) frames\(range)\(times)\(cached)\(seconds)\(report.lightLevels) · \(plan.output)")
         }
     }
 

@@ -81,8 +81,10 @@ extension MCPServer {
             if case .object(let shape) = filmSchema(Catalog.curve, name: "curve") { return shape }
             return ["type": .string("object")]
         case "loop" where operation == "editAudioClip": return ["type": .string("boolean")]
-        case "fps" where operation == "editEntry" || operation == "exportEdit":
-            return ["type": .string("integer"), "enum": .array([24, 25, 30, 60].map(JSON.integer))]
+        case "fps" where operation == "editEntry" || operation == "exportEdit" || operation == "renderMovie" || item:
+            return ["type": .string("integer"), "enum": .array(PictureRate.choices.map { .integer($0.numerator) })]
+        case "fpsDenominator":
+            return ["type": .string("integer"), "enum": .array([.integer(1), .integer(1001)])]
         case "handles" where operation == "editEntry" || operation == "exportEdit" || item: return number(0, 216_000, integer: true)
         case _ where (operation == "editClip" || operation == "shotEntry")
                 && ["start", "end", "trimStart", "trimEnd", "dissolve", "fadeIn", "fadeOut"].contains(name):

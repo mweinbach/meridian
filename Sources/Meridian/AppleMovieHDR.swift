@@ -7,9 +7,9 @@ import VideoToolbox
 extension AppleMovie {
     /// Stated metadata goes to the encoder, which records it in the sample
     /// description and, for HEVC, in the stream's SEI messages.
-    static func videoSettings(_ codec: MovieCodec, _ transform: DisplayTransform, _ w: Int, _ h: Int, _ fps: Int,
+    static func videoSettings(_ codec: MovieCodec, _ transform: DisplayTransform, _ w: Int, _ h: Int, _ rate: PictureRate,
                               hdr: MovieHDR?) -> [String: Any] {
-        var settings = videoSettings(codec, transform, w, h, fps)
+        var settings = videoSettings(codec, transform, w, h, rate)
         var properties = settings[AVVideoCompressionPropertiesKey] as? [String: Any] ?? [:]
         if let display = hdr?.mastering {
             properties[kVTCompressionPropertyKey_MasteringDisplayColorVolume as String] = Data(display.payload)

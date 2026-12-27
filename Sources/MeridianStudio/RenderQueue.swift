@@ -122,7 +122,11 @@ import Meridian
         if let name = item.sequence, game.cutscenes[name] == nil { throw RenderJobError("No sequence named \(name)") }
         let copy = try game.fork()
         copy.stopCutscene()
-        let entry = RenderEntry(plan: plan, base: base, scene: copy, frames: plan.contactSheet ? 1 : plan.frames(ticks: length))
+        let origin = item.sequence.flatMap { game.cutscenes[$0] }.flatMap { sequence in
+            item.shot.flatMap { sequence.shot(named: $0) }.map { plan.range(of: $0, in: sequence).lowerBound }
+        }
+        let entry = RenderEntry(plan: plan, base: base, scene: copy,
+                                frames: plan.contactSheet ? 1 : plan.frames(ticks: length, origin: origin ?? 0))
         if let storage {
             entry.snapshot = try storage.capture(entry, game: copy, root: assetRoot ?? base, copyAssets: copyAssets)
             do { try storage.write(entries + [entry]) }
@@ -352,7 +356,8 @@ import Meridian
         let env = game.currentEnvironment
         let lutRoot = Compositor.jobAssetRoot(scene: plan.item.scene, base: base)
         try await AppleMovie.export(game, to: target, frames: frames(plan, raster: raster), settings: plan.settings(for: shot), ticks: ticks,
-                                    fps: plan.fps, shutter: plan.shutter, hud: plan.hud, audio: plan.audio, codec: plan.codec,
+                                    fps: plan.fps, fpsDenominator: plan.pictureRate.denominator, frameAligned: plan.item.shot != nil,
+                                    shutter: plan.shutter, hud: plan.hud, audio: plan.audio, codec: plan.codec,
                                     transform: plan.transform(for: shot, environment: env), hdr: plan.hdr,
                                     grade: plan.item.grade ?? shot?.grade, assetRoot: lutRoot, progress: movieProgress(plan, progress))
     }

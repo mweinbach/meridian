@@ -5,32 +5,42 @@ import Foundation
 /// poses between physics, animation or cloth updates.
 package struct MovieShutter {
     let ticks, fps: Int
+    var fpsDenominator: Int = 1
+    var rate: PictureRate { PictureRate(fps, denominator: fpsDenominator) }
     let degrees: Double
     // Edits and shot renders may end on a projected frame boundary (e.g.
     // one 24 fps frame ends at tick 3). Gameplay captures retain their
     // original coverage of every simulation tick.
     var frameAligned = false
+    // A shot with handles can begin in any phase of a projected cadence.
+    var origin = 0
+    var alignedCount: Int? {
+        guard frameAligned else { return nil }
+        return EditFrameGrid(rate).length(origin..<(origin + ticks))
+    }
     var frames: Int {
-        if frameAligned, let count = EditFrameGrid(fps).boundary(ticks) { return count }
-        return (ticks * fps + 59) / 60
+        alignedCount ?? rate.covering(ticks)
     }
 
     struct Unsupported: LocalizedError, CustomStringConvertible {
-        let fps: Int
+        let fps: PictureRate
         var description: String {
-            let angles = fps == 60 ? "360°" : "\(6 * fps)° through 360°"
+            let minimum = fps.denominator == 1 ? "\(fps.numerator * 6)" : "\(6 * fps.value)"
+            let angles = fps == PictureRate(60) ? "360°" : "\(minimum)° through 360°"
             return "At \(fps) fps use a shutter of 0° for a sharp frame or \(angles) to cover at least one 60 Hz tick."
         }
         var errorDescription: String? { description }
     }
 
     /// Nonzero exposures must span at least one 60 Hz simulation tick.
-    package static func angles(fps: Int) -> ClosedRange<Double> {
-        Double(fps * 6)...360
+    package static func angles(fps: Int, fpsDenominator: Int = 1) -> ClosedRange<Double> {
+        Double(fps * 6) / Double(fpsDenominator)...360
     }
 
-    package static func validate(_ degrees: Double, fps: Int) throws {
-        guard degrees == 0 || angles(fps: fps).contains(degrees) else { throw Unsupported(fps: fps) }
+    package static func validate(_ degrees: Double, fps: Int, fpsDenominator: Int = 1) throws {
+        let rate = PictureRate(fps, denominator: fpsDenominator)
+        guard rate.supported, degrees == 0 || angles(fps: fps, fpsDenominator: fpsDenominator).contains(degrees)
+        else { throw Unsupported(fps: rate) }
     }
 
     struct Window {
@@ -46,15 +56,17 @@ package struct MovieShutter {
     }
 
     subscript(frame: Int) -> Window {
+        let grid = EditFrameGrid(rate)
+        let snapped = min(ticks - 1, grid.shifted(origin, by: frame) - origin)
         if degrees == 0 {
-            let tick = frameAligned ? EditFrameGrid(fps).tick(frame) : frame * 60 / fps
+            let tick = frameAligned ? max(0, snapped) : frame * 60 * fpsDenominator / fps
             return Window(first: tick, last: tick, open: 0, close: 0)
         }
         // Compute both endpoints from the frame number so 24/25 fps cadence
         // never drifts. The final available pose holds to the clip boundary.
-        let open = Double(frame * 60) / Double(fps)
-        let close = min(Double(ticks), (Double(frame * 360) + degrees) / Double(fps * 6))
-        let first = min(ticks - 1, Int(open.rounded()))
+        let open = rate.open(frame)
+        let close = min(Double(ticks), (Double(rate.timestamp(frame) * 360) + degrees * Double(fpsDenominator)) / Double(fps * 6))
+        let first = min(ticks - 1, grid.tick(frame))
         let last = min(ticks - 1, Int((close - 0.5).rounded(.up)))
         return Window(first: first, last: last, open: open, close: close)
     }

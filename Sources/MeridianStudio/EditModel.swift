@@ -54,7 +54,7 @@ struct EditOperations {
 
     /// Move a clip's head (`tail` false) or tail by `delta` ticks on the record timeline.
     func trimming(_ index: Int, tail: Bool, by delta: Int, mode: EditDragMode, in edit: Edit) throws -> Edit {
-        let spans = try spans(edit), grid = EditFrameGrid(edit.fps ?? 24)
+        let spans = try spans(edit), grid = EditFrameGrid(edit.pictureRate)
         var next = edit
         // Shot clips trim inside their shot; range clips move their own start and end.
         func setHead(_ i: Int, in point: Int) {
@@ -85,7 +85,7 @@ struct EditOperations {
             let boundary = tail ? span.source.upperBound : span.source.lowerBound
             let change: Int
             if let ramp = span.speedRamp {
-                let target = max(0, ramp.duration + Double(frames) * 60 / Double(grid.fps))
+                let target = max(0, ramp.duration + Double(frames) * grid.rate.ticksPerFrame)
                 change = grid.frame(Int((ramp.sourceOffset(at: target) - ramp.sourceCount).rounded()))
             } else {
                 change = Int((Double(frames) * span.clip.effectiveSpeed).rounded())
@@ -107,7 +107,7 @@ struct EditOperations {
     /// A slip keeps the source frame count even when the new pair of
     /// boundaries occupies a different number of 60 Hz ticks.
     func slipping(_ index: Int, by delta: Int, in edit: Edit) throws -> Edit {
-        let span = try spans(edit)[index], grid = EditFrameGrid(edit.fps ?? 24)
+        let span = try spans(edit)[index], grid = EditFrameGrid(edit.pictureRate)
         let bounds = span.clip.shot == nil ? 0..<span.sequenceDuration : span.available
         let length = grid.frame(span.source.upperBound) - grid.frame(span.source.lowerBound)
         let first = grid.frame(bounds.lowerBound), last = grid.frame(bounds.upperBound) - length
@@ -129,7 +129,7 @@ struct EditOperations {
     /// Set a clip's transition: a dissolve from the previous clip, a fade from or to black, or a cut.
     func setting(_ kind: EditTransition, ticks: Int, on index: Int, in edit: Edit) throws -> Edit {
         var next = edit
-        let grid = EditFrameGrid(edit.fps ?? 24)
+        let grid = EditFrameGrid(edit.pictureRate)
         let length = grid.tick(max(1, grid.frame(ticks)))
         switch kind {
         case .cut: next.clips[index].dissolve = nil; next.clips[index].fadeIn = nil
@@ -210,6 +210,9 @@ extension EditTimeline {
 
 extension EditExport {
     /// Record timecode from 01:00:00:00 at the edit's rate.
-    static func record(_ tick: Int, fps: Int) -> String { timecode(EditFrameGrid(fps).display(tick) + 3600 * fps, fps: fps) }
+    static func record(_ tick: Int, fps: Int) -> String { record(tick, rate: PictureRate(fps)) }
+    static func record(_ tick: Int, rate: PictureRate) -> String {
+        rate.timecode(EditFrameGrid(rate).display(tick) + rate.hour)
+    }
 }
 #endif

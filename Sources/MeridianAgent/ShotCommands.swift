@@ -67,7 +67,8 @@ extension Catalog {
     ])
     static let sceneEdit = Operation("An ordered cut of sequence shots and registered movies, stored with the scene.", required: ["clips"], [
         "videoTracks": "independent editVideoClip objects. Each has at (record tick), track (1...63), clip, optional position [x,y], opacity and scale. Each can extend edit duration",
-        "clips": "1...1024 editClip objects in record order", "fps": "conform rate 24 (default), 25, 30 or 60",
+        "clips": "1...1024 editClip objects in record order", "fps": "conform numerator, default 24. Rates: \(PictureRate.options)",
+        "fpsDenominator": "1001 with fps 24000, 30000 or 60000. Omit for whole rates",
         "handles": "handle duration in 60 Hz ticks for shot renders and conform, 0...216000. Round frames × 60 / fps once (one frame is 3 at 24 fps, 2 at 25).",
         "grade": "optional master compositeStack object applied once after clip blending and before overlays",
         "overlays": "optional array of up to \(EditOverlay.maximumCount) editOverlay objects",
@@ -110,7 +111,9 @@ extension Catalog {
         "exportEdit": Operation("Write an edit as a CMX 3600 EDL or OpenTimelineIO JSON for conforming shot renders.", required: ["path"], [
             "name": "edit name", "sequence": "use the sequence's shots in order instead", "path": "project-relative .edl or .otio file",
             "media": "render pattern with {sequence}, {shot} and {edit}, default renders/{sequence}/{shot}.mov",
-            "fps": "24, 25, 30 or 60; default the edit's", "handles": "ticks the renders include around each shot; default the edit's",
+            "fps": "numerator of \(PictureRate.options), default the edit's rate",
+            "fpsDenominator": "1001 for fractional fps overrides, omit for whole rates",
+            "handles": "ticks the renders include around each shot; default the edit's",
             "firstFrame": "number of the first file of an image sequence, default 1"
         ])
     ]
@@ -243,6 +246,7 @@ extension AgentSession {
             let edit = try chosenEdit(a), path = try a.string("path")
             let title = try a.optionalString("name") ?? a.string("sequence")
             var conform = EditConform(title: title, fps: try a.integer("fps", default: edit.fps ?? 24),
+                                      fpsDenominator: try a.integer("fpsDenominator", default: a.fields["fps"] == nil ? edit.pictureRate.denominator : 1),
                                       handles: try a.integer("handles", default: edit.handles ?? 0))
             conform.media = try a.string("media", default: conform.media)
             conform.firstFrame = try a.integer("firstFrame", default: 1)

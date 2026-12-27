@@ -247,7 +247,7 @@ final class ShotCommandTests: XCTestCase {
         XCTAssertNil(try send(#"{"op":"frameShot","entities":["prop"],"camera":"cam A","direction":[0.4,0.05,1]}"#).at("/warnings"))
 
         let rate = try send(#"{"op":"renderJob","job":{"items":[{"sequence":"scene","output":"a.mov","fps":23.976}]}}"#, ok: false)
-        XCTAssertTrue(try text(rate, "/message").hasPrefix("items[0].fps: expected 24, 25, 30 or 60, found 23.976."))
+        XCTAssertTrue(try text(rate, "/message").hasPrefix("items[0].fps: expected an integer numerator, found 23.976."))
         let width = try send(#"{"op":"renderJob","job":{"items":[{"sequence":"scene","output":"a.mov","width":"wide"}]}}"#, ok: false)
         XCTAssertEqual(try width.at("/message"), .string("items[0].width: expected a whole number, found a string"))
     }
@@ -267,8 +267,11 @@ final class ShotCommandTests: XCTestCase {
                        .array(["name", "start", "end"].map(JSON.string)))
         XCTAssertEqual(try fields("shot").at("/shot/properties/hide/type"), .string("array"))
         XCTAssertEqual(try fields("edit").at("/edit/properties/clips/items/properties/dissolve/type"), .string("integer"))
+        XCTAssertEqual(try fields("edit").at("/edit/properties/fpsDenominator/enum"), .array([.integer(1), .integer(1001)]))
+        XCTAssertEqual(try fields("exportEdit").at("/fpsDenominator/type"), .string("integer"))
         XCTAssertEqual(try fields("cameraMove").at("/kind/enum"), .array(CameraMove.Kind.allCases.map { .string($0.rawValue) }))
         let item = try XCTUnwrap(fields("renderJob").at("/job/properties/items/items/properties"))
+        XCTAssertEqual(try item.at("/fpsDenominator/type"), .string("integer"))
         XCTAssertEqual(try item.at("/contactSheet/type"), .string("boolean"))
         XCTAssertEqual(try item.at("/handles/maximum"), .integer(216_000))
     }

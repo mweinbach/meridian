@@ -8,8 +8,8 @@ import SwiftUI
     var angle: Double
     var degrees: Double { enabled ? angle : 0 }
 
-    init(fps: Int) {
-        angles = MovieShutter.angles(fps: fps)
+    init(fps: Int, fpsDenominator: Int = 1) {
+        angles = MovieShutter.angles(fps: fps, fpsDenominator: fpsDenominator)
         angle = max(180, angles.lowerBound)
     }
 }

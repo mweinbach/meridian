@@ -145,7 +145,7 @@ An edit has a primary cut and optional independent picture tracks. A clip plays 
 | `grade` | Optional per-clip `CompositeStack` applied before linear-HDR blending during dissolves. |
 | `name` | Label for reports and conform files. |
 
-The edit's `fps` (24, 25, 30 or 60, default 24) sets the conform frame rate. `handles` (ticks) is the default for shot renders and conform exports. Three additional optional edit-level fields are omitted from saved scenes when `nil` or empty:
+The edit's picture rate defaults to 24. Use an integer `fps` of 24, 25, 30, 50 or 60. For 24000/1001, 30000/1001 or 60000/1001, store both integers, for example `"fps":30000,"fpsDenominator":1001`. Studio's edit menu sets this rate and selecting the edit in the render form copies it. `handles` (ticks) is the default for shot renders and conform exports. Three additional optional edit-level fields are omitted from saved scenes when `nil` or empty:
 
 | Edit field | Meaning |
 | --- | --- |
@@ -245,7 +245,7 @@ The same items are available as flags. `--shot` renders one shot of `--sequence`
 
 `exportEdit` writes the edit as a `.edl` (CMX 3600) or `.otio` (OpenTimelineIO JSON) file that points at shot renders. `media` is the render's output pattern with `{sequence}`, `{shot}` and `{edit}`. Use the same pattern and handles as the render job. A pattern with `#` describes an image sequence, numbered from `firstFrame` (default 1).
 
-- Source timecode counts frames from the start of each render, handles included. Record timecode starts at 01:00:00:00, non-drop.
+- Source timecode counts frames from the start of each render including handles. Record timecode starts at one hour. At 30000/1001 and 60000/1001 Studio and EDL use drop-frame labels (`01:00:00;00`). The first two or four labels of each minute are skipped except every tenth minute. Other rates use non-drop labels (`01:00:00:00`).
 - The EDL uses the `AX` reel with `* FROM CLIP NAME` and `* SOURCE FILE` comments. Dissolves use `D` events and fades dissolve from or to `BL`. Constant speeds use `M2` motion events. The EDL describes picture only.
 - The OTIO timeline has one video track. Clips reference an `ExternalReference` for movies or an `ImageSequenceReference` for frame patterns. Dissolves and fades are `SMPTE_Dissolve` transitions; a fade dissolves to or from a gap. `metadata.meridian` on each clip names its sequence and shot.
 

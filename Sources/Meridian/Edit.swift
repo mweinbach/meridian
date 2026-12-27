@@ -297,6 +297,15 @@ public struct Edit: Codable, Equatable, Sendable {
     public var clips: [EditClip]
     /// Conform frame rate for EDL and OpenTimelineIO, default 24.
     public var fps: Int?
+    /// For fractional rates fps is the numerator, e.g. 30000 with denominator 1001.
+    public var fpsDenominator: Int?
+    public var pictureRate: PictureRate {
+        get { PictureRate(fps ?? 24, denominator: fpsDenominator ?? 1) }
+        set {
+            fps = newValue.numerator
+            fpsDenominator = newValue.denominator == 1 ? nil : newValue.denominator
+        }
+    }
     /// Extra source ticks rendered around every shot for conforming, default 0.
     public var handles: Int?
     /// Optional master compositing grade applied once after clip blending and before overlays.
@@ -311,11 +320,12 @@ public struct Edit: Codable, Equatable, Sendable {
     /// All referenced sources, in stable clip-index order independent of z order.
     public var pictureClips: [EditClip] { clips + (videoTracks ?? []).map(\.clip) }
 
-    public init(clips: [EditClip], fps: Int? = nil, handles: Int? = nil,
+    public init(clips: [EditClip], fps: Int? = nil, fpsDenominator: Int? = nil, handles: Int? = nil,
                 grade: CompositeStack? = nil, overlays: [EditOverlay]? = nil,
                 audioTracks: [EditAudioClip]? = nil, videoTracks: [EditVideoClip]? = nil) {
         self.clips = clips
         self.fps = fps
+        self.fpsDenominator = fpsDenominator
         self.handles = handles
         self.grade = grade
         self.overlays = overlays
@@ -324,13 +334,14 @@ public struct Edit: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case clips, fps, handles, grade, overlays, audioTracks, videoTracks
+        case clips, fps, fpsDenominator, handles, grade, overlays, audioTracks, videoTracks
     }
 
     public func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(clips, forKey: .clips)
         try c.encodeIfPresent(fps, forKey: .fps)
+        try c.encodeIfPresent(fpsDenominator, forKey: .fpsDenominator)
         try c.encodeIfPresent(handles, forKey: .handles)
         try c.encodeIfPresent(grade, forKey: .grade)
         if let overlays, !overlays.isEmpty { try c.encode(overlays, forKey: .overlays) }
@@ -421,7 +432,8 @@ public struct EditTimeline: Sendable {
     init(_ edit: Edit, sequences: [String: Cutscene], videos: [String: VideoInfo]) throws {
         let tracks = edit.videoTracks ?? []
         guard !edit.clips.isEmpty, edit.clips.count + tracks.count <= Edit.maximumClips else { throw TrackError("An edit needs 1...\(Edit.maximumClips) clips") }
-        guard [24, 25, 30, 60].contains(edit.fps ?? 24) else { throw TrackError("fps must be 24, 25, 30 or 60") }
+        guard edit.fpsDenominator == nil || edit.fps != nil else { throw TrackError("fpsDenominator needs an explicit fps numerator") }
+        guard edit.pictureRate.supported else { throw TrackError("fps must be one of \(PictureRate.options)") }
         guard (0...216_000).contains(edit.handles ?? 0) else { throw TrackError("handles must be 0...216000 ticks") }
         if let grade = edit.grade {
             do { try grade.validate() } catch let error as CompositeError { throw TrackError("grade: \(error.message)") }
@@ -438,7 +450,7 @@ public struct EditTimeline: Sendable {
             }
             for (i, track) in audioTracks.enumerated() { try track.validate(index: i) }
         }
-        let grid = EditFrameGrid(edit.fps ?? 24)
+        let grid = EditFrameGrid(edit.pictureRate)
         var spans = [Span](), record = 0
         for (i, clip) in edit.pictureClips.enumerated() {
             func fail(_ message: String) -> TrackError { TrackError("clip \(i + 1) (\(clip.label)): \(message)") }

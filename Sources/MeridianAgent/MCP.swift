@@ -239,7 +239,6 @@ public final class MCPServer {
         case "target" where operation == "reach" || operation == "reachTrack", "pole", "lookAt": shape = vector(3)
         case "joint" where operation == "reach" || operation == "reachTrack",
              "end" where operation == "reach" || operation == "reachTrack": shape["type"] = .string("string")
-        case "fps": shape = ["type": .string("integer"), "enum": .array([.integer(24), .integer(25), .integer(30), .integer(60)])]
         case "shutter" where operation == "renderMovie": shape = number(0, 360)
         case "mute": shape["type"] = .string("boolean")
         case "tasks":

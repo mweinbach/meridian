@@ -60,6 +60,7 @@ struct RenderCutFields: View {
 
     private func set(_ source: RenderCut.Source) {
         draft.cut.source = source
+        if let name = draft.cut.edit, let edit = editor.game.edits[name] { draft.pictureRate = edit.pictureRate }
         if case .edit(let name) = source { draft.name = name; draft.cut.handles = 0 }
         if case .editShots(let name) = source { draft.name = name }
         if case .shot(let name) = source { draft.name = name }

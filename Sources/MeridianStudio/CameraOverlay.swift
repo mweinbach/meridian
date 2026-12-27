@@ -129,10 +129,10 @@ import Meridian
         let source = editor.stagedGame() ?? editor.game
         var parts: [String] = []
         if let edit = editor.previewedEdit, let timeline = editor.openEditTimeline {
-            let fps = edit.edit.fps ?? 24
+            let fps = edit.edit.pictureRate
             parts.append(edit.name)
             if let span = timeline.span(at: editor.shots.editTick) { parts.append(span.clip.label) }
-            parts.append(EditExport.record(editor.shots.editTick, fps: fps))
+            parts.append(EditExport.record(editor.shots.editTick, rate: fps))
         } else if let id = editor.steeredCamera, let rig = source.entities[id]?.camera ?? editor.game.entities[id]?.camera {
             parts.append(id + (editor.shots.lockToView ? "  ·  locked" : ""))
             parts.append(String(format: "%.0f mm", CameraRig.focalLength(fovY: rig.verticalFieldOfView, sensorHeightMM: rig.gate)))

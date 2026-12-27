@@ -373,8 +373,22 @@ public final class EditPlayer {
                 mix[frame * 2 + 1] += samples[frame * 2 + 1] * gain
             }
         }
-        if !scrubbing { EditAudioMixer.mix(edit.audioTracks, at: tick, editDuration: duration, into: &mix, sound: base.sound) }
+        if !scrubbing { mixTracks(into: &mix) }
         return mix
+    }
+
+    private func mixTracks(into buffer: inout [Float]) {
+        EditAudioMixer.mix(edit.audioTracks, at: tick, editDuration: duration, rate: edit.pictureRate,
+                           into: &buffer, sound: base.sound)
+    }
+
+    /// A projected edit out can precede the exact picture out by up to 400
+    /// samples. Continue the authored bed for that slice without simulating
+    /// another pose or starting any new game voices.
+    package func soundtrackTail() -> [Float] {
+        var buffer = Array(repeating: Float.zero, count: 1600)
+        mixTracks(into: &buffer)
+        return buffer
     }
 
     private func renderRampedAudio(source: Source, span: EditTimeline.Span, ramp: EditSpeedRamp,

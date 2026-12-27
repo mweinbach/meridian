@@ -105,7 +105,7 @@ swift build -c release -j 4
   --benchmark 1098 --warmup 12
 ```
 
-Use `--sequence "Current returns"` for an individual sequence. Omit `--replay` and `--duration` to export the remaining active sequence. `--hud` includes captions and mission graphics. Movie captures omit the interactive skip prompt. `--mute` removes the audio track. Frame rates of 24, 25, 30 and 60 use the same simulation and audio clocks.
+Use `--sequence "Current returns"` for an individual sequence. Omit `--replay` and `--duration` to export the remaining active sequence. `--hud` includes captions and mission graphics. Movie captures omit the interactive skip prompt. `--mute` removes the audio track. [Exact picture rates](Docs/FilmOutput.md#exact-picture-rates) include 24, 25, 30, 50, 60 and the three rates with denominator 1001.
 
 The [profiling notes](Docs/Performance.md) cover this scene. Use `--benchmark` for synchronized HDR readback or `--benchmark-live` to time GPU-completed presentation into private textures. [Breakwater measurements](Docs/Breakwater.md#performance) distinguish both from display refresh.
 

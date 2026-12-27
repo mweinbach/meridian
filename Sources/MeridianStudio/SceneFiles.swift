@@ -229,7 +229,7 @@ extension Editor {
     }
 
     @available(macOS 26, *)
-    func exportMovie(_ renderer: AppleRenderer, height: Int, fps: Int) {
+    func exportMovie(_ renderer: AppleRenderer, height: Int, fps: Int, fpsDenominator: Int = 1) {
         focusViewport()
         finishGesture()
         guard !playing, exportTask == nil, let sequence else { return }
@@ -237,7 +237,7 @@ extension Editor {
         panel.title = "Export sequence"
         panel.allowedContentTypes = [.mpeg4Movie, .quickTimeMovie]
         panel.nameFieldStringValue = sequenceName.replacingOccurrences(of: "/", with: "-") + ".mp4"
-        let selection = MovieShutterSelection(fps: fps)
+        let selection = MovieShutterSelection(fps: fps, fpsDenominator: fpsDenominator)
         let accessory = NSHostingView(rootView: MovieShutterControl(selection: selection))
         accessory.setFrameSize(accessory.fittingSize)
         panel.accessoryView = accessory
@@ -250,7 +250,7 @@ extension Editor {
                 let settings = try RenderSettings(width: height * 16 / 9, height: height,
                                                   scale: renderer.metalFX ? 0.75 : 1, exposure: exposure)
                 try await AppleMovie.export(source, to: url, renderer: renderer, settings: settings,
-                                            ticks: sequence.duration, fps: fps, shutter: shutter) { tick, game in
+                                            ticks: sequence.duration, fps: fps, fpsDenominator: fpsDenominator, shutter: shutter) { tick, game in
                     if tick == 0 { try game.playCutscene(name) }
                     if tick.isMultiple(of: 12) { self.exportProgress = Double(tick) / Double(sequence.duration) }
                     return Input()

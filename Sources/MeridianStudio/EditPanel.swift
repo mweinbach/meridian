@@ -58,7 +58,7 @@ struct EditPanel: View {
     }
 
     private var header: some View {
-        let cut = editor.openEdit, fps = cut?.fps ?? 24, duration = editor.openEditTimeline?.duration ?? 0
+        let cut = editor.openEdit, fps = cut?.pictureRate ?? PictureRate(24), duration = editor.openEditTimeline?.duration ?? 0
         return HStack(spacing: 4) {
             Text("Edit").panelHeading()
             VideoSourceMenu(editor: editor) { inspector = .video }
@@ -77,7 +77,7 @@ struct EditPanel: View {
             GlyphButton("repeat", "Loop play", active: editor.shots.loopEdit) { editor.shots.loopEdit.toggle() }
             GlyphButton(editor.shots.muteEdit ? "speaker.slash.fill" : "speaker.wave.2.fill", "Mute the edit's sound",
                         active: editor.shots.muteEdit) { editor.shots.muteEdit.toggle() }
-            Text("\(EditExport.record(editor.shots.editTick, fps: fps)) / \(EditExport.timecode(EditFrameGrid(fps).display(duration), fps: fps))")
+            Text("\(EditExport.record(editor.shots.editTick, rate: fps)) / \(fps.timecode(EditFrameGrid(fps).display(duration)))")
                 .font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.text).lineLimit(1).fixedSize()
             GlyphButton("eye", "Show the edit in the viewport", active: editor.shots.previewEdit) { editor.shots.previewEdit.toggle() }
             Divider().frame(height: 16).padding(.horizontal, 4)
@@ -100,8 +100,8 @@ struct EditPanel: View {
                 }
                 Divider().frame(height: 16).padding(.horizontal, 2)
                 Menu {
-                    ForEach(FrameRate.choices, id: \.self) { rate in Button("\(rate) fps") { editor.setEditFPS(rate) } }
-                } label: { Text("\(fps) fps") }.menuStyle(.borderlessButton).fixedSize()
+                    ForEach(FrameRate.choices, id: \.self) { rate in Button("\(rate.description) fps") { editor.setEditRate(rate) } }
+                } label: { Text("\(fps.description) fps") }.menuStyle(.borderlessButton).fixedSize()
                 Text("Handles").foregroundStyle(Ink.muted).lineLimit(1).fixedSize()
                 NumberField(value: Double(EditFrameGrid(fps).frame(cut?.handles ?? 0)), fieldLabel: "Handles in frames") { v in
                     editor.setEditHandles(EditFrameGrid(fps).tick(Int(v.rounded())))
@@ -159,7 +159,7 @@ private struct EditTrack: View {
     }
 
     private func changed(_ value: DragGesture.Value, layout: EditLayout) {
-        let rate = FrameRate(fps: edit.fps ?? 24)
+        let rate = FrameRate(edit.pictureRate)
         if drag == nil {
             let hit = layout.hit(value.startLocation)
             drag = (hit, edit, hit == nil)
@@ -206,13 +206,13 @@ private struct EditTrack: View {
     }
 
     private func draw(_ context: GraphicsContext, size: CGSize, layout: EditLayout) {
-        let fps = edit.fps ?? 24, axis = layout.axis
+        let fps = edit.pictureRate, axis = layout.axis
         // Ruler: a label every whole second that fits.
         let seconds = max(1, Int((70 * axis.ticksPerPoint / 60).rounded(.up)))
         for s in stride(from: 0, through: timeline.duration / 60, by: seconds) {
             let x = axis.x(Double(s * 60))
             context.fill(Path(CGRect(x: x, y: EditLayout.ruler - 6, width: 1, height: 6)), with: .color(Ink.muted.opacity(0.6)))
-            context.draw(Text(EditExport.record(s * 60, fps: fps)).font(.system(size: 9, design: .monospaced)).foregroundStyle(Ink.muted),
+            context.draw(Text(EditExport.record(s * 60, rate: fps)).font(.system(size: 9, design: .monospaced)).foregroundStyle(Ink.muted),
                          at: CGPoint(x: x + 2, y: 8), anchor: .leading)
         }
         for (i, span) in timeline.spans.enumerated() {
@@ -245,7 +245,7 @@ private struct EditTrack: View {
                 let subtitle = badges.isEmpty ? source : "\(source) · \(badges.joined(separator: " · "))"
                 inner.draw(Text(subtitle).font(.system(size: 10)).foregroundStyle(badges.isEmpty ? Ink.muted : Ink.gold),
                            at: CGPoint(x: textX, y: rect.minY + 27), anchor: .leading)
-                inner.draw(Text(EditExport.timecode(EditFrameGrid(fps).display(span.source.lowerBound), fps: fps)).font(.system(size: 9, design: .monospaced))
+                inner.draw(Text(fps.timecode(EditFrameGrid(fps).display(span.source.lowerBound))).font(.system(size: 9, design: .monospaced))
                     .foregroundStyle(Ink.muted), at: CGPoint(x: textX, y: rect.minY + 42), anchor: .leading)
             }
             if let curve = span.clip.speedCurve, rect.width > 12 {
@@ -423,7 +423,7 @@ private struct EditInspector: View {
         if let idx = editor.shots.clip, idx < timeline.spans.count {
             let span = timeline.spans[idx]
             let clip = span.clip
-            let fps = edit.fps ?? 24
+            let fps = edit.pictureRate
             Text("Clip \(idx + 1): \(clip.label)").font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.text)
             if let key = clip.video, let info = editor.game.videos[key] {
                 Text("\(info.width) × \(info.height) · \(info.ticks) ticks · \(info.hasAudio ? "Linked sound" : "Silent")")
@@ -507,7 +507,7 @@ private struct EditInspector: View {
             }
             let grid = EditFrameGrid(fps)
             let frames = grid.length(span.record) ?? grid.frame(span.length)
-            Text("Duration: \(span.length) ticks (\(EditExport.timecode(frames, fps: fps)))")
+            Text("Duration: \(span.length) ticks (\(fps.timecode(frames)))")
                 .font(.system(size: 10, design: .monospaced)).foregroundStyle(Ink.muted)
             Divider()
             gradeControls(

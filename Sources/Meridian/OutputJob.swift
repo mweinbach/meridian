@@ -53,8 +53,8 @@ extension RenderJob {
             if let key = item.allKeys.first(where: { $0.stringValue == "fps" }), (try? item.decode(Int.self, forKey: key)) == nil {
                 let found = (try? item.decode(Double.self, forKey: key)).map { "\($0)" }
                     ?? (try? item.decode(String.self, forKey: key)).map { "\"\($0)\"" } ?? "another value"
-                throw RenderJobError("items[\(items.count)].fps: expected 24, 25, 30 or 60, found \(found). Frames sit on the 60 Hz tick clock, "
-                                     + "which NTSC rates such as 24000/1001 do not divide; render at 24, 30 or 60 and retime in the editor")
+                throw RenderJobError("items[\(items.count)].fps: expected an integer numerator, found \(found). "
+                                     + "For 24000/1001 use fps 24000 and fpsDenominator 1001.")
             }
             // JSONDecoder reports a fraction in an integer field without its path, so name it here.
             for key in item.allKeys where whole.contains(key.stringValue) {
@@ -125,6 +125,14 @@ public struct RenderJobItem: Codable, Sendable, Equatable {
     public var width, height: Int?
     public var scale, exposure: Float?
     public var fps: Int?
+    public var fpsDenominator: Int?
+    public var pictureRate: PictureRate {
+        get { PictureRate(fps ?? 30, denominator: fpsDenominator ?? 1) }
+        set {
+            fps = newValue.numerator
+            fpsDenominator = newValue.denominator == 1 ? nil : newValue.denominator
+        }
+    }
     public var shutter: Double?
     public var renderer: RenderJobRenderer?
     public var samples, bounces: Int?
@@ -212,6 +220,7 @@ public struct RenderJobPlan: Sendable, Equatable {
     public let format: Format
     public let settings: RenderSettings
     public let fps, startTick, samples, bounces, matteSamples, firstFrame: Int
+    public var pictureRate: PictureRate { item.pictureRate }
     public let ticks: Int?
     public let shutter: Double
     public let renderer: RenderJobRenderer
@@ -250,9 +259,11 @@ public struct RenderJobPlan: Sendable, Equatable {
             settings = try RenderSettings(width: width, height: height, scale: item.scale ?? 1, exposure: item.exposure ?? 0)
         } catch { throw RenderJobError(error.localizedDescription) }
         fps = item.fps ?? 30
-        try check([24, 25, 30, 60].contains(fps), "fps must be 24, 25, 30 or 60")
+        let rate = item.pictureRate
+        try check(item.fpsDenominator == nil || item.fps != nil, "fpsDenominator needs an explicit fps numerator")
+        try check(rate.supported, "fps must be one of \(PictureRate.options). Use fps and fpsDenominator for fractions.")
         shutter = item.shutter ?? 0
-        do { if !Self.samplesTime(item) { try MovieShutter.validate(shutter, fps: fps) } }
+        do { if !Self.samplesTime(item) { try MovieShutter.validate(shutter, fps: fps, fpsDenominator: rate.denominator) } }
         catch { throw RenderJobError(String(describing: error)) }
         try Self.checkTiming(item, format: format)
         startTick = item.startTick ?? 0
@@ -365,8 +376,16 @@ public struct RenderJobPlan: Sendable, Equatable {
     }
 
     /// Frames for a clip of this many ticks at this plan's rate.
-    public func frames(ticks: Int) -> Int {
-        MovieShutter(ticks: ticks, fps: fps, degrees: shutter, frameAligned: item.edit != nil || item.shot != nil).frames
+    public func frames(ticks: Int) -> Int { frames(ticks: ticks, origin: 0) }
+
+    /// Supply the shot's absolute first tick to keep the phase of its handles.
+    public func frames(ticks: Int, origin: Int) -> Int {
+        schedule(ticks: ticks, origin: origin).frames
+    }
+
+    func schedule(ticks: Int, origin: Int = 0) -> MovieShutter {
+        MovieShutter(ticks: ticks, fps: fps, fpsDenominator: pictureRate.denominator, degrees: animatic ? 0 : shutter,
+                     frameAligned: item.edit != nil || item.shot != nil || animatic, origin: item.shot == nil ? 0 : origin)
     }
 }
 
@@ -396,14 +415,14 @@ extension RenderJobPlan {
         if item.contactSheet == true {
             try check(format == .png, "a contact sheet is one .png")
             try check(item.edit != nil || item.sequence != nil, "contactSheet needs an edit or a sequence")
-            try check(item.shot == nil && item.animatic == nil && item.shutter == nil && item.fps == nil,
+            try check(item.shot == nil && item.animatic == nil && item.shutter == nil && item.fps == nil && item.fpsDenominator == nil,
                       "a contact sheet takes one frame per shot; omit shot, animatic, fps and shutter")
         }
     }
 
     /// The ticks a shot render covers: the shot plus handles, inside the sequence.
     public func range(of shot: Shot, in sequence: Cutscene) -> Range<Int> {
-        EditFrameGrid(fps).padded(shot, handles: handles, duration: sequence.duration)
+        EditFrameGrid(pictureRate).padded(shot, handles: handles, duration: sequence.duration)
     }
 
     /// Shots and grades select their own transform unless the item names one.

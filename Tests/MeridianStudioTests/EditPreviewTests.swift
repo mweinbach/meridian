@@ -12,6 +12,22 @@ import Meridian
 }
 
 final class EditPreviewTests: XCTestCase {
+    @MainActor func testShortLoopsCarrySamplePhase() throws {
+        let game = Game(terrain: false)
+        try game.setCutscene(Cutscene(duration: 60, cameras: [CameraKey(tick: 0, position: .zero)]), named: "take")
+        let cut = Edit(clips: [EditClip(sequence: "take", start: 0, end: 2)], fps: 30_000, fpsDenominator: 1001)
+        let preview = try EditPreview(game, name: "cut", edit: cut, token: UUID(), at: 0)
+        var samples = 0
+        for tick in 1...2_002 {
+            samples += try preview.advance(looping: true).count / 2
+            XCTAssertGreaterThanOrEqual(samples, tick * 800)
+            XCTAssertLessThan(samples - tick * 800, 1_603)
+        }
+        // 1,000 loops at 30000/1001 are exactly 2,002 wall-clock ticks.
+        XCTAssertEqual(samples, 1_601_600)
+        XCTAssertEqual(preview.tick, 0)
+    }
+
     /// The shot fixture with a humming prop, cut wide into close with a 12-tick dissolve at 60.
     @MainActor private func editor() throws -> (Editor, SoundRecorder) {
         let editor = try ShotFixture.editor()

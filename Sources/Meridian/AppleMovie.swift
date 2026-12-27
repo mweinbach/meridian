@@ -21,7 +21,7 @@ public enum AppleMovie {
     /// A nonzero shutter must cover at least one 60 Hz simulation interval.
     @discardableResult @MainActor
     public static func export(_ source: Game, to url: URL, renderer: AppleRenderer,
-                              settings: RenderSettings, ticks: Int, fps: Int = 30,
+                              settings: RenderSettings, ticks: Int, fps: Int = 30, fpsDenominator: Int = 1,
                               shutter: Double = 0, hud: Bool = true, audio: Bool = true,
                               codec: MovieCodec = .h264, transform: DisplayTransform = .filmic,
                               grade: CompositeStack? = nil, assetRoot: URL? = nil,
@@ -30,6 +30,7 @@ public enum AppleMovie {
             try renderer.render(scene, settings: settings)
         }
         return try await export(source, to: url, frames: frames, settings: settings, ticks: ticks, fps: fps,
+                                fpsDenominator: fpsDenominator,
                                 shutter: shutter, hud: hud, audio: audio, codec: codec, transform: transform,
                                 grade: grade, assetRoot: assetRoot, input: input)
     }
@@ -39,22 +40,25 @@ public enum AppleMovie {
     /// the caller's actor, so a host can encode off the main thread.
     @discardableResult
     nonisolated(nonsending) public static func export(_ source: Game, to url: URL, frames: FrameRenderer,
-                              settings: RenderSettings, ticks: Int, fps: Int = 30,
+                              settings: RenderSettings, ticks: Int, fps: Int = 30, fpsDenominator: Int = 1, frameAligned: Bool = false,
                               shutter: Double = 0, hud: Bool = true, audio: Bool = true,
                               codec: MovieCodec = .h264, transform: DisplayTransform = .filmic, hdr: MovieHDR? = nil,
                               grade: CompositeStack? = nil, assetRoot: URL? = nil,
                               input: (Int, Game) throws -> Input = { _, _ in Input() },
                               progress: (Int, Int) -> Void = { _, _ in }) async throws -> Report {
         let w = settings.width, h = settings.height
+        let rate = PictureRate(fps, denominator: fpsDenominator)
         guard url.isFileURL, ["mp4", "mov"].contains(url.pathExtension.lowercased()),
               w.isMultiple(of: 2), h.isMultiple(of: 2), (1...216000).contains(ticks),
-              [24, 25, 30, 60].contains(fps), transform != .linear, !transform.isHDR || codec.supportsHDR,
+              rate.supported, transform != .linear, !transform.isHDR || codec.supportsHDR,
               !(hud && transform.isHDR), !codec.requiresMOV || url.pathExtension.lowercased() == "mov",
               hdr == nil || transform.isHDR
         else { throw Failure.invalidSettings }
         let meter = hdr?.measure == true ? LightMeter(transform) : nil
-        try MovieShutter.validate(shutter, fps: fps)
-        let schedule = MovieShutter(ticks: ticks, fps: fps, degrees: shutter)
+        try MovieShutter.validate(shutter, fps: fps, fpsDenominator: fpsDenominator)
+        let schedule = MovieShutter(ticks: ticks, fps: fps, fpsDenominator: fpsDenominator, degrees: shutter,
+                                    frameAligned: frameAligned, origin: frameAligned ? source.playback?.tick ?? 0 : 0)
+        let timing = MovieTiming(schedule, frames: 0..<schedule.frames)
         let game = try source.fork()
         let pinnedShot = game.playback?.shot != nil ? game.currentShot : nil
         let activeGrade = Compositor.activeGrade(item: grade, shot: pinnedShot?.grade, environment: game.currentEnvironment.grade)
@@ -80,7 +84,10 @@ public enum AppleMovie {
         // with a passthrough export. The current pose and exposure stay resident.
         let writer = try AVAssetWriter(outputURL: videoURL, fileType: codec.requiresMOV || (!audio && movie) ? .mov : .mp4)
         let soundtrack = try audio ? AVAssetWriter(outputURL: audioURL, fileType: .mov) : nil
-        let video = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings(codec, transform, w, h, fps, hdr: hdr))
+        let video = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings(codec, transform, w, h, rate, hdr: hdr))
+        writer.movieTimeScale = Int32(MovieTiming.scale)
+        video.mediaTimeScale = Int32(MovieTiming.scale)
+        soundtrack?.movieTimeScale = 48_000
         guard writer.canAdd(video) else { throw Failure.unavailableEncoder }
         let pixelType = deep ? kCVPixelFormatType_64ARGB : kCVPixelFormatType_32BGRA
         let format = CVPixelBufferCreationAttributes(pixelFormatType: CVPixelFormatType(rawValue: pixelType),
@@ -107,7 +114,7 @@ public enum AppleMovie {
         let policy = activeGrade?.passPolicy ?? .surface
         let rays = activeGrade?.passSamples ?? (policy == .visible ? PassPolicy.defaultVisibleSamples : nil)
         var guides: PassSamples?
-        let end = CMTime(value: Int64(ticks), timescale: 60)
+        let end = timing.end
         do {
             try writer.start()
             try soundtrack?.start()
@@ -179,7 +186,7 @@ public enum AppleMovie {
                         if let overlay { rgba = try await heads(overlay, over: rgba, settings: settings) }
                         pixels = try autoreleasepool { try pixelBuffer(pool, rgba: &rgba, width: w, height: h) }
                     }
-                    try await pictures.append(pixels, with: CMTime(value: Int64(frame), timescale: Int32(fps)))
+                    try await pictures.append(pixels, with: timing.presentation(frame))
                     progress(frame, schedule.frames)
                     if exposure.samples > 1 { integrated += 1 }
                     exposure = MovieExposure()
@@ -190,15 +197,19 @@ public enum AppleMovie {
                 }
                 if let sound {
                     mixer.update(game)
-                    let buffer = try audioBuffer(mixer.render(frames: 800), format: pcm, tick: tick)
-                    try await sound.append(buffer)
+                    try await AppleEditMovie.appendTrimmedAudio(mixer.render(frames: 800), tick: tick, startSample: 0,
+                                                                endSample: timing.samples.upperBound, format: pcm, to: sound)
                 }
                 game.step(control)
                 if tick.isMultiple(of: 6) { await Task.yield() }
             }
             guard frame == schedule.frames else { throw Failure.incomplete }
+            if let sound, timing.samples.upperBound > ticks * 800 {
+                try await AppleEditMovie.appendTrimmedAudio(mixer.render(frames: 800), tick: ticks, startSample: 0,
+                                                            endSample: timing.samples.upperBound, format: pcm, to: sound)
+            }
             writer.endSession(atSourceTime: end)
-            soundtrack?.endSession(atSourceTime: end)
+            soundtrack?.endSession(atSourceTime: timing.audioEnd)
             pictures.finish()
             sound?.finish()
             await writer.finishWriting()
@@ -222,13 +233,15 @@ public enum AppleMovie {
 
     static func combine(video: URL, audio: URL, end: CMTime, destination: URL, type: AVFileType) async throws {
         let composition = AVMutableComposition()
-        let range = CMTimeRange(start: .zero, end: end)
         for (url, mediaType) in [(video, AVMediaType.video), (audio, AVMediaType.audio)] {
             let asset = AVURLAsset(url: url)
             guard let source = try await asset.loadTracks(withMediaType: mediaType).first,
                   let output = composition.addMutableTrack(withMediaType: mediaType, preferredTrackID: kCMPersistentTrackID_Invalid)
             else { throw Failure.incomplete }
-            try output.insertTimeRange(range, of: source, at: .zero)
+            // Audio is quantized to whole samples and may end just short of
+            // the last picture boundary. Preserve the exact video duration.
+            let limit = mediaType == .audio ? min(end, try await source.load(.timeRange).end) : end
+            try output.insertTimeRange(CMTimeRange(start: .zero, end: limit), of: source, at: .zero)
         }
         guard let export = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough)
         else { throw Failure.unavailableEncoder }
@@ -251,12 +264,12 @@ public enum AppleMovie {
         return CVReadOnlyPixelBuffer(output)
     }
 
-    static func audioBuffer(_ samples: [Float], format: CMAudioFormatDescription, tick: Int) throws
+    static func audioBuffer(_ samples: [Float], format: CMAudioFormatDescription, startSample: Int) throws
         -> CMReadySampleBuffer<CMSampleBuffer.DynamicContent> {
         let data = try CMBlockBuffer(length: samples.count * MemoryLayout<Float>.stride)
         try samples.withUnsafeBytes { try data.replaceDataBytes(with: $0) }
         let timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 48000),
-                                        presentationTimeStamp: CMTime(value: Int64(tick), timescale: 60),
+                                        presentationTimeStamp: CMTime(value: Int64(startSample), timescale: 48_000),
                                         decodeTimeStamp: .invalid)
         let sample = try CMSampleBuffer(dataBuffer: data, formatDescription: format, numSamples: samples.count / 2,
                                         sampleTimings: [timing], sampleSizes: [8])
