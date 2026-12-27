@@ -15,9 +15,9 @@ struct USDSource {
     let metersPerUnit: Double
     let time: Double
 
-    init(url: URL, convertBinary: Bool = true) throws {
+    init(url: URL, convertBinary: Bool = true, animatePoints: Bool = false, maxSamples: Int = 100_000) throws {
         assets = try USDAssets(url)
-        layer = try USDComposition(assets: assets, convertBinary: convertBinary).stage()
+        layer = try USDComposition(assets: assets, convertBinary: convertBinary).stage(animatePoints: animatePoints, maxSamples: maxSamples)
         let meters = layer.metadata["metersPerUnit"]?.number ?? 0.01
         guard meters.isFinite, meters > 0 else { throw USDError("metersPerUnit must be positive") }
         metersPerUnit = meters
@@ -28,15 +28,22 @@ struct USDSource {
         default: throw USDError("upAxis must be Y or Z")
         }
         time = layer.metadata["startTimeCode"]?.number ?? 0
-        for material in layer.index.values where material.type == "Material" {
+        for material in layer.index.values where material.type == "Material" && material.prototypePath == nil {
             if let layout = USDUDIM(material, source: self) { layouts[material.path] = layout }
+        }
+        for material in layer.index.values where material.type == "Material" {
+            if let original = material.prototypePath { layouts[material.path] = layouts[original] }
         }
     }
 
     func asset(_ path: String) -> Data? { packedMaps[path] ?? assets.read(path) }
 
     func value(_ prim: USDPrim, _ name: String) -> USDValue? {
-        prim.attributes[name]?.value(at: time)
+        guard let attribute = prim.attributes[name] else { return nil }
+        if name.hasPrefix("xformOp:"), attribute.value == nil {
+            return attribute.interpolated(at: time)
+        }
+        return attribute.value(at: time)
     }
 
     /// A value at a time code, interpolated linearly between numeric samples.

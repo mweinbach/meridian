@@ -16,6 +16,7 @@ extension USDImportPlan {
         guard let name = options.sequence else { return }
         let opening = source.layer.metadata["startTimeCode"]?.number
         var times: [String: [Double]] = [:], early = false
+        var budget = 1_000_000
         for e in entities {
             guard let path = frames[e.id], let prim = source.layer.index[path] else { continue }
             var set = Set<Double>(), moves = true
@@ -31,10 +32,6 @@ extension USDImportPlan {
             if e.areaLight != nil, let areaPrim = areaLightPrims[e.id].flatMap({ source.layer.index[$0] }) {
                 for attribute in Self.areaLightAttributes { set.formUnion(areaPrim.attributes[attribute]?.sampleTimes ?? []) }
             }
-            for child in prim.children where child.type == "Mesh" && e.camera == nil
-                && child.attributes.contains(where: { $0.key.hasPrefix("xformOp:") && !$0.value.samples.isEmpty }) {
-                report.warnings.append("\(child.path): animated mesh transform under \(path) is baked at the start time")
-            }
             guard !set.isEmpty else { continue }
             guard set.count <= options.maxSamples else {
                 throw USDError("\(path) has \(set.count) time samples; maxSamples is \(options.maxSamples)")
@@ -45,7 +42,13 @@ extension USDImportPlan {
                 early = true
                 list = [opening] + list.filter { $0 > opening }
             }
-            times[e.id] = split(list, for: e)
+            list = split(list, for: e)
+            guard list.count <= Curve.maximumKeys else {
+                throw USDError("\(path): \(list.count) keys exceed the track limit of \(Curve.maximumKeys)")
+            }
+            budget -= list.count
+            guard budget >= 0 else { throw USDError("\(path): more than one million entity poses after expansion") }
+            times[e.id] = list
         }
         guard !times.isEmpty else {
             report.warnings.append("No time-sampled transforms, visibility or lenses; sequence \(name) not created")
@@ -61,24 +64,51 @@ extension USDImportPlan {
         guard tick(last) <= 216_000, end <= 216_000 else { throw USDError("The animation runs past 216000 ticks (one hour)") }
         let duration = max(1, Int(max(end, tick(last)).rounded(.up)))
         // Parents are visited before children, so a parent's pose at t is placed first.
-        let moving = Set(times.keys)
-        let needed = entities.filter { e in moving.contains(e.id) || entities.contains { moving.contains($0.id) && isAncestor(e.id, of: $0) } }
+        // Sparse point births and deaths can have disjoint key times. Only
+        // evaluate an entity at its own and its descendants' requested times.
+        var needed = times.mapValues { Set($0) }
+        for e in entities.reversed() {
+            guard let parent = e.parent, frames[parent] != nil, let requests = needed[e.id] else { continue }
+            let before = needed[parent]?.count ?? 0
+            needed[parent, default: []].formUnion(requests)
+            budget -= (needed[parent]?.count ?? 0) - before
+            guard budget >= 0 else { throw USDError("\(parent): more than one million entity poses after expansion") }
+        }
+        var schedule: [Double: [(index: Int, record: Bool)]] = [:]
+        for (index, e) in entities.enumerated() {
+            guard let requests = needed[e.id] else { continue }
+            let own = Set(times[e.id] ?? [])
+            for t in requests { schedule[t, default: []].append((index, own.contains(t))) }
+        }
         var keys: [String: [(Double, Entity, CameraRig?, AreaLight?)]] = [:]
         let saved = placed
         defer { placed = saved }
-        let all = Set(times.values.joined()).sorted()
+        let all = schedule.keys.sorted()
         guard all.count <= options.maxSamples else {
             throw USDError("The stage has \(all.count) distinct time samples; maxSamples is \(options.maxSamples)")
         }
         if early { report.warnings.append("Samples before startTimeCode are dropped") }
+        var invalid = Set<String>(), changingBake = Set<String>()
         for t in all {
-            for e in needed {
+            for (index, record) in schedule[t] ?? [] {
+                let e = entities[index]
                 guard let prim = frames[e.id].flatMap({ source.layer.index[$0] }), let world = try world(of: prim, at: t),
-                      let (position, basis, raw) = world.decomposed() else { continue }
+                      let (position, basis, raw) = world.decomposed(), position.inWorld else {
+                    if invalid.insert(e.id).inserted {
+                        report.warnings.append("\(frames[e.id] ?? e.id): invalid animated placement at \(t), sample skipped")
+                    }
+                    continue
+                }
                 var posed = e
+                if record, prim.prototypePath != nil, !changingBake.contains(e.id),
+                   let rest = worlds[prim.path], let base = residual(of: rest), let live = residual(of: world),
+                   zip(base, live).contains(where: { abs($0 - $1) > 1e-6 }) {
+                    changingBake.insert(e.id)
+                    report.warnings.append("\(prim.path): animated shear or reflection changes at \(t), retaining the opening mesh bake")
+                }
                 place(&posed, position: position, basis: basis, scale: raw / source.metersPerUnit)
                 posed.hidden = hides(e, at: t)
-                if times[e.id]?.contains(t) == true {
+                if record {
                     let areaSample: AreaLight?
                     if let baseArea = e.areaLight, let areaPrim = areaLightPrims[e.id].flatMap({ source.layer.index[$0] }) {
                         areaSample = areaLightSample(areaPrim, shape: baseArea.shape, base: baseArea, at: t)
@@ -218,6 +248,15 @@ extension USDImportPlan {
         return times
     }
 
+    /// The part of a point pose left in the mesh after decomposing its frame.
+    /// An entity can animate positive stretch, translation and rotation only.
+    private func residual(of world: USDAffine) -> [Double]? {
+        guard let (_, basis, scale) = world.decomposed() else { return nil }
+        let linear = USDAffine(x: basis.x * scale.x, y: basis.y * scale.y, z: basis.z * scale.z, t: .zero)
+        guard let inverse = linear.inverse else { return nil }
+        return Array(world.then(inverse).values.prefix(9))
+    }
+
     /// World transform at a time code, honouring `!resetXformStack!`.
     private func world(of prim: USDPrim, at time: Double) throws -> USDAffine? {
         var path: [USDPrim] = [], node: USDPrim? = prim
@@ -229,14 +268,4 @@ extension USDImportPlan {
         return world
     }
 
-    private func isAncestor(_ id: String, of e: Entity) -> Bool {
-        var next = e.parent
-        var steps = 0
-        while let p = next, steps < 4096 {
-            if p == id { return true }
-            next = entities.first { $0.id == p }?.parent
-            steps += 1
-        }
-        return false
-    }
 }

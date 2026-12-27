@@ -1,7 +1,7 @@
 import Foundation
 
 /// Geometry of one draw in its entity's local frame, with USD's bottom-left UV origin.
-struct USDMeshSample: Equatable {
+struct USDMeshSample: Hashable {
     var points: [V3] = []
     var normals: [V3] = []
     var uvs: [V2] = []

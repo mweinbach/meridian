@@ -1,0 +1,64 @@
+#usda 1.0
+(
+    defaultPrim = "Carrier"
+    timeCodesPerSecond = 24
+)
+
+def PointInstancer "Carrier" {
+    double3 xformOp:translate.timeSamples = {
+        0: (0,0,100),
+        48: (0,0,200)
+    }
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+    rel prototypes = [</Carrier/Tray>]
+    int[] protoIndices = [0]
+    point3f[] positions.timeSamples = {
+        0: [(0,0,0)],
+        48: [(200,0,0)]
+    }
+
+    def PointInstancer "Tray" {
+        double3 xformOp:translate = (0,20,0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel prototypes = [</Carrier/Tray/Lamp>]
+        int[] protoIndices = [0,0]
+        int64[] ids = [7,8]
+        int64[] invisibleIds.timeSamples = {
+            0: [8],
+            24: [7],
+            48: []
+        }
+        point3f[] positions.timeSamples = {
+            0: [(0,0,0),(50,0,0)],
+            48: [(0,100,0),(50,100,0)]
+        }
+        def Xform "Lamp" (
+            prepend references = @../asset.usda@
+        ) {
+            double3 xformOp:translate = (0,0,10)
+            float3 xformOp:scale = (100,100,100)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            over "Panel" {
+                texCoord2f[] primvars:st = [(0,0),(1,0),(1,1),(0,1)] (
+                    interpolation = "vertex"
+                )
+            }
+            over "Paint" {
+                over "Preview" {
+                    color3f inputs:diffuseColor.connect = </Carrier/Tray/Lamp/Paint/Stamp.outputs:rgb>
+                }
+                def Shader "Stamp" {
+                    uniform token info:id = "UsdUVTexture"
+                    asset inputs:file = @./library.ppm@
+                    float2 inputs:st.connect = </Carrier/Tray/Lamp/Paint/UV.outputs:result>
+                    float3 outputs:rgb
+                }
+                def Shader "UV" {
+                    uniform token info:id = "UsdPrimvarReader_float2"
+                    string inputs:varname = "st"
+                    float2 outputs:result
+                }
+            }
+        }
+    }
+}
