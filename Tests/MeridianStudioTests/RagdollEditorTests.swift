@@ -17,6 +17,29 @@ final class RagdollEditorTests: XCTestCase {
         return editor
     }
 
+    @MainActor func testActiveBalanceGetUpAndStrikeAreUndoable() throws {
+        let editor = try courier()
+        let preset = try XCTUnwrap(RagdollAuthoring.humanoid(try XCTUnwrap(editor.entity), in: editor.game))
+        editor.buildRagdoll("hero", preset)
+        editor.setRagdollBalance("hero", enabled: true)
+        XCTAssertEqual(editor.game.ragdolls["hero"]?.weight, 1)
+        XCTAssertEqual(editor.game.ragdolls["hero"]?.balance?.recovery, .automatic)
+        editor.directRagdoll("hero", down: true)
+        XCTAssertEqual(editor.game.ragdolls["hero"]?.balance?.recovery, .stayDown)
+        editor.directRagdoll("hero", down: false)
+        XCTAssertEqual(editor.game.ragdolls["hero"]?.weight, 1)
+        XCTAssertEqual(editor.game.ragdolls["hero"]?.balance?.recovery, .automatic)
+        editor.pushRagdoll("hero", speed: 0.35)
+        XCTAssertNotNil(editor.game.ragdolls["hero"]?.hit)
+        editor.undo()
+        XCTAssertNil(editor.game.ragdolls["hero"]?.hit)
+        editor.undo()
+        XCTAssertEqual(editor.game.ragdolls["hero"]?.balance?.recovery, .stayDown)
+        editor.redo()
+        XCTAssertEqual(editor.game.ragdolls["hero"]?.balance?.recovery, .automatic)
+        XCTAssertNil(editor.message)
+    }
+
     @MainActor func testRagdollJointsAreNotOfferedAsCouplingPartners() throws {
         let editor = try courier()
         try editor.game.upsert(Entity(id: "wheel", position: D3(3, 1, -4), body: Meridian.Body(kind: .dynamic, mass: 2)))

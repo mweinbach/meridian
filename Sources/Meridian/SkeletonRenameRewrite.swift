@@ -305,6 +305,13 @@ extension Game {
                 }
             }
             if didChange {
+                if ragdoll.balance != nil {
+                    let soles = ragdoll.balance?.feet ?? ragdollFeet(actor)
+                    if soles.contains(joint) { ragdoll.balance?.feet = soles.map { $0 == joint ? new : $0 } }
+                    let names = ragdoll.controller?.planted ?? []
+                    ragdoll.controller?.planted = names.map { $0 == joint ? new : $0 }
+                }
+                if ragdoll.hit?.joint == joint { ragdoll.hit?.joint = new }
                 proposedRagdolls[actor] = ragdoll
                 ragdollsChanged = true
             }

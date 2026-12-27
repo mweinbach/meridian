@@ -1168,6 +1168,7 @@ public final class Game {
                     physicsSleeping = true
                 }
             }
+            if !ragdolls.isEmpty { recordRagdollSupport() }
             if !physicsWorld.forceFields.isEmpty { physicsWorld.forceFields.removeAll(keepingCapacity: true) }
             // Preserve the accepted sweep through its final tick for the
             // tank solve. The authored collider still stops immediately.

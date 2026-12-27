@@ -10,6 +10,7 @@ struct RagdollPanel: View {
     let item: Entity
     /// Bones ticked for a skeleton the humanoid preset does not fit.
     @State private var chosen: Set<String>?
+    @State private var supportJoint: String?
 
     var body: some View {
         if RagdollAuthoring.skinned(item, in: editor.game) {
@@ -47,13 +48,14 @@ struct RagdollPanel: View {
 
     @ViewBuilder private func built(_ ragdoll: Ragdoll) -> some View {
         HStack {
-            Button("Knock down") { editor.changeRagdoll(item.id) { $0.weight = 1 } }
-                .help("Hand the whole body to the simulation. Press Play to watch it fall.")
-            Button("Get up") { editor.changeRagdoll(item.id) { $0.weight = 0 } }
-                .help("Return the body to its animation.")
+            Button("Knock down") { editor.directRagdoll(item.id, down: true) }
+                .help("Release the character and keep it on the ground when balance is active.")
+            Button("Get up") { editor.directRagdoll(item.id, down: false) }
+                .help("Resume automatic recovery with balance, or return to the clip in passive mode.")
             Spacer()
             GlyphButton("trash", "Remove the ragdoll's bodies and joints") { editor.removeRagdoll(item.id) }
         }.controlSize(.small)
+        balanceControls(ragdoll)
         sliderRow("Simulated", ragdoll.weight) { v in editor.changeRagdoll(item.id) { $0.weight = v } }
             .help("0 shows the animation; 1 shows the simulation. In between the two are blended.")
         sliderRow("Drive power", ragdoll.power) { v in editor.changeRagdoll(item.id) { $0.power = v } }
@@ -92,6 +94,52 @@ struct RagdollPanel: View {
                     let mode = Ragdoll.Mode.allCases.first { RagdollAuthoring.modeTitle($0) == title }
                     editor.changeRagdoll(item.id) { $0.bones[index].mode = mode }
                 }
+            }
+        }
+    }
+
+    @ViewBuilder private func balanceControls(_ ragdoll: Ragdoll) -> some View {
+        let inferred = editor.game.ragdollFeet(item.id)
+        let foot = supportJoint.flatMap { name in ragdoll.bones.contains { $0.joint == name } ? name : nil }
+        if inferred.isEmpty && ragdoll.balance == nil {
+            choice("Support foot", value: foot, options: ragdoll.bones.map(\.joint)) { supportJoint = $0 }
+        }
+        Toggle("Active balance", isOn: Binding(get: { ragdoll.balance != nil }, set: { enabled in
+            editor.setRagdollBalance(item.id, enabled: enabled, feet: inferred.isEmpty ? foot.map { [$0] } : nil)
+        })).disabled(inferred.isEmpty && foot == nil && ragdoll.balance == nil)
+            .help("Simulate at full weight. The powered pelvis balances over loaded feet and can rise from a fall.")
+        if let settings = ragdoll.balance {
+            let options = Ragdoll.Balance.Recovery.allCases
+            choice("Recovery", value: RagdollAuthoring.recoveryTitle(settings.recovery),
+                   options: options.map(RagdollAuthoring.recoveryTitle), optional: false) { title in
+                guard let recovery = options.first(where: { RagdollAuthoring.recoveryTitle($0) == title }) else { return }
+                editor.changeRagdoll(item.id) { $0.balance?.recovery = recovery }
+            }
+            number("Fall threshold · m/s", settings.fallSpeed) { v in
+                editor.changeRagdoll(item.id) { $0.balance?.fallSpeed = v }
+            }.help("Impulse divided by total mass. Smaller hits prompt a stagger.")
+            number("Settle · ticks", Double(settings.settleTicks)) { v in
+                editor.changeRagdoll(item.id) { $0.balance?.settleTicks = Int(max(1, min(600, v.rounded()))) }
+            }
+            number("Get up · ticks", Double(settings.riseTicks)) { v in
+                editor.changeRagdoll(item.id) { $0.balance?.riseTicks = Int(max(30, min(600, v.rounded()))) }
+            }
+            Toggle("Follow ground and heading", isOn: Binding(get: { ragdoll.follow }, set: { value in
+                editor.changeRagdoll(item.id) { $0.follow = value }
+            }))
+            let root = ragdoll.bones.first
+            if (root?.mode ?? ragdoll.mode) != .powered || ragdoll.power == 0 || ragdoll.weight == 0 {
+                Text("Balance requires a powered root, drive power and simulation above zero.")
+                    .font(.system(size: 11)).foregroundStyle(Ink.muted)
+            } else {
+                HStack {
+                    Button("Push") { editor.pushRagdoll(item.id, speed: 0.35) }
+                    Button("Hard hit") { editor.pushRagdoll(item.id, speed: settings.fallSpeed * 1.2) }
+                }.controlSize(.small).help("Queue a backward impulse at the hips on the next simulated tick.")
+            }
+            if let state = ragdoll.controller {
+                Text("\(state.phase.rawValue.capitalized) · \(state.ticks) ticks · \(state.planted.count) feet loaded")
+                    .font(.system(size: 11)).foregroundStyle(Ink.muted)
             }
         }
     }

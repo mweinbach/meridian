@@ -67,12 +67,18 @@ public struct Ragdoll: Codable, Equatable, Sendable {
     public var ground: Double
     /// Keys by clock: "" is the world clock, any other name a sequence.
     public var keys: [String: Keys]?
+    /// Opt in to supported balance and physical get-ups. Nil keeps passive simulation.
+    public var balance: Balance?
+    /// A world-space impulse to deliver once the named bone is released.
+    public var hit: Hit?
+    /// Solver feedback and phase clocks travel with snapshots and timeline seeks.
+    public internal(set) var controller: BalanceState?
 
     public static let defaultDrive = Joint.Spring(frequency: 5, dampingRatio: 1)
 
     public init(bones: [Bone], weight: Double = 0, power: Double = 1, mode: Mode = .powered,
                 drive: Joint.Spring = Ragdoll.defaultDrive, follow: Bool = true, ground: Double = 0,
-                keys: [String: Keys]? = nil) {
+                keys: [String: Keys]? = nil, balance: Balance? = nil) {
         self.bones = bones
         self.weight = weight
         self.power = power
@@ -81,9 +87,12 @@ public struct Ragdoll: Codable, Equatable, Sendable {
         self.follow = follow
         self.ground = ground
         self.keys = keys
+        self.balance = balance
     }
 
-    private enum CodingKeys: String, CodingKey { case bones, weight, power, mode, drive, follow, ground, keys }
+    private enum CodingKeys: String, CodingKey {
+        case bones, weight, power, mode, drive, follow, ground, keys, balance, hit, controller
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -94,7 +103,10 @@ public struct Ragdoll: Codable, Equatable, Sendable {
                       drive: c.decodeIfPresent(Joint.Spring.self, forKey: .drive) ?? Ragdoll.defaultDrive,
                       follow: c.decodeIfPresent(Bool.self, forKey: .follow) ?? true,
                       ground: c.decodeIfPresent(Double.self, forKey: .ground) ?? 0,
-                      keys: c.decodeIfPresent([String: Keys].self, forKey: .keys))
+                      keys: c.decodeIfPresent([String: Keys].self, forKey: .keys),
+                      balance: c.decodeIfPresent(Balance.self, forKey: .balance))
+        hit = try c.decodeIfPresent(Hit.self, forKey: .hit)
+        controller = try c.decodeIfPresent(BalanceState.self, forKey: .controller)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -107,6 +119,9 @@ public struct Ragdoll: Codable, Equatable, Sendable {
         if !follow { try c.encode(false, forKey: .follow) }
         if ground != 0 { try c.encode(ground, forKey: .ground) }
         if keys?.isEmpty == false { try c.encode(keys, forKey: .keys) }
+        try c.encodeIfPresent(balance, forKey: .balance)
+        try c.encodeIfPresent(hit, forKey: .hit)
+        try c.encodeIfPresent(controller, forKey: .controller)
     }
 
     func mode(of bone: Bone) -> Mode { bone.mode ?? mode }
@@ -166,6 +181,18 @@ public struct Ragdoll: Codable, Equatable, Sendable {
             guard let joint = joints[link] else { throw fail("no six-axis joint named \(link)") }
             guard joint.a == bone.body, let parent = joint.b, bones[..<index].contains(where: { $0.body == parent })
             else { throw fail("joint \(link) must join \(bone.body) as a to an earlier bone as b") }
+        }
+        if let balance {
+            try balance.validate(actor, rig: rig, joints: seenJoints)
+        } else if controller != nil {
+            throw fail("a balance state needs active balance")
+        }
+        if let controller, !controller.isValid { throw fail("invalid balance state") }
+        if let hit {
+            guard let bone = bones.first(where: { $0.joint == hit.joint }), mode(of: bone) != .animated,
+                  let mass = entities[bone.body]?.body?.mass, hit.impulse.inWorld,
+                  hit.impulse.norm > 0, hit.impulse.norm <= 40 * Double(mass)
+            else { throw fail("a hit needs a simulated joint and a nonzero impulse adding at most 40 m/s") }
         }
         for (clock, keyed) in keys ?? [:] {
             for (label, curve) in [("weight", keyed.weight), ("power", keyed.power)] {

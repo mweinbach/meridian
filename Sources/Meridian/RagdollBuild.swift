@@ -9,17 +9,18 @@ extension Game {
     @discardableResult
     public func buildRagdoll(_ actor: String, _ description: RagdollDescription, weight: Double = 0, power: Double = 1,
                              mode: Ragdoll.Mode = .powered, drive: Joint.Spring = Ragdoll.defaultDrive,
-                             follow: Bool = true) throws -> Ragdoll {
+                             follow: Bool = true, balance: Ragdoll.Balance? = nil) throws -> Ragdoll {
         func fail(_ reason: String) -> JointError { JointError("Ragdoll \(actor): \(reason)") }
         try description.validate()
         guard let entity = entities[actor] else { throw fail("no entity named \(actor)") }
-        guard let model = assets.models[entity.mesh], model.scene?.rig != nil else { throw fail("\(actor) has no skinned model") }
+        guard let model = assets.models[entity.mesh], let rig = model.scene?.rig else { throw fail("\(actor) has no skinned model") }
         guard entity.parent == nil else { throw fail("\(actor) has a parent; a ragdoll's actor stands at the root of the scene") }
         guard avatar?.entity != actor else { throw fail("\(actor) is the player's avatar, which the controller moves") }
         guard (0...1).contains(weight), (0...1).contains(power) else { throw fail("weight and power are 0...1") }
         if let reason = drive.validate() { throw fail("drive \(reason)") }
         let (order, fits, lowest) = try model.fitBones(description.bones.map(\.joint), scale: entity.scale)
         let bones = order.map { description.bones[$0] }
+        try balance?.validate(actor, rig: rig, joints: Set(bones.map(\.joint)))
         let previous = ragdolls[actor]
         let reused = Set(previous?.bones.map(\.body) ?? []), reusedLinks = Set(previous?.bones.compactMap(\.link) ?? [])
         for bone in bones {
@@ -41,7 +42,7 @@ extension Game {
         func world(_ point: D3) -> D3 { entity.position + turn.rotate(point) }
         var made: [String] = [], linked: [String] = []
         do {
-            var record = Ragdoll(bones: [], weight: weight, power: power, mode: mode, drive: drive, follow: follow)
+            var record = Ragdoll(bones: [], weight: weight, power: power, mode: mode, drive: drive, follow: follow, balance: balance)
             for (n, fit) in fits.enumerated() {
                 let bone = bones[n], name = "\(actor).\(bone.joint)", collider = colliders[n]
                 var part = Entity(id: name, mesh: collider.mesh, position: world(fit.center), scale: collider.scale, hidden: true,
@@ -126,7 +127,9 @@ extension Game {
     /// Change a ragdoll in place: its weight, power, modes, drive or keys.
     public func updateRagdoll(_ actor: String, _ change: (inout Ragdoll) throws -> Void) throws {
         guard var ragdoll = ragdolls[actor] else { throw JointError("\(actor) has no ragdoll") }
+        let wasActive = ragdoll.balance != nil
         try change(&ragdoll)
+        if !wasActive || ragdoll.balance == nil { ragdoll.controller = nil }
         try ragdoll.validate(actor, in: entities, joints: mechanisms.joints, assets: assets, others: ragdolls)
         for clock in (ragdoll.keys ?? [:]).keys where !clock.isEmpty && cutscenes[clock] == nil {
             throw JointError("Ragdoll \(actor): no sequence named \(clock) to key against")
