@@ -3,6 +3,9 @@ import Foundation
 /// Why a collider could not be built from an entity's mesh.
 public enum ColliderFault: Error, Equatable, Sendable {
     case noVolume, noTriangles, tooManyTriangles(Int)
+    case openSolid, nonManifold, degenerateSolid
+    case poorFit(quality: ColliderSettings.Quality, parts: Int, vertices: Int, excess: Double,
+                 depth: Double, limit: Double, error: Double, errorLimit: Double)
 
     public var message: String {
         switch self {
@@ -11,6 +14,18 @@ public enum ColliderFault: Error, Equatable, Sendable {
         case .noTriangles: return "The mesh has no triangle with an area to collide with."
         case .tooManyTriangles(let limit):
             return "A decomposition reads at most \(limit) triangles. Decimate the mesh first, or use collider \"hull\"."
+        case .openSolid:
+            return "The solid has open edges. Weld matching seams and close the surface, or use a kinematic mesh for a sheet."
+        case .nonManifold:
+            return "Each edge needs two triangles wound in opposite directions. Remove duplicate faces and repair the winding."
+        case .degenerateSolid:
+            return "The solid has degenerate triangles or no usable volume. Remove zero-area faces and give the walls thickness."
+        case .poorFit(let quality, let parts, let vertices, let excess, let depth, let limit, let error, let errorLimit):
+            let more = error > errorLimit ? "Increase hullVertices or colliderParts" : "Increase colliderParts"
+            return "The \(quality.rawValue) fit failed with \(parts) pieces and up to \(vertices) vertices each. "
+                + String(format: "Volume difference %.2f%% (limit %.0f%%), filled depth %.4g / %.4g m, missing surface %.4g / %.4g m. ",
+                         100 * excess, 100 * quality.tolerance, depth, limit, error, errorLimit)
+                + "\(more), reduce colliderQuality or simplify the mesh."
         }
     }
 }
@@ -21,11 +36,16 @@ extension ColliderShape {
     /// geometry is moved into its centre of mass and principal axes.
     static func build(_ shape: Body.Shape, settings: ColliderSettings?, positions: [D3], indices: [UInt32],
                       dynamic: Bool) throws(ColliderFault) -> (shape: ColliderShape, report: ColliderReport) {
+        if shape == .concave || shape == .decomposed {
+            guard indices.count / 3 <= ConvexDecomposition.triangleLimit else {
+                throw .tooManyTriangles(ConvexDecomposition.triangleLimit)
+            }
+        }
         let surface = TriangleMesh(positions: positions, indices: indices, twoSided: settings?.twoSided == true)
         var report = ColliderReport(shape: shape, sourceVertices: surface?.vertices.count ?? Set(positions.map {
             SIMD3($0.x.bitPattern, $0.y.bitPattern, $0.z.bitPattern)
         }).count, sourceTriangles: indices.count / 3, volume: 0, centerOfMass: .zero, gyration: .zero, low: .zero, high: .zero)
-        report.sourceVolume = surface?.enclosedVolume
+        if shape != .concave { report.sourceVolume = surface?.enclosedVolume }
         if shape == .mesh {
             guard let surface else { throw .noTriangles }
             report.triangles = surface.count
@@ -38,11 +58,15 @@ extension ColliderShape {
             return (ColliderShape(form: .mesh(surface), half: half, gyration: D3(repeating: 1), volume: 0), report)
         }
         let budget = settings?.vertices ?? ColliderSettings.defaultVertices
-        var hulls = [ConvexHull]()
-        if shape == .decomposed {
-            guard indices.count / 3 <= ConvexDecomposition.triangleLimit else {
-                throw .tooManyTriangles(ConvexDecomposition.triangleLimit)
-            }
+        var hulls = [ConvexHull](), origin = D3.zero, mass = MassProperties()
+        if shape == .concave {
+            guard let surface else { throw .noTriangles }
+            let solid = try ConcaveSolid(surface, triangles: indices.count / 3)
+            hulls = try ConvexDecomposition.fit(solid, settings: settings, report: &report)
+            origin = solid.origin
+            mass = solid.mass
+            report.sourceVolume = mass.volume
+        } else if shape == .decomposed {
             var corners = [D3]()
             if let surface {
                 corners.reserveCapacity(surface.count * 3)
@@ -58,10 +82,12 @@ extension ColliderShape {
             report.error = built.error
         }
         guard !hulls.isEmpty else { throw .noVolume }
-        var mass = MassProperties()
-        for hull in hulls { mass.add(MassProperties(vertices: hull.vertices, faces: hull.faces, loops: hull.loops)) }
+        if shape != .concave {
+            for hull in hulls { mass.add(MassProperties(vertices: hull.vertices, faces: hull.faces, loops: hull.loops)) }
+            report.excess = report.sourceVolume.map { mass.volume / $0 - 1 }
+        }
         let frame = mass.principal
-        let center = dynamic ? mass.center : .zero, tilt = dynamic ? frame.tilt : nil
+        let center = dynamic ? mass.center + origin : .zero, tilt = dynamic ? frame.tilt : nil
         var low = hulls[0].low, high = hulls[0].high
         for hull in hulls {
             low = pointwiseMin(low, hull.low)
@@ -69,19 +95,20 @@ extension ColliderShape {
         }
         report.parts = hulls.map { ColliderReport.Part(vertices: $0.vertices.count, faces: $0.faces.count, volume: $0.volume) }
         report.volume = mass.volume
-        report.excess = report.sourceVolume.map { mass.volume / $0 - 1 }
-        report.centerOfMass = mass.center
+        report.centerOfMass = mass.center + origin
         report.gyration = frame.gyration
-        report.low = low
-        report.high = high
-        hulls = hulls.map { $0.moved(center: center, tilt: tilt) }
+        report.low = low + origin
+        report.high = high + origin
+        let wall = shape == .concave ? hulls.map(\.wallHalfWidth).min() : nil
+        hulls = hulls.map { $0.moved(center: dynamic ? mass.center : -origin, tilt: tilt) }
         var half = D3.zero
         for hull in hulls { half = pointwiseMax(half, pointwiseMax(hull.low.absolute, hull.high.absolute)) }
         // An uncentred shape still turns about its entity's origin, with
         // the inertia it would have about its own axes there.
         let gyration = dynamic ? frame.gyration : D3(repeating: 1)
-        let form: Form = shape == .decomposed ? .compound(hulls) : .hull(hulls[0])
-        return (ColliderShape(form: form, half: half, center: center, tilt: tilt, gyration: gyration, volume: mass.volume), report)
+        let form: Form = shape == .hull ? .hull(hulls[0]) : .compound(hulls)
+        return (ColliderShape(form: form, half: half, center: center, tilt: tilt, gyration: gyration, volume: mass.volume,
+                             wallHalfWidth: wall), report)
     }
 }
 
@@ -96,13 +123,6 @@ final class ColliderShapeCache {
         let shape: Body.Shape
         let settings: ColliderSettings?
         let dynamic: Bool
-
-        func hash(into hasher: inout Hasher) {
-            hasher.combine(mesh)
-            hasher.combine(scale)
-            hasher.combine(shape)
-            hasher.combine(dynamic)
-        }
     }
 
     private struct Entry {
@@ -174,7 +194,16 @@ extension Game {
         guard let world = entity.resolved(in: entities, models: assets.models) else { return }
         do { _ = try colliderShapes.built(for: world, in: assets) } catch {
             throw SceneError.invalidEntity(entity.id, reason: "its \(entity.body?.shape?.rawValue ?? "") collider cannot be built from mesh \(entity.mesh)"
-                + " (\(error)). Use a closed mesh with volume, or a box, sphere, capsule or cylinder collider")
+                + " (\(error.message))")
+        }
+    }
+
+    /// A replacement that opens a solid or exceeds its budget must fail
+    /// before publication. Otherwise a failed cache lookup becomes a box.
+    func validateConcaveSolids(using keys: [String], assets: Assets) throws {
+        let affected = entities.values.filter { $0.body?.shape == .concave && keys.contains($0.mesh) }
+        for entity in affected.sorted(by: { $0.id < $1.id }) {
+            try validateCollider(entity, in: entities, assets: assets)
         }
     }
 

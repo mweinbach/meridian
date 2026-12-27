@@ -17,13 +17,14 @@ enum ColliderRules {
         case .cylinder: "Cylinder"
         case .hull: "Hull of the mesh"
         case .decomposed: "Convex pieces of the mesh"
+        case .concave: "Concave solid"
         case .mesh: "Triangle mesh"
         }
     }
 
     static func takesAxis(_ shape: Shape?) -> Bool { shape == .capsule || shape == .cylinder }
-    static func takesCorners(_ shape: Shape?) -> Bool { shape == .hull || shape == .decomposed }
-    static func takesPieces(_ shape: Shape?) -> Bool { shape == .decomposed }
+    static func takesCorners(_ shape: Shape?) -> Bool { shape == .hull || takesPieces(shape) }
+    static func takesPieces(_ shape: Shape?) -> Bool { shape == .decomposed || shape == .concave }
     static func takesSides(_ shape: Shape?) -> Bool { shape == .mesh }
 
     /// The entity with a new collider. Settings the new shape does not take are
@@ -37,6 +38,7 @@ enum ColliderRules {
         if !takesCorners(shape) { settings.vertices = nil }
         if !takesPieces(shape) { settings.parts = nil }
         if !takesSides(shape) { settings.twoSided = nil }
+        if shape != .concave { settings.quality = nil }
         body.collider = settings.isEmpty ? nil : settings
         next.body = body
         return next
@@ -50,8 +52,10 @@ enum ColliderRules {
         var settings = body.collider ?? ColliderSettings()
         change(&settings)
         if settings.axis == .y { settings.axis = nil }
-        if settings.vertices == ColliderSettings.defaultVertices { settings.vertices = nil }
-        if settings.parts == ColliderSettings.defaultParts { settings.parts = nil }
+        let solid = body.shape == .concave
+        if settings.vertices == (solid ? ColliderSettings.solidVertices : ColliderSettings.defaultVertices) { settings.vertices = nil }
+        if settings.parts == (solid ? ColliderSettings.solidParts : ColliderSettings.defaultParts) { settings.parts = nil }
+        if settings.quality == .balanced { settings.quality = nil }
         if settings.twoSided == false { settings.twoSided = nil }
         body.collider = settings.isEmpty ? nil : settings
         next.body = body
@@ -63,7 +67,7 @@ enum ColliderRules {
         guard let body = item.body, let shape = body.shape else { return nil }
         if shape == .mesh && body.kind != .kinematic {
             return "A triangle mesh has no inside to push a body out of, so only a kinematic body can use it. "
-                + "Make the body kinematic, or choose the hull or convex pieces."
+                + "Use Concave solid for a closed moving mesh."
         }
         if let settings = body.collider, !settings.valid(for: shape) {
             return "Hull corners are 4 to 64 and convex pieces 1 to 32."
@@ -76,6 +80,8 @@ enum ColliderRules {
             return "This mesh has no triangle with any area to collide with."
         case .tooManyTriangles(let limit):
             return "Convex pieces are cut from at most \(limit.formatted()) triangles. Simplify the mesh, or use its hull."
+        case .openSolid, .nonManifold, .degenerateSolid, .poorFit:
+            return fault.message
         }
     }
 
@@ -98,18 +104,24 @@ enum ColliderRules {
             if let error = report.error, error > 1e-6 {
                 lines.append(String(format: "Some mesh points lie up to %.3g mm outside the hull. Allow more corners to fit closer.", error * 1000))
             }
-        case .decomposed:
+        case .decomposed, .concave:
             let parts = report.parts ?? []
             let corners = parts.map(\.vertices)
             lines.append("Volume \(metres3(report.volume)) · \(parts.count) convex piece\(parts.count == 1 ? "" : "s")")
             if let low = corners.min(), let high = corners.max() {
                 lines.append(low == high ? "\(low) corners each" : "\(low) to \(high) corners each")
             }
+            if let fit = report.fit {
+                lines.append(String(format: "Sampled fill depth %.3g / %.3g mm", fit.depth * 1000, fit.depthLimit * 1000))
+                lines.append(String(format: "Vertex error %.3g / %.3g mm", (report.error ?? 0) * 1000, fit.errorLimit * 1000))
+            }
         case .mesh:
             lines.append("\((report.triangles ?? 0).formatted()) triangles · \((report.activeEdges ?? 0).formatted()) edges a body can strike")
         default: break
         }
-        if let excess = report.excess, shape != .mesh {
+        if let fit = report.fit, let excess = report.excess {
+            lines.append(String(format: "Collision volume %+.2f%% · limit ±%.0f%%", excess * 100, fit.quality.tolerance * 100))
+        } else if let excess = report.excess, shape != .mesh {
             lines.append(excess >= 0.0005 ? String(format: "Fills %.1f%% more space than the mesh", excess * 100) : "Matches the mesh's volume")
         }
         return lines
@@ -119,9 +131,11 @@ enum ColliderRules {
 extension Editor {
     /// Change the selected body's collider as one undo step. Returns the
     /// reason, in plain words, when the engine would refuse it; nothing changes then.
-    @discardableResult func setCollider(_ shape: Meridian.Body.Shape) -> String? {
+    @discardableResult func setCollider(_ shape: Meridian.Body.Shape, settings: ColliderSettings? = nil) -> String? {
         guard let item = entity else { return nil }
-        return applyCollider(ColliderRules.changing(item, to: shape))
+        var next = ColliderRules.changing(item, to: shape)
+        if let settings { next.body?.collider = settings }
+        return applyCollider(next)
     }
 
     @discardableResult func setColliderSetting(_ change: (inout ColliderSettings) -> Void) -> String? {

@@ -91,6 +91,29 @@ final class ColliderCommandTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("again.scene.json"), encoding: .utf8), saved)
     }
 
+    func testConcaveBudgetFailureIsAtomicAndFitSurvivesReload() throws {
+        try send(#"{"op":"shape","name":"rim","kind":"torus","radius":1,"thickness":0.25,"segments":12}"#)
+        try send(#"{"op":"put","name":"ring","mesh":"rim","body":"dynamic","collider":"concave","colliderQuality":"fine","colliderParts":12,"hullVertices":32}"#)
+        let report = try send(#"{"op":"colliderReport","name":"ring"}"#)
+        XCTAssertEqual(try report.at("/shape"), .string("concave"))
+        XCTAssertEqual(try report.at("/fit/quality"), .string("fine"))
+        XCTAssertEqual(try report.at("/fit/partBudget"), .integer(12))
+        XCTAssertEqual(try report.at("/fit/vertexBudget"), .integer(32))
+        XCTAssertLessThanOrEqual(abs(try number(report.at("/excess"))), 0.02)
+        XCTAssertTrue(try refusal(#"{"op":"put","name":"ring","colliderParts":1}"#).contains("colliderParts"))
+        XCTAssertTrue(try refusal(#"{"op":"put","name":"ring","colliderQuality":"unlimited"}"#).contains("balanced"))
+        try send(#"{"op":"save","path":"ring.scene.json"}"#)
+        try send(#"{"op":"reset","terrain":false}"#)
+        try send(#"{"op":"load","path":"ring.scene.json"}"#)
+        XCTAssertEqual(try send(#"{"op":"colliderReport","name":"ring"}"#), report)
+        XCTAssertEqual(try send(#"{"op":"castRay","from":[0,2,0],"to":[0,-2,0]}"#), .null)
+        let rim = try send(#"{"op":"castRay","from":[0.25,2,0.94],"to":[0.25,-2,0.94]}"#)
+        XCTAssertNotNil(try rim.at("/part"))
+        try send(#"{"op":"put","name":"ring","collider":"sphere"}"#)
+        try send(#"{"op":"assert","path":"/entities/ring/body/collider","exists":false}"#)
+        XCTAssertTrue(try refusal(#"{"op":"put","name":"ring","colliderQuality":"fine"}"#).contains("concave"))
+    }
+
     func testColliderReportDescribesHullsDecompositionsAndMeshes() throws {
         try send(#"{"op":"shape","name":"ring","kind":"torus","radius":1,"thickness":0.25,"segments":12}"#)
         try send(#"{"op":"put","name":"hoop","mesh":"ring","body":"dynamic","collider":"hull","hullVertices":24,"position":[0,3,0]}"#)
@@ -208,7 +231,8 @@ final class ColliderCommandTests: XCTestCase {
         }
         func tool(_ name: String) throws -> JSON { try XCTUnwrap(tools.first { try $0.at("/name") == .string(name) }) }
         let put = try XCTUnwrap(tool("put").at("/inputSchema/properties"))
-        XCTAssertEqual(try put.at("/collider/enum"), .array(["box", "sphere", "capsule", "cylinder", "hull", "mesh", "decomposed"].map(JSON.string)))
+        XCTAssertEqual(try put.at("/collider/enum"), .array(["box", "sphere", "capsule", "cylinder", "hull", "mesh", "decomposed", "concave"].map(JSON.string)))
+        XCTAssertEqual(try put.at("/colliderQuality/enum"), .array([.string("coarse"), .string("balanced"), .string("fine"), .null]))
         XCTAssertEqual(try put.at("/colliderAxis/enum"), .array([.string("x"), .string("y"), .string("z"), .null]))
         XCTAssertEqual(try put.at("/hullVertices/minimum"), .integer(4))
         XCTAssertEqual(try put.at("/hullVertices/maximum"), .integer(64))

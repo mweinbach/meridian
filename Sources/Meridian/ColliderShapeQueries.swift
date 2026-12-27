@@ -95,7 +95,7 @@ struct ShapeCast {
             guard let proxy = ConvexProxy(target, at: .zero, part: part),
                   var found = advance(mover, proxy, travel, scale: scale, limit: best?.fraction ?? 1),
                   found.fraction < best?.fraction ?? .infinity else { continue }
-            if target.partCount > 1 { found.part = part }
+            if target.partCount > 1 || target.material.shape == .concave { found.part = part }
             best = found
         }
         return best
@@ -189,7 +189,7 @@ extension Game {
                   hit.depth > found[entity.id]?.depth ?? -.infinity else { return }
             var overlap = ColliderOverlap(id: entity.id, point: position + hit.arm, normal: V3(hit.normal), depth: hit.depth)
             if let surface = target.mesh { overlap.triangle = Int(surface.source[Int(hit.feature >> 32 & 0xff_ffff)]) }
-            else if target.partCount > 1 { overlap.part = Int(hit.feature >> 48 & 0xff) }
+            else if target.partCount > 1 || target.material.shape == .concave { overlap.part = Int(hit.feature >> 48 & 0xff) }
             found[entity.id] = overlap
         }
         return found.keys.sorted().map { found[$0]! }

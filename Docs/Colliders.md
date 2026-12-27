@@ -12,6 +12,7 @@ A rigid body collides as a box, a sphere, a capsule, a cylinder, the convex hull
 | `cylinder` | The same dimensions with flat caps and a rim rounded by 1 cm, or a tenth of the smaller of radius and half length if that is less | any | `colliderAxis` |
 | `hull` | Convex hull of the entity's mesh at its scale | any | `hullVertices` 4...64, default 32 |
 | `decomposed` | Up to `colliderParts` convex hulls cut from the mesh | any | `colliderParts` 1...32, default 8; `hullVertices` per part |
+| `concave` | Closed solid fitted to a compound with measured fit limits | any | `colliderQuality`, `colliderParts` 1...32 (default 16), `hullVertices` 4...64 per part (default 64) |
 | `mesh` | The triangles of the entity's mesh | kinematic only | `twoSided` |
 
 ```sh
@@ -26,12 +27,35 @@ The mesh may be a built-in, an OBJ, a model (all its parts together) or a `shape
 
 Saved fields, all optional and absent when unused, so a scene without them saves byte for byte as before:
 
-- `body.shape`: `capsule`, `cylinder`, `hull`, `mesh`, `decomposed` beside the existing `box` and `sphere`.
-- `body.collider`: `{ "axis": "x|y|z", "vertices": n, "parts": n, "twoSided": true }`, only the keys that were set.
+- `body.shape`: `capsule`, `cylinder`, `hull`, `mesh`, `decomposed`, `concave` beside the existing `box` and `sphere`.
+- `body.collider`: `{ "axis": "x|y|z", "vertices": n, "parts": n, "twoSided": true, "quality": "coarse|balanced|fine" }`, only the keys that were set.
 
 Geometry is not saved. It is rebuilt from the mesh on load, deterministically, and cached per mesh, scale and settings. Replacing a mesh under its name rebuilds the colliders that use it and wakes what rested on them.
 
 `colliderReport` returns what a hull, a decomposition or a mesh collider kept: source vertices and triangles, the parts with their vertex and face counts and volumes, a mesh's triangle count and how many of its edges can be struck, the enclosed volume, `excess` (collider volume over source volume, minus one), for a hull `error` (the farthest any source vertex was left outside because the vertex budget ran out), the centre of mass, radii of gyration and bounds. `bodyReport` gains `centerOfMass` when it is not the entity's origin.
+
+## Moving a closed concave solid
+
+In Studio, choose **Motion & collision → Collider → Concave solid**, then **Show colliders in the viewport**. Fit and both budgets affect the same pieces seen by the solver, character controller, rays, sweeps and overlap tests. To check the clearance needed by a prop, sweep a sphere of its diameter along the intended path. A centre ray alone can miss both walls of a narrow slot.
+
+```sh
+meridian call reset '{"terrain":false}'
+meridian call shape '{"name":"rim","kind":"torus","radius":1,"thickness":0.25,"segments":12}'
+meridian call put '{"name":"hoop","mesh":"rim","body":"dynamic","collider":"concave","colliderQuality":"fine","colliderParts":12,"hullVertices":32,"angularVelocity":[0,5,0]}'
+meridian call colliderReport '{"name":"hoop"}'
+meridian call castShape '{"shape":"sphere","size":[0.24,0.24,0.24],"from":[0,2,0],"to":[0,-2,0]}'
+meridian call castRay '{"from":[0.25,2,0.94],"to":[0.25,-2,0.94]}'
+```
+
+The sphere should pass through the centre. The ray should hit a numbered rim piece. Reducing the budget to one piece should refuse the edit and leave the previous collider intact.
+
+Use a closed solid with consistent winding and at most 100,000 triangles. A bucket needs an inner wall, an outer wall, a lip and a bottom. Weld matching positions at seams. Each edge must have exactly two opposite uses. Avoid intersecting shells. For a floor or a wall with no thickness, keep a kinematic `mesh`.
+
+`colliderQuality` sets the maximum absolute fractional volume mismatch. Coarse allows 20%, balanced 8% (default), fine 2%. The same fraction of the smallest scaled dimension bounds the sampled depth of material filling a recess. The allowed shortfall from the vertex budget is a quarter of that distance. Both limits have a rounding floor of two millionths of the diagonal. Check `colliderReport.fit` for the effective budgets, limits and measured depth, `error` for the vertex shortfall and `excess` for the signed volume mismatch.
+
+The fitter tries radial seams for a ring or tube and otherwise cuts along local axes. The depth samples are clipped triangle corners and centroids. These checks can miss small features between samples. Inspect critical passages with shape casts. If the fit fails, increase the piece or vertex budget, choose a coarser target or simplify the source. The same budgets and quality rebuild the collider on load.
+
+For this shape, the rigid body's volume, centre of mass and inertia come from integrating the closed, scaled source before fitting. Changing detail leaves the balance alone. The summed volume of the collision pieces is `fit.collisionVolume`.
 
 ## Mass properties
 
