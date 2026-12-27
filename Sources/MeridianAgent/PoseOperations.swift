@@ -44,6 +44,13 @@ extension AgentSession {
             return changed(stack ?? PoseStack())
         case "jointKey":
             let joint = try a.string("joint"), tick = try a.double("tick", default: 0, in: 0...Curve.tickLimit)
+            if let name = try a.optionalString("take") {
+                let stack = try actorStack(a)
+                guard a.fields["clip"] == nil, let owner = stack.bakeTrack(for: joint, at: tick),
+                      stack.bakes[owner.take].title == name else {
+                    throw Fault("Active take '\(name)' must own \(joint) at tick \(tick)")
+                }
+            }
             func triple(_ key: String, _ fallback: [Double]) throws -> [Double]? {
                 guard a.fields[key] != nil else { return nil }
                 let v: D3 = try a.vector(key, default: D3(fallback[0], fallback[1], fallback[2]))
@@ -87,11 +94,27 @@ extension AgentSession {
             let from = a.fields["from"] == nil ? nil : try a.integer("from", default: 0)
             let to = a.fields["to"] == nil ? nil : try a.integer("to", default: 0)
             let names = try game.bakePose(of: a.string("entity"), sequence: a.optionalString("sequence"), from: from, through: to,
-                                          tolerance: tolerance(a))
+                                          tolerance: tolerance(a), name: a.optionalString("name"),
+                                          joints: a.fields["joints"] == nil ? nil : a.strings("joints"), replace: a.bool("replace", default: false))
             return changed(BakedJoints(joints: names))
+        case "poseTake":
+            var stack = try actorStack(a)
+            let i = try stack.bakeIndex(named: a.string("name"))
+            guard a.fields["muted"] != nil else { return stack.bakes[i] }
+            stack.bakes[i].muted = try a.bool("muted", default: false) ? true : nil
+            try saveActorStack(stack, a)
+            return changed(stack.bakes[i])
         case "removePoseBake":
-            let names = try game.removePoseBake(of: a.string("entity"), sequence: a.optionalString("sequence"))
+            let names = try game.removePoseBake(of: a.string("entity"), sequence: a.optionalString("sequence"), named: a.optionalString("name"))
             return changed(BakedJoints(joints: names))
+        case "editPoseStrip":
+            var stack = try actorStack(a)
+            guard let action = try PoseStripAction(rawValue: a.string("action")) else { throw Fault("Unknown strip action") }
+            func optional(_ key: String) throws -> Int? { a.fields[key] == nil ? nil : try a.integer(key, default: 0) }
+            try stack.editStrip(a.integer("index", default: -1), action: action, at: optional("tick"),
+                                through: optional("through"), lane: optional("lane"), ticks: optional("ticks"))
+            try saveActorStack(stack, a)
+            return changed(stack.layers ?? [])
         case "setConstraintInverse":
             let id = try a.string("entity")
             let sequence = try a.optionalString("sequence")
@@ -144,6 +167,20 @@ extension AgentSession {
         default:
             throw Fault("Unknown pose operation \(op)")
         }
+    }
+
+    private func actorStack(_ a: Arguments) throws -> PoseStack {
+        let id = try a.string("entity"), sequence = try a.optionalString("sequence")
+        guard let stack = sequence == nil ? game.entities[id]?.poseStack : game.cutscenes[sequence!]?.poses?[id] else {
+            throw Fault("No pose stack for \(id)", code: "notFound")
+        }
+        return stack
+    }
+
+    private func saveActorStack(_ stack: PoseStack, _ a: Arguments) throws {
+        let id = try a.string("entity")
+        if let sequence = try a.optionalString("sequence") { try game.setPoseStack(stack, on: id, in: sequence) }
+        else { try game.setPoseStack(stack, on: id) }
     }
 
     private func tick(_ a: Arguments) throws -> Int? { a.fields["tick"] == nil ? nil : try a.integer("tick", default: 0) }

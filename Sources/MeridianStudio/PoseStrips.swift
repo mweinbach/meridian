@@ -51,7 +51,7 @@ struct PoseStrips: View {
             ForEach(layers.indices, id: \.self) { i in
                 lane(i, layers[i], range: range)
             }
-            Text("Drag to move. Drag an edge to trim.")
+            Text("Drag to move or trim. Right-click for action edits.")
                 .font(.system(size: 10)).foregroundStyle(Ink.muted)
         }.padding(6).well()
     }
@@ -66,10 +66,18 @@ struct PoseStrips: View {
                 Rectangle().fill(Ink.muted.opacity(0.08))
                 Canvas { context, size in
                     let top = CGFloat(2), bottom = size.height - 2
+                    let rise = layer.blendIn ?? 0, fall = layer.blendOut ?? 0
+                    let a = layer.fadeFrom ?? first, b = layer.fadeTo ?? last
+                    func height(_ tick: Int) -> CGFloat {
+                        let up = rise > 0 ? CGFloat(tick - a) / CGFloat(rise) : 1
+                        let down = fall > 0 ? CGFloat(b - tick) / CGFloat(fall) : 1
+                        return bottom - (bottom - top) * min(1, up, down)
+                    }
                     var shape = Path()
                     shape.move(to: CGPoint(x: left, y: bottom))
-                    shape.addLine(to: CGPoint(x: left + CGFloat(layer.blendIn ?? 0) * scale, y: top))
-                    shape.addLine(to: CGPoint(x: right - CGFloat(layer.blendOut ?? 0) * scale, y: top))
+                    for tick in [first, a + rise, b - fall, last] where (first...last).contains(tick) {
+                        shape.addLine(to: CGPoint(x: CGFloat(tick - range.lowerBound) * scale, y: height(tick)))
+                    }
                     shape.addLine(to: CGPoint(x: right, y: bottom))
                     shape.closeSubpath()
                     context.fill(shape, with: .color(tint.opacity(layer.muted == true ? 0.12 : 0.4)))
@@ -101,9 +109,54 @@ struct PoseStrips: View {
                 drag = nil
                 editor.finishGesture(label: "Edit pose strip")
             })
+            .contextMenu { PoseStripActions(editor: editor, index: i, layers: layers) }
             .accessibilityLabel("Layer \(i + 1), \(layer.clip), \(first) to \(last)")
             .help(layer.inTick == nil ? "Unbounded layer. Turn on Range to trim." : "\(layer.clip) · \(first)…\(last) ticks")
         }.frame(height: 23)
+    }
+}
+
+/// The inspector and the ruler offer the same commands at the owner playhead.
+struct PoseStripActions: View {
+    @ObservedObject var editor: Editor
+    let index: Int
+    let layers: [PoseLayer]
+
+    var body: some View {
+        let tick = Int(editor.stackTick)
+        let layer = layers[index]
+        if let first = layer.inTick, let last = layer.outTick {
+            Button("Split at \(tick)") { editor.splitPoseStrip(index) }
+                .disabled(tick <= first || tick >= last || layers.count >= PoseStack.maximumLayers)
+            if editor.poseStackTarget == .entity && last - first > 1 {
+                let middle = first + (last - first) / 2
+                Button("Split halfway at \(middle)") { editor.splitPoseStrip(index, at: middle) }
+                    .disabled(layers.count >= PoseStack.maximumLayers)
+            }
+            Button("Trim start to \(tick)") { editor.adjustPoseStrip(index, from: layer, handle: .left, by: tick - first) }
+                .disabled(tick <= first || tick >= last)
+            Button("Trim end to \(tick)") { editor.adjustPoseStrip(index, from: layer, handle: .right, by: tick - last) }
+                .disabled(tick <= first || tick >= last)
+            Menu("Reuse at \(tick)") {
+                ForEach(0...layers.count, id: \.self) { i in
+                    Button("Lane \(i + 1)") { editor.reusePoseStrip(index, lane: i) }
+                }
+            }.disabled(layers.count >= PoseStack.maximumLayers)
+            if index + 1 < layers.count {
+                Menu("Blend into…") {
+                    ForEach((index + 1)..<layers.count, id: \.self) { i in
+                        let next = layers[i]
+                        let start = next.inTick ?? tick
+                        let length = tick - start
+                        Button("\(i + 1) · \(next.clip) · through \(tick)") {
+                            editor.blendPoseStrips(index, into: i, ticks: length)
+                        }.disabled(next.blend == .additive || start <= first || start > last || length < 1
+                            || tick > (next.outTick ?? tick) - (next.blendOut ?? 0))
+                    }
+                }.help("Place the playhead where the incoming override lane should reach full weight")
+            }
+        }
+        Button("Remove strip") { editor.removePoseLayer(index) }
     }
 }
 #endif

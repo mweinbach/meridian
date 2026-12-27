@@ -68,8 +68,9 @@ extension PoseLayer {
         if let first = inTick, let last = outTick {
             let age = tick - Double(first), remaining = Double(last) - tick
             guard age >= 0, remaining >= 0 else { return nil }
-            if let rise = blendIn, rise > 0 { factor = min(factor, Float(age / Double(rise))) }
-            if let fall = blendOut, fall > 0 { factor = min(factor, Float(remaining / Double(fall))) }
+            if endExclusive == true && remaining == 0 { return nil }
+            if let rise = blendIn, rise > 0 { factor = min(factor, Float((tick - Double(fadeFrom ?? first)) / Double(rise))) }
+            if let fall = blendOut, fall > 0 { factor = min(factor, Float((Double(fadeTo ?? last) - tick) / Double(fall))) }
         }
         factor *= weight?.weight(at: tick) ?? 1
         guard factor > 0 else { return nil }
@@ -238,6 +239,7 @@ extension PoseClock {
                     pathPoint: pathPoint, pathRotation: pathRotation, extended: extended))
                 changed = true
             }
+            if sequenceName == nil { sample.worldConstraintCount = sample.constraints.count }
         }
         return changed || base != nil ? sample : nil
     }

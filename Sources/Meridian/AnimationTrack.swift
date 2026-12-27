@@ -43,6 +43,8 @@ struct PoseSample: Hashable, Sendable {
     var keys: [JointSample] = []
     var driverJoints: [DriverJointSample] = []
     var constraints: [ConstraintSample] = []
+    /// A partial world take lands between the world and sequence solves.
+    var worldConstraintCount = 0
     var worldBake: [JointSample] = []
     var sequenceBake: [JointSample] = []
     var ragdoll: RagdollSample?
@@ -68,6 +70,8 @@ struct PoseClock {
     var fraction: Double = 0
     /// Constraints skipped temporarily while capturing a pre-switch world pose.
     var skippedConstraints: Set<SkippedConstraint> = []
+    /// Replacing a take records its live source, never its old edited keys.
+    var recordingTake: (entity: String, sequence: String?, name: String)?
 
     /// Layers in order: driven avatar, world loops, actor keys, then the
     /// sequence's property tracks. Each later layer wins for what it writes.
@@ -248,12 +252,20 @@ extension Model {
             let pose = LimbPose(rig, local: local)
             try pose.reach(chain, target: goal.target, pole: goal.pole, weight: reach.weight, local: &local)
         }
-        if !sample.worldBake.isEmpty {
-            try scene.layer(PoseSample(current: sample.current, keys: sample.worldBake), onto: &local)
-        }
-        try scene.constrain(sample.constraints, local: &local)
-        if !sample.sequenceBake.isEmpty {
-            try scene.layer(PoseSample(current: sample.current, keys: sample.sequenceBake), onto: &local)
+        if sample.worldBake.isEmpty && sample.sequenceBake.isEmpty {
+            try scene.constrain(sample.constraints, local: &local)
+        } else {
+            // Live dependents see corrected targets. A chain that writes both
+            // owned and live links may run, then only its owned links reset.
+            func solve(_ pass: ArraySlice<ConstraintSample>, with keys: [JointSample]) throws {
+                let overrides = PoseSample(current: sample.current, keys: keys)
+                if !keys.isEmpty { try scene.layer(overrides, onto: &local) }
+                guard !pass.isEmpty else { return }
+                try scene.constrain(Array(pass), local: &local)
+                if !keys.isEmpty { try scene.layer(overrides, onto: &local) }
+            }
+            try solve(sample.constraints.prefix(sample.worldConstraintCount), with: sample.worldBake)
+            try solve(sample.constraints.dropFirst(sample.worldConstraintCount), with: sample.sequenceBake)
         }
         scene.apply(sample.shapeKeys, to: &local)
         if let ragdoll = sample.ragdoll { scene.apply(ragdoll, to: &local) }

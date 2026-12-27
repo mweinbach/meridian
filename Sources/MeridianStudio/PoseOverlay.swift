@@ -150,7 +150,8 @@ extension Editor {
         case .clip(let name): joints = (game.poseClips[name]?.joints ?? []).map { ($0.joint, [$0.rotation, $0.translation, $0.scale]) }
         default:
             let stack = poseStack(mode.target, of: mode.entity)
-            let tracks = (stack?.joints ?? []) + (stack?.bake?.joints ?? [])
+            let baked = (stack?.bakes ?? []).filter { $0.muted != true }.flatMap(\.joints)
+            let tracks = (stack?.joints ?? []) + baked
             joints = tracks.map { ($0.joint, [$0.rotation, $0.translation, $0.scale]) }
         }
         let chosen = joints.filter { mode.bones.isEmpty || mode.bones.contains($0.0) }

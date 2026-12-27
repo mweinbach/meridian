@@ -75,6 +75,9 @@ struct PoseLayerPanel: View {
             Toggle("Range", isOn: Binding(get: { layer.inTick != nil }, set: { editor.boundPoseLayer(i, enabled: $0) }))
                 .help("Outside the range, leave the pose below unchanged")
             if let first = layer.inTick {
+                Menu("Action") {
+                    PoseStripActions(editor: editor, index: i, layers: editor.editedStack.layers ?? [])
+                }.fixedSize()
                 Button("To playhead") { editor.adjustPoseStrip(i, from: layer, handle: .body, by: Int(editor.stackTick) - first) }
                     .help("Move this strip and its weight keys to the current tick")
             }

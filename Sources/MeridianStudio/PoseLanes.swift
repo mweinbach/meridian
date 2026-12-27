@@ -10,6 +10,11 @@ import Meridian
 enum PoseLane: Hashable {
     case joint(String, PoseChannel), jointWeight(String), layer(Int), constraint(Int), morph(String, Int)
     case baked(String, PoseChannel)
+    case take(String, String, PoseChannel)
+
+    static func solved(_ bake: PoseBake, _ joint: String, _ channel: PoseChannel) -> Self {
+        bake.title == "Bake" ? .baked(joint, channel) : .take(bake.title, joint, channel)
+    }
 
     private static let prefix = "pose·"
 
@@ -17,6 +22,7 @@ enum PoseLane: Hashable {
         switch self {
         case .joint(let name, let channel): "\(Self.prefix)joint·\(channel.rawValue)·\(name)"
         case .baked(let name, let channel): "\(Self.prefix)baked·\(channel.rawValue)·\(name)"
+        case .take(let take, let name, let channel): "\(Self.prefix)take·\(channel.rawValue)·\(Data(take.utf8).base64EncodedString())·\(name)"
         case .jointWeight(let name): "\(Self.prefix)joint·weight·\(name)"
         case .layer(let i): "\(Self.prefix)layer·\(i)"
         case .constraint(let i): "\(Self.prefix)constraint·\(i)"
@@ -35,6 +41,11 @@ enum PoseLane: Hashable {
         case ("baked", 3):
             guard let channel = PoseChannel(rawValue: parts[1]) else { return nil }
             self = .baked(parts[2], channel)
+        case ("take", 3):
+            guard let channel = PoseChannel(rawValue: parts[1]), let separator = parts[2].firstIndex(of: "·"),
+                  let bytes = Data(base64Encoded: String(parts[2][..<separator])),
+                  let title = String(data: bytes, encoding: .utf8) else { return nil }
+            self = .take(title, String(parts[2][parts[2].index(after: separator)...]), channel)
         case ("layer", 2): guard let i = Int(parts[1]) else { return nil }; self = .layer(i)
         case ("constraint", 2): guard let i = Int(parts[1]) else { return nil }; self = .constraint(i)
         case ("morph", 3): guard let i = Int(parts[1]) else { return nil }; self = .morph(parts[2], i)
@@ -46,15 +57,15 @@ enum PoseLane: Hashable {
 
     var kind: PropertyKind {
         switch self {
-        case .joint(_, .rotation), .baked(_, .rotation): .rotation
-        case .joint, .baked: .vector
+        case .joint(_, .rotation), .baked(_, .rotation), .take(_, _, .rotation): .rotation
+        case .joint, .baked, .take: .vector
         default: .scalar
         }
     }
 
     var joint: String? {
         switch self {
-        case .joint(let name, _), .baked(let name, _), .jointWeight(let name): name
+        case .joint(let name, _), .baked(let name, _), .take(_, let name, _), .jointWeight(let name): name
         default: nil
         }
     }
@@ -66,6 +77,7 @@ enum PoseLane: Hashable {
         switch self {
         case .joint(let name, let channel): "\(Self.short(name)) · \(channel.rawValue)"
         case .baked(let name, let channel): "\(Self.short(name)) · baked \(channel.rawValue)"
+        case .take(let take, let name, let channel): "\(take) · \(Self.short(name)) · \(channel.rawValue)"
         case .jointWeight(let name): "\(Self.short(name)) · weight"
         case .layer(let i): "Layer \(i + 1)\(layers.indices.contains(i) ? " · \(layers[i].clip)" : "") · weight"
         case .constraint(let i): "\(constraints.indices.contains(i) ? constraints[i].kind.title : "Constraint") \(i + 1) · influence"
@@ -142,14 +154,17 @@ extension Cutscene {
     static func tracks(of stack: PoseStack, on id: String) -> [PropertyTrack] {
         let target = AnimationTarget.entity(id)
         var result = [PropertyTrack]()
-        for (tracks, lane) in [(stack.joints, PoseLane.joint), (stack.bake?.joints, PoseLane.baked)] {
-            for track in tracks ?? [] {
+        func append(_ tracks: [JointTrack], bake: PoseBake? = nil) {
+            for track in tracks {
                 for (channel, curves) in [(PoseChannel.rotation, track.rotation), (.translation, track.translation), (.scale, track.scale)] {
-                    if let curves { result.append(PropertyTrack(target: target, path: lane(track.joint, channel).path, channels: curves)) }
+                    let lane = bake.map { PoseLane.solved($0, track.joint, channel) } ?? .joint(track.joint, channel)
+                    if let curves { result.append(PropertyTrack(target: target, path: lane.path, channels: curves)) }
                 }
                 if let weight = track.weight { result.append(PropertyTrack(target: target, path: PoseLane.jointWeight(track.joint).path, channels: [weight])) }
             }
         }
+        append(stack.joints ?? [])
+        for take in stack.bakes { append(take.joints, bake: take) }
         for (i, layer) in (stack.layers ?? []).enumerated() {
             if let weight = layer.weight { result.append(PropertyTrack(target: target, path: PoseLane.layer(i).path, channels: [weight])) }
         }
@@ -180,16 +195,17 @@ extension Cutscene {
             joints.removeAll { $0.rotation == nil && $0.translation == nil && $0.scale == nil }
             stack.joints = joints.isEmpty ? nil : joints
         }
-        if var bake = stack.bake {
+        for n in stack.bakes.indices {
+            var bake = stack.bakes[n]
             for i in bake.joints.indices {
                 let name = bake.joints[i].joint
-                bake.joints[i].rotation = curves[.baked(name, .rotation)]
-                bake.joints[i].translation = curves[.baked(name, .translation)]
-                bake.joints[i].scale = curves[.baked(name, .scale)]
+                bake.joints[i].rotation = curves[.solved(bake, name, .rotation)]
+                bake.joints[i].translation = curves[.solved(bake, name, .translation)]
+                bake.joints[i].scale = curves[.solved(bake, name, .scale)]
             }
-            bake.joints.removeAll { $0.rotation == nil && $0.translation == nil && $0.scale == nil }
-            stack.bake = bake.joints.isEmpty ? nil : bake
+            stack.bakes[n] = bake
         }
+        stack.pruneBakeTracks()
         for i in (stack.layers ?? []).indices { stack.layers![i].weight = curves[.layer(i)]?.first }
         for i in (stack.constraints ?? []).indices { stack.constraints![i].influence = curves[.constraint(i)]?.first }
         return stack

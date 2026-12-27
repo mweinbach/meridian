@@ -115,16 +115,44 @@ extension Editor {
 
     var poseBakeEnd: Int { poseStackTarget == .sequence ? sequence?.duration ?? 0 : game.tick }
 
-    func bakePoseConstraints(from start: Int = 0, through end: Int? = nil) {
+    func bakePoseConstraints(from start: Int = 0, through end: Int? = nil, name: String? = nil,
+                             joints: [String]? = nil, replace: Bool = false) {
         guard let mode = posed else { return }
         let shot = poseStackTarget == .sequence ? sequenceName : nil
         edit("Bake constraints of \(mode.entity)") { game in
-            _ = try game.bakePose(of: mode.entity, sequence: shot, from: start, through: end)
+            _ = try game.bakePose(of: mode.entity, sequence: shot, from: start, through: end,
+                                  name: name, joints: joints, replace: replace)
         }
     }
 
-    func removePoseBake() {
-        editPoseStack("Remove baked keys") { $0.bake = nil }
+    func removePoseBake(named name: String? = nil) {
+        editPoseStack("Remove baked keys") { stack in
+            let index = try stack.bakeIndex(named: name)
+            stack.bakes.remove(at: index)
+        }
+    }
+
+    func mutePoseBake(_ name: String, muted: Bool) {
+        editPoseStack(muted ? "Mute take" : "Unmute take") { stack in
+            let index = try stack.bakeIndex(named: name)
+            stack.bakes[index].muted = muted ? true : nil
+        }
+    }
+
+    func selectPoseBake(_ bake: PoseBake) {
+        guard let mode = posed else { return }
+        setPoseTarget(poseStackTarget)
+        selectBones(bake.joints.map(\.joint), mode: .replace)
+        guard poseStackTarget == .sequence else { return }
+        setPlayhead(bake.from)
+        guard let doc = timelineDocument else { return }
+        let paths = Set(Cutscene.tracks(of: PoseStack(bake: bake), on: mode.entity).map(\.path))
+        var selection = Set<KeyRef>()
+        for lane in doc.lanes {
+            guard let track = lane.track, track.target == .entity(mode.entity), paths.contains(track.path) else { continue }
+            for tick in doc.ticks(in: lane) { selection.insert(KeyRef(lane: lane, tick: tick)) }
+        }
+        timeline.selection = selection
     }
 
     func animatedGLB() throws -> Data {

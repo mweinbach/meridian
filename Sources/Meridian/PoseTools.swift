@@ -152,12 +152,11 @@ extension Game {
             guard let entity = entities[id] else { throw SceneError.invalidEntity(id, reason: "does not exist, so it cannot be posed") }
             var stack = (sequence == nil ? entity.poseStack : cutscenes[sequence!]?.poses?[id]) ?? PoseStack()
             var tracks = stack.joints ?? []
-            var baked = stack.bake?.joints ?? []
             for joint in offsets.keys.sorted() {
-                if let i = stack.bake?.index(of: joint, at: tick) {
-                    var track = baked[i]
+                if let (take, i) = stack.bakeTrack(for: joint, at: tick) {
+                    var track = stack.bakes[take].joints[i]
                     key(&track.rotation, &track.translation, &track.scale, offsets[joint]!)
-                    baked[i] = track
+                    stack.bakes[take].joints[i] = track
                     continue
                 }
                 let i = tracks.firstIndex { $0.joint == joint }
@@ -167,8 +166,7 @@ extension Game {
             }
             tracks.removeAll { $0.rotation == nil && $0.translation == nil && $0.scale == nil }
             stack.joints = tracks.isEmpty ? nil : tracks
-            baked.removeAll { $0.rotation == nil && $0.translation == nil && $0.scale == nil }
-            if baked.isEmpty { stack.bake = nil } else { stack.bake?.joints = baked }
+            if delete { stack.pruneBakeTracks() }
             if let sequence { try setPoseStack(stack, on: id, in: sequence) } else { try setPoseStack(stack, on: id) }
         }
     }
