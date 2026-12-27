@@ -186,7 +186,7 @@ final class Workspace {
             let label = AnimationRegistry.property(path, on: .entity(entity.id))?.summary ?? path
             text(command, path + " / " + label, String(values[channel]))
         case .key(let path):
-            if doc.members.count > 1 { try author(.group(.key)) }
+            if doc.members.count > 1 && tools.panel != .curve { try author(.group(.key)) }
             else { property = path; try doc.key(path) }
         case .unkey: try doc.key(property, remove: true)
         case .seek: text(.seek, "Tick (60 / second)", String(doc.tick))

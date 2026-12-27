@@ -16,7 +16,9 @@ extension StudioDocument {
     /// this tick, including linked orientation channels and their handles.
     func changeCurve(_ action: CurveAction, path: String, channel: Int, number: Double? = nil,
                      handle: CurveHandle? = nil) throws {
-        let item = try editableSelection()
+        // The curve panel shows the active (last selected) object, including
+        // immediately after a transform keyed the whole selection.
+        let item = try editableActiveObject()
         guard let sequence, var shot, var tracks = shot.tracks,
               let i = tracks.firstIndex(where: { $0.target == .entity(item.id) && $0.path == path }),
               tracks[i].channels.indices.contains(channel), let kind = tracks[i].property?.kind,

@@ -79,11 +79,11 @@ extension StudioDocument {
     }
 
     func key(_ path: String, remove: Bool = false) throws {
-        let item = try editableSelection()
+        let item = try editableActiveObject()
         guard let sequence, var shot, let values = AnimationRegistry.value(path, of: shot.staging(item, at: Double(tick))) else {
             throw StudioIssue("Choose or create a sequence first.")
         }
-        if !remove { return try set(path, values: values) }
+        if !remove { return try apply([(item, path, values)]) }
         guard var tracks = shot.tracks,
               let index = tracks.firstIndex(where: { $0.target == .entity(item.id) && $0.path == path }),
               keyTimes(path).contains(Double(tick)) else { throw StudioIssue("No key at this tick.") }

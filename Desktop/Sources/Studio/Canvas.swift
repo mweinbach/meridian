@@ -131,7 +131,7 @@ struct StudioCanvas {
             button(panel.rawValue, x + Float(i * 60), 57, 57, .panel(panel), on: panel == editor.tools.panel, size: 8)
         }
         if editor.tools.panel == .film { filmPanel(editor, x); return }
-        if doc.members.count > 1 { groupPanel(editor, x); return }
+        if doc.members.count > 1 && editor.tools.panel != .curve { groupPanel(editor, x); return }
         guard let e = doc.shown else {
             label("Select in scene or list", x, 108, 290, Self.muted)
             return

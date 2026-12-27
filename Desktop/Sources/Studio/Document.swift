@@ -153,6 +153,10 @@ final class StudioDocument {
 
     func editableSelection() throws -> Entity {
         guard members.count <= 1 else { throw StudioIssue("Select just one object for this operation.") }
+        return try editableActiveObject()
+    }
+
+    func editableActiveObject() throws -> Entity {
         guard let selected else { throw StudioIssue("Select an object first.") }
         try checkUnlocked(selected.id)
         return selected

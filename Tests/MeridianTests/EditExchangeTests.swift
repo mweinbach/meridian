@@ -204,7 +204,10 @@ final class EditExchangeTests: XCTestCase {
         assert v4[-1].range_in_parent().start_time.to_frames(30) == 60
         assert v4[-1].effects[0].metadata["meridian"]["speedCurve"]
         a, b, bed, accent = t.audio_tracks()
-        assert a[1].media_reference.target_url == movie.media_reference.target_url
+        # The linked lane contains gaps and transitions for the silent intro.
+        linked, = a.find_clips()
+        assert linked.media_reference.target_url == movie.media_reference.target_url
+        assert linked.range_in_parent() == movie.range_in_parent()
         assert b[-1].source_range.start_time.to_frames(30) == 30
         assert len(bed) == 4 and bed[1].source_range.start_time.to_seconds() == 0.25
         assert accent[1].source_range.start_time.to_seconds() == 0.0125

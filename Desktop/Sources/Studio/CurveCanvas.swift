@@ -4,7 +4,8 @@ import Foundation
 extension StudioCanvas {
     mutating func curvePanel(_ editor: Workspace, _ x: Float) {
         let doc = editor.doc, path = editor.property
-        label("Curve   /   \(path)", x, 104, 297, Self.accent)
+        let target = doc.members.count > 1 ? doc.selection ?? "Curve" : "Curve"
+        label("\(target)   /   \(path)", x, 104, 297, Self.accent)
         guard let sequence = doc.sequence else {
             label("Choose a take or + below", x, 148, 297, Self.muted)
             return
