@@ -80,6 +80,14 @@ Renders the groom on its surface from named views or a custom angle and remember
 
 ## Runtime contacts
 
+**Swept contacts** adds a world-space gap, moving-surface friction and
+bounded feedback to dynamic props. Enable **Garments and sheets** to comb
+guides over a solved collar. Enable **World collisions** to let the free
+knots push a prop. Roots and authored fixed portions stay pinned. See
+[swept contacts](Garments.md#swept-contacts) for units, example, query
+budgets and diagnostics. Omitting `hair.contactResponse` preserves the
+original solver.
+
 In Studio, under **Guide physics**, enable **World collisions** for nearby
 solid scene props and terrain. Enable **Garments and sheets** for the
 current fixed tick's fitted clothing and simulated sheets. These switches
@@ -95,7 +103,7 @@ Attach the groom to the moving head or joint as usual. Roots and authored
 pinned sections stay fixed. Contacts sample the moving tips and intermediate
 knots in world metres, before render detail selection. Up to 16 rigid
 colliders and eight fabric surfaces participate per groom. The fabric
-and props move the guides one way. Fine rendered fibres between samples
+and props move the guides one way by default. Fine rendered fibres between samples
 can still intersect thin objects. This feature does not simulate
 strand-to-strand contact. See the [moving scene](../Examples/WearableContacts.jsonl)
 and [garment layering](Garments.md#panels-hardware-and-contacts).

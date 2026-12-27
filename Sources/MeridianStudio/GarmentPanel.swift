@@ -116,6 +116,9 @@ extension Inspector {
             Stepper("Contact layer  \(garment.contactLayer)", value: Binding(get: { garment.contactLayer }, set: { layer in
                 editor.updateGarment { $0.contactLayer = layer }
             }), in: 0...15).help("Higher layers move around lower layers on other garments.")
+            wearableResponse(garment.contactResponse, solids: garment.collisions) { response in
+                editor.updateGarment { $0.contactResponse = response }
+            }
             Toggle("Open panel", isOn: Binding(get: { garment.openSeam != nil }, set: { on in
                 editor.updateGarment { $0.openSeam = on ? 0 : nil }
             }))

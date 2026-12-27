@@ -157,12 +157,37 @@ struct GarmentRig {
     /// Separate non-neighbouring folds. Only the 120 cage samples enter the
     /// solve. UV duplicates, missing samples and the pinned edge cannot repel
     /// themselves. Distribute the correction across the free triangle corners.
-    func separateFolds(_ p: inout [V3], previous: [V3], gap: Float) {
+    func separateFolds(_ p: inout [V3], previous: [V3], gap: Float, solve: WearableSolve? = nil) {
         let width = Self.columns
         func adjacent(_ i: Int, _ j: Int) -> Bool {
             let dx = abs(i % width - j % width)
             let near = (open ? dx : min(dx, width - dx)) <= 1 && abs(i / width - j / width) <= 1
             return near || indices[i] == indices[j]
+        }
+        if let solve {
+            // Freeze the iteration's predicted geometry. Relative corner
+            // travel catches twists that a mean face translation misses.
+            let sheet = WearableSurface(origin: .zero, positions: p,
+                                        travel: p.indices.map { p[$0] - previous[$0] },
+                                        faces: triangles, padding: 0, friction: 1)
+            let sweep = WearableSweep(sheet)
+            for i in width..<p.count {
+                guard let hit = sweep.touch(from: previous[i], to: p[i], skin: gap, solve: solve, excluding: { face in
+                    adjacent(i, Int(face.x)) || adjacent(i, Int(face.y)) || adjacent(i, Int(face.z))
+                }) else { continue }
+                let face = triangles[hit.triangle]
+                let a = Int(face.x), b = Int(face.y), c = Int(face.z)
+                let w = hit.weights
+                let free = V3(a < width ? 0 : w.x, b < width ? 0 : w.y, c < width ? 0 : w.z)
+                let slip = fabricSlip(p[i] - previous[i] - hit.step, normal: hit.normal, limit: hit.friction * hit.depth)
+                let push = (hit.normal * hit.depth - slip) / (1 + dot(free, free))
+                p[i] += push
+                p[a] -= push * free.x
+                p[b] -= push * free.y
+                p[c] -= push * free.z
+                solve.report.fabric += 1
+            }
+            return
         }
         for face in triangles {
             let a = Int(face.x), b = Int(face.y), c = Int(face.z)

@@ -13,8 +13,10 @@ struct GarmentMotion: Codable, Sendable {
     private var origin = D3.zero
     private var angles = V3.zero
     private var scale = V3(repeating: 1)
+    private var priorCapsules: [CollisionCapsule]?
 
     mutating func placeAfterCut(_ entity: Entity) {
+        priorCapsules = nil
         origin = entity.position
         angles = V3(entity.pitch ?? 0, entity.yaw, entity.roll ?? 0)
     }
@@ -22,6 +24,7 @@ struct GarmentMotion: Codable, Sendable {
     func valid(for settings: GarmentSettings) -> Bool {
         guard origin.inWorld, (0...1).contains(saturation), angles.x.isFinite, angles.y.isFinite, angles.z.isFinite,
               soak?.valid(saturation: saturation) != false,
+              priorCapsules.map({ $0.count <= 16 && $0.allSatisfy(\.isValid) }) != false,
               scale.min() >= 0.000001, scale.max() <= 1e9, particles.count == GarmentRig.count else { return false }
         for (i, p) in particles.enumerated() {
             let limit = settings.maxDisplacement * Float(i / GarmentRig.columns) / Float(GarmentRig.spans)
@@ -66,6 +69,31 @@ struct GarmentMotion: Codable, Sendable {
         saturation = fabric.saturation(after: previousSaturation, weather: weather, immersed: immersed,
                                        porosity: water?.porosity, soak: &soak)
         let mass = fabric.arealDensity(at: saturation)
+        let solve = contacts?.solve
+        var hits = [WearableHit?](repeating: nil, count: solve == nil ? 0 : count)
+        var weights = [Float]()
+        if let solve, let contacts {
+            solve.friction *= fabric.friction * (1 + 0.5 * saturation)
+            let old = reset ? nil : priorCapsules
+            solve.volumes = capsules.enumerated().map { i, cap in
+                guard let old, old.indices.contains(i) else { return WearableVolume(cap, from: cap) }
+                let prior = CollisionCapsule(start: frame.point(old[i].start), end: frame.point(old[i].end),
+                                             radius: old[i].radius)
+                return WearableVolume(cap, from: prior)
+            }
+            // Lump each posed face's wet mass onto its three controls. UV
+            // seams, trim and render subdivision do not add another load.
+            weights = [Float](repeating: 0, count: count)
+            for face in rig.triangles {
+                let a = Int(face.x), b = Int(face.y), c = Int(face.z)
+                let u = contacts.world(anchors[b] - anchors[a]), v = contacts.world(anchors[c] - anchors[a])
+                let share = length(cross(u, v)) * (mass / 6)
+                weights[a] += share
+                weights[b] += share
+                weights[c] += share
+            }
+        }
+        priorCapsules = solve == nil || capsules.isEmpty ? nil : capsules
         let wind = V3(basis.inverse(D3(weather?.wind ?? .zero)))
         let gravity = V3(basis.inverse(D3(0, -worldGravity, 0)))
         // Half the air density times the pressure coefficient, reduced for
@@ -77,7 +105,7 @@ struct GarmentMotion: Codable, Sendable {
         var points = anchors
         var previous = anchors
         for i in 0..<width {
-            if !reset && (export || settings.selfCollision) { previous[i] = frame.point(particles[i].anchor) }
+            if !reset && (export || settings.selfCollision || solve != nil) { previous[i] = frame.point(particles[i].anchor) }
             particles[i] = Particle(anchor: anchors[i], offset: .zero, velocity: .zero)
         }
         for i in width..<count {
@@ -135,18 +163,41 @@ struct GarmentMotion: Codable, Sendable {
                 points[link.b] += correction * link.weightB
             }
             if settings.selfCollision {
-                rig.separateFolds(&points, previous: previous, gap: fabric.thickness)
+                rig.separateFolds(&points, previous: previous, gap: fabric.thickness, solve: solve)
             }
             for i in width..<count {
                 var point = points[i]
-                for cap in capsules { point = cap.project(point, padding: 0.5 * fabric.thickness) }
-                if let contacts { point = contacts.project(point, from: previous[i], padding: skin) }
+                if let contacts, solve != nil {
+                    if pass == 1 {
+                        let left = rig.left(i)
+                        for j in [i - width, left] where j != i {
+                            let push = contacts.probeEdge(point, attachedTo: points[j], from: previous[i],
+                                                         priorBase: previous[j], pinned: j < width,
+                                                         padding: skin, hit: &hits[i])
+                            if j >= width { points[j] += push }
+                            point += push
+                        }
+                    }
+                    point = contacts.resolve(point, from: previous[i], padding: skin, hit: &hits[i])
+                } else {
+                    for cap in capsules { point = cap.project(point, padding: 0.5 * fabric.thickness) }
+                    if let contacts { point = contacts.project(point, from: previous[i], padding: skin) }
+                }
                 points[i] = anchors[i] + limited(point - anchors[i], to: distance * Float(i / width))
             }
         }
         for i in width..<count {
             let offset = limited(points[i] - anchors[i], to: distance * Float(i / width))
-            particles[i] = Particle(anchor: anchors[i], offset: offset, velocity: points[i] - previous[i])
+            var travel = points[i] - previous[i]
+            if let solve, let contacts, let hit = hits[i] {
+                let priorOffset = reset ? V3.zero : frame.direction(particles[i].offset)
+                let carry = anchors[i] - previous[i] + priorOffset
+                let relative = contacts.local(solve.velocity(hit, mass: weights[i])) - carry
+                // An unreachable prop cannot inject an arbitrary speed into
+                // the next prediction. The anchor's own travel is unrestricted.
+                travel = carry + limited(relative, to: settings.maxDisplacement)
+            }
+            particles[i] = Particle(anchor: anchors[i], offset: offset, velocity: travel)
         }
         guard export else { return nil }
         func world(_ p: V3) -> V3 { V3(basis.rotate(D3(p * entity.scale))) }
@@ -154,7 +205,8 @@ struct GarmentMotion: Codable, Sendable {
         // sweep them through the outer layer. Export their actual travel too.
         return WearableSurface(origin: entity.position, positions: points.map(world),
                                travel: points.indices.map { world(points[$0] - previous[$0]) }, faces: rig.triangles,
-                               padding: skin * entity.scale.max(), layer: settings.contactLayer)
+                               padding: skin * entity.scale.max(), layer: settings.contactLayer,
+                               friction: fabric.friction * (1 + 0.5 * saturation))
     }
 
     private func limited(_ vector: V3, to limit: Float) -> V3 {

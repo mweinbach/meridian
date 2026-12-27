@@ -68,6 +68,19 @@ struct HairMotion: Codable, Sendable {
             let relative = (oldAnchor - entity.position) + oldBasis.rotate(D3(arm))
             return V3(basis.inverse(relative)) / entity.scale
         }
+        let solve = contacts?.solve
+        var hits = [WearableHit?](repeating: nil, count: solve == nil ? 0 : knots)
+        let free = rig.points.count / knots * spans
+        // A guide represents a share of the whole hairstyle. Increasing
+        // density must not turn a groom into a progressively heavier object.
+        let mass = 0.045 * (1 + 0.3 * wetness) / Float(max(1, free))
+        if let solve {
+            solve.friction *= 0.55 + 0.3 * wetness
+            solve.volumes = settings.capsules.map {
+                let prior = HairCapsule(start: start($0.start), end: start($0.end), radius: $0.radius)
+                return WearableVolume($0, from: prior)
+            }
+        }
         particles!.withUnsafeMutableBufferPointer { state in
             for lock in 0..<(rig.points.count / knots) {
                 let root = lock * knots
@@ -79,6 +92,7 @@ struct HairMotion: Codable, Sendable {
                 state[root] = Particle(point: rig.points[root], prior: rig.points[root])
                 for j in 1...spans {
                     let i = root + j, t = Float(j) / Float(spans)
+                    if solve != nil { hits[j] = nil }
                     let p = state[i].point
                     let spin = flex == nil ? V3.zero : cross(angular, p * entity.scale) / entity.scale
                     let delta = (p - state[i].prior) * damping + (acceleration + spin) * t
@@ -98,7 +112,7 @@ struct HairMotion: Codable, Sendable {
                         let share: Float = j == 1 || pass == 3 ? 1 : 0.5
                         if share < 1 { state[i - 1].point += correction * (1 - share) }
                         var point = state[i].point - correction * share
-                        for volume in settings.capsules {
+                        for volume in settings.capsules where solve == nil {
                             point = volume.project(point, padding: radius * (1 - Float(j) / Float(spans)))
                         }
                         if let contacts, pass == 1 || pass == 3 {
@@ -106,14 +120,26 @@ struct HairMotion: Codable, Sendable {
                             // A narrow rail may pass between the knots. Share
                             // one midpoint correction before the final length
                             // pass, without releasing the fixed root.
-                            if pass == 1 {
+                            if solve != nil {
+                                let previous = start(state[i].prior)
+                                if pass == 1 {
+                                    let push = contacts.probeEdge(point, attachedTo: state[i - 1].point, from: previous,
+                                                                 priorBase: start(state[i - 1].prior), pinned: j == 1,
+                                                                 padding: skin, hit: &hits[j])
+                                    if j > 1 { state[i - 1].point += push }
+                                    point += push
+                                }
+                                point = contacts.resolve(point, from: previous, padding: skin, hit: &hits[j])
+                            } else if pass == 1 {
                                 let mid = (state[i - 1].point + point) * 0.5
                                 let old = (state[i - 1].prior + state[i].prior) * 0.5
                                 let push = contacts.project(mid, from: start(old), padding: skin) - mid
                                 if j > 1 { state[i - 1].point += push }
                                 point += push * (j == 1 ? 2 : 1)
                             }
-                            point = contacts.project(point, from: start(state[i].prior), padding: skin)
+                            if solve == nil {
+                                point = contacts.project(point, from: start(state[i].prior), padding: skin)
+                            }
                             // A pinned root trapped in a solid cannot satisfy
                             // both constraints. Keep the lock within reach.
                             let arm = point - state[i - 1].point
@@ -121,6 +147,17 @@ struct HairMotion: Codable, Sendable {
                             if length(arm) > limit { point = state[i - 1].point + normalized(arm) * limit }
                         }
                         state[i].point = point
+                    }
+                }
+                if let solve, let contacts {
+                    for j in 1...spans {
+                        guard let hit = hits[j] else { continue }
+                        let i = root + j, old = state[i].prior
+                        // Verlet history is local. Subtract actual carrier
+                        // travel, including parent rotation, exactly once.
+                        let step = contacts.local(solve.velocity(hit, mass: mass)) - (old - start(old))
+                        let limit = 2 * rig.lengths[i]
+                        state[i].prior = state[i].point - step * min(1, limit / max(1e-12, length(step)))
                     }
                 }
             }
@@ -176,13 +213,16 @@ extension Game {
         return rig
     }
 
-    func updateHair(layers: [WearableSurface] = []) {
+    func updateHair(layers: [WearableSurface] = [], frame: WearableFrame = WearableFrame()) {
         if groomIDs == nil { groomIDs = orderedIDs.filter { (assets.dynamicGuideCount(entities[$0]!.mesh) ?? 0) > 0 } }
         guard let groomIDs, !groomIDs.isEmpty else { return }
         groomMeshes.removeAll(keepingCapacity: true)
-        var fabric = layers
-        if groomIDs.contains(where: { entities[$0]?.hair?.clothCollisions == true }) {
+        var fabric = layers, swept = layers
+        if groomIDs.contains(where: { entities[$0]?.hair?.clothCollisions == true && entities[$0]?.hair?.contactResponse == nil }) {
             appendSheetSurfaces(to: &fabric)
+        }
+        if groomIDs.contains(where: { entities[$0]?.hair?.clothCollisions == true && entities[$0]?.hair?.contactResponse != nil }) {
+            appendSheetSurfaces(to: &swept, starts: frame.sheetStarts)
         }
         let outside = currentEnvironment.weather
         for id in groomIDs {
@@ -195,7 +235,7 @@ extension Game {
             let weather = localWeather(outside, at: entity.position)
             let wind = weather?.wind ?? (terrainEnabled ? V3(1.2, 0, 0.35) : .zero)
             var contacts: WearableContacts?
-            if let hair = entity.hair, hair.collisions || hair.clothCollisions {
+            if let hair = entity.hair, hair.collisions || hair.clothCollisions || hair.contactResponse != nil {
                 var reach: Float = 0
                 for root in stride(from: 0, to: binding.points.count, by: GroomRig.knots) {
                     var extent = length(binding.points[root])
@@ -203,11 +243,13 @@ extension Game {
                     reach = max(reach, extent)
                 }
                 contacts = WearableContacts(entity, game: self, reach: reach * entity.scale.max(), solids: hair.collisions,
-                                             surfaces: hair.clothCollisions ? fabric : [])
+                                             surfaces: hair.clothCollisions ? (hair.contactResponse == nil ? fabric : swept) : [],
+                                             response: hair.contactResponse, frame: frame)
             }
             groomMotion[id, default: HairMotion()].step(entity, rig: binding, tick: tick, wind: wind,
                                                        wetness: weather?.wetness ?? 0, worldGravity: Float(physics.gravity),
                                                        contacts: contacts)
+            frame.reports[id] = contacts?.solve?.report
         }
     }
 
@@ -240,6 +282,7 @@ extension Game {
     }
 
     func resetHair(_ id: String) {
+        wearableReports[id] = nil
         groomIDs = nil
         groomMotion[id] = nil
         groomMeshes[id] = nil

@@ -56,6 +56,11 @@ extension Catalog {
         "fiberDensity": "fiber density in kg/m³ for buoyancy, 100...20000, default from preset",
         "friction": "contact friction 0...2", "thickness": "contact thickness in meters"
     ])
+    static let contactResponse = Operation("Opt in to swept moving contacts and bounded dynamic prop response.", [
+        "clearance": "extra separation in world metres, 0...0.02, default 0.002",
+        "friction": "moving-frame friction multiplier, 0...2, default 1",
+        "impulseLimit": "total dynamic prop impulse per wearer per tick in N·s, 0...0.25, default 0.04. Zero disables feedback"
+    ])
     static let garment = Operation("A fitted cage over animated model parts. The first part drives the hem and attached trims.", required: ["parts", "pinY", "hemY"], [
         "parts": "indices of cloth and trim parts", "pinY": "top of the simulated region in rest meters",
         "hemY": "bottom of the simulated region", "center": "XZ center", "radius": "XZ fit radius",
@@ -64,7 +69,8 @@ extension Catalog {
         "fabric": "material preset name", "collisions": "project against terrain and solid scene props, default false",
         "selfCollision": "separate nonadjacent folds, default false", "contactLayer": "0...15, outer bands yield to lower layers",
         "openSeam": "cut at an angle in radians from +Z toward +X, -pi...pi, omit for a closed wrap",
-        "rigidParts": "distinct non-driver entries from parts to move as rigid hardware"
+        "rigidParts": "distinct non-driver entries from parts to move as rigid hardware",
+        "contactResponse": "optional moving contact settings for body capsules, lower layers and enabled world collisions"
     ])
     static let garmentCapsule = Operation("A joint-driven capsule in character bind coordinates.", required: ["joint", "start", "end", "radius"], [
         "joint": "joint name on this model", "start": "first end in bind space", "end": "last end in bind space",

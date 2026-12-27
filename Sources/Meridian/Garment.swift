@@ -30,6 +30,8 @@ public struct GarmentSettings: Codable, Equatable, Sendable {
     public var collisions, selfCollision: Bool
     /// Larger layers yield to smaller ones. Equal layers are independent.
     public var contactLayer: Int
+    /// Nil retains the original one-way cage projection.
+    public var contactResponse: WearableResponse?
     /// Cut the wrap at this angle in radians from +Z towards +X. Nil closes the ring.
     public var openSeam: Float?
     /// Selected trim parts which should follow a single cage frame.
@@ -39,7 +41,7 @@ public struct GarmentSettings: Codable, Equatable, Sendable {
                 maxDisplacement: Float = 0.045, stiffness: Float = 0.55, damping: Float = 0.18,
                 windResponse: Float = 1, capsules: [GarmentCapsule] = [], fabric: FabricSettings.Preset = .canvas,
                 collisions: Bool = false, selfCollision: Bool = false, contactLayer: Int = 0,
-                openSeam: Float? = nil, rigidParts: [Int] = []) {
+                openSeam: Float? = nil, rigidParts: [Int] = [], contactResponse: WearableResponse? = nil) {
         self.parts = parts
         self.pinY = pinY
         self.hemY = hemY
@@ -54,6 +56,7 @@ public struct GarmentSettings: Codable, Equatable, Sendable {
         self.collisions = collisions
         self.selfCollision = selfCollision
         self.contactLayer = contactLayer
+        self.contactResponse = contactResponse
         self.openSeam = openSeam
         self.rigidParts = rigidParts
     }
@@ -74,6 +77,7 @@ public struct GarmentSettings: Codable, Equatable, Sendable {
         collisions = try c.decodeIfPresent(Bool.self, forKey: .collisions) ?? collisions
         selfCollision = try c.decodeIfPresent(Bool.self, forKey: .selfCollision) ?? selfCollision
         contactLayer = try c.decodeIfPresent(Int.self, forKey: .contactLayer) ?? contactLayer
+        contactResponse = try c.decodeIfPresent(WearableResponse.self, forKey: .contactResponse)
         openSeam = try c.decodeIfPresent(Float.self, forKey: .openSeam)
         rigidParts = try c.decodeIfPresent([Int].self, forKey: .rigidParts) ?? rigidParts
     }
@@ -84,7 +88,7 @@ public struct GarmentSettings: Codable, Equatable, Sendable {
               parts.allSatisfy(model.parts.indices.contains), Set(parts).count == parts.count,
               rigidParts.count < parts.count, Set(rigidParts).count == rigidParts.count,
               Set(rigidParts).isSubset(of: parts.dropFirst()), (0...15).contains(contactLayer),
-              abs(openSeam ?? 0) <= .pi,
+              contactResponse?.isValid != false, abs(openSeam ?? 0) <= .pi,
               abs(pinY) <= 1e6, abs(hemY) <= 1e6, pinY - hemY >= 0.0001,
               abs(center.x) <= 1e6, abs(center.y) <= 1e6, (0.0001...1e6).contains(radius),
               maxDisplacement > 0, maxDisplacement <= min(radius, pinY - hemY),
