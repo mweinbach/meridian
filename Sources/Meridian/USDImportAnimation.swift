@@ -60,7 +60,12 @@ extension USDImportPlan {
         func tick(_ t: Double) -> Double { (t - start) * 60 / rate }
         // The stage plays through its end time code, which lasts one code like any other.
         let last = times.values.compactMap(\.last).max()!
-        let end = source.layer.metadata["endTimeCode"]?.number.map { tick($0 + 1) } ?? tick(last)
+        // The last point sample may create an instance or switch its prototype.
+        // Keep that discrete frame reachable when no explicit end was authored.
+        let lastPoint = source.layer.index.values.lazy.filter { $0.type == "PointInstancer" }
+            .flatMap { $0.attributes.values }.compactMap { $0.sampleTimes.last }.max()
+        let inferredEnd = max(tick(last), lastPoint.map { tick($0) + 1 } ?? 0)
+        let end = source.layer.metadata["endTimeCode"]?.number.map { tick($0 + 1) } ?? inferredEnd
         guard tick(last) <= 216_000, end <= 216_000 else { throw USDError("The animation runs past 216000 ticks (one hour)") }
         let duration = max(1, Int(max(end, tick(last)).rounded(.up)))
         // Parents are visited before children, so a parent's pose at t is placed first.

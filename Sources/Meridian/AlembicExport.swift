@@ -206,7 +206,8 @@ struct ABCWriter {
         var bytes = Data()
         var code = flags | 8
         if !metadata.isEmpty { code |= 255 << 20 }
-        if count > 0 { code |= count > 1 ? 0x180 : 0x800 }
+        // Bit 8 selects the clock. Bit 7 is part of the POD tag (e.g. Int32 face indices).
+        if count > 0 { code |= count > 1 ? 0x100 : 0x800 }
         bytes.abcWord(code)
         if count > 0 { bytes.abcWord(UInt32(count)) }
         if count > 1 { bytes.abcWord(UInt32(1)) }

@@ -122,6 +122,10 @@ struct GLTFClip: Sendable {
         authored = nil
     }
 
+    func collectKeyTimes(into result: inout Set<Float>) {
+        for channel in channels { result.formUnion(channel.times) }
+    }
+
     func drives(_ nodes: Set<Int>) -> Bool {
         if let authored { return authored.drives(nodes) }
         return channels.contains { ($0.path == .translation || $0.path == .rotation) && nodes.contains($0.node) }

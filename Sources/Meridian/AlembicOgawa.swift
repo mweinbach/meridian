@@ -62,7 +62,7 @@ struct ABCProperty {
         let physical = physicalIndex(sample)
         guard self.type == pod, extent == nil || self.extent == extent,
               samples.indices.contains(physical), samples[physical].count.isMultiple(of: MemoryLayout<T>.stride) else {
-            throw ModelingError("Unexpected Alembic sample type, extent or width")
+            throw ModelingError("Alembic sample \(sample) expected POD \(pod), extent \(extent.map(String.init) ?? "any"), stride \(MemoryLayout<T>.stride). Got POD \(self.type), extent \(self.extent), index \(physical) of \(samples.count), bytes \(samples.indices.contains(physical) ? samples[physical].count : 0)")
         }
         return samples[physical].withUnsafeBytes { raw in
             let width = MemoryLayout<T>.stride

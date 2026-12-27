@@ -231,6 +231,14 @@ private final class FBXPerformance {
         // round back onto the preceding exported key when read as Float.
         if let prior = times.last, Float(prior) == Float(duration) { times.removeLast() }
         times.append(duration)
+        if !staged && stride == 1 {
+            // Preserve imported keys between simulation ticks, including extrema at 24 fps.
+            var unique = Set(times.map(Float.init))
+            for actor in actors {
+                actor.model?.scene?.clips.first(where: { $0.name == name })?.collectKeyTimes(into: &unique)
+            }
+            times = unique.sorted().map(Double.init)
+        }
         let width = tracks.reduce(0) { $0 + 9 + $1.rest.weights.count }
         guard width <= remaining / times.count else { throw ModelingError("FBX exceeds 8M sampled values. Shorten the range or increase stride.") }
         remaining -= width * times.count
