@@ -26,7 +26,7 @@ final class VideoPictures {
         let stream = try readMedia {
             guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw TrackError("no video stream") }
             let (range, orientation) = try await track.load(.timeRange, .preferredTransform)
-            return (track, range, orientation)
+            return (track, try await track.pictureRange(range), orientation)
         }
         (track, range, orientation) = stream
         self.color = color ?? VideoColor(transfer: .sRGB, primaries: .rec709, sourceRange: .unspecified, matrix: nil)

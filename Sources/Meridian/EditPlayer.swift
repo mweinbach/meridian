@@ -47,6 +47,7 @@ public final class EditPlayer {
     private var sources: [Int: Source] = [:]
     private let mixer: EditBusMixer?
     private var renderedSound: [Float]?
+    private var previewSound = false
     private var checkpoints: [(tick: Int, sources: [Int: Source], audio: EditAudioHistory?)] = []
     /// Offline renderers never retain extra game forks. Studio opts in on open.
     public var keepsSeekCheckpoints = false {
@@ -365,6 +366,13 @@ public final class EditPlayer {
     /// 800 stereo frames at 48 kHz. Repeated reads of a tick reuse its mix
     /// so reading a stem or repainting a meter cannot advance DSP twice.
     public func sound() throws -> [Float] {
+        if previewSound != media.preview && !media.videos.isEmpty {
+            // A proxy mix and its filter history cannot be reused for final output.
+            previewSound = media.preview
+            renderedSound = nil
+            checkpoints.removeAll()
+            mixer?.restore(nil, at: 0)
+        }
         if let renderedSound { return renderedSound }
         if finished { return [Float](repeating: 0, count: EditAudioMixer.framesPerTick * 2) }
         if let mixer, mixer.needsHistory, mixer.nextTick != tick {

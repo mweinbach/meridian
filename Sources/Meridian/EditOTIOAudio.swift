@@ -18,7 +18,7 @@ struct OTIOAudio {
         }
         let period = source?.duration ?? (trim + length)
         guard period > 0 else { throw TrackError("Audio \(sound.audio) has no samples") }
-        let start = Double(grid.sample(at: sound.start)) / EditAudioMixer.sampleRate
+        let start = Double(EditAudioMixer.startSample(sound, rate: grid.rate)) / EditAudioMixer.sampleRate
         var offset = sound.loop == true ? trim.truncatingRemainder(dividingBy: period) : trim
         let audible = max(0, min(length, pictureSeconds - start, sound.loop == true ? length : period - offset))
         var remaining = audible

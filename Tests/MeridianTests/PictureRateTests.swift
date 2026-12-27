@@ -253,7 +253,11 @@ final class PictureRateTests: XCTestCase {
             XCTAssertEqual(picture.duration.seconds, duration, accuracy: 1 / Double(MovieTiming.scale))
             XCTAssertEqual(sound.duration.seconds, Double(rate.sample(9) - rate.sample(2)) / 48_000, accuracy: 1 / 48_000.0)
             let reader = try AVAssetReader(asset: asset)
-            let output = AVAssetReaderTrackOutput(track: video, outputSettings: nil)
+            // Validate presented frames. Compressed passthrough also returns
+            // decoder preroll and postroll samples outside the displayed range.
+            let output = AVAssetReaderTrackOutput(track: video, outputSettings: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+            ])
             reader.add(output)
             XCTAssertTrue(reader.startReading())
             var points = [CMTime]()

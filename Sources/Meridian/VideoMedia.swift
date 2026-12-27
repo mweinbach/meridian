@@ -4,6 +4,15 @@ import Foundation
 import CoreGraphics
 import CoreMedia
 import CoreVideo
+
+extension AVAssetTrack {
+    /// The track can start with an empty edit before its first visible picture.
+    func pictureRange(_ range: CMTimeRange) async throws -> CMTimeRange {
+        let segments = try await load(.segments)
+        guard let first = segments.first(where: { !$0.isEmpty }) else { return range }
+        return CMTimeRange(start: max(range.start, first.timeMapping.target.start), end: range.end)
+    }
+}
 #endif
 
 /// Metadata only. Neither snapshots nor simulation forks carry decoded frames.
@@ -31,7 +40,8 @@ struct VideoFile: Sendable {
         let result: (VideoInfo, Double) = try readMedia {
             let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
             guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw TrackError("no video stream") }
-            let (size, transform, rate, range) = try await track.load(.naturalSize, .preferredTransform, .nominalFrameRate, .timeRange)
+            let (size, transform, rate, extent) = try await track.load(.naturalSize, .preferredTransform, .nominalFrameRate, .timeRange)
+            let range = try await track.pictureRange(extent)
             let shape = CGRect(origin: .zero, size: size).applying(transform)
             guard (0...86_400).contains(range.duration.seconds), range.duration.seconds > 0,
                   range.start.seconds.isFinite, (1...16384).contains(shape.width), (1...16384).contains(shape.height),

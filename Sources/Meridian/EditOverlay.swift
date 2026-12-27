@@ -491,7 +491,7 @@ public enum EditAudioMixer {
                        add: (Int, V2) -> Void) {
         let trim = track.trimStart ?? 0
         let total = durationTicks(track, clip: clip, trim: trim, editDuration: editDuration, rate: pictureRate)
-        let first = pictureRate.map { EditFrameGrid($0).sample(at: track.start) } ?? track.start * framesPerTick
+        let first = startSample(track, rate: pictureRate)
         let start = Double(tick * framesPerTick - first) / Double(framesPerTick)
         guard start < total else { return }
         let rate = Double(clip.sampleRate), count = clip.frames.count
@@ -585,6 +585,14 @@ public enum EditAudioMixer {
         return max(0, (clip.duration - trim) * 60.0)
     }
 
+    static func startSample(_ track: EditAudioClip, rate: PictureRate?) -> Int {
+        let raw = track.start * framesPerTick
+        guard let rate else { return raw }
+        let grid = EditFrameGrid(rate)
+        if let duration = track.duration, grid.boundary(duration) == nil { return raw }
+        return grid.sample(at: track.start)
+    }
+
     /// A frame-aligned track can occupy different numbers of samples at
     /// different positions in the cadence. Source trims stay in seconds.
     static func durationTicks(_ track: EditAudioClip, clip: AudioClip, trim: Double, editDuration: Int,
@@ -593,6 +601,10 @@ public enum EditAudioMixer {
             return effectiveDuration(track, clip: clip, trim: trim, editDuration: editDuration)
         }
         let grid = EditFrameGrid(rate)
+        if let duration = track.duration,
+           grid.boundary(track.start) == nil || grid.boundary(duration) == nil {
+            return Double(duration)
+        }
         let end = track.duration.map { grid.offset(track.start, by: $0) } ?? editDuration
         return Double(grid.sample(at: end) - grid.sample(at: track.start)) / Double(framesPerTick)
     }
