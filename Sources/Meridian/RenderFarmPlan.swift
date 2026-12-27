@@ -40,9 +40,7 @@ extension RenderFarm {
                 (game, ticks) = try RenderSequence.prepare(plan, base: directory)
                 edit = nil
             }
-            let count = mixing && !plan.timed
-                ? MovieShutter(ticks: ticks, fps: plan.fps, degrees: plan.animatic ? 0 : plan.shutter, frameAligned: true).frames
-                : plan.frames(ticks: ticks)
+            let count = plan.frames(ticks: ticks, origin: RenderTimed.clipStart(plan, game: game))
             let range: Range<Int>
             if mixing {
                 range = try plan.editFrameRange(totalFrames: count)

@@ -120,7 +120,7 @@ final class VideoFootageTests: XCTestCase {
     @MainActor private func writeHolds(_ url: URL) async throws {
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         let input = AVAssetWriterInput(mediaType: .video,
-                                       outputSettings: AppleMovie.videoSettings(.h264, .filmic, 128, 72, 30))
+                                       outputSettings: AppleMovie.videoSettings(.h264, .filmic, 128, 72, PictureRate(30)))
         input.transform = CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 72, ty: 0)
         let attributes = CVPixelBufferCreationAttributes(pixelFormatType: CVPixelFormatType(rawValue: kCVPixelFormatType_32BGRA),
                                                         size: CVImageSize(width: 128, height: 72))

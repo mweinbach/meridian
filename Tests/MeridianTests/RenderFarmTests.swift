@@ -29,6 +29,20 @@ final class RenderFarmTests: XCTestCase {
         try JSONEncoder().encode(RenderJob(items: items)).write(to: root.appendingPathComponent("job.json"))
     }
 
+    func testDistributedEditUsesTheExactPictureRate() throws {
+        let root = try folder(), scene = Game(terrain: false)
+        try scene.setCutscene(Cutscene(duration: 60, cameras: [CameraKey(tick: 0, position: .zero)]), named: "take")
+        try scene.setEdit(Edit(clips: [.init(sequence: "take")], fps: 24_000, fpsDenominator: 1001), named: "cut")
+        var edit = item()
+        edit.ticks = nil
+        edit.edit = "cut"
+        edit.fps = 24_000
+        edit.fpsDenominator = 1001
+        try inputs([edit], in: root, scene: scene)
+        let farm = try RenderFarm.create(in: root, framesPerChunk: 6, workerLimit: 1)
+        XCTAssertEqual(try farm.status().totalFrames, 24)
+    }
+
     func testTwoWorkersOutOfOrderMatchSingleMachineIncludingPassesRangesAndEdits() throws {
         let root = try folder(), other = try folder(), scene = Game(terrain: false)
         let keys = [CameraKey(tick: 0, position: D3(0, 1, 3)), CameraKey(tick: 9, position: D3(1, 1, 3))]

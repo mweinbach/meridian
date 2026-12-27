@@ -88,7 +88,7 @@ final class LiquidMetalPressure: @unchecked Sendable {
             throw .command
         }
         for slot in [4, 8] {
-            clear.fill(buffer: buffers[slot], range: NSRange(location: 0, length: lengths[slot]), value: 0)
+            clear.fill(buffer: buffers[slot], range: 0..<lengths[slot], value: 0)
         }
         clear.endEncoding()
         guard let encoder = command.makeComputeCommandEncoder() else { throw .command }

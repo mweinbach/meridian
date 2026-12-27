@@ -212,14 +212,22 @@ public struct LocomotionPlayer: Sendable {
         if let i = track.choice { return [(options[i], 1)] }
         if options.count == 1 { return [(options[0], 1)] }
         let input = track.heldInput ?? cursor.input
-        let nearest = options.enumerated().map { (index: $0.offset, cost: velocityCost($0.element, input: input)) }.sorted {
-            $0.cost == $1.cost ? $0.index < $1.index : $0.cost < $1.cost
+        // Keep the two closest motions in declaration order on ties.
+        var first = (index: 0, cost: Float.infinity)
+        var second = first
+        for (index, motion) in options.enumerated() {
+            let cost = velocityCost(motion, input: input)
+            if cost < first.cost {
+                second = first
+                first = (index, cost)
+            } else if cost < second.cost {
+                second = (index, cost)
+            }
         }
-        let first = options[nearest[0].index], second = options[nearest[1].index]
-        if nearest[0].cost == 0 { return [(first, 1)] }
-        let a = nearest[0].cost.squareRoot(), b = nearest[1].cost.squareRoot()
+        if first.cost == 0 { return [(options[first.index], 1)] }
+        let a = first.cost.squareRoot(), b = second.cost.squareRoot()
         let w = a / (a + b)
-        return [(first, 1 - w), (second, w)]
+        return [(options[first.index], 1 - w), (options[second.index], w)]
     }
 
     private var contributions: [(Track, Motion, Float)] {

@@ -222,7 +222,7 @@ final class LocomotionTests: XCTestCase {
             XCTAssertEqual(game.locomotionPlayer?.cursor.plant, start)
             XCTAssertEqual(game.locomotionPlayer?.cursor.plant, fork.locomotionPlayer?.cursor.plant)
             let point = try XCTUnwrap(game.jointPosition(right, on: "hero"))
-            XCTAssertEqual(point, try fork.jointPosition(right, on: "hero"))
+            XCTAssertEqual(point, fork.jointPosition(right, on: "hero"))
             XCTAssertLessThan(hypot(point.x - before.x, point.z - before.z), 0.045, "Support drift during a fade")
         }
         XCTAssertEqual(game.locomotionReport?.state, "run")
