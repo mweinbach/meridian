@@ -28,6 +28,48 @@ Surfaces that emit, from a colour or an emission map, and bright parts of an env
 
 Accumulation restarts on every pose. Each pose is seeded from its simulation tick (`seed = tick + 1`). As a result, noise does not repeat between frames, and re-rendering a frame reproduces it bit for bit.
 
+### Temporal denoise for animation
+
+Choose **Temporal denoise** in Studio's Render panel or set a job item's
+`temporalDenoise` from 0 (off, also the default for older jobs) to 1. Try
+0.5 on the review movie before increasing the strength. For example, save
+this job beside the project and pass its path to `meridian-metal --job`.
+
+```json
+{"items":[{"scene":"Examples/stormwatch.scene.json","output":"renders/review.####.png",
+           "renderer":"cpuPath","samples":8,"ticks":12,"width":320,"height":180,
+           "fps":30,"temporalDenoise":1,"passes":["depth","motion","object"]}]}
+```
+
+The CPU and Metal path tracers filter the scene-linear beauty before grading.
+On Metal, `denoise` can smooth each pose first. Adaptive filtering uses the
+samples actually traced at each pixel. Pass files keep their own values and
+motion interval. EXR beauty rejects temporal filtering. Use PNG or a movie
+for review and a separate EXR job for the independent master.
+
+For a sequence or shot, each output frame can borrow from the preceding
+**unblended** exposure. A range or resumed gap retraces just that exposure
+with its original seed, without publishing it. A new job, a new `startTick`,
+a shot boundary or a keyed cut starts cold. Keep `startTick` fixed and use
+`frameRange` when matching a longer render. Never read history from a
+display-transformed file. Use `"shot":"*"` for edit shots. Whole edits,
+animatics, contact sheets and movie HUDs cannot use this mode. Specify
+`shutterSamples` for an open shutter. The middle time sample supplies motion
+guides for the integrated exposure, so large blur can limit reuse.
+
+The motion pass tracks the same triangle across camera moves and deformation.
+An extra primary-visibility trace supplies surface guides. Uncovered pixels,
+inconsistent depths or normals, mixed cutout coverage, transparent surfaces,
+sky and large lighting changes keep the current pose. The blend clips the
+old estimate to the current 3×3 neighborhood. Compare the report's
+`temporal.reusedPixels`, `rejectedPixels` and `clippedPixels` across adjacent
+poses. `resets` includes the cold first frame. `warmupFrames` counts hidden
+predecessors, which add to `renderedPoses`. `historyBytes` counts one
+packed pixel buffer (20 bytes per internal pixel, about 40 MiB at 1080p).
+During filtering the next buffer, current and output beauty, draw data and
+ray acceleration structures also need memory. Jobs above 4,096 × 2,160
+internal pixels in total require a smaller scale or independent frames.
+
 ### Deterministic adaptive sampling
 
 Both `RayRenderer` and `MetalRayRenderer` support optional per-pixel adaptive sampling via `noiseThreshold` (finite float in `0.0001...1.0`) and `minSamples` (integer in `1...samples`, defaulting to `min(samples, 16)`). When `noiseThreshold` is omitted or `nil`, both tracers allocate no extra buffers, skip all convergence checks, and trace the full `samples` budget on every pixel.
@@ -446,7 +488,7 @@ Each frame contains RGB and the requested channels. Set `passFiles` to true for 
 ## Limits
 
 - The live mask shows the current pose. Sequence masks can integrate the whole shutter. Edited frame sequences support passes. Movies carry the composited image.
-- Under `noiseThreshold`, the `MetalRayRenderer` viewport denoiser uses the configured target `samples` budget when scaling guide variance; offline EXR captures default to `denoise: false`.
+- Under `noiseThreshold`, Metal's spatial denoiser scales each variance estimate by the actual adaptive count at that tap. Offline EXR captures default to `denoise: false`.
 - Without sampled geometry, unscaled path-traced `position` and `uv` use sample zero. With sampled geometry they use the nearest point alongside `depth` and `normal`.
 - The EXR reader rejects UINT and subsampled channels, mipmaps, ripmaps and unsupported codecs, including DWA, B44 and PXR24. It supports full-resolution HALF and FLOAT channels, single-level tiles and UTF-8 string metadata. Decoded planes and deep counts share a 4 GiB limit per file. A single `--capture` to `.exr` is always uncompressed 32-bit float RGB.
 - HDR metadata is static. Dynamic metadata (HDR10+, authored Dolby Vision) is not written, and light levels are measured before compression.

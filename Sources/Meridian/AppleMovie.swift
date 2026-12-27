@@ -12,6 +12,7 @@ public enum AppleMovie {
 
     public struct Report: Sendable {
         public let frames, integratedFrames, renderedPoses: Int
+        public var temporal: TemporalDenoiseReport? = nil
         /// Light levels measured from the frames, when the export was asked to.
         public var light: ContentLight? = nil
     }

@@ -141,6 +141,9 @@ extension RenderJobPlan {
         // Older track renders used source-space masks and retained occluded passes.
         hash.update(edit?.videoTracks?.isEmpty == false ? "meridian-frame-v2" : "meridian-frame-v1")
         hash.update(try encoder.encode(input))
+        // Spatial Metal variance now follows each adaptive pixel's actual
+        // sample count. Do not resume older adaptive, spatially filtered jobs.
+        if denoise && noiseThreshold != nil { hash.update("meridian-adaptive-variance-v2") }
         hash.update(RenderDigest.of(try game.renderSnapshot()))
         hash.update(try game.renderAssetKey(self, base: base))
         hash.update(renderer.name)

@@ -137,6 +137,9 @@ public struct RenderJobItem: Codable, Sendable, Equatable {
     public var transport: RayTransport?
     public var samples, bounces: Int?
     public var denoise: Bool?
+    /// Motion-compensated beauty history for path-traced PNG sequences and movies.
+    /// Zero (the default) keeps every pose independent. One uses the full confidence-weighted blend.
+    public var temporalDenoise: Float?
     /// Cap on the bounced light a path sample adds past its first blurry surface. Omit for the unbiased image.
     public var clamp: Float?
     /// Relative standard error threshold (`0.0001...1.0`) for deterministic adaptive sampling (path tracers only).
@@ -298,6 +301,20 @@ public struct RenderJobPlan: Sendable, Equatable {
             }
         }
         try check(!denoise || renderer == .metalPath, "denoise needs the metalPath renderer")
+        if let strength = item.temporalDenoise {
+            try check((0...1).contains(strength), "temporalDenoise must be 0...1")
+            if strength > 0 {
+                try check(renderer.traces, "temporalDenoise needs the metalPath or cpuPath renderer")
+                try check(format != .exr, "temporalDenoise only filters PNG or movie beauty. EXR stays scene-linear and independent")
+                try check((item.edit == nil || item.shot == "*") && !animatic && !contactSheet,
+                          "temporalDenoise needs a sequence or a shot. Render edit shots separately with shot *")
+                try check(shutter == 0 || item.shutterSamples != nil,
+                          "temporalDenoise with an open shutter needs explicit shutterSamples")
+                try check(item.hud != true, "temporalDenoise does not combine with the whole-tick movie HUD")
+                try check(settings.renderWidth * settings.renderHeight <= TemporalDenoiser.maximumPixels,
+                          "temporalDenoise supports at most \(TemporalDenoiser.maximumPixels) internal pixels. Reduce size or scale")
+            }
+        }
         passes = Array(Set(item.passes ?? [])).sorted()
         try check(passes.count == item.passes?.count ?? 0, "passes must not repeat")
         passFiles = item.passFiles ?? (format == .png && !passes.isEmpty)

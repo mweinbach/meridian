@@ -27,6 +27,7 @@ import Meridian
                                   noiseThreshold: noiseThreshold, minSamples: minSamples)
             }
         }
+        frames.sampleSource = tracer
         frames.traced = { scene, settings, seed, count in
             try autoreleasepool {
                 try tracer.render(scene, settings: settings, samples: count, bounces: bounces, denoise: denoise, seed: seed,
@@ -107,6 +108,7 @@ struct JobFailure: Error, CustomStringConvertible {
         var report = RenderItemReport.movie(plan, renderer: frames, ticks: ticks, frames: made.frames, integrated: made.integratedFrames,
                                             renders: made.renderedPoses, seconds: (clock.now - start).jobSeconds)
         report.timeSamples = plan.sampler.samples
+        report.temporal = made.temporal
         report.cache = plan.item.sequence.flatMap { plan.cacheURL(base: base, sequence: $0)?.path }
         (report.maxCLL, report.maxFALL) = (made.light?.maxCLL, made.light?.maxFALL)
         return report

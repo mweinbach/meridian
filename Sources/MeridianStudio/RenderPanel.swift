@@ -135,6 +135,12 @@ struct RenderRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             ProgressView(value: entry.fraction).tint(tint)
+            if let history = entry.temporal, entry.status == .done, history.historyBytes > 0 {
+                let tested = history.reusedPixels + history.rejectedPixels
+                let reused = tested == 0 ? "no adjacent poses" : "\(100 * history.reusedPixels / tested)% reuse"
+                Text("Temporal · \(reused) · \(history.resets) resets · \(history.warmupFrames) warmups")
+                    .font(.caption).foregroundStyle(Ink.muted)
+            }
             HStack {
                 Text(status).foregroundStyle(Ink.muted).lineLimit(2)
                 Spacer()

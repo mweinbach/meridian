@@ -19,6 +19,7 @@ import Meridian
     @Published fileprivate(set) var written = 0
     @Published fileprivate(set) var skipped = 0
     @Published fileprivate(set) var renderSeconds = 0.0
+    @Published fileprivate(set) var temporal: TemporalDenoiseReport?
     /// Why the item's cache would fail, found when it was queued.
     @Published var cacheWarning: String?
 
@@ -251,6 +252,7 @@ import Meridian
             entry.frames = result.frames
             entry.written = result.written
             entry.skipped = result.skipped
+            entry.temporal = result.temporal
             return
         }
         let target = entry.outputURL, files = FileManager.default
@@ -259,7 +261,7 @@ import Meridian
         }
         try files.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         if RenderEdit.handles(plan) { try await Self.editMovie(plan, scene: scene, base: base, to: target, raster: raster, progress: report) }
-        else { try await Self.movie(plan, scene: scene, base: base, to: target, raster: raster, progress: report) }
+        else { entry.temporal = try await Self.movie(plan, scene: scene, base: base, to: target, raster: raster, progress: report) }
     }
 
     /// Frames for a job on a worker thread. The raster renderer lives on the
@@ -281,6 +283,7 @@ import Meridian
                                   denoise: plan.denoise, seed: seed, noiseThreshold: plan.noiseThreshold,
                                   minSamples: plan.minSamples)
             }
+            inner.sampleSource = tracer
             inner.traced = { scene, settings, seed, count in
                 try tracer.render(scene, settings: settings, samples: count, bounces: plan.bounces,
                                   denoise: plan.denoise, seed: seed, noiseThreshold: plan.noiseThreshold,
@@ -301,6 +304,7 @@ import Meridian
             try Task.checkCancellation()
             return try render($0, $1, $2)
         }
+        frames.sampleSource = inner.sampleSource
         if let traced = inner.traced {
             frames.traced = {
                 try Task.checkCancellation()
@@ -348,14 +352,14 @@ import Meridian
     /// Simulate, render and encode a movie on a worker thread. The movie
     /// appears only once complete; a cancel or failure leaves nothing behind.
     @concurrent private static func movie(_ plan: RenderJobPlan, scene: sending Game, base: URL, to target: URL, raster: AppleRenderer?,
-                                          progress: @escaping @Sendable (RenderProgress) -> Void) async throws {
+                                          progress: @escaping @Sendable (RenderProgress) -> Void) async throws -> TemporalDenoiseReport? {
         guard #available(macOS 26, *) else { throw RenderJobError("Movie output needs macOS 26 or later") }
         let (game, ticks) = try RenderSequence.prepare(plan, base: base, game: scene)
         // A cache, sub-tick sampling or a frame range needs frames at exact times, not whole ticks.
         if plan.timed {
-            try await AppleTimedMovie.export(plan, game: game, ticks: ticks, base: base, to: target, frames: frames(plan, raster: raster),
-                                             progress: movieProgress(plan, progress))
-            return
+            let made = try await AppleTimedMovie.export(plan, game: game, ticks: ticks, base: base, to: target,
+                                                        frames: frames(plan, raster: raster), progress: movieProgress(plan, progress))
+            return made.temporal
         }
         let shot = plan.item.shot == nil ? nil : game.currentShot
         let env = game.currentEnvironment
@@ -364,6 +368,7 @@ import Meridian
                                     fps: plan.fps, shutter: plan.shutter, hud: plan.hud, audio: plan.audio, codec: plan.codec,
                                     transform: plan.transform(for: shot, environment: env), hdr: plan.hdr,
                                     grade: plan.item.grade ?? shot?.grade, assetRoot: lutRoot, progress: movieProgress(plan, progress))
+        return nil
     }
 }
 #endif
