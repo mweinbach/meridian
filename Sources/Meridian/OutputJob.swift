@@ -87,7 +87,8 @@ extension RenderJob {
         "pixelType": EXRPixelType.allCases.map(\.rawValue), "subTick": SubTickMode.allCases.map(\.rawValue),
         "shutterCurve": ShutterCurve.allCases.map(\.rawValue), "masteringPrimaries": MasteringPrimaries.allCases.map(\.rawValue),
         "passes": RenderPass.allCases.map(\.rawValue), "exrLayout": EXRLayout.allCases.map(\.rawValue),
-        "passPolicy": PassPolicy.allCases.map(\.rawValue)
+        "passPolicy": PassPolicy.allCases.map(\.rawValue),
+        "transport": RayTransport.allCases.map(\.rawValue)
     ]
 }
 
@@ -102,6 +103,11 @@ public enum RenderJobRenderer: String, Codable, CaseIterable, Sendable {
     case cpuPath
 
     public var traces: Bool { self == .metalPath || self == .cpuPath }
+
+    /// The Metal kernel tracks one absorbing solid and a separate water flag.
+    public func supports(_ transport: RayTransport) -> Bool {
+        transport == .standard || self == .cpuPath
+    }
 }
 
 /// Movie codecs. HEVC is 10-bit Main10; both ProRes flavours are 10-bit or deeper.
@@ -127,6 +133,8 @@ public struct RenderJobItem: Codable, Sendable, Equatable {
     public var fps: Int?
     public var shutter: Double?
     public var renderer: RenderJobRenderer?
+    /// Omitted in existing jobs. Nested transport is an offline CPU option.
+    public var transport: RayTransport?
     public var samples, bounces: Int?
     public var denoise: Bool?
     /// Cap on the bounced light a path sample adds past its first blurry surface. Omit for the unbiased image.
@@ -266,6 +274,7 @@ public struct RenderJobPlan: Sendable, Equatable {
         contactSheet = item.contactSheet ?? false
         defaultTransform = item.transform == nil
         renderer = item.renderer ?? .metal
+        try check(renderer.supports(item.transport ?? .standard), "offline transport requires the cpuPath renderer")
         samples = item.samples ?? 64
         bounces = item.bounces ?? 3
         denoise = item.denoise ?? false

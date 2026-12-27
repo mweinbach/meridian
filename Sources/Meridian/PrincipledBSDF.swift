@@ -399,6 +399,8 @@ struct PrincipledSample {
 
 /// Energy-conserving layered BSDF for the CPU path tracer.
 struct PrincipledBSDF {
+    let guide: CausticGuide?
+    let nested: Bool
     let frame: RayFrame
     let view, face, base: V3
     let frontFace, thinWalled, interiorExit: Bool
@@ -415,7 +417,10 @@ struct PrincipledBSDF {
     let pSheen, pCoat, pSpec, pGlass, pDiff, pSSS: Float
     let params: PrincipledParams
 
-    init(_ surface: SoftwareSurface, params p: PrincipledParams, view: V3, face: V3, frontFace: Bool) {
+    init(_ surface: SoftwareSurface, params p: PrincipledParams, view: V3, face: V3, frontFace: Bool,
+         relativeIOR: Float? = nil, guide: CausticGuide? = nil) {
+        self.guide = guide
+        nested = relativeIOR != nil
         self.params = p
         useAniso = p.anisotropy > 0
         useMS = p.energyCompensation
@@ -444,7 +449,7 @@ struct PrincipledBSDF {
 
         if !frontFace && !thinWalled && p.transmission > 0 {
             interiorExit = true
-            eta = ior
+            eta = relativeIOR ?? ior
             msScale = V3(repeating: 1)
             alphaC = 1; aC2 = 1; visC = 0; coatWeight = 0
             alphaS = 0.25; sheenColor = .zero
@@ -454,7 +459,7 @@ struct PrincipledBSDF {
             return
         }
         interiorExit = false
-        eta = 1 / ior
+        eta = relativeIOR ?? (1 / ior)
 
         alphaS = PrincipledMath.sheenAlpha(p.sheenRoughness)
         sheenColor = p.sheenTint * p.sheen
@@ -528,7 +533,7 @@ struct PrincipledBSDF {
         if pDiff > 0 || ((thinWalled || params.subsurfaceScale <= 0) && pSSS > 0) {
             let dPDF = nl / Float.pi
             factor += diffWeight * dPDF
-            pdf += pDiff * dPDF
+            pdf += pDiff * (guide?.density(light, cosinePDF: dPDF) ?? dPDF)
             if (thinWalled || params.subsurfaceScale <= 0) && pSSS > 0 {
                 factor += sssWeight * base * (0.5 * dPDF)
                 pdf += pSSS * 0.5 * dPDF
@@ -551,7 +556,7 @@ struct PrincipledBSDF {
                 pdf += pSpec * sPDF
             }
             if pGlass > 0 {
-                let fg = PrincipledMath.fresnelDielectric(vh, eta: eta)
+                let fg = nested && eta == 1 ? 0 : PrincipledMath.fresnelDielectric(vh, eta: eta)
                 factor += V3(repeating: glassWeight * fg * sFactor)
                 pdf += pGlass * fg * sPDF
             }
@@ -571,10 +576,26 @@ struct PrincipledBSDF {
         return (factor, pdf)
     }
 
+    /// A visible-normal sample already includes G1(view). Reflection and
+    /// transmission retain only the masking of the other direction.
+    private func glassMask(_ l: V3, cosine: Float) -> Float {
+        if nested && useAniso {
+            let scale = PrincipledMath.ggxAnisoLambdaScale(l, frame: frame, ax: axB, ay: ayB)
+            return 2 * cosine / (cosine + scale)
+        }
+        return PrincipledMath.ggxG1(nl: cosine, a2: aB2)
+    }
+
     func sample(_ rng: inout RaySampler) -> PrincipledSample {
         let choice = rng.next()
         let u1 = rng.next(), u2 = rng.next()
 
+        // Index-matched boundaries have no optical surface, even at grazing
+        // angles. Sampling a microfacet here would add spurious masking.
+        if nested && eta == 1 && interiorExit {
+            return PrincipledSample(kind: .transmit, direction: -view, weight: V3(repeating: 1), pdf: 0,
+                                    blurry: false, entersMedium: false, exitsMedium: true, alpha: 0)
+        }
         if interiorExit {
             let h = useAniso
                 ? PrincipledMath.sampleGGXVNDFAniso(frame, view: view, ax: axB, ay: ayB, u1: u1, u2: u2)
@@ -585,7 +606,7 @@ struct PrincipledBSDF {
                 let l = h * (2 * dot(h, view)) - view
                 let nl = dot(frame.z, l)
                 guard nl > 1e-5, dot(face, l) > 0 else { return .empty }
-                let g1 = PrincipledMath.ggxG1(nl: nl, a2: aB2)
+                let g1 = glassMask(l, cosine: nl)
                 return PrincipledSample(kind: .reflect, direction: normalized(l), weight: V3(repeating: g1),
                                         pdf: 0, blurry: alphaB > 0.04, entersMedium: false, exitsMedium: false, alpha: alphaB)
             }
@@ -594,7 +615,7 @@ struct PrincipledBSDF {
             let l = h * (eta * vh - cosT) - view * eta
             let absNL = -dot(frame.z, l)
             guard absNL > 1e-5, dot(face, l) < 0 else { return .empty }
-            let g1 = PrincipledMath.ggxG1(nl: absNL, a2: aB2)
+            let g1 = glassMask(l, cosine: absNL)
             return PrincipledSample(kind: .transmit, direction: normalized(l), weight: V3(repeating: g1),
                                     pdf: 0, blurry: alphaB > 0.04, entersMedium: false, exitsMedium: true, alpha: alphaB)
         }
@@ -629,6 +650,10 @@ struct PrincipledBSDF {
         }
         cursor += pGlass
         if choice < cursor {
+            if nested && eta == 1 {
+                return PrincipledSample(kind: .transmit, direction: -view, weight: base * (glassWeight / pGlass),
+                                        pdf: 0, blurry: false, entersMedium: true, exitsMedium: false, alpha: 0)
+            }
             let h = useAniso
                 ? PrincipledMath.sampleGGXVNDFAniso(frame, view: view, ax: axB, ay: ayB, u1: u1, u2: u2)
                 : PrincipledMath.sampleGGXVNDF(frame, view: view, alpha: alphaB, u1: u1, u2: u2)
@@ -652,14 +677,15 @@ struct PrincipledBSDF {
             let l = h * (eta * vh - cosT) - view * eta
             let absNL = -dot(frame.z, l)
             guard absNL > 1e-5, dot(face, l) < 0 else { return .empty }
-            let g1 = PrincipledMath.ggxG1(nl: absNL, a2: aB2)
+            let g1 = glassMask(l, cosine: absNL)
             return PrincipledSample(kind: .transmit, direction: normalized(l),
                                     weight: base * (glassWeight * g1 / pGlass), pdf: 0,
                                     blurry: alphaB > 0.04, entersMedium: true, exitsMedium: false, alpha: alphaB)
         }
         cursor += pDiff
         if choice < cursor {
-            let l = frame.world(RayFrame.spherical(sqrtf(u1), (2 * Float.pi) * u2))
+            let angle = (2 * Float.pi) * u2
+            let l = guide?.sample(frame, u: u1, angle: angle) ?? frame.world(RayFrame.spherical(sqrtf(u1), angle))
             return reflectSample(l, blurry: true, alpha: 0.5)
         }
         if pSSS > 0 {

@@ -19,6 +19,7 @@ extension Catalog {
         "scale": "render scale 0.1...4, default 1", "exposure": "stops, default 0; not applied to linear EXR",
         "fps": "24, 25, 30 or 60, default 30", "shutter": "degrees, default 0; 144...360 at 24 fps, 150 at 25, 180 at 30, 360 at 60",
         "renderer": "metal (default), software, metalPath or cpuPath",
+        "transport": "standard (default) or offline for nested refraction, caustics and skin. Offline requires cpuPath",
         "samples": "path samples per pose \(RayRenderer.sampleRange), default 64", "bounces": "path bounces \(RayRenderer.bounceRange), default 3",
         "denoise": "denoise metalPath poses, default false",
         "clamp": Catalog.clampNote,

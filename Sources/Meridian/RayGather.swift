@@ -27,24 +27,32 @@ extension RayPass {
         guard response.pdf > 0 else { return .zero }
         let factor = response.factor * (occlusion / response.pdf)
         guard factor != .zero else { return .zero }
-        // Direct samples pass through glass, foam and water, so this ray does too.
+        // Match direct visibility. An offline path still needs a bounce to
+        // cross a solid interface, even when light is the next hit behind it.
         let origin = vertex.offset(toward: direction)
-        let hit = world.hit(origin: origin, direction: direction, minimum: 0, maximum: .infinity, asShadow: true)
+        let hit = world.hit(origin: origin, direction: direction, minimum: 0, maximum: .infinity,
+                            asShadow: true, transport: transport)
         if lights.hasAreaLights,
            let area = lights.intersectArea(origin: origin, direction: direction, minimum: 0,
                                            maximum: hit?.distance ?? .infinity, primary: false,
                                            previousPDF: response.pdf, receiverMask: vertex.lightMask) {
-            return factor * area.radiance
+            let light = factor * area.radiance
+            if let medium = vertex.medium { return light * medium.transmittance(area.distance) }
+            return light
         }
         guard let hit else {
             guard let sky = lights.environment else { return .zero }
             let weight = lights.environmentWeight(direction, previousPDF: response.pdf)
-            return factor * sky.lighting.radiance(direction) * weight
+            let light = factor * sky.lighting.radiance(direction) * weight
+            if let medium = vertex.medium { return light * medium.transmittance(.infinity) }
+            return light
         }
         guard lights.emitters != nil else { return .zero }
         let draw = world.draws[hit.draw]
         let emitted = draw.material.tracedEmission(hit, draw: draw, direction: direction, footprint: 0, primary: false)
-        return factor * lights.emission(emitted, hit: hit, view: -direction, previousPDF: response.pdf)
+        let light = factor * lights.emission(emitted, hit: hit, view: -direction, previousPDF: response.pdf)
+        if let medium = vertex.medium { return light * medium.transmittance(hit.distance) }
+        return light
     }
 }
 

@@ -198,6 +198,8 @@ extension SoftwareSurface {
 }
 
 struct RayBSDF {
+    let guide: CausticGuide?
+    let specularWater: Bool
     let character: CharacterLighting
     let frame: RayFrame
     let diffuse, f0, view: V3
@@ -205,14 +207,18 @@ struct RayBSDF {
     let principled: PrincipledBSDF?
     private let visibleScale: Float
 
-    init(_ surface: SoftwareSurface, view: V3, water: Bool, face: V3? = nil, frontFace: Bool = true) {
+    init(_ surface: SoftwareSurface, view: V3, water: Bool, face: V3? = nil, frontFace: Bool = true,
+         relativeIOR: Float? = nil, guide: CausticGuide? = nil) {
+        self.guide = guide
+        specularWater = water && relativeIOR != nil
         character = surface.character
         frame = RayFrame(surface.normal)
         self.view = view
         let base = V3(saturate(surface.base.x), saturate(surface.base.y), saturate(surface.base.z))
         let glass = character.kind == .glass
         if !water && !glass, let p = surface.principled, p.hasShadingLayers {
-            principled = PrincipledBSDF(surface, params: p, view: view, face: face ?? surface.normal, frontFace: frontFace)
+            principled = PrincipledBSDF(surface, params: p, view: view, face: face ?? surface.normal, frontFace: frontFace,
+                                        relativeIOR: relativeIOR, guide: guide)
         } else {
             principled = nil
         }
@@ -239,6 +245,9 @@ struct RayBSDF {
     func evaluate(_ light: V3, plate: Bool = false) -> (factor: V3, pdf: Float) {
         if let principled { return principled.evaluate(light) }
         let nl = dot(frame.z, light)
+        // The offline liquid branch already follows both specular directions.
+        // Only the diffuse sea foam needs a separate direct light connection.
+        if specularWater { return (diffuse * (max(0, nl) / Float.pi), 0) }
         guard nl > 0 else { return (character.response(.zero, base: diffuse, normal: frame.z, view: view,
                                                        light: light, roughness: alpha.squareRoot()), 0) }
         let h = normalized(view + light)
@@ -261,7 +270,8 @@ struct RayBSDF {
             let filmPDF = a2 * scale / (Float.pi * d * d)
             reflectionPDF += (filmPDF - reflectionPDF) * (film.weight * character.mask)
         }
-        let pdf = diffusePDF * (1 - specularProbability) + reflectionPDF * specularProbability
+        let diffuseDensity = guide?.density(light, cosinePDF: diffusePDF) ?? diffusePDF
+        let pdf = diffuseDensity * (1 - specularProbability) + reflectionPDF * specularProbability
         let factor = diffuse * (one - fresnel) * diffusePDF + fresnel * (specularPDF * masking)
         return (character.response(factor, base: diffuse, normal: frame.z, view: view,
                                    light: light, roughness: alpha.squareRoot()), pdf)
@@ -276,6 +286,7 @@ struct RayBSDF {
         let choice = rng.next()
         let angle = (2 * Float.pi) * rng.next()
         if choice >= specularProbability {
+            if let guide { return (guide.sample(frame, u: rng.next(), angle: angle), false) }
             return (frame.world(RayFrame.spherical(rng.next().squareRoot(), angle)), false)
         }
         // Split the specular interval between the two visible-normal
