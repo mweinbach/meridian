@@ -249,6 +249,13 @@ extension Editor {
         panel.accessoryView = accessory
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let name = sequenceName, source = game, exposure = exposure, shutter = selection.degrees
+        let grade = Compositor.activeGrade(item: nil, shot: nil, environment: source.environment.grade)
+        let view = DisplayTransform.selected(grade: grade)
+        guard view.isSDR else {
+            report(StudioError.message("Quick Export uses an SDR movie. Choose Render Queue for HDR or linear EXR."))
+            return
+        }
+        let assetRoot = root
         exportProgress = 0
         exportTask = Task {
             defer { exportProgress = nil; exportTask = nil }
@@ -256,7 +263,8 @@ extension Editor {
                 let settings = try RenderSettings(width: height * 16 / 9, height: height,
                                                   scale: renderer.metalFX ? 0.75 : 1, exposure: exposure)
                 try await AppleMovie.export(source, to: url, renderer: renderer, settings: settings,
-                                            ticks: sequence.duration, fps: fps, fpsDenominator: fpsDenominator, shutter: shutter) { tick, game in
+                                            ticks: sequence.duration, fps: fps, fpsDenominator: fpsDenominator, shutter: shutter,
+                                            transform: view, assetRoot: assetRoot) { tick, game in
                     if tick == 0 { try game.playCutscene(name) }
                     if tick.isMultiple(of: 12) { self.exportProgress = Double(tick) / Double(sequence.duration) }
                     return Input()

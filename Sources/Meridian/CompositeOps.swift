@@ -81,7 +81,6 @@ public struct MonotoneCurve: Equatable, Sendable {
 }
 
 enum CompositeOps {
-    private static let lumaWeights = V3(0.2126, 0.7152, 0.0722)
 
     static func parallelRows(height: Int, threads: Int? = nil, _ body: @Sendable (Range<Int>) -> Void) {
         guard height > 0 else { return }
@@ -114,8 +113,8 @@ enum CompositeOps {
         return t * t * (3 - 2 * t)
     }
 
-    @inline(__always) static func luminance(_ c: V3) -> Float {
-        lumaWeights.x * c.x + lumaWeights.y * c.y + lumaWeights.z * c.z
+    @inline(__always) static func luminance(_ c: V3, weights: V3 = SceneColorSpace.rec709.luma) -> Float {
+        weights.x * c.x + weights.y * c.y + weights.z * c.z
     }
 
     @inline(__always) static func blend(_ base: V3, _ effect: V3, mode: CompositeBlend) -> V3 {
@@ -243,7 +242,7 @@ enum CompositeOps {
     /// 1. Exposure and luminance-preserving white balance.
     static func applyExposure(_ g: ExposureGrade, src: [V3], width: Int, height: Int,
                               blend mode: CompositeBlend, opacity: Float, mask: [Float]?,
-                              threads: Int?) -> [V3] {
+                              threads: Int?, weights: V3 = SceneColorSpace.rec709.luma) -> [V3] {
         let stops = g.stops ?? 0
         let temp = g.temperature ?? 0
         let tint = g.tint ?? 0
@@ -258,7 +257,7 @@ enum CompositeOps {
             let wr: Float = exp2f(temp * 0.5)
             let wg: Float = exp2f(-tint * 0.35)
             let wb: Float = exp2f(-temp * 0.5)
-            let invLum: Float = 1 / (0.2126 * wr + 0.7152 * wg + 0.0722 * wb)
+            let invLum: Float = 1 / luminance(V3(wr, wg, wb), weights: weights)
             gain = V3(wr * invLum * evGain, wg * invLum * evGain, wb * invLum * evGain)
         }
         return applyPointwise(src: src, width: width, height: height, blend: mode, opacity: opacity, mask: mask, threads: threads) { c in
@@ -269,7 +268,7 @@ enum CompositeOps {
     /// 2. ASC CDL 1.2 (slope, offset, power, saturation).
     static func applyCDL(_ g: CDLGrade, src: [V3], width: Int, height: Int,
                          blend mode: CompositeBlend, opacity: Float, mask: [Float]?,
-                         threads: Int?) -> [V3] {
+                         threads: Int?, weights: V3 = SceneColorSpace.rec709.luma) -> [V3] {
         let slope = g.slope ?? V3(repeating: 1)
         let offset = g.offset ?? .zero
         let power = g.power ?? V3(repeating: 1)
@@ -290,7 +289,7 @@ enum CompositeOps {
                 if power.z != 1 { b = b > 0 ? powf(b, power.z) : 0 }
             }
             if hasSat {
-                let lum: Float = 0.2126 * r + 0.7152 * g + 0.0722 * b
+                let lum = luminance(V3(r, g, b), weights: weights)
                 r = max(0, lum + sat * (r - lum))
                 g = max(0, lum + sat * (g - lum))
                 b = max(0, lum + sat * (b - lum))
@@ -302,7 +301,7 @@ enum CompositeOps {
     /// 3. Pivot-invariant log/power contrast with smooth tonal bands.
     static func applyContrast(_ g: ContrastGrade, src: [V3], width: Int, height: Int,
                               blend mode: CompositeBlend, opacity: Float, mask: [Float]?,
-                              threads: Int?) -> [V3] {
+                              threads: Int?, weights: V3 = SceneColorSpace.rec709.luma) -> [V3] {
         let contrast = g.contrast ?? 1
         let pivot = g.pivot ?? 0.18
         let highlights = g.highlights ?? 0
@@ -329,7 +328,7 @@ enum CompositeOps {
                 }
             }
             if hasBands {
-                let lum: Float = 0.2126 * r + 0.7152 * g + 0.0722 * b
+                let lum = luminance(V3(r, g, b), weights: weights)
                 let t: Float = lum > 0 ? clamp01((log2f(lum * invPivot) + 5) * 0.1) : 0
                 let wBlack: Float = smoothstep(0.35, 0.0, t)
                 let wShadow: Float = smoothstep(0.0, 0.2, t) * smoothstep(0.55, 0.25, t)
@@ -568,7 +567,7 @@ enum CompositeOps {
     /// 9. Optical finishing: chromatic aberration, sharpen, vignette and deterministic grain.
     static func applyLens(_ g: LensGrade, src: [V3], width: Int, height: Int, frameIndex: Int,
                           blend mode: CompositeBlend, opacity: Float, mask: [Float]?,
-                          threads: Int?) -> [V3] {
+                          threads: Int?, weights: V3 = SceneColorSpace.rec709.luma) -> [V3] {
         let ca = g.chromaticAberration ?? 0
         let sharpen = g.sharpen ?? 0
         let vignette = g.vignette ?? 0
@@ -669,7 +668,7 @@ enum CompositeOps {
                                     let gy = Int64(floorf(Float(y) * invGrainSize))
                                     n = grainNoise(gx: gx, gy: gy, seed: frameSeed)
                                 }
-                                let lum: Float = max(0, luminance(c))
+                                let lum: Float = max(0, luminance(c, weights: weights))
                                 let amp: Float = grain * (0.04 + 0.22 * min(lum, 4).squareRoot())
                                 let delta: Float = n * amp
                                 c = V3(max(0, c.x + delta), max(0, c.y + delta), max(0, c.z + delta))

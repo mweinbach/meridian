@@ -43,6 +43,8 @@ public struct CompositeGraphPreview: Sendable {
         if lens { bytes += 8 * 2 }
         if !metalAvailable {
             backend = .cpu(reason: "Metal graph evaluation unavailable")
+        } else if (stack.workingSpace ?? .rec709) != .rec709 || nodes.contains(where: { $0.inputColor != nil || $0.ocio != nil }) {
+            backend = .cpu(reason: "Color-managed graph inputs use the CPU compositor")
         } else if stack.graph?.requiresCPUFootage == true {
             backend = .cpu(reason: "Plate tracking, roto and key nodes use the CPU compositor")
         } else if !floatFiltering, let node = nodes.first(where: { $0.kind == .image || $0.kind == .pass }) {

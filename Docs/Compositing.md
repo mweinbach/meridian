@@ -4,6 +4,40 @@ Meridian includes a portable, deterministic scene-linear HDR compositor and two 
 
 When no grade is set (or `enabled` is `false`) and `transform` is left at `filmic`, output bytes match prior versions bit for bit. All saved fields are optional and omitted when `nil`.
 
+## Managed colour and plates
+
+In Studio, open **Look & Grade** and choose **Working** on the scene, shot, clip or master. In Nodes, select an EXR image and set **Input** to the encoding of its actual RGB samples. Leave the viewport override at **Default** and Render at **Follow grade**. Save, then refresh Preview. For an EXR plate and rendered CG, a grade can be as small as
+
+```json
+{
+  "workingSpace": "acescg",
+  "transform": "agx",
+  "graph": {
+    "nodes": [
+      {"id":"cg", "kind":"stack"},
+      {"id":"sky", "kind":"image", "path":"Plates/sky.exr", "inputColor":"acescct"},
+      {"id":"mix", "kind":"blend", "input":"cg", "foreground":"sky", "opacity":0.25}
+    ],
+    "output":"mix"
+  }
+}
+```
+
+1. Renderer beauty, decoded video, edit mixing and interchange use **linear Rec.709 D65**. The EXR image node defaults to that encoding. Set an explicit input only for samples still in source encoding. Decode occurs once, **before** resampling. Swift decoders can use `HDRFrame.decoded(from:into:)` on full-range RGB. For the main EXR beauty, `compositeFrame` accepts `inputColor` alongside `input`. It leaves auxiliary channels unchanged and rejects input overrides on live CG.
+2. Input choices include `linearRec709`, `linearRec2020`, `linearP3D65`, `acescg`, `aces2065_1`, `acescct`, `acescc`, `logC3EI800` (AWG3), `sRGB`, `displayP3`, `rec709` (camera OETF), `gamma24`, `pq` and `hlg`. PQ maps 203 nits to scene 1, HLG maps 75% code to scene 1. Both expect normalized Rec.2020 RGB. Expand video range and reconstruct RGB upstream. A transfer inverse cannot undo a display look or recover clipped highlights.
+3. Beauty, plates and RGB passes enter the linear `rec709` (default), `acescg`, `rec2020` or `p3D65` working space. AP0 → AP1 shares ACES white. AP1 ↔ D65 includes Bradford adaptation. A stack, graph layers and blends operate there, including working-space luminance, creative LUT domains and saturation. Masks, depth, positions, normals and other data bypass colour conversion. Negative and above-white RGB survive matrix conversion. Individual looks and LUT domains can clip. ACEScg is a working space. Meridian's Filmic fit, AgX and HDR views do not implement the complete ACES output transform.
+4. A completed colour grade returns to linear Rec.709, so the next clip mix or master never inherits a baked view. An explicitly managed beauty EXR includes D65/Rec.709 `chromaticities`, `meridian:sceneSpace`, `meridian:workingSpace` and any pinned processor digests. Passes stay in their native units. Delivery exposure and display encoding apply once at the integer output. EXR omits both. The saved grade and the render dependency manifest identify the source plate, encoding and processor.
+
+Preview and delivery use the same view selection rule below. Viewport overrides last for the session only. On an SDR screen the PQ/HLG preview shows encoded signal values, unsuitable for judging absolute display luminance. For delivery use an HDR-capable 10-bit codec without HUD. Incompatible inherited HDR or linear views use Filmic for SDR delivery. Invalid explicit job views are rejected. Studio Quick Export uses the scene's SDR view. Use the render queue for a shot, an edit or HDR. SDR PNG carries sRGB for AgX or gamma 2.4 and Rec.709 chromaticities for Filmic Rec.709. Default Filmic PNG keeps the historical bytes. HDR movies use Rec.2020 with PQ or HLG. Mastering primaries describe the grading monitor separately.
+
+### Offline OpenColorIO import
+
+Bake **one input-to-scene-linear** processor from your own known OCIO config into an Iridas/Resolve 3D `.cube`. Keep the file inside the workspace. Use a domain covering all expected RGB codes, including any negative or over-range codes. Meridian supports a single 2–65³ table, red fastest, tetrahedral interpolation, `DOMAIN_MIN/MAX` or `LUT_3D_INPUT_RANGE`. Values outside the domain clamp to the nearest face. A finite grid approximates the original processor. Check reference patches from your config, especially near black.
+
+Select the plate and expand **Import OpenColorIO bake**. Enter the config name/version, the input and output names in that config and the actual **linear** output primaries. Import the cube to replace the built-in input decoder. The grade stores the workspace path, declarations and a canonical SHA-256 over the grid, domain and RGB samples. A missing or changed bake stops the active graph with a restore/reimport diagnostic. An inactive branch never opens the bake. Saved names document the user's bake, they cannot prove its source config.
+
+The portable evaluator needs no OCIO library or runtime config. It cannot open a live `.ocio` file, select a display, execute a shaper or infer a processor from metadata. A camera IDT must output scene-linear RGB. Keep display-referred LUTs out of scene-linear grading. `OCIOBake.importing` pins a cube in Swift. `inspectLUT` supplies its canonical `sha256` when authoring a graph in JSON. Provide the image's `ocio` object **instead of** `inputColor`, with fields `path`, `config`, `input`, `output`, `outputSpace` and `digest`. `gradeReport` includes the stored processor, capabilities and resolved signal.
+
 ## View transforms
 
 `DisplayTransform` converts exposed scene-linear Rec.709 radiance into an encoded signal:

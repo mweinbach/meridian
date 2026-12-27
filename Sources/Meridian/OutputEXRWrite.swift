@@ -138,6 +138,12 @@ enum EXRWriter {
         bytes.attribute("pixelAspectRatio", "float") { $0.little(Float(1).bitPattern) }
         bytes.attribute("screenWindowCenter", "v2f") { $0.little(UInt64(0)) }
         bytes.attribute("screenWindowWidth", "float") { $0.little(Float(1).bitPattern) }
+        if h.attributes["meridian:sceneSpace"] == InputColorSpace.linearRec709.rawValue,
+           h.attributes["chromaticities"] == nil {
+            bytes.attribute("chromaticities", "chromaticities") { data in
+                for value in MasteringPrimaries.rec709.chromaticities { data.little(Float(value).bitPattern) }
+            }
+        }
         if let tile = h.tiles {
             bytes.attribute("tiles", "tiledesc") {
                 $0.little(UInt32(tile.width))

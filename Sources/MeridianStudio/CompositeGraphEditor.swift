@@ -203,6 +203,12 @@ struct CompositeGraphEditor: View {
             Button(node.path ?? "Choose EXR…") {
                 if let path = chooseImage() { update(node) { $0.path = path } }
             }.lineLimit(1)
+            PlateColorInspector(editor: editor, node: node) { color, bake in
+                update(node) {
+                    $0.inputColor = color
+                    $0.ocio = bake
+                }
+            }.id(node.id)
         case .plate, .track, .roto, .key:
             if node.kind == .key {
                 socket("Foreground", node, \.foreground)

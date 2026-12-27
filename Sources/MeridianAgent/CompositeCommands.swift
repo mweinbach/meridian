@@ -24,6 +24,7 @@ extension Catalog {
         ]),
         "compositeFrame": Operation("Composite either the live scene or an existing multi-layer .exr file through an inline grade (or the active scene/shot grade) with a display transform and exposure. Writes png, beforePng and/or exr and returns scene-linear luminance statistics (min, mean, p99, max, clippedFraction).", [
             "input": "optional workspace/project-relative .exr file path; omit to render the live scene",
+            "inputColor": "encoding of EXR beauty RGB only, default linearRec709. Live CG and auxiliary data are never decoded.",
             "grade": "optional inline compositeStack object; omit to use the scene or active shot grade",
             "transform": "filmic | filmicRec709 | agx | agxPunchy | pq | hlg | linear; default active grade's transform, shot transform or agx",
             "exposure": "display exposure offset in EV, -24...24, default 0",
@@ -63,6 +64,7 @@ extension Catalog {
             shape = ["type": .string("object"), "additionalProperties": .bool(false), "properties": .object([
                 "enabled": .object(["type": .string("boolean")]),
                 "transform": .object(choices(DisplayTransform.allCases.map(\.rawValue))),
+                "workingSpace": .object(choices(SceneColorSpace.allCases.map(\.rawValue))),
                 "exposure": .object(number(-24, 24)),
                 "graph": .object([
                     "type": .string("object"), "additionalProperties": .bool(false),
@@ -84,6 +86,8 @@ extension Catalog {
                                     "track": .object(["type": .string("object")]),
                                     "roto": .object(["type": .string("object")]),
                                     "key": .object(["type": .string("object")]),
+                                    "inputColor": .object(choices(InputColorSpace.allCases.map(\.rawValue))),
+                                    "ocio": .object(["type": .string("object"), "description": .string(OCIOBake.capabilities)]),
                                     "pass": .object(choices(RenderPass.allCases.filter { $0 != .object }.map(\.rawValue))),
                                     "layer": .object(["type": .string("object")]),
                                     "mask": .object(["type": .string("object")]),
@@ -115,6 +119,7 @@ extension Catalog {
                 ])
             ])]
         case "transform": shape = choices(DisplayTransform.allCases.map(\.rawValue))
+        case "inputColor": shape = choices(InputColorSpace.allCases.map(\.rawValue))
         case "exposure": shape = number(-24, 24)
         case "frameIndex", "clip": shape = ["type": .string("integer")]
         case "edit": shape = ["type": .string("string")]
@@ -194,6 +199,10 @@ private struct GradeReportResult: Encodable {
     let effectiveSource: String
     let effectiveGrade: CompositeStack?
     let effectiveTransform: String
+    let workingSpace: String
+    let outputPrimaries: String
+    let outputTransfer: String
+    let ocioSupport: String
     let requiredPasses: [String]
     let availableTransforms: [String]
     let sdrTransforms: [String]
@@ -332,9 +341,13 @@ extension AgentSession {
     }
 
     private func validateLUTs(in stack: CompositeStack, includeDisabled: Bool) throws {
+        let processors = stack.graph?.nodes.compactMap(\.ocio) ?? []
         for path in stack.lutPaths(includeDisabled: includeDisabled) {
             do {
-                _ = try Compositor.loadLUT(path, root: root)
+                let lut = try Compositor.loadLUT(path, root: root)
+                for bake in processors where bake.path == path {
+                    _ = try bake.processor { _ in lut }
+                }
             } catch let error as CompositeError {
                 throw Fault(error.message)
             }
@@ -382,7 +395,7 @@ extension AgentSession {
             targetGrade = cut.grade
             effective = Compositor.activeEditGrade(item: nil, edit: cut.grade)
             source = effective == nil ? "none" : "master"
-            effectiveTransform = effective?.transform ?? (cut.grade == nil ? sceneGrade?.transform : nil) ?? .filmic
+            effectiveTransform = .selectedForEdit(master: cut.grade, scene: sceneGrade)
         } else {
             let clip = scope.clip.flatMap { index in scope.edit.flatMap { game.edits[$0]?.clips[index] } }
             let sequence = clip?.sequence ?? scope.sequence
@@ -392,7 +405,7 @@ extension AgentSession {
             if let clip { targetGrade = clip.grade } else if let shot { targetGrade = shot.grade } else { targetGrade = sceneGrade }
             effective = Compositor.activeClipGrade(item: nil, clip: clip?.grade, shot: shot?.grade, environment: sceneGrade)
             source = effective == nil ? "none" : (clip?.grade != nil ? "clip" : (shot?.grade != nil ? "shot" : "scene"))
-            effectiveTransform = shot?.transform ?? effective?.transform ?? .filmic
+            effectiveTransform = .selected(shot: shot?.transform, grade: effective)
         }
         return GradeReportResult(
             scope: scope.name, edit: scope.edit, clip: scope.clip,
@@ -402,6 +415,10 @@ extension AgentSession {
             effectiveSource: source,
             effectiveGrade: effective,
             effectiveTransform: effectiveTransform.rawValue,
+            workingSpace: (effective?.workingSpace ?? .rec709).rawValue,
+            outputPrimaries: effectiveTransform.signal.primaries.rawValue,
+            outputTransfer: effectiveTransform.signal.transfer.rawValue,
+            ocioSupport: OCIOBake.capabilities,
             requiredPasses: (effective?.requiredPasses ?? []).sorted().map(\.rawValue),
             availableTransforms: DisplayTransform.allCases.map(\.rawValue),
             sdrTransforms: DisplayTransform.allCases.filter(\.isSDR).map(\.rawValue),
@@ -446,6 +463,12 @@ extension AgentSession {
             inlineGrade = nil
         }
 
+        let inputColor: InputColorSpace
+        if let raw = try a.optionalString("inputColor") {
+            guard inputPath != nil else { throw Fault("inputColor needs an input EXR. Live beauty is already linear Rec.709.") }
+            guard let parsed = InputColorSpace(rawValue: raw) else { throw Fault("Unknown inputColor '\(raw)'") }
+            inputColor = parsed
+        } else { inputColor = .linearRec709 }
         let explicitTransform: DisplayTransform?
         if let rawTransform = try a.optionalString("transform") {
             guard let parsed = DisplayTransform(rawValue: rawTransform) else {
@@ -488,7 +511,7 @@ extension AgentSession {
             let extracted: (frame: HDRFrame, passes: PassFrame)
             do { extracted = try layers.extractCompositeInputs() }
             catch let error as CompositeError { throw Fault(error.message) }
-            sourceFrame = extracted.frame
+            sourceFrame = extracted.frame.decoded(from: inputColor)
             sourcePasses = extracted.passes
             sourceLayers = layers
             chosenGrade = inlineGrade ?? Compositor.activeGrade(item: nil, shot: game.currentShot?.grade, environment: game.currentEnvironment.grade)
@@ -533,7 +556,8 @@ extension AgentSession {
             sourceLabel = "live"
         }
 
-        let transform = explicitTransform ?? (chosenGrade?.isEnabled == true ? chosenGrade?.transform : nil) ?? shotTransform ?? .agx
+        let transform = DisplayTransform.selected(override: explicitTransform, shot: shotTransform, grade: chosenGrade,
+                                                  jobGrade: inlineGrade != nil, fallback: .agx)
         if (pngURL != nil || beforePngURL != nil) && !transform.isSDR {
             throw Fault("png and beforePng require an SDR transform (filmic, filmicRec709, agx or agxPunchy), found \(transform.rawValue)")
         }
@@ -563,6 +587,7 @@ extension AgentSession {
         if let exrURL {
             var layers = sourceLayers ?? ImageLayers(width: graded.width, height: graded.height)
             layers.set(rgb: nil, graded.pixels)
+            layers.markLinearBeauty(grade: chosenGrade, input: a.fields["inputColor"] == nil ? nil : inputColor)
             if sourceLayers == nil, let sourcePasses { sourcePasses.write(into: &layers) }
             try layers.writeEXR(to: exrURL, compression: .preferred)
         }

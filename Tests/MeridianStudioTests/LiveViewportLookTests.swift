@@ -5,6 +5,38 @@ import Meridian
 @testable import MeridianStudio
 
 final class LiveViewportLookTests: XCTestCase {
+    @MainActor func testManagedViewFollowsShotAndSceneThroughStudioRenderDraft() throws {
+        var draft = RenderDraft(sequence: "Intro", folder: URL(fileURLWithPath: "/tmp/out"))
+        draft.output = .png
+        var env = SceneEnvironment()
+        env.grade = CompositeStack(transform: .filmicRec709, workingSpace: .acescg)
+        let live = ViewportRenderSettings()
+        XCTAssertNil(draft.item().transform)
+        var shot = Shot(name: "hero", start: 0, end: 60)
+        for selected in DisplayTransform.allCases where selected.isSDR {
+            shot.transform = selected
+            let viewport = live.resolvedPresentation(shot: shot, environment: env)
+            let render = try draft.item().plan().transform(for: shot, environment: env)
+            XCTAssertEqual(viewport.grade?.workingSpace, .acescg)
+            XCTAssertEqual(viewport.transform, render)
+            XCTAssertEqual(render, selected)
+        }
+        shot.transform = nil
+        XCTAssertEqual(try draft.item().plan().transform(for: shot, environment: env), .filmicRec709)
+        draft.transform = .agx
+        XCTAssertEqual(try draft.item().plan().transform(for: shot, environment: env), .agx)
+        XCTAssertEqual(live.resolvedPresentation(shot: shot, environment: env).transform, .filmicRec709)
+        XCTAssertEqual(CompositorOperations.editTransform(master: .init(transform: .hlg), scene: env.grade), .hlg)
+        let editor = try Editor(url: nil, audioEnabled: false)
+        try editor.newScene(.blank)
+        CompositorOperations.mutate(for: .scene, in: editor, label: "Choose ACEScg") { $0.workingSpace = .acescg }
+        XCTAssertEqual(editor.game.environment.grade?.workingSpace, .acescg)
+        editor.undo()
+        XCTAssertNil(editor.game.environment.grade?.workingSpace)
+        editor.redo()
+        XCTAssertEqual(editor.game.environment.grade?.workingSpace, .acescg)
+    }
+
     @MainActor func testResolvedPresentationPrecedence() throws {
         var settings = ViewportRenderSettings()
         var env = SceneEnvironment()

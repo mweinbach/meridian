@@ -309,7 +309,7 @@ public enum RenderTimed {
                                                     passes: data, frameIndex: plan.firstFrame + frame, assetRoot: lutRoot)
             let savedPasses = activeGrade == nil ? data : data?.keeping(plan.passes)
             try store.write(frame) { url in
-                try RenderSequence.write(graded, passes: savedPasses, frame: frame, plan: plan, url: url, look: look)
+                try RenderSequence.write(graded, passes: savedPasses, frame: frame, plan: plan, url: url, look: look, grade: activeGrade)
             }
             written += 1
             let seconds = (clock.now - started).seconds

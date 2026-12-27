@@ -176,7 +176,8 @@ public enum RenderEdit {
             if edit.overlays?.isEmpty == false {
                 out = EditOverlayRenderer.apply(edit.overlays, at: overlayTick, to: out, texture: game.texture)
             }
-            try RenderSequence.write(out, passes: passes, frame: frame, plan: plan, url: url)
+            let master = Compositor.activeEditGrade(item: plan.item.grade, edit: edit.grade)
+            try RenderSequence.write(out, passes: passes, frame: frame, plan: plan, url: url, grade: master)
         case .png:
             var rgb = transform.rgb8(image, settings: settings)
             if edit.overlays?.isEmpty == false {
@@ -184,7 +185,7 @@ public enum RenderEdit {
                                           width: settings.width, height: settings.height,
                                           transform: transform, texture: game.texture)
             }
-            let data = HDRFrame.png(width: settings.width, height: settings.height, rgb: rgb, compress: true)
+            let data = transform.png(width: settings.width, height: settings.height, rgb: rgb, compress: true)
             try data.write(to: url(plan.path(frame: frame)), options: .atomic)
             try RenderSequence.writePassFiles(passes, frame: frame, plan: plan, url: url)
         case .movie: throw RenderJobError("movies are not frame sequences")
@@ -264,7 +265,7 @@ public enum RenderEdit {
                             try writeFrame(graded, passes: data, frame: frame, overlayTick: window.first, edit: player.edit,
                                            game: game, plan: plan, url: url, transform: transform)
                         } else {
-                            try RenderSequence.write(graded, passes: data, frame: frame, plan: plan, url: url)
+                            try RenderSequence.write(graded, passes: data, frame: frame, plan: plan, url: url, grade: masterGrade)
                         }
                     }
                     written += 1
@@ -300,11 +301,7 @@ extension RenderJobPlan {
     /// Display transform for an edit: explicit job transform > job/edit master grade transform > scene grade transform > default.
     public func transform(forEdit edit: Edit?, environment: SceneEnvironment? = nil) -> DisplayTransform {
         guard defaultTransform, format != .exr else { return transform }
-        let master = Compositor.activeEditGrade(item: item.grade, edit: edit?.grade)
-        let preferred = master?.transform ?? (item.grade == nil && edit?.grade == nil ? environment?.grade?.transform : nil)
-        guard let preferred else { return transform }
-        if format == .png { return preferred.isSDR ? preferred : .filmic }
-        return !preferred.isHDR || codec.supportsHDR ? preferred : transform
+        return deliveryView(.selectedForEdit(master: item.grade ?? edit?.grade, scene: environment?.grade))
     }
 }
 
@@ -345,8 +342,9 @@ public enum RenderContactSheet {
         let width = columns * cell.0 + (columns + 1) * gap, height = rows * cell.1 + (rows + 1) * gap
         guard RenderSettings.validSize(width, height) else { throw RenderJobError("\(plan.name): the sheet would be \(width)×\(height); use a smaller width and height") }
         var sheet = [UInt8](repeating: 24, count: width * height * 3)
+        let view = plan.transform(forEdit: player.edit, environment: game.currentEnvironment)
         for (i, still) in stills.enumerated() {
-            let rgb = plan.transform.rgb8(still, settings: plan.settings)
+            let rgb = view.rgb8(still, settings: plan.settings)
             let x0 = gap + (i % columns) * (cell.0 + gap), y0 = gap + (i / columns) * (cell.1 + gap)
             for y in 0..<cell.1 {
                 let row = ((y0 + y) * width + x0) * 3
@@ -354,7 +352,7 @@ public enum RenderContactSheet {
             }
         }
         try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try HDRFrame.png(width: width, height: height, rgb: sheet, compress: true).write(to: target, options: .atomic)
+        try view.png(width: width, height: height, rgb: sheet, compress: true).write(to: target, options: .atomic)
         return RenderItemReport(name: plan.name, output: plan.output, renderer: renderer.name, width: width, height: height,
                                 fps: plan.fps, fpsDenominator: plan.item.fpsDenominator,
                                 ticks: player.duration, frames: 1, written: 1, skipped: 0, renderedPoses: stills.count,

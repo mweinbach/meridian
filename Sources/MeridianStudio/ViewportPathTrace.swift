@@ -34,7 +34,7 @@ struct ViewportRenderSettings: Equatable, Sendable {
     /// Optional minimum samples per pixel (`1...samples`) when `noiseThreshold` is set.
     var minSamples: Int? = nil
 
-    static let liveTransforms: [DisplayTransform] = [.filmic, .agx, .agxPunchy]
+    static let liveTransforms = DisplayTransform.allCases.filter { $0 != .linear }
 
     /// Returns a copy with all fields clamped to valid bounds.
     /// Non-positive, `NaN`, or infinite `clamp` values normalize to `nil` (off).
@@ -73,17 +73,8 @@ struct ViewportRenderSettings: Equatable, Sendable {
     func resolvedPresentation(shot: Shot?, environment: SceneEnvironment) -> (transform: DisplayTransform, grade: CompositeStack?) {
         let active = Compositor.activeGrade(item: nil, shot: shot?.grade, environment: environment.grade)
         let grade = liveGrade ? active : nil
-        let transform: DisplayTransform
-        if let override = viewTransform {
-            transform = override
-        } else if let shotTransform = shot?.transform {
-            transform = shotTransform
-        } else if liveGrade, let gradeTransform = active?.transform {
-            transform = gradeTransform
-        } else {
-            transform = .filmic
-        }
-        return (transform, grade)
+        let view = DisplayTransform.selected(override: viewTransform, shot: shot?.transform, grade: grade)
+        return (view.preview, grade)
     }
 
     /// Parses a user-entered clamp field. Blank text clears the clamp (`nil`).

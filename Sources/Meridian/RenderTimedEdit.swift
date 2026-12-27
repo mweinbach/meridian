@@ -281,7 +281,8 @@ extension RenderEdit {
                     try writeFrame(made.image, passes: made.passes, frame: frame, overlayTick: overlayTick, edit: edit.edit,
                                    game: game, plan: plan, url: url, transform: transform)
                 } else {
-                    try RenderSequence.write(made.image, passes: made.passes, frame: frame, plan: plan, url: url)
+                    let master = Compositor.activeEditGrade(item: plan.item.grade, edit: edit.edit.grade)
+                    try RenderSequence.write(made.image, passes: made.passes, frame: frame, plan: plan, url: url, grade: master)
                 }
             }
             written += 1
