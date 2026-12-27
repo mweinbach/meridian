@@ -420,6 +420,11 @@ struct Catalog: Encodable {
             "name": "entity ID", "parent": "parent ID or null to detach"
         ]),
         "remove": Operation("Delete a subtree after clearing any mission, joint and cutscene references.", required: ["name"], ["name": "entity ID"]),
+        "setHUD": Operation("Replace the game overlay atomically. Read it back with inspect /hud. Null restores the built-in HUD.", required: ["layout"], [
+            "layout": "null or {margin:24,scale:1,widgets:[{id,kind,size:[w,h],anchor,offset:[x,y],visibility,color:[r,g,b,a],text,binding,texture,choices:[{title,action}]}]}. Required widget fields id, kind and size. Kinds panel, label, image (registered texture), progress, prompt and menu (1...8 choices)."
+        ]),
+        "hudInput": Operation("Send one navigation edge to the visible menu. Returns its focused zero-based choice, or null when closed. Does not advance the simulation.",
+                              required: ["command"], ["command": "previous | next | accept | cancel | toggle"]),
         "mission": Operation("Replace the mission and reset progress. Returns missionStatus, or null when cleared.", required: ["steps"], [
             "title": "nonblank mission name, up to \(Mission.maximumTitleLength) characters; required for nonempty steps",
             "steps": "ordered array of up to \(Mission.maximumSteps) missionStep objects; [] clears the mission"

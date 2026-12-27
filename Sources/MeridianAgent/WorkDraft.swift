@@ -81,7 +81,7 @@ extension AgentSession {
             "removePoseBake", "poseTake", "editPoseStrip", "setConstraintInverse", "switchSpace", "setDriver", "removeDriver",
             "propHandoff", "removePropHandoff",
             "controlRig", "controlKey", "removeControlKey",
-            "setCollection", "removeCollection",
+            "setCollection", "removeCollection", "setHUD",
             "shapeRename", "shapeRemove", "shapeDependencies", "shapeModifiers", "geometryEdit", "geometryInfo",
             "sketchEdit", "sketchInfo",
             "bodyJoint", "coupling", "ragdoll",

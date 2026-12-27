@@ -689,6 +689,8 @@ public final class MCPServer {
             return schema(Catalog.questItems, name: "questItems")
         case _ where operation == "questItems":
             shape = ["type": .string("object"), "additionalProperties": .object(number(1, 999, integer: true))]
+        case "layout" where operation == "setHUD": shape = hudSchema
+        case "command" where operation == "hudInput": shape = choices(HUDInput.allCases.map(\.rawValue))
         case "steps": shape = ["type": .string("array"), "items": schema(Catalog.step, name: "missionStep"),
                               "maxItems": .integer(Mission.maximumSteps)]
         default: shape["type"] = .string("string")

@@ -488,17 +488,35 @@ private struct Options {
     var turn: ((V2) -> Void)?
     var zoom: ((Float) -> Bool)?
     var action: ((Key) -> Void)?
+    var hudKey: ((NSEvent) -> Bool)?
+    var hudPointer: ((V2, Bool) -> Bool)?
+    var modal: (() -> Bool)?
+    private var hudDrag = false
+
+    private func routePointer(_ event: NSEvent, press: Bool) -> Bool {
+        let p = convert(event.locationInWindow, from: nil)
+        return hudPointer?(V2(Float(p.x), Float(isFlipped ? p.y : bounds.height - p.y)), press) == true
+    }
+
+    override func mouseDown(with event: NSEvent) { hudDrag = routePointer(event, press: true) }
+
+    override func mouseMoved(with event: NSEvent) {
+        if modal?() == true { _ = routePointer(event, press: false) }
+    }
 
     override func mouseDragged(with event: NSEvent) {
+        guard !hudDrag, modal?() != true else { return }
         turn?(V2(Float(event.deltaX), -Float(event.deltaY)) * 0.003)
     }
     override func scrollWheel(with event: NSEvent) {
+        guard modal?() != true else { return }
         let delta = -Float(event.scrollingDeltaY) * (event.hasPreciseScrollingDeltas ? 0.003 : 0.06)
         if zoom?(delta) != true { super.scrollWheel(with: event) }
     }
     override var acceptsFirstResponder: Bool { true }
 
     override func keyDown(with event: NSEvent) {
+        if hudKey?(event) == true { releaseKeys(); return }
         guard let key = Key(rawValue: event.keyCode) else { return }
         if key == .escape || (key == .q && event.modifierFlags.contains(.command)) {
             NSApp.terminate(nil)
@@ -516,6 +534,7 @@ private struct Options {
     }
 
     override func keyUp(with event: NSEvent) {
+        _ = hudKey?(event)
         if let key = Key(rawValue: event.keyCode) { held.remove(key) }
     }
 
@@ -668,6 +687,20 @@ private struct Options {
         overlay.frame = view.bounds
         overlay.autoresizingMask = [.width, .height]
         view.addSubview(overlay)
+        view.addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeInKeyWindow, .inVisibleRect, .mouseMoved],
+                                           owner: view, userInfo: nil))
+        view.modal = { [weak self] in self?.game.hudCapturesInput == true }
+        view.hudKey = { [weak self] event in
+            guard let self, self.pausedScene == nil, self.overlay.handleHUDKey(event, game: self.game) else { return false }
+            self.pad.showsPrompts = false
+            self.overlay.isHidden = false
+            return true
+        }
+        view.hudPointer = { [weak self] point, press in
+            guard let self, self.pausedScene == nil, !self.overlay.isHidden else { return false }
+            self.pad.showsPrompts = false
+            return self.game.handleHUDPointer(at: point, in: self.overlay.hudViewport, press: press)
+        }
         if !options.mute {
             do { sound = try AppleSound() }
             catch { report("Audio unavailable: \(error)") }
@@ -808,6 +841,11 @@ private struct Options {
             guard let settings else { return }
             let now = CACurrentMediaTime()
             if pausedScene == nil, let previous {
+                if game.hudCapturesInput {
+                    self.view.releaseKeys()
+                    overlay.isHidden = false
+                    if inspection != nil { endInspection() }
+                }
                 var input = self.view.input(game)
                 if window.isKeyWindow && !options.smoke {
                     let previousButtons = pad.state.buttons
