@@ -15,6 +15,7 @@ extension Editor {
         var item = Entity(id: name("Camera"), position: view.position)
         item.yaw = view.yaw
         item.pitch = view.pitch == 0 ? nil : view.pitch
+        item.roll = view.roll
         item.camera = view.orthographicHeight.map { CameraRig(orthographicHeight: $0) } ?? CameraRig(focalLength: 35)
         edit("Add \(item.id)") { game in
             try game.upsert(item)
@@ -58,12 +59,15 @@ extension Editor {
             return false
         }
         guard shots.lockToView else { return false }
+        let take = shots.camera == nil ? stagedGame()?.currentShot : nil
+        let view = take?.untrimmedPose(view) ?? view
         if let id = steeredCamera { fly(id, to: view); return true }
         guard posing, timeline.lookThrough else { return false }
         flyGesture {
             var values: [(target: AnimationTarget, path: String, value: [Double])] = [
                 (.camera, "position", [view.position.x, view.position.y, view.position.z]),
-                (.camera, "yaw", [Double(view.yaw)]), (.camera, "pitch", [Double(view.pitch)])
+                (.camera, "yaw", [Double(view.yaw)]), (.camera, "pitch", [Double(view.pitch)]),
+                (.camera, "roll", [Double(view.roll ?? 0)])
             ]
             if let height = view.orthographicHeight { values.append((.camera, "orthographicHeight", [Double(height)])) }
             keyValues(values, label: "Fly camera")
@@ -76,7 +80,7 @@ extension Editor {
         let source = stagedGame() ?? game
         let parent = item.parent.flatMap { source.presentedEntity($0) }
         let placed: Entity
-        do { placed = try game.placingCamera(id, at: view, parent: parent) } catch { report(error); return }
+        do { placed = try source.placingCamera(id, at: view, parent: parent) } catch { report(error); return }
         flyGesture {
             let old = game.camera.orthographicHeight
             place(item, as: placed)
@@ -160,7 +164,7 @@ extension Editor {
             var framed = try source.framing(ids, fill: fill, from: eye, aspect: shots.guides.aspect)
             framed.roll = eye.roll
             let parent = item.parent.flatMap { source.presentedEntity($0) }
-            let placed = try game.placingCamera(id, at: framed, parent: parent)
+            let placed = try source.placingCamera(id, at: framed, parent: parent)
             finishGesture()
             beginGesture()
             place(item, as: placed)

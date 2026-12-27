@@ -19,6 +19,44 @@ final class CutsceneReachTests: XCTestCase {
                    keys: [ReachKey(tick: 0, weight: 1)])
     }
 
+    func testRailUnderAnimatedHandBakesAgainstEachJointPose() throws {
+        let game = try scene()
+        var eye = Entity(id: "hand camera", position: D3(0.25, 1.2, 3), parent: "hero")
+        eye.joint = hand
+        eye.camera = CameraRig(focalLength: 32, fStop: 2.8)
+        eye.roll = 0.25
+        try game.upsert(eye)
+        var take = Cutscene(duration: 90, cameras: [camera], clips: ["hero": [AnimationKey(tick: 0, clip: "Wave")]])
+        take.shots = [Shot(name: "mounted", start: 0, end: 90, camera: eye.id)]
+        try game.setCutscene(take, named: "take")
+        let unbaked = try game.fork()
+        let first = try game.posed(sequence: "take", at: 0).viewCamera
+        let wrist = try XCTUnwrap(try game.posed(sequence: "take", at: 0).jointPosition(hand, on: "hero"))
+        let later = try XCTUnwrap(try game.posed(sequence: "take", at: 35).jointPosition(hand, on: "hero"))
+        XCTAssertGreaterThan((later - wrist).norm, 1e-4)
+        var rail = CameraMove(kind: .rail, from: 0, to: 60)
+        rail.easing = .linear
+        rail.step = 1
+        rail.rail = [1.0, 2.0, 3.0].map { first.position + D3($0, 0, 0) }
+        try game.applyCameraMove(rail, in: "take")
+        for tick in [0, 17, 35, 60] {
+            let source = try game.posed(sequence: "take", at: tick)
+            let expected = first.position + D3(Double(tick) / 20, 0, 0)
+            XCTAssertLessThan((source.viewCamera.position - expected).norm, 1e-4)
+            var desired = Camera(position: expected, yaw: -0.4, pitch: 0.15)
+            desired.roll = 0.32
+            // Use the original take for the inverse round trip. Position tracks
+            // in the baked take would override the stored transform on pose.
+            let mount = try unbaked.posed(sequence: "take", at: tick)
+            let stored = try mount.placingCamera(eye.id, at: desired)
+            XCTAssertEqual(stored.joint, hand)
+            let world = try XCTUnwrap(stored.resolved(in: mount.entities, models: mount.assets.models, clock: mount.poseClock))
+            XCTAssertLessThan((world.position - expected).norm, 1e-4)
+            XCTAssertLessThan((Basis(world).y - D3(desired.up)).norm, 1e-4)
+        }
+        XCTAssertEqual(game.entities[eye.id], eye)
+    }
+
     func testSmoothWorldReachKeepsSkinAttachmentAndJointTogetherAcrossSeekAndSave() throws {
         let game = try scene(), origin = D3(50_000_000, 2, -60_000_000)
         try game.upsert(Entity(id: "pivot", position: origin, scale: V3(1.3, 0.9, 1.1), yaw: 0.8))

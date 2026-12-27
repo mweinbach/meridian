@@ -169,7 +169,7 @@ extension Game {
         let box = bounds(of: [id], scene: scene(indirect: false, from: eye))
         let centre = box.map { ($0.low + $0.high) * 0.5 } ?? presentedEntity(id)!.position
         let distance = max(0.01, ((centre - eye.position) * D3(eye.forward)).sum())
-        let gate = Double(eye.lens?.sensorHeightMM ?? 24)
+        let gate = Double(eye.gateHeightMM)
         let f = gate / (2 * tan(Double(eye.fovY) / 2)), limit = acceptableMM ?? gate / 800
         guard !eye.isOrthographic, let lens = eye.lens else {
             return FocusReport(subject: id, distance: distance, focusDistance: nil, focalLengthMM: f, circleOfConfusionMM: 0,

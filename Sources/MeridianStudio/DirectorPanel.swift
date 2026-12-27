@@ -53,6 +53,10 @@ struct DirectorPanel: View {
                             }
                         }
                         CameraTrackPanel(editor: editor, shot: shot)
+                        if editor.cameraEntity == nil {
+                            CameraMovePanel(editor: editor, camera: editor.moveCamera ?? "")
+                        }
+                        CameraCalibrationPanel(editor: editor)
                         CuePanel(editor: editor, shot: shot).id(editor.sequenceName)
                         ActorTrackPanel(editor: editor, shot: shot)
                         ClipTrackPanel(editor: editor, shot: shot).id(editor.entity?.id)
@@ -94,6 +98,11 @@ private struct CameraTrackPanel: View {
             }
             ForEach(shot.cameras.indices, id: \.self) { i in
                 let key = shot.cameras[i]
+                if key.anchor != nil {
+                    vector("Mount offset · m", key.position) { axis, value in
+                        editor.updateSequence { $0.cameras[i].position[axis] = value }
+                    }
+                }
                 HStack(spacing: 4) {
                     Button { editor.focusViewport(); editor.sequenceTick = key.tick } label: {
                         HStack(spacing: 6) {
@@ -114,10 +123,22 @@ private struct CameraTrackPanel: View {
             }
             if let i = current {
                 let key = shot.cameras[i]
+                number("Roll · °", Double(key.roll ?? 0) * 180 / .pi) { value in
+                    editor.updateSequence { $0.cameras[i].roll = value == 0 ? nil : Float(value * .pi / 180) }
+                }
                 choice("Aim at", value: key.target, options: editor.game.entities.keys.sorted()) { target in
                     editor.updateSequence {
                         $0.cameras[i].target = target
                         if target == nil { $0.cameras[i].aimOffset = nil }
+                    }
+                }
+                if key.target != nil {
+                    vector("Aim offset · m", key.aimOffset ?? .zero) { axis, value in
+                        editor.updateSequence { timeline in
+                            var offset = timeline.cameras[i].aimOffset ?? .zero
+                            offset[axis] = value
+                            timeline.cameras[i].aimOffset = offset == .zero ? nil : offset
+                        }
                     }
                 }
                 Toggle("Orthographic", isOn: Binding(get: { key.orthographicHeight != nil }, set: { on in

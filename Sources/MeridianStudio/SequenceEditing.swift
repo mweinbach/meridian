@@ -131,7 +131,8 @@ extension Editor {
     private func cameraKey(at tick: Int) -> CameraKey {
         let c = game.camera
         return CameraKey(tick: tick, position: c.position, yaw: c.yaw, pitch: c.pitch,
-                         fovY: c.fovY, interpolation: .smooth, lens: c.lens, orthographicHeight: c.orthographicHeight)
+                         fovY: c.fovY, roll: c.roll, interpolation: .smooth, lens: c.lens,
+                         orthographicHeight: c.orthographicHeight, pinholeSensorHeightMM: c.pinholeSensorHeightMM)
     }
 
     func captureCamera() {

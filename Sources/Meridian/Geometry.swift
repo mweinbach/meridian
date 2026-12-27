@@ -33,6 +33,8 @@ public struct Camera: Codable, Sendable, Equatable {
     /// Vertical span in world metres. Nil keeps the perspective projection.
     public var orthographicHeight: Float?
     public var lens: CameraLens?
+    /// Physical gate for a pinhole view. Does not enable aperture blur.
+    public var pinholeSensorHeightMM: Float?
     /// Turn about the view axis in radians, counter-clockwise as seen by the
     /// camera. Nil is level; camera entities and imported views set it.
     public var roll: Float?
@@ -53,6 +55,7 @@ public struct Camera: Codable, Sendable, Equatable {
     public var isValid: Bool {
         position.inWorld && yaw.isFinite && abs(pitch) <= .pi / 2 && (0.01...3.13).contains(fovY)
             && Self.heightRange.contains(orthographicHeight ?? 1)
+            && (1...70).contains(pinholeSensorHeightMM ?? 24)
             && near >= 0.0001 && near < far && far <= 1e9 && lens?.isValid != false && (roll ?? 0).isFinite
     }
 

@@ -14,6 +14,7 @@ extension Catalog {
                                 required: ["name", "start", "end"], [
         "name": "unique shot name without /", "start": "first tick", "end": "tick after the last, at most the duration",
         "camera": "camera entity to look through; omit for the sequence's camera keys and tracks",
+        "cameraOffset": "[right,up,back] meters in the animated camera's frame", "rollOffset": "additional bank in radians for this shot",
         "environment": "environment preset applied during the shot", "exposure": "display exposure in stops, -24...24",
         "transform": "display transform for the shot's renders: filmic, filmicRec709, agx, agxPunchy, pq or hlg",
         "lens": "lens override", "shadowRadius": "sun shadow half width in meters 0.1...1000",
@@ -74,12 +75,14 @@ extension Catalog {
         "audioTracks": "optional array of up to \(EditAudioClip.maximumCount) editAudioClip objects"
     ])
     private static let move: [String: String] = [
-        "sequence": "sequence to key", "kind": "dolly | crane | orbit | lookAt | follow | shake | focusPull",
+        "sequence": "sequence to key", "kind": "dolly | crane | rail | orbit | lookAt | follow | shake | focusPull | bank",
         "from": "first keyed tick", "to": "last keyed tick, at most the duration",
-        "camera": "root camera entity; default the shot's camera at from, else the sequence camera",
+        "camera": "camera entity, including animated joint mounts; default the shot's camera at from, else the sequence camera",
+        "rail": "three [x,y,z] world points in meters: two handles and the end of a cubic starting at the eye",
+        "rollAmplitude": "optional peak bank for shake, 0...45 degrees",
         "target": "entity to orbit, aim at, follow or focus on", "offset": "[x,y,z] meters added to the target",
         "distance": "dolly meters along the view; negative pulls back", "height": "crane meters up",
-        "degrees": "orbit angle, counter-clockwise from above", "damping": "follow or aim lag in seconds, 0...10",
+        "degrees": "bank around the optical axis or orbit counter-clockwise from above", "damping": "follow or aim lag in seconds, 0...10",
         "amplitude": "shake peak degrees 0...45", "frequency": "shake roughness 0.05...30 Hz, default 2",
         "seed": "shake seed, default 1", "step": "ticks between keys 1...60", "easing": "smooth (default) | linear"
     ]
@@ -89,13 +92,22 @@ extension Catalog {
         ]),
         "cameraMove": Operation("Key a camera move into the sequence's property tracks, replacing keys of the same paths between from and to.",
                                 required: ["sequence", "kind", "from", "to"], move),
+        "solveCamera": Operation("Fit a centred perspective camera to an undistorted plate. Returns optics and per-match, RMS and maximum errors in pixels.",
+                                 required: ["width", "height", "world", "pixels"], [
+            "width": "plate width in square pixels", "height": "plate height in square pixels",
+            "world": "6...4096 world [x,y,z] landmarks in metres, not coplanar",
+            "pixels": "corresponding [x,y] pixels from the upper left in the same order",
+            "sequence": "active camera at this sequence tick, required to apply", "tick": "60 Hz sequence tick, default 0",
+            "apply": "key the solve on the active rig or director camera, default false",
+            "maximumError": "worst acceptable reprojection error when applying, in pixels, default 2"
+        ]),
         "frameShot": Operation("Place a camera so entities fill a fraction of the frame from a direction, aimed and focused on them.",
                                required: ["entities"], [
             "entities": "entity IDs to frame", "fill": "fraction of the narrower frame axis, 0.01...1, default 0.6",
             "direction": "[x,y,z] from the subject toward the camera; default the current direction",
             "sequence": "pose the scene at a sequence tick", "tick": "sequence tick, default 0", "shot": "shot whose camera to start from",
             "camera": "camera entity to move; with apply", "aspect": "frame width over height, default 16/9",
-            "apply": "write the pose: a root camera entity's transform, or a sequence camera key at tick; default false"
+            "apply": "write a camera entity's local pose, or a sequence camera key at tick; default false"
         ]),
         "shotReport": Operation("What a shot sees: entities in frame by coverage, and whether subjects are in focus.", [
             "sequence": "cutscene name; omit for the live view", "shot": "shot name; default the shot at tick",
@@ -144,6 +156,7 @@ struct ShotReport: Encodable {
     let camera: Camera
     let visible: [ShotVisibility]
     let focus: [FocusReport]
+    var optics: CameraMetadata? = nil
     var warnings: [String]? = nil
 }
 
@@ -167,6 +180,8 @@ extension AgentSession {
             move.camera = try a.optionalString("camera")
             move.target = try a.optionalString("target")
             if a.fields["offset"] != nil { move.offset = try a.vector("offset", default: .zero) }
+            if a.fields["rail"] != nil { move.rail = try a.vectors("rail") }
+            if a.fields["rollAmplitude"] != nil { move.rollAmplitude = try a.double("rollAmplitude", default: 0, in: 0...45) }
             for (key, path) in [("distance", \CameraMove.distance), ("height", \.height), ("degrees", \.degrees), ("damping", \.damping),
                                 ("amplitude", \.amplitude), ("frequency", \.frequency)] where a.fields[key] != nil {
                 move[keyPath: path] = try a.double(key, default: 0, in: -1e9...1e9)
@@ -178,6 +193,18 @@ extension AgentSession {
                 move.easing = value
             }
             return changed(try game.applyCameraMove(move, in: a.string("sequence")))
+        case "solveCamera":
+            let plate = try CameraPlate(width: a.integer("width", default: 0), height: a.integer("height", default: 0),
+                                        world: a.vectors("world"), pixels: a.vectors("pixels"))
+            let apply = try a.bool("apply", default: false)
+            guard let name = try a.optionalString("sequence") else {
+                guard !apply && a.fields["tick"] == nil else { throw Fault("apply or tick needs a sequence") }
+                return try plate.solve(from: game.viewCamera)
+            }
+            let solution = try game.solveCamera(plate, in: name, at: a.integer("tick", default: 0), apply: apply,
+                                                maximumError: a.double("maximumError", default: 2, in: 0...65536))
+            if apply { return changed(solution) }
+            return solution
         case "frameShot": return try frameShot(a)
         case "shotReport":
             let (view, sequence, shot, tick) = try posed(a)
@@ -190,7 +217,8 @@ extension AgentSession {
             let minimum = try a.double("minimum", default: 1e-4, in: 0...1)
             return ShotReport(sequence: sequence, shot: shot, tick: tick, camera: view.viewCamera,
                               visible: view.visibleEntities(aspect: aspect, minimum: minimum),
-                              focus: try subjects.map { try view.focus(on: $0, acceptableMM: limit) })
+                              focus: try subjects.map { try view.focus(on: $0, acceptableMM: limit) },
+                              optics: view.viewCamera.metadata(aspect: aspect))
         case "edit":
             let name = try a.string("name")
             var edit: Edit? = try a.patch("edit", nil, schema: Catalog.sceneEdit)
@@ -314,18 +342,17 @@ extension AgentSession {
         }
         if try a.bool("apply", default: false) {
             if let subject {
-                guard var entity = game.entities[subject], entity.parent == nil else { throw Fault("\(subject) must be a root camera entity") }
-                entity.position = eye.position
+                var entity = try view.placingCamera(subject, at: eye)
                 if let height = eye.orthographicHeight { entity.camera?.orthographicHeight = height }
-                entity.yaw = eye.yaw
-                entity.pitch = eye.pitch == 0 ? nil : eye.pitch
                 if entity.camera?.focusTarget == nil, eye.lens != nil { entity.camera?.focusDistance = eye.lens?.focusDistance }
                 try game.upsert(entity)
             } else {
                 guard let sequence, let tick, var timeline = game.cutscenes[sequence] else {
                     throw Fault("apply needs a camera entity, or a sequence and tick for a camera key")
                 }
-                var key = CameraKey(tick: tick, position: eye.position, yaw: eye.yaw, pitch: eye.pitch, fovY: eye.fovY, lens: eye.lens, orthographicHeight: eye.orthographicHeight)
+                var key = CameraKey(tick: tick, position: eye.position, yaw: eye.yaw, pitch: eye.pitch, fovY: eye.fovY,
+                                    roll: eye.roll, lens: eye.lens, orthographicHeight: eye.orthographicHeight,
+                                    pinholeSensorHeightMM: eye.pinholeSensorHeightMM)
                 if let old = timeline.cameras.first(where: { $0.tick == tick }) { key.interpolation = old.interpolation }
                 timeline.cameras.removeAll { $0.tick == tick }
                 timeline.cameras.append(key)

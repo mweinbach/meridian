@@ -47,6 +47,23 @@ final class ShotCommandTests: XCTestCase {
         try send(#"{"op":"cutscene","name":"scene","timeline":{"duration":120,"cameras":[{"tick":0,"position":[0,2,6]}],"shots":[{"name":"wide","start":0,"end":60},{"name":"close","start":60,"end":120,"camera":"cam A","exposure":0.5}]}}"#)
     }
 
+    func testPlateDiagnosticsKeysAndRigCommands() throws {
+        try send(#"{"op":"reset","terrain":false}"#)
+        try stage()
+        let points = #""width":800,"height":600,"world":[[-1,-1,-4],[1,-1,-4],[-1,1,-4],[1,1,-4],[-1,-1,-8],[1,-1,-8],[-1,1,-8],[1,1,-8]],"pixels":[[300,400],[500,400],[300,200],[500,200],[350,350],[450,350],[350,250],[450,250]]"#
+        let preview = try send(#"{"op":"solveCamera",\#(points)}"#)
+        XCTAssertLessThan(try XCTUnwrap(preview.at("/maxPixels")?.number), 0.01)
+        XCTAssertEqual(try XCTUnwrap(preview.at("/optics/focalLengthMM")?.number), 16, accuracy: 0.001)
+        try send(#"{"op":"solveCamera","sequence":"scene","tick":15,"apply":true,\#(points)}"#)
+        try send(#"{"op":"solveCamera","apply":true,\#(points)}"#, ok: false)
+        try send(#"{"op":"solveCamera","width":640,"height":360,"world":[[0,0,0]],"pixels":[[10,10]]}"#, ok: false)
+        try send(#"{"op":"cameraMove","sequence":"scene","kind":"rail","from":60,"to":90,"rail":[[1,1,1],[2,1,1],[3,1,2]]}"#)
+        try send(#"{"op":"cameraMove","sequence":"scene","kind":"bank","from":60,"to":90,"degrees":25}"#)
+        try send(#"{"op":"cameraMove","sequence":"scene","kind":"shake","from":60,"to":90,"amplitude":1,"frequency":10,"rollAmplitude":0.2,"seed":4}"#)
+        let report = try send(#"{"op":"shotReport","sequence":"scene","tick":75}"#)
+        XCTAssertNotNil(report.at("/optics/focalLengthMM"))
+    }
+
     func testCamerasShotsAndMovesAreAuthoredThroughCommands() throws {
         try send(#"{"op":"reset","terrain":false}"#)
         try stage()
