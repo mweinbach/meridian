@@ -3,6 +3,24 @@ import Meridian
 
 extension Catalog {
     static let multiresCommands: [String: Operation] = [
+        "multiresRecover": Operation("Rebuild a plain topology edit from the finest surface in its multires checkpoint. Reports forward and reverse detail error, misses and attribute coverage. The original checkpoint stays available.", required: ["name", "checkpoint"], [
+            "name": "plain sculpt left by a topology edit",
+            "checkpoint": "saved multires hierarchy on this sculpt",
+            "shape": "use this polygon shape as cage instead of the edited plain surface",
+            "levels": "new levels above the cage, 1...8, default 1",
+            "maxDistance": "projection reach in metres, default 8% of the source diagonal",
+            "normalAngle": "normal gate in degrees, 5...180, default 80",
+            "preserveBoundary": "pin the subdivided open border, default true",
+            "preserveFeatures": "protect sharp edges and creases, default true",
+            "featureAngle": "also crease edges bending by this many degrees or more, 1...180",
+            "transferMasks": "sample painted mask weights, default true",
+            "transferGroups": "carry face group labels, default true",
+            "transferPaint": "recover compatible missing UVs and material part numbers, default true",
+            "maxMissFraction": "refuse above this fraction of misses, 0...1, default 0.25. Zero hits always fails",
+            "memoryMiB": "working set estimate ceiling, 1...2048 MiB, default 1024",
+            "preview": sculptLook, "previewOnly": sculptDry,
+            "showMisses": "show missed projections instead of painted weights in a preview with show=mask",
+        ]),
         "multiresCreate": Operation("Make a multiresolution sculpt: a base cage plus 0...\(MultiresSculpt.maximumLevel) subdivision levels storing per-vertex tangent-space displacements in Float32. Start from a shape, mesh, model or sculpt, and either subdivide it by levels, reproject a dense source onto it, or unsubdivide a dense subdivided mesh. Stored as a .sculpt file in the scene's sculpt library and drawn like a mesh.", required: ["name"], [
             "name": "key of the new multires sculpt",
             "path": "its file, default @models/<name>.sculpt",
@@ -113,6 +131,12 @@ extension Catalog {
         let maxL = Double(MultiresSculpt.maximumLevel)
         switch name {
         case "preview": shape = ["type": .string("object")]
+        case "preserveBoundary", "preserveFeatures", "transferMasks", "transferGroups", "transferPaint", "showMisses":
+            shape = ["type": .string("boolean")]
+        case "featureAngle": shape = number(1, 180)
+        case "maxMissFraction": shape = number(0, 1)
+        case "memoryMiB": shape = number(1, 2048, integer: true)
+        case "levels" where operation == "multiresRecover": shape = number(1, maxL, integer: true)
         case "previewOnly", "includeBase", "hardEdges", "flipGreen", "overwrite": shape = ["type": .string("boolean")]
         case "levels", "level", "from", "to": shape = number(0, maxL, integer: true)
         case "count", "unsubdivide": shape = number(1, maxL, integer: true)
@@ -150,6 +174,7 @@ private struct MultiresReport: Encodable {
     let levels: [MultiresLevelInfo]
     let fileBytes: Int
     var reproject: MultiresReprojectReport?
+    var recovery: MultiresRecoveryReport?
     var undoable, redoable: Int?
     var checkpoints: [String: Int]?
     var preview: SculptPreviewReport?
@@ -262,6 +287,7 @@ extension AgentSession {
     func multiresOperation(_ op: String, _ a: Arguments, renderer: AgentRenderer) throws -> any Encodable {
         switch op {
         case "multiresCreate": return try multiresCreate(a, renderer: renderer)
+        case "multiresRecover": return try multiresRecover(a, renderer: renderer)
         case "multiresLevel": return try multiresEdit(op, a, renderer: renderer) { mr in
             try mr.setLevel(try a.integer("level", default: 0))
             return nil
@@ -298,7 +324,8 @@ extension AgentSession {
     private func multiresReport(_ name: String, _ mr: MultiresSculpt, since start: Sculpt?, notes: SculptNotes,
                                 _ a: Arguments, renderer: AgentRenderer, reproject: MultiresReprojectReport? = nil,
                                 path: String? = nil, source: String? = nil,
-                                materials: [(material: Material, name: String?)]? = nil) throws -> MultiresReport {
+                                materials: [(material: Material, name: String?)]? = nil,
+                                diagnostic: Sculpt? = nil) throws -> MultiresReport {
         let active = try mr.sculpt()
         let facts = active.statistics()
         var report = MultiresReport(
@@ -309,32 +336,63 @@ extension AgentSession {
             levels: mr.levelInfos(), fileBytes: mr.fileByteCount, reproject: reproject,
             undoable: nil, redoable: nil, checkpoints: nil, preview: nil)
         if let preview = a.fields["preview"] {
-            report.preview = try sculptPreview(preview, name: name, sculpt: active, before: start, notes: notes, renderer: renderer,
+            report.preview = try sculptPreview(preview, name: name, sculpt: diagnostic ?? active, before: start, notes: notes, renderer: renderer,
                                                materials: materials)
         }
         return report
     }
 
-    private func settleMultires(_ name: String, from before: MultiresSculpt, to next: MultiresSculpt, label: String,
+    private func settleMultires(_ name: String, from before: MultiresSculpt?, to next: MultiresSculpt, label: String,
                                 _ a: Arguments, renderer: AgentRenderer,
-                                reproject: MultiresReprojectReport? = nil) throws -> MultiresReport {
+                                reproject: MultiresReprojectReport? = nil, recovery: MultiresRecovery? = nil) throws -> MultiresReport {
         let history = try sculptHistory(name)
         let beforeSculpt = game.sculpt(name)!
         let notesBefore = game.sculptNotes(name)
         let nextSculpt = try next.sculpt()
         let notes = nextSculpt.motion(since: beforeSculpt) == nil ? notesBefore.moved(from: beforeSculpt, to: nextSculpt) : notesBefore
-        var report = try multiresReport(name, next, since: beforeSculpt, notes: notes, a, renderer: renderer, reproject: reproject)
+        let diagnostic = try recovery.flatMap { candidate -> Sculpt? in
+            guard try a.bool("showMisses", default: false) else { return nil }
+            guard case .object(let preview)? = a.fields["preview"], case .string("mask")? = preview["show"] else {
+                throw Fault("showMisses needs a preview with show set to mask")
+            }
+            return try candidate.preview()
+        }
+        var report = try multiresReport(name, next, since: beforeSculpt, notes: notes, a, renderer: renderer,
+                                        reproject: reproject, diagnostic: diagnostic)
+        report.recovery = recovery?.report
         if try a.bool("previewOnly", default: false) {
             report.previewOnly = true
             return report
         }
-        try game.setMultires(next, named: name)
+        if let recovery { try game.applyMultiresRecovery(recovery, named: name) }
+        else { try game.setMultires(next, named: name) }
         try game.setSculptNotes(notes, for: name)
         recordSculpt(name, label: label, before: beforeSculpt, notesBefore: notesBefore, history: history,
                      multiresBefore: before, multiresAfter: next)
         if let recorded = sculptDesk.histories[name] { report.history(recorded) }
         frame = nil
         return report
+    }
+
+    private func multiresRecover(_ a: Arguments, renderer: AgentRenderer) throws -> MultiresReport {
+        let name = try a.string("name"), label = try a.string("checkpoint")
+        var options = MultiresRecoveryOptions()
+        options.levels = try a.integer("levels", default: 1)
+        if a.fields["maxDistance"] != nil { options.maxDistance = try a.float("maxDistance", default: 0) }
+        options.normalAngle = try a.float("normalAngle", default: 80) * .pi / 180
+        options.preserveBoundary = try a.bool("preserveBoundary", default: true)
+        options.preserveFeatures = try a.bool("preserveFeatures", default: true)
+        if a.fields["featureAngle"] != nil { options.featureAngle = try a.float("featureAngle", default: 0) * .pi / 180 }
+        options.transferMasks = try a.bool("transferMasks", default: true)
+        options.transferGroups = try a.bool("transferGroups", default: true)
+        options.transferPaint = try a.bool("transferPaint", default: true)
+        options.maxMissFraction = try a.float("maxMissFraction", default: 0.25)
+        let mib = try a.integer("memoryMiB", default: 1024)
+        guard (1...2048).contains(mib) else { throw Fault("memoryMiB must be 1...2048") }
+        options.memoryBytes = mib << 20
+        let candidate = try game.previewMultiresRecovery(name, checkpoint: label, shape: a.optionalString("shape"), options: options)
+        return try settleMultires(name, from: nil, to: candidate.multires, label: "Recover detail from \(label)",
+                                  a, renderer: renderer, recovery: candidate)
     }
 
     private func reprojectOptions(_ a: Arguments) throws -> MultiresReprojectOptions {

@@ -89,8 +89,29 @@ All multires operations share the engine types in `MultiresSculpt` and register 
 | `multiresBake` | `name`, `as` | `from` (default `maxLevel`), `to` (`0 <= to < from`, default `0`), `maps` (default `["height"]`, added to `color`, `normal`, `orm`), `size`/`width`/`height` `64...8192` (default `1024`), `samples` (`1`, `4`, `16`, default `4`), `margin` `0...256` (default `8`), `cageDistance`, `cageLimit`, `hardEdges`, `rays` `1...1024`, `occlusionDistance`, `cavityDistance`, `thicknessDistance`, `curvatureRadius`, `flipGreen`, `bits` (`8` or `16`), `exr`, `path` (default `@textures/<as>`), `overwrite`, `previewOnly` |
 | `multiresExport` | `name`, `as` | `level` `0...maxLevel` (default `activeLevel`), `kind` (`"mesh"` default or `"shape"`), `path` (`.obj`, only for `"mesh"`, default `@models/<as>.obj`), `overwrite`, `previewOnly` |
 | `multiresInfo` | `name` | `preview` |
+| `multiresRecover` | `name`, `checkpoint` | `shape`, `levels`, `maxDistance`, `normalAngle`, `preserveBoundary`, `preserveFeatures`, `featureAngle`, `transferMasks`, `transferGroups`, `transferPaint`, `maxMissFraction`, `memoryMiB`, `preview`, `showMisses`, `previewOnly` |
 
 Existing sculpt commands `sculptStrokes`, `sculptFilter`, `sculptMask`, `sculptGroups`, and `sculptTransform` accept an optional `level` (`0...maxLevel`) when targeting a multires sculpt and switch the active level to it. Passing `level` to a plain sculpt is refused. For edits that rebuild faces, choose **Allow topology edit…** in Studio or supply a new `topologyCheckpoint` on the agent operation. This snapshots the entire hierarchy and edits the active level as a plain surface, with one step for undo. Use **Checkpoints** or `sculptRestore` to recover the original hierarchy after saving and reopening. See [Named checkpoints and topology changes](Sculpting.md#named-checkpoints-and-topology-changes) for detail transfer limits and examples.
+
+## Recovering detail after a topology edit
+
+Select a coarse level in Studio, choose **Allow topology edit…** and remesh. Keep the original checkpoint. On the resulting plain sculpt, open **Multiresolution → Recover detail**. Use the edited surface as the new cage or pick a polygon shape in the same local coordinates. Disable dynamic topology first if using the edited surface. Choose the subdivision count and preview. The overlay mask marks missed vertices. Cancel leaves the edited surface alone. Apply records one undo step back to the topology edit and keeps the checkpoint available after saving and reopening.
+
+After an edit with the checkpoint `before`, the first agent call below previews one new subdivision level. Inspect the report before sending the second call.
+
+```jsonl
+{"op":"multiresRecover","name":"clay","checkpoint":"before","levels":1,"maxDistance":0.05,"previewOnly":true}
+{"op":"multiresRecover","name":"clay","checkpoint":"before","levels":1,"maxDistance":0.05}
+```
+
+The response includes a `recovery` object. Use `showMisses:true` with a `preview` containing `"show":"mask"` to see misses in a picture. `missedPoints` includes up to 64 local positions. Forward mean and maximum error measure every rebuilt vertex against the saved triangles in metres. Reverse error samples up to 8,192 saved vertices in stable order against the reconstructed mesh. A small forward error can coexist with a missing ridge or fingertip. Inspect the reverse error and add levels or refine the cage where detail was lost.
+
+- The saved **finest** displaced surface supplies detail even if conversion happened at level 0. Levels 1 through the requested count (default 1, maximum 8) are projected progressively. Level 0 keeps the edited cage positions. A miss leaves the surface subdivided from the previous level. A new cut gets no invented detail.
+- The default reach is 8% of the saved surface diagonal. `maxDistance` sets a positive reach in metres. `normalAngle` is the normal gate in degrees (default 80). Border protection pins the subdivided open border against projection. Feature protection pins crease descendants and treats marked sharp edges as hard creases. `featureAngle` optionally promotes additional bends to full creases.
+- `maxMissFraction` defaults to 0.25. Apply refuses zero matches, excessive finest-level misses or excessive saved samples outside reach. A preview can still show these failures. Damaged or plain checkpoints, collapsed cages and requests over the estimated working memory limit fail before publication. `memoryMiB` sets the estimate ceiling (default 1024, maximum 2048). This estimates additional storage and does not measure process memory.
+- Mask weights interpolate on matched triangles. Groups take the label under the new face centre. Both layers are stored on the rebuilt finest level. Unmatched samples stay at zero. Compatible UVs and material part numbers fill missing cage attributes only when facing coverage is complete. Existing cage UVs and parts win. Paint using those coordinates and material bindings carries over. Recovery leaves texture pixels and other assets alone. Check the transfer flags and unmatched counts.
+
+Recovery fits a new hierarchy. Use **Restore** for the original cage and displacements exactly. Saved topology conversions need no migration. Plain checkpoints cannot supply subdivision detail.
 
 ## Shape stack and skinning
 

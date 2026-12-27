@@ -328,6 +328,7 @@ struct SculptMultiresPanel: View {
             Text("Plain sculpt. Convert it to keep coarse and fine subdivision levels separately.")
                 .font(.system(size: 10.5)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
             Button("Convert to multires") { editor.convertSculptToMultires() }.controlSize(.small)
+            SculptRecoveryPanel(editor: editor, mode: mode)
         }
     }
 }
