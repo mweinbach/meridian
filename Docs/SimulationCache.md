@@ -44,9 +44,9 @@ For a reproducible edit, drive a rigid body with a linear position track
 keyed at ticks 0, 20 and 40. Bake a 48-tick sequence, move the last key,
 then choose **Rebake** at the same lossless quality. The old curve affects
 the segment starting at 20. Allowing one tick for velocity and collider
-sweeps leaves ticks 0–18 reusable. The writer updates the sequence in those
+sweeps leaves ticks 0 through 18 reusable. The writer updates the sequence in those
 saves without stepping, restores the coupled world at 18 and simulates
-19–48. Earlier seeks now show the new authored keys. Editing a rope's
+ticks 19 through 48. Earlier seeks now show the new authored keys. Editing a rope's
 anchor, collider, topology, initial state or solver work requires starting
 at zero. A Bézier edit can reach back an extra segment.
 

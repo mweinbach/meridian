@@ -24,7 +24,9 @@ struct DeformableRigidSweep {
     }
 
     func needsSweep(skin: Double) -> Bool {
-        let limit = max(1e-6, skin * 0.5)
+        // A displacement smaller than the contact layer cannot cross it.
+        // Keep slow motion on the resting manifold, including at hull edges.
+        let limit = max(1e-6, skin)
         let move = max(delta.a.norm, max(delta.b.norm, delta.c.norm))
         return move + angle * reach > limit
     }

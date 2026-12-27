@@ -167,11 +167,13 @@ extension DeformableSolver {
                 hits.removeAll(keepingCapacity: true)
                 let trajectory = DeformableRigidSweep(collider, h: h, start: (prior[ia], prior[ib], prior[ic]),
                                                       end: (pa, pb, pc))
-                if let mesh = body.triangleSurface {
+                let mesh = body.triangleSurface
+                let swept = mesh == nil && trajectory.needsSweep(skin: skin)
+                    ? trajectory.convexHit(collider, skin: skin, rope: rope, work: &contactWork) : nil
+                if let mesh {
                     Self.meshHits(mesh, collider: collider, h: h, skin: skin,
                                   start: trajectory.start, end: trajectory.end, rope: rope, into: &hits, work: &contactWork)
-                } else if trajectory.needsSweep(skin: skin),
-                          let hit = trajectory.convexHit(collider, skin: skin, rope: rope, work: &contactWork) {
+                } else if let hit = swept, hit.crossed || rope {
                     // The first separating side takes precedence over an end
                     // manifold, which may already be on the opposite side.
                     hits.append(hit)
@@ -217,6 +219,9 @@ extension DeformableSolver {
                         skin: skin, maxPen: maxPen,
                         into: &hits
                     )
+                    // A sweep starting inside the skin has only one witness.
+                    // Prefer the resting face's distinct supporting features.
+                    if hits.isEmpty, let swept { hits.append(swept) }
                 }
                 guard !hits.isEmpty else { return }
 

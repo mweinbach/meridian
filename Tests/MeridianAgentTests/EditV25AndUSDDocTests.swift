@@ -87,6 +87,8 @@ final class USDDocTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("usd-doc-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.copyItem(at: repo.appendingPathComponent("Examples/LayeredUSD"),
+                                         to: root.appendingPathComponent("LayeredUSD"))
         let session = try AgentSession(workspace: root)
         var inBlock = false, executed = 0
         for line in text.split(separator: "\n", omittingEmptySubsequences: false) {

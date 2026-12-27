@@ -204,7 +204,7 @@ After the press lifts away, the clay stays permanently flattened at `0.511 m` (d
 {"id":"v2_curtain","op":"deformableReport","name":"curtain"}
 ```
 
-The overloaded cord snaps (`tornCount` `1`), dropping the 30 kg weight while its pinned top stays at `4.15 m`. The 15 kg sphere punches through the curtain, opening a 33-split jagged hole (`322` particles, up from `289`). Resetting the deformable or stopping a physics preview restores the intact, elastic mesh.
+The overloaded cord snaps (`tornCount` `1`), dropping the 30 kg weight while its pinned top stays at `4.15 m`. The 15 kg sphere punches through the curtain. At tick 45 the tear has split 49 vertices, increasing the particle count from `289` to `338`. Resetting the deformable or stopping a physics preview restores the intact, elastic mesh.
 
 ## Settings
 

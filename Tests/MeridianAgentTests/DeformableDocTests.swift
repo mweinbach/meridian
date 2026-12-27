@@ -99,7 +99,11 @@ final class DeformableDocTests: XCTestCase {
         XCTAssertEqual(try number(blocks[6][11], "/state/maxPlasticStrain"), 0.456, accuracy: 0.005)
         XCTAssertEqual(try blocks[6][11].at("/state/atRest"), .bool(true))
         XCTAssertEqual(try number(blocks[7][9], "/state/tornCount"), 1)
-        XCTAssertEqual(try number(blocks[7][10], "/state/tornCount"), 33)
-        XCTAssertEqual(try number(blocks[7][10], "/state/particles"), 322)
+        let curtain = blocks[7][10]
+        XCTAssertEqual(try number(curtain, "/state/tornCount"), 49)
+        XCTAssertEqual(try number(curtain, "/state/particles"), 338)
+        XCTAssertEqual(try number(curtain, "/state/mass"), 1.728, accuracy: 0.001)
+        let shot = try XCTUnwrap(session.game.entities["shot"])
+        XCTAssertLessThan(shot.position.z, try number(curtain, "/state/low/2"))
     }
 }

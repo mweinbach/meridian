@@ -144,9 +144,11 @@ Place the [LayeredUSD folder](../Examples/LayeredUSD) in the workspace. The [ope
 {"op":"createProject","path":"Delivery"}
 {"op":"reset","terrain":false,"seed":5}
 {"op":"importUSD","source":"LayeredUSD/animated.usda","name":"Props","sequence":"Carry","lights":false,"camera":false}
+{"op":"save"}
 {"op":"exportUSD","path":"@builds/carry.usdz","sequence":"Carry","camera":false,"lights":false}
-{"op":"createProject","path":"Return","remember":false,"discardChanges":true}
+{"op":"createProject","path":"Return","remember":false}
 {"op":"importUSD","source":"Delivery/Builds/carry.usdz","name":"Props","sequence":"Return"}
+{"op":"save"}
 ```
 
 The exported stage has one transform per editable entity. Identical static triangle meshes use internal references and each occurrence retains its own material binding. Import resolves point arrays, variant sets and external composition arcs. The round trip preserves the resulting poses and visibility changes. Changing shear and reflections can only be baked at the opening pose and produce a warning.

@@ -113,15 +113,23 @@ When `USDExportOptions.exportVolumes` is `true` (the default), `Game.exportUSD(_
 Select a domain in Studio, open **Export VDB sequence** and enter first
 tick, last tick and interval. Read the open sequence's bake, or uncheck
 the bake option to simulate on a copy. Choose a new destination folder.
-The agent accepts either a bake or an authored sequence.
+The agent accepts either a bake or an authored sequence. Run this short
+example in a fresh workspace to try both paths with the same emitter.
 
 ```jsonl
-{"op":"exportSmokeVDBSequence","name":"fireDomain","path":"shot-fields","cache":"scene.mcache","firstTick":0,"lastTick":120,"every":2}
-{"op":"exportSmokeVDBSequence","name":"fireDomain","path":"take-fields","sequence":"take","firstTick":12,"lastTick":72,"every":1}
+{"op":"createProject","path":"SmokeTake"}
+{"op":"put","name":"fireDomain","mesh":"cube","position":[0,0,0]}
+{"op":"setSmokeVolume","name":"fireDomain","resolution":[8,8,8],"kind":"fireAndSmoke"}
+{"op":"put","name":"source","mesh":"sphere","position":[0,-0.25,0],"scale":[0.3,0.3,0.3],"hidden":true}
+{"op":"setSmokeEmitter","name":"source","shape":"sphere","density":0.8,"temperature":1.8,"fuel":1.6,"rate":18}
+{"op":"cutscene","name":"take","timeline":{"duration":6,"cameras":[{"tick":0,"position":[0,0,3]}]}}
+{"op":"bakeCache","path":"scene.mcache","frames":5}
+{"op":"exportSmokeVDBSequence","name":"fireDomain","path":"shot-fields","cache":"scene.mcache","firstTick":0,"lastTick":4,"every":2}
+{"op":"exportSmokeVDBSequence","name":"fireDomain","path":"take-fields","sequence":"take","firstTick":1,"lastTick":4,"every":1}
 ```
 
 Ticks are inclusive at 60 Hz. Tick zero is the bake start or sequence
-start. The first example writes 61 files for 30 fps. A bake must match
+start. The first export writes ticks 0, 2 and 4 for 30 fps. A bake must match
 the scene and cover the entire requested range. For a direct sequence
 export, simulation still advances every intervening tick. The live
 playhead and undo history are unchanged. Each frame is written before
