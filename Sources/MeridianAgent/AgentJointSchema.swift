@@ -21,9 +21,17 @@ extension MCPServer {
             if child == "ragdollBone" {
                 return ["type": .string("array"), "items": .object(object(child)), "minItems": .integer(1), "maxItems": .integer(256)]
             }
-            return object(child, nullable: operation == "jointAxis" || (operation == "bodyJoint" && name == "drive"))
+            return object(child, nullable: operation == "jointAxis" || (operation == "bodyJoint" && name == "drive")
+                          || child == "ragdollBalance" || child == "ragdollHit")
         }
         switch (operation, name) {
+        case ("ragdollHit", "impulse"): return vector(3)
+        case ("ragdollBalance", "feet"):
+            return ["type": .string("array"), "items": .object(["type": .string("string")]), "minItems": .integer(1), "maxItems": .integer(4)]
+        case ("ragdollBalance", "recovery"): return choices(Ragdoll.Balance.Recovery.allCases.map(\.rawValue))
+        case ("ragdollBalance", "fallSpeed"): return number(0.2, 10)
+        case ("ragdollBalance", "settleTicks"), ("ragdollBalance", "riseTicks"):
+            return ["type": .string("integer"), "minimum": .integer(name == "settleTicks" ? 1 : 30), "maximum": .integer(600)]
         case ("bodyJoint", "kind"): return choices(Joint.Kind.allCases.map(\.rawValue))
         case ("ragdollBone", "kind"): return choices(["coneTwist", "hinge", "ball", "fixed"])
         case ("coupling", "kind"): return choices(JointCoupling.Kind.allCases.map(\.rawValue))

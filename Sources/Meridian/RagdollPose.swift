@@ -11,6 +11,7 @@ struct RagdollSample: Hashable, Sendable {
         let weight: Float
     }
     var bones: [Bone]
+    var blendLocally = false
 }
 
 extension PoseClock {
@@ -34,7 +35,7 @@ extension PoseClock {
         }
         guard !bones.isEmpty else { return sample }
         var result = sample ?? PoseSample(current: ClipSample(clip: nil, time: 0, loop: false))
-        result.ragdoll = RagdollSample(bones: bones)
+        result.ragdoll = RagdollSample(bones: bones, blendLocally: ragdoll.controller != nil && weight < 1)
         return result
     }
 }
@@ -55,14 +56,27 @@ extension GLTFScene {
             if let bone = held[i], let inverse = try? parent.linearInverse() {
                 var turn = (TrackRotation(bone.rotation) * TrackRotation(frame.decomposed.rotation).conjugate).normalized
                 if turn.w < 0 { turn = TrackRotation(w: -turn.w, x: -turn.x, y: -turn.y, z: -turn.z) }
-                var moved = frame.rotated(by: bone.weight >= 1 ? turn : turn.scaled(Double(bone.weight)))
-                moved.t = mix(frame.t, bone.position, bone.weight)
-                let keep = local[link.node].weights
+                // Resolve the whole physical chain before blending a keyed
+                // exit. Blending each world position towards a rotated parent
+                // independently shortens limbs halfway through a get-up.
+                let amount: Float = ragdoll.blendLocally ? 1 : bone.weight
+                var moved = frame.rotated(by: amount >= 1 ? turn : turn.scaled(Double(amount)))
+                moved.t = mix(frame.t, bone.position, amount)
+                let animated = local[link.node]
                 var own = inverse.applied(to: moved)
                 own.t = inverse.direction(moved.t - parent.t)
                 local[link.node].setLocal(own)
-                local[link.node].weights = keep
+                local[link.node].weights = animated.weights
                 frame = parent.applied(to: local[link.node].transform)
+                if ragdoll.blendLocally {
+                    let physical = local[link.node]
+                    let start = TrackRotation(animated.rotation)
+                    var delta = (start.conjugate * TrackRotation(physical.rotation)).normalized
+                    if delta.w < 0 { delta = TrackRotation(w: -delta.w, x: -delta.x, y: -delta.y, z: -delta.z) }
+                    local[link.node].translation = mix(animated.translation, physical.translation, bone.weight)
+                    local[link.node].rotation = (start * delta.scaled(Double(bone.weight))).normalized.gltf
+                    local[link.node].scale = mix(animated.scale, physical.scale, bone.weight)
+                }
             }
             frames.append(frame)
         }

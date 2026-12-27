@@ -79,6 +79,8 @@ extension Catalog {
             "modes": "object of rig joint name to animated | powered | limp, or null to follow mode",
             "drive": "axisSpring of a powered bone at full power; default frequency 5, dampingRatio 1",
             "follow": "move the actor under the fallen body while weight is 1, default true",
+            "balance": "ragdollBalance patch. {} enables supported balance at positive weight and power with a powered root. Null restores passive simulation",
+            "hit": "ragdollHit on an existing ragdoll, delivered once on release. Null cancels a queued hit",
             "sequence": "cutscene whose clock weightKeys and powerKeys use; default the world clock",
             "weightKeys": "curve in ticks replacing weight while set, or null", "powerKeys": "curve replacing power, or null",
             "remove": "true to take the ragdoll apart"
@@ -90,6 +92,16 @@ extension Catalog {
 
     /// Nested object schemas, for MCP and for checking unknown fields.
     static let jointSchemas: [String: Operation] = [
+        "ragdollBalance": Operation("Balance and recover using contact impulses and the mass centre. Omitted fields keep their values.", [
+            "feet": "one to four ragdoll joint names that can support a stance, default humanoid feet",
+            "fallSpeed": "knockdown impulse divided by total mass, 0.2...10 m/s, default 1.6",
+            "settleTicks": "quiet ticks on the ground before rising, 1...600, default 24",
+            "riseTicks": "minimum get-up time in ticks, 30...600, default 90",
+            "recovery": "automatic (default), stayDown to fall and wait, or faceUp or faceDown to direct the get-up"
+        ]),
+        "ragdollHit": Operation("One world-space impulse to a simulated bone.", required: ["joint", "impulse"], [
+            "joint": "ragdoll joint name", "impulse": "[x,y,z] in N·s at the bone centre, adding up to 40 m/s"
+        ]),
         "jointFrame": jointFrame, "axisLimit": axisLimit, "axisMotor": axisMotor, "axisSpring": axisSpring, "jointAxis": jointAxis,
         "linearAxes": linearAxes, "angularAxes": angularAxes, "orientationDrive": orientationDrive,
         "ragdollBone": ragdollBone, "ragdollDescription": ragdollDescription
@@ -103,7 +115,7 @@ extension Catalog {
         "angularAxes": ["twist": "jointAxis", "swingY": "jointAxis", "swingZ": "jointAxis"],
         "jointAxis": ["limit": "axisLimit", "motor": "axisMotor", "spring": "axisSpring"],
         "orientationDrive": ["spring": "axisSpring"],
-        "ragdoll": ["description": "ragdollDescription", "drive": "axisSpring"],
+        "ragdoll": ["description": "ragdollDescription", "drive": "axisSpring", "balance": "ragdollBalance", "hit": "ragdollHit"],
         "ragdollDescription": ["bones": "ragdollBone"]
     ]
 

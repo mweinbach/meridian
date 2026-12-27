@@ -105,6 +105,30 @@ final class JointCommandTests: XCTestCase {
         try send(#"{"op":"bodyJoint","name":"weld"}"#, error: "No joint named weld")
     }
 
+    func testRagdollBalancePatchesHitsAndReportsSupport() throws {
+        try send(#"{"op":"reset","terrain":false}"#)
+        try send(#"{"op":"asset","name":"courier","kind":"model","path":"Courier.gltf"}"#)
+        try send(#"{"op":"put","name":"floor","solid":true,"position":[0,-0.5,0],"scale":[20,1,20]}"#)
+        try send(#"{"op":"put","name":"hero","mesh":"courier","position":[0,0,0]}"#)
+        let built = try send(#"{"op":"ragdoll","entity":"hero","preset":"humanoid","weight":1,"balance":{"riseTicks":80}}"#)
+        XCTAssertEqual(try built.at("/ragdoll/balance/riseTicks"), .integer(80))
+        try send(#"{"op":"ragdoll","entity":"hero","balance":{"fallSpeeed":1}}"#, error: "fallSpeeed")
+        try send(#"{"op":"ragdoll","entity":"hero","balance":{"feet":["unknown"]}}"#, error: "foot")
+        try send(#"{"op":"ragdoll","entity":"hero","hit":{"joint":"unknown","impulse":[10,0,0]}}"#, error: "hit")
+        try send(#"{"op":"step","ticks":14}"#)
+        let pushed = try send(#"{"op":"ragdoll","entity":"hero","balance":{"fallSpeed":1.4},"hit":{"joint":"mixamorig:Hips","impulse":[15,0,0]}}"#)
+        XCTAssertEqual(try pushed.at("/ragdoll/balance/riseTicks"), .integer(80))
+        XCTAssertEqual(try pushed.at("/ragdoll/hit/impulse/0")?.number, 15)
+        try send(#"{"op":"step","ticks":1}"#)
+        let state = try send(#"{"op":"ragdoll","entity":"hero"}"#)
+        XCTAssertNil(try state.at("/ragdoll/hit"))
+        XCTAssertEqual(try state.at("/state/balance/phase"), .string("staggering"))
+        XCTAssertNotNil(try state.at("/state/balance/planted/0"))
+        let off = try send(#"{"op":"ragdoll","entity":"hero","balance":null}"#)
+        XCTAssertNil(try off.at("/ragdoll/balance"))
+        XCTAssertNil(try off.at("/state/balance"))
+    }
+
     func testRagdollIsBuiltDroppedKeyedAndRemoved() throws {
         try send(#"{"op":"reset","terrain":false}"#)
         try send(#"{"op":"asset","name":"courier","kind":"model","path":"Courier.gltf"}"#)
@@ -206,6 +230,8 @@ final class JointCommandTests: XCTestCase {
         XCTAssertEqual(try joint.at("/breakForce/type"), .array([.string("number"), .string("null")]))
         XCTAssertEqual(try fields("coupling").at("/axisA/enum"), .array(Joint.axisNames.map(JSON.string)))
         let ragdoll = try fields("ragdoll")
+        XCTAssertEqual(try ragdoll.at("/balance/properties/riseTicks/minimum"), .integer(30))
+        XCTAssertEqual(try ragdoll.at("/hit/properties/impulse/minItems"), .integer(3))
         XCTAssertEqual(try ragdoll.at("/description/properties/bones/items/properties/kind/enum/1"), .string("hinge"))
         XCTAssertEqual(try ragdoll.at("/weight/maximum")?.number, 1)
         XCTAssertNotNil(try ragdoll.at("/weightKeys/properties/keys"))

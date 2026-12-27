@@ -214,13 +214,43 @@ extension AgentSession {
             else { throw Fault("sequence names the clock of weightKeys and powerKeys; give one of them") }
             guard game.cutscenes[clock] != nil else { throw Fault("No sequence named \(clock)", code: "notFound") }
         }
-        if let description { try game.buildRagdoll(id, description) }
+        var balance = description == nil ? game.ragdolls[id]?.balance : nil
+        if let field = a.fields["balance"] {
+            switch field {
+            case .null: balance = nil
+            case .object(let table):
+                let patch = Arguments(fields: table)
+                var config = balance ?? Ragdoll.Balance()
+                if table["feet"] != nil {
+                    config.feet = try patch.array("feet").map {
+                        guard case .string(let name) = $0 else { throw Fault("balance.feet needs joint names") }
+                        return name
+                    }
+                }
+                config.fallSpeed = try patch.double("fallSpeed", default: config.fallSpeed, in: 0.2...10)
+                config.settleTicks = try patch.integer("settleTicks", default: config.settleTicks)
+                config.riseTicks = try patch.integer("riseTicks", default: config.riseTicks)
+                if let recovery = table["recovery"] {
+                    config.recovery = try Ragdoll.Balance.Recovery.named(recovery, "balance.recovery")
+                }
+                balance = config
+            default: throw Fault("balance takes an object or null")
+            }
+        }
+        let hit: Ragdoll.Hit? = try a.fields["hit"].flatMap { value in
+            guard value != .null else { return nil }
+            guard description == nil else { throw Fault("hit applies to an existing ragdoll; build it first") }
+            return try Catalog.decodeJoint(value, at: "hit")
+        }
+        if let description { try game.buildRagdoll(id, description, balance: balance) }
         try game.updateRagdoll(id) { ragdoll in
             ragdoll.weight = weight ?? ragdoll.weight
             ragdoll.power = power ?? ragdoll.power
             ragdoll.mode = mode ?? ragdoll.mode
             ragdoll.drive = drive ?? ragdoll.drive
             ragdoll.follow = follow ?? ragdoll.follow
+            ragdoll.balance = balance
+            if a.fields["hit"] != nil { ragdoll.hit = hit }
             for entry in modes {
                 if let index = ragdoll.bones.firstIndex(where: { $0.joint == entry.joint }) { ragdoll.bones[index].mode = entry.mode }
             }

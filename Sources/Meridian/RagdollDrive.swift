@@ -100,14 +100,23 @@ extension Game {
         let clock = ragdollClock(ahead: 1), dt = Game.timeStep
         for actor in ragdolls.keys.sorted() {
             let ragdoll = ragdolls[actor]!
-            let (weight, power) = ragdoll.levels(worldTick: clock.worldTick, playback: clock.playback)
+            let (weight, keyedPower) = ragdoll.levels(worldTick: clock.worldTick, playback: clock.playback)
+            var power = keyedPower
             let simulated = weight > 0
-            let needed = !simulated || ragdoll.bones.contains {
+            let active = simulated && power > 0 && ragdoll.balance != nil && ragdoll.mode(of: ragdoll.bones[0]) == .powered
+            let needed = !simulated || active || ragdoll.bones.contains {
                 let mode = ragdoll.mode(of: $0)
                 return mode == .animated || (mode == .powered && power > 0) || entities[$0.body]?.body?.kind != .dynamic
             }
-            let targets = needed ? ragdollTargets(actor, ragdoll, clock: clock) : nil
+            var targets = needed ? ragdollTargets(actor, ragdoll, clock: clock) : nil
+            if active, var pose = targets {
+                power = balanceRagdoll(actor, ragdoll, power: power, targets: &pose)
+                targets = pose
+            } else if ragdoll.controller != nil {
+                ragdolls[actor]?.controller = nil
+            }
             var index = [String: Int]()
+            let ragdollMass = active ? ragdoll.bones.reduce(0.0) { $0 + Double(entities[$1.body]?.body?.mass ?? 0) } : 0
             for (n, bone) in ragdoll.bones.enumerated() { index[bone.body] = n }
             for (n, bone) in ragdoll.bones.enumerated() {
                 guard let body = entities[bone.body] else { continue }
@@ -138,11 +147,19 @@ extension Game {
                     }
                     wakeIsland(of: bone.body)
                 }
+                if let hit = ragdoll.hit, hit.joint == bone.joint, let part = entities[bone.body], let mass = part.body?.mass {
+                    setMotion(bone.body, velocity: part.velocity + hit.impulse / Double(mass), angular: part.body?.angularVelocity)
+                    ragdolls[actor]?.hit = nil
+                }
                 guard let link = bone.link, let joint = mechanisms.joints[link], var drive = joint.drive else { continue }
                 var spring = Ragdoll.slack
                 if simulated, mode == .powered, power > 0, let targets, let parent = joint.b.flatMap({ index[$0] }) {
                     spring = ragdoll.drive(power: power)
                     if spring.frequency != nil { spring = ragdollGains(spring, ragdoll, bone: n, parents: index) }
+                    if active {
+                        let limit = 3 * ragdollMass * power
+                        spring.maxForce = min(spring.maxForce ?? limit, limit)
+                    }
                     let frameA = targets[n].rotation * joint.frameA.rotation, frameB = targets[parent].rotation * joint.frameB.rotation
                     drive.target = (frameB.conjugate * frameA).normalized ?? drive.target
                 }
@@ -154,7 +171,7 @@ extension Game {
                 }
             }
             // A root on the animation is placed by the actor, so it cannot lead it.
-            if weight >= 1, ragdoll.follow, ragdoll.mode(of: ragdoll.bones[0]) != .animated, let root = entities[ragdoll.bones[0].body], let own = entities[actor] {
+            if !active, weight >= 1, ragdoll.follow, ragdoll.mode(of: ragdoll.bones[0]) != .animated, let root = entities[ragdoll.bones[0].body], let own = entities[actor] {
                 let hips = root.position + root.rotation.rotate(ragdoll.bones[0].offset.position)
                 var floor = Double.infinity
                 for bone in ragdoll.bones {
