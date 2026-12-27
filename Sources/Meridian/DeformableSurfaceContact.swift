@@ -3,49 +3,15 @@ import Foundation
 extension DeformableSolver {
     typealias ContactElement = (a: D3, b: D3, c: D3)
 
-    /// Work in the collider's end frame. The chord between local endpoints
-    /// includes the collider's translation and the rotation of its surface.
-    static func carried(_ p: D3, by collider: DeformableCollider, h: Double) -> D3 {
-        if collider.angular == .zero { return p + collider.linear * h }
-        let center = collider.body.position
-        let offset = p - center + collider.linear * h
-        return center + Quaternion(rotationVector: collider.angular * h).rotate(offset)
-    }
-
-    /// Advance by at most the distance to the closest feature divided by
-    /// the speed of the fastest corner. No fixed samples along a long link
-    /// or across a fast substep. The projection uses the incoming normal.
-    private static func sweep(_ start: ContactElement, _ end: ContactElement, skin: Double,
-                              closest: (ContactElement) -> (D3, Double, D3)) -> FaceHit? {
-        let da = end.a - start.a, db = end.b - start.b, dc = end.c - start.c
-        let speed = max(da.norm, max(db.norm, dc.norm))
-        var time = 0.0
-        for _ in 0..<24 {
-            let pose = (start.a + da * time, start.b + db * time, start.c + dc * time)
-            let (bary, gap, normal) = closest(pose)
-            if gap <= skin + 1e-8 {
-                let on = end.a * bary.x + end.b * bary.y + end.c * bary.z
-                let travel = da * bary.x + db * bary.y + dc * bary.z
-                let depth = skin - gap - (1 - time) * (travel * normal).sum()
-                guard depth > 1e-7 else { return nil }
-                return FaceHit(u: bary.x, v: bary.y, w: bary.z, normal: normal, depth: depth,
-                               onTriangle: on, crossed: time > 0, part: 0, feature: 0)
-            }
-            guard speed > 1e-12 else { return nil }
-            time += (gap - skin) / speed
-            if time > 1 { return nil }
-        }
-        return nil
-    }
-
     /// Signed distance to a convex solid is convex along a line. Bisect
     /// its directional derivative, including the end minima. Compound
     /// hulls have separate minima and must be tested independently.
     static func linkHit(_ collider: DeformableCollider, h: Double, skin: Double,
-                        from a0: D3, _ b0: D3, to a: D3, _ b: D3) -> FaceHit? {
+                        from a0: D3, _ b0: D3, to a: D3, _ b: D3, work: inout DeformableContactWork) -> FaceHit? {
         let body = collider.body
-        let start = carried(a0, by: collider, h: h), finish = carried(b0, by: collider, h: h)
-        return sweep((start, finish, finish), (a, b, b), skin: skin) { segment in
+        let trajectory = DeformableRigidSweep(collider, h: h, start: (a0, b0, b0), end: (a, b, b))
+        guard work.allow(1) > 0 else { return nil }
+        return trajectory.hit(skin: skin, convex: false, work: &work) { segment in
             let axis = segment.b - segment.a
             func minimum(_ distance: (D3) -> (Double, D3)) -> (D3, Double, D3) {
                 var lo = 0.0, hi = 1.0
@@ -80,26 +46,42 @@ extension DeformableSolver {
     /// rigid edges against the moving face: this includes rigid vertex / face
     /// and edge / edge events. Particle CCD already covers the reverse case.
     static func meshHits(_ mesh: TriangleMesh, collider: DeformableCollider, h: Double, skin: Double,
-                         start: ContactElement, end: ContactElement, rope: Bool, into hits: inout [FaceHit]) {
+                         start: ContactElement, end: ContactElement, rope: Bool, into hits: inout [FaceHit],
+                         work: inout DeformableContactWork) {
+        guard work.remaining > 0 else {
+            work.exhaustedSearches += 1
+            return
+        }
         let body = collider.body
-        let old = (a: carried(start.a, by: collider, h: h), b: carried(start.b, by: collider, h: h),
-                   c: carried(start.c, by: collider, h: h))
+        let trajectory = DeformableRigidSweep(collider, h: h, start: start, end: end)
+        let old = trajectory.pose(0)
         var low = D3(repeating: Double.infinity), high = -low
+        var radius = 0.0
         for p in [old.a, old.b, old.c, end.a, end.b, end.c] {
             let local = body.basis.inverse(p - body.position)
+            if trajectory.angle > 0 { radius = max(radius, local.norm) }
             low = pointwiseMin(low, local)
             high = pointwiseMax(high, local)
         }
-        let pad = D3(repeating: skin)
+        // A chord can miss even the bounding box of an intermediate pose.
+        let pad = D3(repeating: skin + radius * min(2, 0.5 * trajectory.angle))
         var candidates = [Int]()
-        mesh.tree.overlapping(low - pad, high + pad) { candidates.append($0) }
+        let capacity = min(4096, work.remaining)
+        var visits = 0
+        mesh.tree.overlapping(low - pad, high + pad) {
+            visits += 1
+            if candidates.count < capacity { candidates.append($0) }
+        }
         candidates.sort()
         // The same supporting plane often has two triangles. Keep its
         // strongest constraint; a corner can still contribute both normals.
         let first = hits.count
         // Bound manifold work on a large coarse face touching many small
         // scenery triangles. An overfull patch retains the deepest eight.
-        for ti in candidates {
+        work.candidates += visits
+        let limit = work.allow(candidates.count)
+        if visits > limit { work.exhaustedSearches += 1 }
+        for ti in candidates.prefix(limit) {
             let (p, q, r) = mesh.triangle(ti)
             let a = body.position + body.basis.rotate(p)
             let b = body.position + body.basis.rotate(q)
@@ -108,7 +90,7 @@ extension DeformableSolver {
             var best: FaceHit?
             let edges = rope ? [(a, b)] : [(a, b), (b, c), (c, a)]
             for (s, t) in edges {
-                let found = sweep(old, end, skin: skin) { pose in
+                let found = trajectory.hit(skin: skin, convex: false, work: &work) { pose in
                     let bary: D3, offset: D3
                     if rope {
                         let d = pose.b - pose.a, length2 = (d * d).sum()
