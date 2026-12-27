@@ -54,6 +54,13 @@ extension MCPServer {
         case ("faceCue", "start"), ("faceCue", "end"), ("faceSample", "time"): return number(0, PoseClip.maximumTicks / 60)
         case ("faceCue", "strength"): return number(0, 1)
         case ("faceSample", "weights"): return ["type": .string("object"), "additionalProperties": .object(number(-1, 1))]
+        case ("propHandoff", "giver"), ("propHandoff", "receiver"): return object("handGrip")
+        case ("propHandoff", "pickUp"), ("propHandoff", "handOff"), ("propHandoff", "letGo"): return object("contactWindow")
+        case ("propHandoff", "meeting"), ("handGrip", "offset"): return vector()
+        case ("propHandoff", "recapture"), ("removePropHandoff", "keepKeys"): return boolean
+        case ("propHandoff", "prop"), ("removePropHandoff", "prop"), ("handGrip", "actor"), ("handGrip", "root"):
+            return ["type": .string("string")]
+        case ("contactWindow", "lead"), ("contactWindow", "trail"): return number(1, 216000, integer: true)
         case ("poseClip", "clip"): return object("poseClip", nullable: true)
         case ("poseStack", "stack"): return object("poseStack", nullable: true)
         case (_, "tolerance"): return object("poseTolerance")

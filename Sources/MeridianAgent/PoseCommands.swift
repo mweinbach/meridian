@@ -127,6 +127,19 @@ extension Catalog {
             "blend": "override crossfade half-width, 0...30 ticks", "smoothing": "override smoothing radius, 0...12 ticks",
             "preview": "true returns the proposed editable clip and diagnostics without storing it"
         ]),
+        "propHandoff": Operation("Compile or retime table → giver → receiver → dynamics at 60 Hz. Retiming keeps captured wrists. Use joints to list targets.",
+                                 required: ["sequence", "prop", "giver", "receiver", "pickUp", "handOff", "letGo"], [
+            "sequence": "existing sequence", "prop": "unparented dynamic rigid body",
+            "giver": "handGrip for the first character", "receiver": "handGrip for the second character",
+            "pickUp": "contactWindow for the giver's pickup", "handOff": "contactWindow for the transfer between hands",
+            "letGo": "contactWindow ending keyed ownership at its central tick",
+            "meeting": "optional world position [x,y,z] of the prop at transfer, default follow the giver",
+            "recapture": "true to replace remembered contact poses with current animation, default false"
+        ]),
+        "removePropHandoff": Operation("Remove a handoff and its generated keys or keep the keys as independent animation.",
+                                       required: ["sequence", "prop"], [
+            "sequence": "existing sequence", "prop": "prop entity", "keepKeys": "detach the source and keep curves and constraints, default false"
+        ]),
         "poseClip": Operation("Get, set or remove (clip: null) an authored clip. It plays anywhere a model clip name does.",
                               required: ["name"], ["name": "clip name, unique among the model's clips", "clip": "poseClip or null"]),
         "poseStack": Operation("Get, set or clear (stack: null) an actor's layers, joint keys and constraints.",
@@ -186,6 +199,15 @@ extension Catalog {
             "foot": "target foot joint", "from": "landing tick", "through": "last planted tick"
         ]),
         "faceBinding": faceBinding, "faceTake": faceDocument, "faceCue": faceCue, "faceSample": faceSample,
+        "handGrip": Operation("Wrist goal on the prop.", required: ["actor", "joint"], [
+            "actor": "skinned actor ID", "joint": "wrist or control joint",
+            "root": "optional ancestor for chain IK, omit for a translatable control",
+            "offset": "wrist pivot [x,y,z] in meters along the prop's axes, default zero"
+        ]),
+        "contactWindow": Operation("Non-overlapping approach, contact and withdrawal in ticks.",
+                                   required: ["tick", "lead", "trail"], [
+            "tick": "contact tick", "lead": "positive approach ticks", "trail": "positive withdrawal ticks"
+        ]),
         "poseClip": poseClip, "jointCurves": jointCurves, "morphCurve": morphCurve, "rootMotion": rootMotion,
         "poseStack": poseStack, "poseBake": poseBake, "poseLayer": poseLayer, "poseMask": poseMask, "jointTrack": jointTrack,
         "poseConstraint": poseConstraint, "constraintTransform": constraintTransform, "poseTarget": poseTarget,

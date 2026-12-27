@@ -9,6 +9,21 @@ extension AgentSession {
         switch op {
         case "importBVH": return try importBVH(a)
         case "faceMap", "faceTake": return try faceOperation(op, a)
+        case "propHandoff":
+            func read<T: Decodable>(_ field: String, _ schema: String) throws -> T {
+                guard let value = a.fields[field] else { throw Fault("Missing \(field)") }
+                return try Catalog.decodePose(value, schema, at: field)
+            }
+            let plan = try PropHandoff(giver: read("giver", "handGrip"), receiver: read("receiver", "handGrip"),
+                                       pickUp: read("pickUp", "contactWindow"), handOff: read("handOff", "contactWindow"),
+                                       letGo: read("letGo", "contactWindow"),
+                                       meeting: a.fields["meeting"] == nil ? nil : a.vector("meeting", default: D3.zero))
+            return try changed(game.setPropHandoff(plan, on: a.string("prop"), in: a.string("sequence"),
+                                                   recapture: a.bool("recapture", default: false)))
+        case "removePropHandoff":
+            let id = try a.string("prop")
+            try game.removePropHandoff(on: id, in: a.string("sequence"), keepKeys: a.bool("keepKeys", default: false))
+            return changed(["prop": id])
         case "poseClip":
             let name = try a.string("name")
             guard let value = a.fields["clip"] else {

@@ -538,6 +538,7 @@ public final class AgentSession {
             if sequence?.tracks == nil { sequence?.tracks = old?.tracks }
             if sequence?.tracks?.isEmpty == true { sequence?.tracks = nil }
             if sequence != nil { sequence?.poses = old?.poses }
+            if sequence != nil { sequence?.handoffs = old?.handoffs }
             do { try game.setCutscene(sequence, named: name) }
             catch let error as TrackError where kept {
                 throw Fault("\(error.message). The tracks were kept from the earlier timeline; send tracks to replace them, or [] to drop them")
