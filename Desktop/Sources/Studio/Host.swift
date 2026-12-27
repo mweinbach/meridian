@@ -20,6 +20,7 @@ func studio(window: OpaquePointer, editor: Workspace, smoke: URL?) throws {
     var event = SDL_Event(), previous = SDL_GetTicksNS(), pending = 0.0
     var textActive = false, inPlay = false, frames = 2
     SDL_SetWindowMinimumSize(window, 900, 600)
+    defer { editor.export?.worker.cancel() }
     while !editor.quitting {
         let (logical, pixels) = try windowSize(window)
         let drawable = pixels.x >= 2 && pixels.y >= 2 && logical.x > 0 && logical.y > 0
@@ -35,6 +36,11 @@ func studio(window: OpaquePointer, editor: Workspace, smoke: URL?) throws {
             }
         }
 
+        if editor.export != nil {
+            editor.pollFilm()
+            if editor.export == nil { frames = 2 }
+            else if frames == 0 { SDL_Delay(60); frames = 1 }
+        }
         if !drawable {
             if smoke != nil { throw StudioIssue("The hidden window has no drawable framebuffer.") }
             SDL_Delay(50)
@@ -81,8 +87,9 @@ func studio(window: OpaquePointer, editor: Workspace, smoke: URL?) throws {
                 sound?.update(doc.displayed)
             }
             frames = 2
-        } else if editor.prompt == nil && vector != .zero && SDL_GetKeyboardFocus() == window &&
-                  !down(SDL_SCANCODE_LCTRL) && !down(SDL_SCANCODE_RCTRL) {
+        } else if !editor.reviewing && editor.prompt == nil && vector != .zero && SDL_GetKeyboardFocus() == window &&
+                  !down(SDL_SCANCODE_LCTRL) && !down(SDL_SCANCODE_RCTRL) &&
+                  !down(SDL_SCANCODE_LGUI) && !down(SDL_SCANCODE_RGUI) {
             let basis = doc.eye
             let direction = basis.right * vector.x + basis.up * vector.y + basis.forward * vector.z
             var next = basis
@@ -107,7 +114,7 @@ func studio(window: OpaquePointer, editor: Workspace, smoke: URL?) throws {
             let size = high - low
             guard size.x >= 1, size.y >= 1 else { continue }
             let settings = try RenderSettings(width: Int(size.x), height: Int(size.y))
-            let scene = doc.displayed.scene(from: doc.camera, aspect: settings.renderAspect)
+            let scene = doc.displayed.scene(from: editor.camera, aspect: settings.renderAspect)
             if smoke != nil && frames == 0 { scene.settleBakes() }
             try renderer.present(scene, settings: settings, x: Int(low.x), y: full.height - Int(high.y))
             try renderer.drawHUD(canvas.hud, logicalSize: full)
