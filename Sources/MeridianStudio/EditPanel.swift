@@ -725,6 +725,8 @@ private struct EditInspector: View {
 
     private var audioSection: some View {
         VStack(alignment: .leading, spacing: 6) {
+            EditMixerInspector(editor: editor, edit: edit, duration: timeline.duration)
+            Divider()
             HStack {
                 Text("Audio Tracks").font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.text)
                 Spacer()
@@ -799,6 +801,9 @@ private struct EditInspector: View {
                 }
                 return Double(max(1, timeline.duration - item.start))
             }()
+            if let mix = edit.audioMix {
+                EditClipRouting(editor: editor, mix: mix, index: i, track: item)
+            }
             HStack {
                 Toggle("Gain Curve", isOn: Binding(
                     get: { item.gainCurve != nil },
@@ -806,6 +811,7 @@ private struct EditInspector: View {
                 )).toggleStyle(.checkbox).controlSize(.small)
                 Spacer()
             }
+            MixAutomation(editor: editor, lane: .clipPan(i), curve: item.panCurve, duration: clipDuration)
             if let curve = item.gainCurve {
                 let peaks: [WaveformPeak]? = editor.game.sound(item.audio).map { clip in
                     editor.shotCache.waveformPeaks(
