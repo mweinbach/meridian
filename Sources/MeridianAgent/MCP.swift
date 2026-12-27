@@ -286,6 +286,8 @@ public final class MCPServer {
         case "iterations": shape = number(1, 8, integer: true)
         case "spacing" where operation == "liquid": shape = number(0.002, 4)
         case "budget" where operation == "liquid": shape = choices(LiquidBudget.allCases.map(\.rawValue))
+        case "backend" where operation == "liquid": shape = choices(LiquidBackend.allCases.map(\.rawValue))
+        case "refineSurface" where operation == "liquid": shape["type"] = .string("boolean")
         case "substeps" where operation == "liquid": shape = number(1, 6, integer: true)
         case "radius" where operation == "garment" || operation == "stirLiquid": shape = number(0.0001, 1e6)
         case "initialOil", "oil", "warpCompliance", "weftCompliance", "shearCompliance": shape = number(0, 1)
