@@ -3,6 +3,12 @@ import Foundation
 import Dispatch
 #endif
 
+/// Opt in per render, independently of scene assets and interactive previews.
+public enum RayTransport: String, Sendable, Codable, CaseIterable {
+    case standard
+    case offline
+}
+
 public enum RayRenderError: Error, LocalizedError, Sendable, Equatable {
     case invalidSamples, invalidBounces, invalidCamera
 
@@ -20,6 +26,7 @@ public enum RayRenderError: Error, LocalizedError, Sendable, Equatable {
 public final class RayRenderer {
     public static let sampleRange = 1...4096
     public static let bounceRange = 1...16
+    public var transport: RayTransport = .standard
     /// Sample emitting surfaces and bright environments directly at every
     /// bounce. Off, they are found only by scattered rays: the same image in
     /// the limit with far more noise. Kept as a switch to check one against
@@ -85,7 +92,7 @@ public final class RayRenderer {
         let aovMask = RayAOVMask(passes, includeEmission: includeEmit)
         let aovBuffers = aovMask.isEmpty ? nil : RayAOVBuffers(width: width, height: height, mask: aovMask)
         let pass = RayPass(scene, world: world, width: width, height: height, samples: samples, bounces: bounces, seed: seed,
-                           samplesLights: samplesLights, clamp: clamp, adaptive: adaptive, aovMask: aovMask)
+                           samplesLights: samplesLights, clamp: clamp, adaptive: adaptive, aovMask: aovMask, transport: transport)
         let side = 16, columns = (width + side - 1) / side
         let tiles = columns * ((height + side - 1) / side)
         let frost = SoftwareFrost(width: width, height: height, side: side, draws: scene.draws)
@@ -164,10 +171,15 @@ struct RayPass: Sendable {
     let adaptive: AdaptiveSampling?
     let aovMask: RayAOVMask
     let cameraPosition: D3
+    let transport: RayTransport
+    let causticTargets: [CausticTarget]
 
     init(_ scene: RenderScene, world: RayWorld, width: Int, height: Int, samples: Int, bounces: Int, seed: UInt32,
-         samplesLights: Bool = true, clamp: Float? = nil, adaptive: AdaptiveSampling? = nil, aovMask: RayAOVMask = []) {
+         samplesLights: Bool = true, clamp: Float? = nil, adaptive: AdaptiveSampling? = nil, aovMask: RayAOVMask = [],
+         transport: RayTransport = .standard) {
         self.world = world
+        self.transport = transport
+        causticTargets = transport == .offline ? world.causticTargets : []
         self.clamp = clamp
         self.adaptive = adaptive
         self.aovMask = aovMask
@@ -190,7 +202,7 @@ struct RayPass: Sendable {
         lighting = SoftwareLighting(scene, extent: center * pixelSize, shadows: nil, reflection: nil)
         let volumes = SoftwareVolumes(scene, lighting: lighting)
         self.volumes = volumes
-        lights = RayLights(scene, sampling: samplesLights, volumes: volumes.isEmpty ? nil : volumes)
+        lights = RayLights(scene, sampling: samplesLights, volumes: volumes.isEmpty ? nil : volumes, transport: transport)
     }
 
     struct PrimaryPane {
@@ -351,6 +363,10 @@ struct RayPass: Sendable {
         var extinction = freshwater
         var inGlass = false
         var glassSigma = V3.zero
+        var media = RayMedia()
+        var rouletteScale: Float = 1
+        var samplesSun = false
+        let offline = transport == .offline
         var passthroughs = 0
         var depth = reflected == nil ? 0 : 1
         var lower = minimum, upper = maximum, traveled: Float = 0
@@ -361,10 +377,30 @@ struct RayPass: Sendable {
         while depth <= bounces {
             let hit = world.hit(origin: origin, direction: direction, minimum: lower, maximum: upper,
                                 oceanNormals: lighting.bedAbsorption != nil)
+            if offline {
+                // If the first visible boundary is the inside of a closed
+                // solid, include its absorption from the lens to this exit.
+                if depth == 0, traveled == 0, let hit {
+                    let draw = world.draws[hit.draw]
+                    if !hit.entersSolid(draw), draw.material.thinWalled != true,
+                       let p = PrincipledParams(draw.material, ormRoughness: 1), p.transmission > 0 {
+                        media.cross(RayMedium(draw: hit.draw, ior: p.ior, extinction: p.extinction), entering: true)
+                    }
+                }
+                let active = media.current
+                water = active?.water
+                inGlass = active != nil && water == nil
+                if let active { extinction = active.extinction }
+            }
             if lights.hasAreaLights,
                let area = lights.intersectArea(origin: origin, direction: direction, minimum: lower,
                                                maximum: hit?.distance ?? upper, primary: depth == 0,
                                                previousPDF: previousPDF, receiverMask: lastReceiverMask) {
+                if let active = media.current {
+                    let tr = active.transmittance(area.distance - traveled)
+                    if let water { radiance += throughput * water * (V3(repeating: 1) - tr) }
+                    throughput *= tr
+                }
                 if !volumes.isEmpty && !inGlass && water == nil {
                     let tMin = max(lower, traveled)
                     if area.distance > tMin {
@@ -411,9 +447,13 @@ struct RayPass: Sendable {
                 radiance += throughput * lighting.scattering.radiance(direction, distance: segment,
                                                                       origin: origin + direction * traveled)
             }
+            if let active = media.current, active.water == nil {
+                throughput *= active.transmittance(segment)
+            }
             guard let hit else {
                 let probe = depth == 0 ? nil : lighting.imageLighting.map { $0.radiance(direction) * lights.environmentWeight(direction, previousPDF: previousPDF) }
                 radiance += throughput * (water ?? probe ?? lighting.sky(direction))
+                if samplesSun && water == nil { radiance += throughput * lights.solarRadiance(direction) }
                 limit.arrived(radiance)
                 break
             }
@@ -478,9 +518,18 @@ struct RayPass: Sendable {
             foamBed = nil
             let surface = SoftwareSurface.traced(hit, draw: draw, view: view, position: position,
                                                  footprint: width, lighting: lighting)
+            var relativeIOR: Float?
+            let enteringSolid = offline ? hit.entersSolid(draw) : hit.frontFace
+            let enteringWater = material.kind == .liquid ? (offline ? enteringSolid : water == nil) : hit.geometric.y >= 0
+            if offline, material.kind.isLiquid {
+                relativeIOR = media.ratio(draw: hit.draw, entering: enteringWater, ior: 1.333)
+            } else if offline, let p = surface.principled, !p.thinWalled, p.transmission > 0 {
+                relativeIOR = media.ratio(draw: hit.draw, entering: enteringSolid, ior: p.ior)
+            }
+            let guide = CausticGuide.select(causticTargets, position: position, normal: surface.normal)
             let vertex = RayVertex(position: position, face: hit.geometric, view: view,
-                                   surface: surface, kind: material.kind, frontFace: hit.frontFace,
-                                   lightMask: draw.lightMask)
+                                   surface: surface, kind: material.kind, frontFace: enteringSolid,
+                                   lightMask: draw.lightMask, relativeIOR: relativeIOR, guide: guide, medium: media.current)
             let emitted = material.tracedEmission(hit, draw: draw, direction: direction, footprint: width,
                                                   primary: previousPDF == 0 && depth == 0)
             let emission = lights.emission(emitted, hit: hit, view: view, previousPDF: previousPDF)
@@ -567,9 +616,11 @@ struct RayPass: Sendable {
                 if closes { radiance += throughput * gather(vertex, occlusion: surface.occlusion, &rng) }
                 break
             }
+            samplesSun = false
             if material.kind == .water || material.kind == .liquid {
-                let entering = material.kind == .liquid ? water == nil : hit.geometric.y >= 0
-                let event = dielectric(vertex, entering: entering, &rng)
+                let entering = enteringWater
+                let event = dielectric(vertex, entering: entering, &rng, relativeIOR: relativeIOR)
+                samplesSun = offline
                 direction = event.direction
                 throughput *= event.weight
                 previousPDF = 0
@@ -586,6 +637,12 @@ struct RayPass: Sendable {
                             + lighting.radiance * (saturate(lighting.sun.y) * 0.29)
                         water = entering ? surface.base * light : nil
                         extinction = freshwater
+                    }
+                    if let ratio = relativeIOR {
+                        media.cross(RayMedium(draw: hit.draw, ior: 1.333, extinction: extinction, water: water),
+                                    entering: entering)
+                        throughput *= ratio * ratio
+                        rouletteScale /= ratio * ratio
                     }
                 } else if material.kind == .liquid {
                     throughput *= surface.occlusion
@@ -608,7 +665,15 @@ struct RayPass: Sendable {
                     previousPDF = 0
                     divergence = max(divergence, event.alpha)
                     limit.bounced(blurry: event.blurry)
-                    if event.entersMedium {
+                    if let relativeIOR, event.entersMedium || event.exitsMedium {
+                        samplesSun = true
+                        let medium = RayMedium(draw: hit.draw, ior: principled.ior, extinction: principled.params.extinction)
+                        media.cross(medium, entering: event.entersMedium)
+                        // Camera paths carry radiance. The solid angle changes
+                        // at refraction, but this cancels across a parallel slab.
+                        throughput *= relativeIOR * relativeIOR
+                        rouletteScale /= relativeIOR * relativeIOR
+                    } else if event.entersMedium {
                         inGlass = true
                         glassSigma = principled.params.extinction
                     } else if event.exitsMedium {
@@ -618,15 +683,16 @@ struct RayPass: Sendable {
                     origin = vertex.offset(toward: direction)
                 case .subsurface:
                     throughput *= event.weight * bounceWeight
-                    if let exit = randomWalk(draw: hit.draw, start: vertex.offset(toward: event.direction),
-                                             direction: event.direction, base: principled.base,
+                    let inward = offline ? skinEntry(view: view, face: hit.geometric, ior: principled.ior) : event.direction
+                    if let exit = randomWalk(draw: hit.draw, start: vertex.offset(toward: inward),
+                                             direction: inward, base: principled.base,
                                              params: principled.params, &rng) {
                         throughput *= exit.weight
                         // The continuation ray runs on the next iteration (depth + 1 <= bounces),
                         // so keep MIS enabled (`last: false`).
                         radiance += throughput * lights.directLambert(world, position: exit.position, face: exit.face,
                                                                       normal: exit.normal, &rng, last: false,
-                                                                      lightMask: draw.lightMask)
+                                                                      lightMask: draw.lightMask, medium: media.current)
                         let exitFrame = RayFrame(exit.normal)
                         let u1 = rng.next(), u2 = rng.next()
                         direction = exitFrame.world(RayFrame.spherical(sqrtf(u1), (2 * Float.pi) * u2))
@@ -645,7 +711,7 @@ struct RayPass: Sendable {
                 }
                 if throughput == .zero { break }
                 if depth >= 2 {
-                    let survive = min(0.95, max(0.05, throughput.max()))
+                    let survive = min(0.95, max(0.05, throughput.max() * rouletteScale))
                     if rng.next() >= survive { break }
                     throughput /= survive
                 }
@@ -668,7 +734,7 @@ struct RayPass: Sendable {
             }
             if throughput == .zero { break }
             if depth >= 2 {
-                let survive = min(0.95, max(0.05, throughput.max()))
+                let survive = min(0.95, max(0.05, throughput.max() * rouletteScale))
                 if rng.next() >= survive { break }
                 throughput /= survive
             }
@@ -686,9 +752,17 @@ struct RayPass: Sendable {
         return settled
     }
 
+    /// Trace the ballistic component toward the far wall at its refracted
+    /// angle. The entry lobe has already paid the surface reflection loss.
+    private func skinEntry(view: V3, face: V3, ior: Float) -> V3 {
+        let eta = 1 / ior, c = saturate(dot(view, face))
+        let cosT = sqrtf(max(0, 1 - eta * eta * (1 - c * c)))
+        return normalized(face * (eta * c - cosT) - view * eta)
+    }
+
     /// Isotropic random-walk subsurface scattering inside the struck draw using
     /// Chiang single-scattering albedo and per-channel hero-wavelength MIS.
-    private func randomWalk(draw: Int, start: V3, direction initialDir: V3, base: V3,
+    func randomWalk(draw: Int, start: V3, direction initialDir: V3, base: V3,
                             params: PrincipledParams, _ rng: inout RaySampler)
         -> (position: V3, face: V3, normal: V3, epsilon: Float, weight: V3)? {
         let scaled = params.subsurfaceRadius * params.subsurfaceScale
@@ -697,14 +771,16 @@ struct RayPass: Sendable {
         let albedo = PrincipledMath.subsurfaceSingleScatterAlbedo(base)
         var pos = start, dir = initialDir
         var walk = V3(repeating: 1)
-        for stepIndex in 0..<24 {
+        let offline = transport == .offline
+        for stepIndex in 0..<(offline ? 64 : 24) {
             let sumW = walk.x + walk.y + walk.z
             guard sumW > 1e-6, sumW.isFinite else { return nil }
             let chW = walk * (1 / sumW)
             let pick = rng.next()
             let sigma = pick < chW.x ? sigmaT.x : (pick < chW.x + chW.y ? sigmaT.y : sigmaT.z)
             let dist = -logf(max(1e-6, 1 - rng.next())) / sigma
-            if let hit = world.hit(origin: pos, direction: dir, minimum: 0, maximum: dist) {
+            if let hit = world.hit(origin: pos, direction: dir, minimum: 0, maximum: dist,
+                                   onlyDraw: offline ? draw : nil) {
                 guard hit.draw == draw else { return nil }
                 let trans = PrincipledMath.exp3(sigmaT * -hit.distance)
                 let pdf = max(1e-12, dot(chW, trans))
@@ -714,6 +790,17 @@ struct RayPass: Sendable {
                 let exitFace = -hit.geometric
                 let exitNormal = -hit.normal
                 let eps = max(0.00001, max(abs(exitPos.x), abs(exitPos.y), abs(exitPos.z)) * (12 * Float.ulpOfOne))
+                // A nearby eye or tooth must not truncate the skin's free path.
+                // At the actual boundary keep internally reflected energy in
+                // the walk. Non-reflected paths use the diffuse exit estimator.
+                if offline {
+                    let cosine = saturate(dot(dir, exitFace))
+                    if rng.next() < PrincipledMath.fresnelDielectric(cosine, eta: params.ior) {
+                        dir = normalized(dir - exitFace * (2 * cosine))
+                        pos = exitPos - exitFace * eps
+                        continue
+                    }
+                }
                 return (exitPos, exitFace, exitNormal, eps, walk)
             }
             let trans = PrincipledMath.exp3(sigmaT * -dist)

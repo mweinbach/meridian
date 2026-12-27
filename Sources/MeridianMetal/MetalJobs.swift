@@ -6,7 +6,9 @@ import Meridian
 /// here; the portable renderers come from the core.
 @MainActor func frameRenderer(_ kind: RenderJobRenderer, samples: Int, bounces: Int, denoise: Bool, clamp: Float? = nil,
                               noiseThreshold: Float? = nil, minSamples: Int? = nil,
+                              transport: RayTransport = .standard,
                               backend: AppleRenderer.Backend = .automatic, metalFX: Bool = false) throws -> FrameRenderer {
+    guard kind.supports(transport) else { throw RenderJobError("offline transport requires the cpuPath renderer") }
     switch kind {
     case .metal:
         let raster = try AppleRenderer(backend: backend, metalFX: metalFX)
@@ -44,7 +46,7 @@ import Meridian
         return frames
     case .software, .cpuPath:
         return try FrameRenderer.portable(kind, samples: samples, bounces: bounces, clamp: clamp,
-                                          noiseThreshold: noiseThreshold, minSamples: minSamples)
+                                          noiseThreshold: noiseThreshold, minSamples: minSamples, transport: transport)
     }
 }
 
@@ -87,7 +89,7 @@ struct JobFailure: Error, CustomStringConvertible {
                        backend: AppleRenderer.Backend = .automatic, metalFX: Bool = false) async throws -> RenderItemReport {
     let frames = try frameRenderer(plan.renderer, samples: plan.samples, bounces: plan.bounces, denoise: plan.denoise, clamp: plan.clamp,
                                    noiseThreshold: plan.noiseThreshold, minSamples: plan.minSamples,
-                                   backend: backend, metalFX: metalFX)
+                                   transport: plan.item.transport ?? .standard, backend: backend, metalFX: metalFX)
     guard plan.format == .movie else {
         return try RenderSequence.run(plan, game: game, ticks: ticks, base: base, renderer: frames, item: item) {
             JobOutput.emit("progress", $0)
@@ -136,7 +138,7 @@ struct JobFailure: Error, CustomStringConvertible {
 /// Edits, animatics and contact sheets: several clips mixed in scene-linear light.
 @MainActor func renderEdit(_ plan: RenderJobPlan, base: URL, item: Int) async throws -> RenderItemReport {
     let frames = try frameRenderer(plan.renderer, samples: plan.samples, bounces: plan.bounces, denoise: plan.denoise, clamp: plan.clamp,
-                                   noiseThreshold: plan.noiseThreshold, minSamples: plan.minSamples)
+                                   noiseThreshold: plan.noiseThreshold, minSamples: plan.minSamples, transport: plan.item.transport ?? .standard)
     guard plan.format == .movie else {
         return try RenderSequence.render(plan, base: base, renderer: frames, item: item) { JobOutput.emit("progress", $0) }
     }

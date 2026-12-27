@@ -28,22 +28,25 @@ public struct FrameRenderer {
     /// The portable renderers. Metal variants are supplied by Apple hosts.
     public static func portable(_ plan: RenderJobPlan) throws -> FrameRenderer {
         try portable(plan.renderer, samples: plan.samples, bounces: plan.bounces, clamp: plan.clamp,
-                     noiseThreshold: plan.noiseThreshold, minSamples: plan.minSamples)
+                     noiseThreshold: plan.noiseThreshold, minSamples: plan.minSamples, transport: plan.item.transport ?? .standard)
     }
 
     public static func portable(_ renderer: RenderJobRenderer, samples: Int, bounces: Int,
                                 clamp: Float? = nil, noiseThreshold: Float? = nil,
-                                minSamples: Int? = nil) throws -> FrameRenderer {
+                                minSamples: Int? = nil, transport: RayTransport = .standard) throws -> FrameRenderer {
+        guard renderer.supports(transport) else { throw RenderJobError("offline transport requires the cpuPath renderer") }
         switch renderer {
         case .software:
             let raster = SoftwareRenderer()
             return FrameRenderer(name: "Software", indirect: true) { scene, settings, _ in raster.render(scene, settings: settings) }
         case .cpuPath:
             let tracer = RayRenderer()
+            tracer.transport = transport
             tracer.clamp = clamp
             tracer.noiseThreshold = noiseThreshold
             tracer.minSamples = minSamples
-            var frames = FrameRenderer(name: "CPU path tracing", indirect: false, samples: samples, bounces: bounces) {
+            let name = transport == .offline ? "CPU path tracing · offline" : "CPU path tracing"
+            var frames = FrameRenderer(name: name, indirect: false, samples: samples, bounces: bounces) {
                 try tracer.render($0, settings: $1, samples: samples, bounces: bounces, seed: $2,
                                   noiseThreshold: noiseThreshold, minSamples: minSamples)
             }

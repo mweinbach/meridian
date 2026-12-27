@@ -11,6 +11,12 @@ struct RayHit: Sendable {
     let weights: V3
     /// True when the ray struck the outward-facing side of the triangle.
     let frontFace: Bool
+
+    /// A mirrored instance reverses triangle winding, but its inverse-
+    /// transpose normals still point out of the modeled volume.
+    func entersSolid(_ draw: Draw) -> Bool {
+        draw.scale.x * draw.scale.y * draw.scale.z < 0 ? !frontFace : frontFace
+    }
 }
 
 final class RayMesh: Sendable {
@@ -141,6 +147,20 @@ struct RayWorld: Sendable {
     fileprivate let tree: RayBVH
     let hasTransparentShadows: Bool
 
+    var causticTargets: [CausticTarget] {
+        var targets = [CausticTarget]()
+        for instance in instances {
+            let draw = draws[instance.index], material = draw.material
+            guard material.kind == .liquid || (material.kind != .glass && !material.kind.isLiquid
+                && material.thinWalled != true && (material.transmission ?? (material.transmissionMap == nil ? 0 : 1)) > 0),
+                let bounds = instance.geometry.tree.bounds?.transformed(draw) else { continue }
+            let radius = bounds.high - bounds.center
+            targets.append(CausticTarget(center: bounds.center, radiusSquared: dot(radius, radius)))
+            if targets.count == 16 { break }
+        }
+        return targets
+    }
+
     fileprivate init(draws: [Draw], instances: [RayInstance], tree: RayBVH) {
         self.draws = draws
         self.instances = instances
@@ -151,9 +171,10 @@ struct RayWorld: Sendable {
     /// The nearest surface. `asShadow` passes through what a shadow ray
     /// passes through: glass, foam and water.
     func hit(origin: V3, direction: V3, minimum: Float, maximum: Float, oceanNormals: Bool = false,
-             asShadow: Bool = false) -> RayHit? {
+             asShadow: Bool = false, onlyDraw: Int? = nil, transport: RayTransport = .standard) -> RayHit? {
         var best = Candidate(), limit = maximum
-        _ = trace(origin, direction, minimum, &limit, any: false, skipWater: asShadow, asShadow: asShadow, result: &best)
+        _ = trace(origin, direction, minimum, &limit, any: false, skipWater: asShadow && transport == .standard, asShadow: asShadow,
+                  onlyDraw: onlyDraw, result: &best)
         guard best.draw >= 0 else { return nil }
         let draw = draws[best.draw], mesh = draw.mesh, i = best.triangle
         let a = mesh.vertices[Int(mesh.indices[i])], b = mesh.vertices[Int(mesh.indices[i + 1])]
@@ -188,7 +209,8 @@ struct RayWorld: Sendable {
 
     /// Shadow transmittance along a ray. Returns `(1, 1, 1)` when unoccluded, `.zero` on any opaque
     /// hit, and the product of per-crossing factors across `opacity < 1` or transmissive surfaces.
-    func shadowTransmittance(origin: V3, direction: V3, minimum: Float, maximum: Float, skipWater: Bool) -> V3 {
+    func shadowTransmittance(origin: V3, direction: V3, minimum: Float, maximum: Float, skipWater: Bool,
+                             transport: RayTransport = .standard) -> V3 {
         guard hasTransparentShadows else {
             return occluded(origin: origin, direction: direction, minimum: minimum, maximum: maximum, skipWater: skipWater)
                 ? .zero : V3(repeating: 1)
@@ -221,7 +243,14 @@ struct RayWorld: Sendable {
                 let raw = draw.transformNormal(cross(b.position - a.position, c.position - a.position))
                 let uv: V2? = (material.opacityMap != nil || material.transmissionMap != nil)
                     ? (a.uv * w.x + b.uv * w.y + c.uv * w.z) : nil
-                pass *= PrincipledMath.shadowPass(material: material, cosTheta: dot(raw, direction), scale: draw.scale, uv: uv)
+                // The continuation estimator samples the bent path to the
+                // emitter. A second, straight-through estimate would add it twice.
+                if transport == .offline && material.thinWalled != true {
+                    let mask = uv.flatMap { uv in material.opacityMap?.sample(uv, lod: 0).x } ?? 1
+                    pass *= 1 - saturate((material.opacity ?? 1) * saturate(mask))
+                } else {
+                    pass *= PrincipledMath.shadowPass(material: material, cosTheta: dot(raw, direction), scale: draw.scale, uv: uv)
+                }
                 return pass.max() < 0.001
             }
         }
@@ -237,10 +266,11 @@ struct RayWorld: Sendable {
     @inline(__always)
     private func trace(_ origin: V3, _ direction: V3, _ minimum: Float, _ maximum: inout Float,
                        any: Bool, skipWater: Bool, throughFoam: Bool = false, asShadow: Bool = false,
-                       result: inout Candidate) -> Bool {
+                       onlyDraw: Int? = nil, result: inout Candidate) -> Bool {
         guard maximum >= minimum, direction != .zero else { return false }
         return tree.visit(RaySlabs(origin, direction), minimum: minimum, maximum: &maximum) { index, limit in
             let instance = instances[index], draw = draws[instance.index]
+            if let onlyDraw, instance.index != onlyDraw { return false }
             if throughFoam && (draw.material.kind == .whitewater || draw.material.kind == .glass || draw.material.isRainStreak) { return false }
             if (any || asShadow) && (draw.material.kind == .glass || draw.material.kind == .whitewater ||
                        (skipWater && !draw.material.kind.castsShadow)) { return false }

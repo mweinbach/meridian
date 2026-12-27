@@ -343,6 +343,7 @@ Progress is printed as one JSON line per frame, for example `{"progress":{"item"
 | `width`, `height`, `scale`, `exposure` | 1920, 1080, 1, 0 | Movie sizes must be even. `exposure` does not affect `linear` EXR. |
 | `fps`, `shutter` | 30, 0 | Rates 24, 25, 30 or 60. NTSC rates such as 23.976 are refused: frames sit on the 60 Hz tick clock, so render at 24 and retime in an editor. Without `shutterSamples`, the shutter must cover at least one tick. |
 | `renderer` | `metal` | `metal` (raster), `software`, `metalPath`, `cpuPath` |
+| `transport` | `standard` | `offline` requires `cpuPath`. It enables [nested dielectrics, guided caustics and subsurface boundary transport](Materials.md#offline-transport-for-a-window-shot). |
 | `samples`, `bounces`, `denoise` | 64, 3, false | Path renderers only; `denoise` is for `metalPath` only |
 | `clamp` | none | Path renderers only. Cap on the bounced light a sample adds past its first blurry surface, above 0. Biased; omit for the true image. |
 | `noiseThreshold` | none | Path renderers only. Finite float in `0.0001...1.0` enabling deterministic adaptive sampling. |
