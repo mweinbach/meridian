@@ -61,8 +61,9 @@ public final class EditPlayer {
     private let passTracer = PassTracer()
 
     public init(_ base: Game, edit: Edit, warmup: Int = 30) throws {
-        self.edit = edit
-        timeline = try edit.timeline(base.cutscenes, videos: base.videos)
+        let cut = try edit.resolved(base.cutscenes, videos: base.videos, edits: base.edits)
+        self.edit = cut.edit
+        timeline = cut.timeline
         media = EditMedia(base)
         self.base = base
         self.warmup = warmup

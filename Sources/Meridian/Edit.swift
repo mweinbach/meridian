@@ -12,6 +12,13 @@ public struct EditClip: Codable, Equatable, Sendable {
     }
     /// A registered movie instead of a sequence. Its first video sample is source tick zero.
     public var video: String?
+    /// Named primary cut or synchronized camera set, mutually exclusive with sequence and video.
+    public var nestedEdit: String?
+    public var multicam: EditMulticam?
+    /// Flattened switches keep a sound source locked to picture source time.
+    public var masterAudio: EditAngle?
+    /// A slice of an already resolved 60 Hz timeline must keep its exact tick boundaries.
+    public var exactTicks: Bool?
     /// Linear gain of linked source sound, including embedded movie audio. Zero mutes.
     public var gain: Float?
     /// A shot of the sequence. Its camera and look hold through trims and transitions.
@@ -51,11 +58,17 @@ public struct EditClip: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
+        case nestedEdit, multicam, masterAudio, exactTicks
         case sequenceKey = "sequence", video, gain, name, shot, start, end, trimStart, trimEnd
         case dissolve, fadeIn, fadeOut, speed, speedCurve, grade
     }
 
-    public var label: String { name ?? video ?? shot ?? sequence }
+    public var label: String {
+        if let name { return name }
+        if let nestedEdit { return nestedEdit }
+        if multicam != nil { return "Multicam" }
+        return video ?? shot ?? sequence
+    }
     public var effectiveSpeed: Double { speed ?? 1.0 }
 }
 
@@ -344,16 +357,17 @@ public struct Edit: Codable, Equatable, Sendable {
         return Edit(clips: shots.map { EditClip(sequence: sequence, shot: $0.name) })
     }
 
-    public func timeline(_ sequences: [String: Cutscene], videos: [String: VideoInfo] = [:]) throws -> EditTimeline {
-        try EditTimeline(self, sequences: sequences, videos: videos)
+    public func timeline(_ sequences: [String: Cutscene], videos: [String: VideoInfo] = [:],
+                         edits: [String: Edit] = [:]) throws -> EditTimeline {
+        try resolved(sequences, videos: videos, edits: edits).timeline
     }
 
-    func validate(name: String, sequences: [String: Cutscene], assets: Assets? = nil) throws {
+    func validate(name: String, sequences: [String: Cutscene], assets: Assets? = nil, edits: [String: Edit] = [:]) throws {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, name.count <= 160 else {
             throw TrackError("An edit needs a nonblank name of up to 160 characters")
         }
         do {
-            _ = try timeline(sequences, videos: assets?.videos.mapValues(\.info) ?? [:])
+            _ = try timeline(sequences, videos: assets?.videos.mapValues(\.info) ?? [:], edits: edits)
             if let assets {
                 for (i, overlay) in (overlays ?? []).enumerated() { try overlay.validate(index: i, assets: assets) }
                 for (i, track) in (audioTracks ?? []).enumerated() { try track.validate(index: i, assets: assets) }
@@ -412,13 +426,15 @@ public struct EditTimeline: Sendable {
 
     /// Primary cut only, used for edge drags, conform and cross-dissolve neighbours.
     public let spans: [Span]
-    /// Primary spans followed by independently positioned clips, indexed by Layer.clip.
+    /// Picture spans followed by continuous sound-only sources, indexed by layer or voice.
     public let allSpans: [Span]
     public let videoSpans: [Span]
+    private let soundLinks: [Int: Int]
     let simulationStarts: [Span]
     public let duration: Int
 
-    init(_ edit: Edit, sequences: [String: Cutscene], videos: [String: VideoInfo]) throws {
+    init(_ edit: Edit, sequences: [String: Cutscene], videos: [String: VideoInfo],
+         compoundDurations: [Int: Int] = [:]) throws {
         let tracks = edit.videoTracks ?? []
         guard !edit.clips.isEmpty, edit.clips.count + tracks.count <= Edit.maximumClips else { throw TrackError("An edit needs 1...\(Edit.maximumClips) clips") }
         guard [24, 25, 30, 60].contains(edit.fps ?? 24) else { throw TrackError("fps must be 24, 25, 30 or 60") }
@@ -446,7 +462,13 @@ public struct EditTimeline: Sendable {
             if let track { try track.validate() }
             let sequence = sequences[clip.sequence]
             let duration: Int
-            if let video = clip.video {
+            if clip.isCompound {
+                guard track == nil, let length = compoundDurations[i] else {
+                    throw fail("nested and multicam clips need a resolved primary cut")
+                }
+                try clip.validateCompound()
+                duration = length
+            } else if let video = clip.video {
                 guard !video.isEmpty, clip.sequence.isEmpty, clip.shot == nil else { throw fail("give video or a sequence and optional shot") }
                 guard let media = videos[video] else { throw fail("missing video asset '\(video)'") }
                 duration = media.ticks
@@ -483,7 +505,9 @@ public struct EditTimeline: Sendable {
             guard (0...available.count).contains(head), (0...available.count).contains(tail) else {
                 throw fail("trims must leave at least one tick")
             }
-            let start = grid.offset(available.lowerBound, by: head), end = grid.offset(available.upperBound, by: -tail)
+            let exact = clip.isCompound || clip.exactTicks == true
+            let start = exact ? available.lowerBound + head : grid.offset(available.lowerBound, by: head)
+            let end = exact ? available.upperBound - tail : grid.offset(available.upperBound, by: -tail)
             guard start < end else { throw fail("trims must leave at least one tick") }
             let source = start..<end
             let ramp: EditSpeedRamp?
@@ -503,7 +527,7 @@ public struct EditTimeline: Sendable {
             let frameCount = ramp == nil
                 ? grid.length(source).flatMap { Int(exactly: Double($0) / clip.effectiveSpeed) }
                 : grid.boundary(ticks)
-            if let length = frameCount, let first = grid.boundary(recordStart) {
+            if !exact, let length = frameCount, let first = grid.boundary(recordStart) {
                 recordLength = grid.tick(first + length) - recordStart
             } else {
                 recordLength = ticks
@@ -518,6 +542,9 @@ public struct EditTimeline: Sendable {
                 throw fail("transitions and fades are longer than the clip's \(recordLength) ticks")
             }
             if let transition = clip.dissolve {
+                guard spans.last?.clip.isCompound != true, spans.last?.clip.masterAudio == nil else {
+                    throw fail("flatten the preceding group and unlink its sound before adding a dissolve")
+                }
                 guard let previous = spans.last else { throw fail("the first clip cannot dissolve; use fadeIn") }
                 guard fadeIn == 0 else { throw fail("a clip cannot both dissolve and fade in") }
                 guard previous.clip.fadeOut == nil else { throw fail("the previous clip fades out, so it cannot dissolve into this one") }
@@ -535,11 +562,12 @@ public struct EditTimeline: Sendable {
         }
         guard record <= 5_184_000 else { throw TrackError("An edit can run at most 5184000 ticks") }
         self.spans = Array(spans.prefix(edit.clips.count))
+        soundLinks = try Self.linkMasters(in: &spans, primary: edit.clips.count, sequences: sequences, videos: videos)
         allSpans = spans
         simulationStarts = spans.filter { $0.clip.video == nil }.sorted {
             ($0.record.lowerBound, $0.index) < ($1.record.lowerBound, $1.index)
         }
-        videoSpans = spans.dropFirst(edit.clips.count).sorted {
+        videoSpans = spans.dropFirst(edit.clips.count).prefix(tracks.count).sorted {
             ($0.videoTrack?.track ?? 0, $0.index) < ($1.videoTrack?.track ?? 0, $1.index)
         }
         duration = record
@@ -654,13 +682,14 @@ public struct EditTimeline: Sendable {
     }
 
     private func primaryAudio(at tick: Int) -> [(clip: Int, tick: Int, gain: (Double, Double))] {
-        guard let span = span(at: tick) else { return [] }
+        guard let picture = span(at: tick) else { return [] }
+        let span = allSpans[soundLinks[picture.index] ?? picture.index]
         let local = tick - span.record.lowerBound
         let a = Double(local), b = a + 1
         var result = [(clip: Int, tick: Int, gain: (Double, Double))]()
         var head = (0.0, 1.0)
-        if span.index > 0 {
-            let previous = spans[span.index - 1]
+        if span.record.lowerBound > 0, let prior = self.span(at: span.record.lowerBound - 1) {
+            let previous = allSpans[soundLinks[prior.index] ?? prior.index]
             let overlap = span.dissolveTicks ?? (previous.clip.fadeOut == nil && span.clip.fadeIn == nil ? 1 : 0)
             if local < overlap {
                 let d = Double(overlap)
@@ -695,25 +724,23 @@ extension Game {
 
     /// Set a named edit, or remove it with nil.
     public func setEdit(_ edit: Edit?, named name: String) throws {
-        if let edit {
-            guard edits.count < 256 || edits[name] != nil else { throw TrackError("At most 256 edits") }
-            try edit.validate(name: name, sequences: cutscenes, assets: assets)
-        }
-        edits[name] = edit
+        var next = edits
+        next[name] = edit
+        try replaceEdits(next)
     }
 
     /// Edits must still resolve after a sequence changes.
     func validateEdits(replacing name: String, with sequence: Cutscene) throws {
-        guard edits.values.contains(where: { $0.pictureClips.contains { $0.sequence == name } }) else { return }
+        guard edits.values.contains(where: { $0.usesSequence(name) }) else { return }
         var sequences = cutscenes
         sequences[name] = sequence
-        for (key, edit) in edits.sorted(by: { $0.key < $1.key }) where edit.pictureClips.contains(where: { $0.sequence == name }) {
-            try edit.validate(name: key, sequences: sequences, assets: assets)
+        for (key, edit) in edits.sorted(by: { $0.key < $1.key }) where edit.usesSequence(name) || edit.hasChildren {
+            try edit.validate(name: key, sequences: sequences, assets: assets, edits: edits)
         }
     }
 
     public func editTimeline(_ name: String) throws -> EditTimeline {
         guard let edit = edits[name] else { throw SceneError.missingAsset(name) }
-        return try edit.timeline(cutscenes, videos: videos)
+        return try edit.timeline(cutscenes, videos: videos, edits: edits)
     }
 }

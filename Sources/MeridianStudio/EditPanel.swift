@@ -62,6 +62,7 @@ struct EditPanel: View {
         return HStack(spacing: 4) {
             Text("Edit").panelHeading()
             VideoSourceMenu(editor: editor) { inspector = .video }
+            if cut != nil { EditGroupMenu(editor: editor) { inspector = .clip } }
             Menu {
                 ForEach(editor.game.edits.keys.sorted(), id: \.self) { name in Button(name) { editor.openEditNamed(name) } }
                 Divider()
@@ -218,7 +219,7 @@ private struct EditTrack: View {
         for (i, span) in timeline.spans.enumerated() {
             let rect = layout.rect(i), picked = editor.shots.clip == i
             context.fill(Path(roundedRect: rect, cornerRadius: 4), with: .color(Ink.inset))
-            if span.clip.video == nil, let image = thumbnails.image(sequence: span.clip.sequence, shot: span.clip.shot, tick: span.source.lowerBound,
+            if !span.clip.isCompound, span.clip.video == nil, let image = thumbnails.image(sequence: span.clip.sequence, shot: span.clip.shot, tick: span.source.lowerBound,
                                             in: editor.game, token: editor.token) {
                 let thumb = CGRect(x: rect.minX + 2, y: rect.minY + 2, width: min(rect.width - 4, (rect.height - 4) * 16 / 9), height: rect.height - 4)
                 if thumb.width > 8 {
@@ -228,7 +229,7 @@ private struct EditTrack: View {
                 }
             }
             context.stroke(Path(roundedRect: rect, cornerRadius: 4), with: .color(picked ? Ink.mint : Ink.border), lineWidth: picked ? 1.5 : 1)
-            let textX = rect.minX + (span.clip.video == nil ? min(rect.width - 4, (rect.height - 4) * 16 / 9) : 0) + 6
+            let textX = rect.minX + (span.clip.video == nil && !span.clip.isCompound ? min(rect.width - 4, (rect.height - 4) * 16 / 9) : 0) + 6
             if rect.maxX - textX > 30 {
                 var inner = context
                 inner.clip(to: Path(rect))
@@ -241,12 +242,19 @@ private struct EditTrack: View {
                     badges.append(String(format: "%.2g×", speed))
                 }
                 if let grade = span.clip.grade { badges.append(grade.isEnabled ? "Grade" : "Grade off") }
-                let source = span.clip.video.map { "Movie · \($0)" } ?? span.clip.sequence
+                let source = span.clip.multicam.map { "\($0.angles.count) angles · Sound \($0.master)" }
+                    ?? (span.clip.nestedEdit != nil ? "Nested edit" : span.clip.video.map { "Movie · \($0)" } ?? span.clip.sequence)
                 let subtitle = badges.isEmpty ? source : "\(source) · \(badges.joined(separator: " · "))"
                 inner.draw(Text(subtitle).font(.system(size: 10)).foregroundStyle(badges.isEmpty ? Ink.muted : Ink.gold),
                            at: CGPoint(x: textX, y: rect.minY + 27), anchor: .leading)
                 inner.draw(Text(EditExport.timecode(EditFrameGrid(fps).display(span.source.lowerBound), fps: fps)).font(.system(size: 9, design: .monospaced))
                     .foregroundStyle(Ink.muted), at: CGPoint(x: textX, y: rect.minY + 42), anchor: .leading)
+            }
+            if let group = span.clip.multicam {
+                for cut in group.switches where span.source.contains(cut.tick) && cut.tick > span.source.lowerBound {
+                    let x = axis.x(Double(span.record.lowerBound + cut.tick - span.source.lowerBound))
+                    context.fill(Path(CGRect(x: x, y: rect.minY, width: 1, height: rect.height)), with: .color(Ink.gold))
+                }
             }
             if let curve = span.clip.speedCurve, rect.width > 12 {
                 var rampPath = Path()
@@ -420,7 +428,9 @@ private struct EditInspector: View {
     }
 
     @ViewBuilder private var clipSection: some View {
-        if let idx = editor.shots.clip, idx < timeline.spans.count {
+        if let idx = editor.shots.clip, timeline.spans.indices.contains(idx), edit.clips[idx].isCompound {
+            EditGroupInspector(editor: editor, span: timeline.spans[idx])
+        } else if let idx = editor.shots.clip, timeline.spans.indices.contains(idx) {
             let span = timeline.spans[idx]
             let clip = span.clip
             let fps = edit.fps ?? 24

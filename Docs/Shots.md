@@ -165,6 +165,25 @@ A dissolve starts at the cut. The incoming clip starts at its in point. The outg
 
 Pictures mix in scene-linear light before tone mapping. Inside a dissolve, the weight of the incoming clip at edit tick *t* is (*t* + ½) ÷ *D*. Fades multiply by the same ramp toward black. Shot exposure applies to each clip before the mix.
 
+### Reusing a cut
+
+In Studio's edit panel, open the stacked rectangles menu and choose **New Parent from This Edit**. Use **Insert Nested Edit** to place another instance after the selected clip. Open the child from the Clip inspector to change its cuts. Parents follow those changes. Renaming a child rewrites the references together. Deleting a referenced child, creating a cycle or shortening a child past an instance's out point fails before the document changes.
+
+An instance uses the child's record clock as its source. For example, a clip with
+`"nestedEdit": "Dialogue", "start": 30, "end": 150` plays two seconds from half a second into Dialogue. The end is exclusive. An omitted end follows the child's duration. Drag the edges in Ripple mode, slip the source under the block or use **Split Group at Playhead**. **Flatten** replaces just the selected instance with editable source cuts. Shot cameras remain pinned, and undo restores the group.
+
+The child and parent must share a rate. Use a primary cut of ordinary, normal-speed hard cuts with matching source and record tick counts. Each leaf keeps its clip grade and linked sound. Put independent audio beds, picture lanes, titles and the master grade in the parent. A group belongs on the primary lane and cannot carry a transition, grade or retime. Expansion allows eight nested levels, 8,192 visited clips and switches, and 1,024 resulting picture clips including independent lanes.
+
+**Flatten Group in a Copy** creates a separate named edit and keeps all decisions and unused takes in the original.
+
+### Switching synchronized takes
+
+1. Select a hard-cut take. Choose **Make Multicam with…** from the stacked rectangles menu and pick another sequence, pinned shot or registered movie. Trim the first take to the common duration before grouping. Its in point becomes sync zero.
+2. In **Clip**, set each angle's offset from the start of its sequence, shot or movie in 60 Hz ticks. For example, align two claps at take ticks 12 and 18 with offsets 12 and 18. Every angle must cover the synchronized interval. Select a continuous **Audio master** independently of the picture.
+3. Scrub the ruler inside the block and press an angle button to cut picture there. Click a decision to seek to it, or remove it to extend the previous take. Picture switches leave the master on one continuous source clock, including across a split with contiguous handles. Flattening stores that sound link on each resulting clip.
+
+The scene stores stable take IDs and source-local switch ticks. The first decision is at zero. Trimming only hides decisions. Playback and frame or movie output expand the same visible intervals. Use a rendered deliverable for a grouped cut or linked master audio. Studio conform export currently requires ordinary clips with their own audio.
+
 ### Movies and independent video tracks
 
 In Studio's edit strip, use the film menu to import MOV or MP4 footage. Reopen the menu and choose the movie to start an edit, insert a clip after the selection, or place it at the playhead above the cut. You can also place a copy of a selected shot above the cut. The **Video** inspector moves and trims these clips, sets speed and linked gain, and adjusts lane, opacity, scale and center. The main **Clip** controls and edge tools work on footage as well as shots. Saving, reopening and packaging use the normal scene asset references.

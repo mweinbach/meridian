@@ -722,7 +722,7 @@ public final class Game {
         var replacement = assets
         try replacement.register(asset, as: key, root: assetRoot, preparedModel: model, preparedMesh: mesh)
         if asset.kind == "video" {
-            for (name, edit) in edits { try edit.validate(name: name, sequences: cutscenes, assets: replacement) }
+            for (name, edit) in edits { try edit.validate(name: name, sequences: cutscenes, assets: replacement, edits: edits) }
         }
         if asset.kind == "model", assets.models[key] != nil {
             try installModel(replacement, as: key, publish: publish)
@@ -2211,7 +2211,11 @@ public final class Game {
             _ = try validateDrivers(savedDrivers, entities: restored, assets: library,
                                     lights: snapshot.environment?.lights.count ?? 0, cutscenes: shots)
         }
-        for (name, edit) in snapshot.edits ?? [:] { try edit.validate(name: name, sequences: shots, assets: library) }
+        let cuts = snapshot.edits ?? [:]
+        guard cuts.count <= 256 else { throw TrackError("At most 256 edits") }
+        for (name, edit) in cuts.sorted(by: { $0.key < $1.key }) {
+            try edit.validate(name: name, sequences: shots, assets: library, edits: cuts)
+        }
         for (id, binding) in snapshot.triggers ?? [:] {
             try binding.validate(id, in: restored, shots: shots, assets: library)
         }

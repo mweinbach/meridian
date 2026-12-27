@@ -32,7 +32,8 @@ extension RenderJob {
             if let name = item.edit {
                 guard let edit = game.edits[name] else { throw RenderJobError("items[\(i)]: no edit named \(name)") }
                 handles = handles ?? edit.handles
-                for clip in edit.pictureClips
+                let expanded = try edit.resolved(game.cutscenes, videos: game.videos, edits: game.edits).edit
+                for clip in expanded.pictureClips
                     where clip.video == nil && !targets.contains(where: { $0.sequence == clip.sequence && $0.shot == clip.shot }) {
                     targets.append((clip.sequence, clip.shot))
                 }
@@ -63,7 +64,7 @@ public enum RenderEdit {
     public static func edit(for plan: RenderJobPlan, in game: Game) throws -> Edit {
         if let name = plan.item.edit {
             guard let edit = game.edits[name] else { throw RenderJobError("\(plan.name): no edit named \(name)") }
-            return edit
+            return try edit.resolved(game.cutscenes, videos: game.videos, edits: game.edits).edit
         }
         guard let name = plan.item.sequence, let sequence = game.cutscenes[name] else {
             throw RenderJobError("\(plan.name): no sequence named \(plan.item.sequence ?? "")")
@@ -86,7 +87,10 @@ public enum RenderEdit {
     }
 
     public static func player(_ plan: RenderJobPlan, game: Game) throws -> EditPlayer {
-        do { return try EditPlayer(game, edit: edit(for: plan, in: game)) }
+        do {
+            if let name = plan.item.edit { return try EditPlayer(game, edit: name) }
+            return try EditPlayer(game, edit: edit(for: plan, in: game))
+        }
         catch let error as TrackError { throw RenderJobError("\(plan.name): \(error.message)") }
     }
 
@@ -103,7 +107,7 @@ public enum RenderEdit {
         let tracer = PassTracer()
         let source = EditPassSource(settings, master: master, tracer: tracer)
         var anyGraded = false
-        let raw: [(picture: EditPicture, graded: Bool)] = try player.timeline.allSpans.map { span in
+        let raw: [(picture: EditPicture, graded: Bool)] = try player.timeline.allSpans.prefix(player.edit.pictureClips.count).map { span in
             let tick = span.source.lowerBound + span.source.count / 2
             if span.clip.video != nil {
                 let look = Compositor.activeClipGrade(item: grade, clip: span.clip.grade, shot: nil, environment: nil)
