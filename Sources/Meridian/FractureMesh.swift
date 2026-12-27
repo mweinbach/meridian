@@ -126,10 +126,12 @@ private struct MasonryBuilder {
             outer = nextOuter
         }
         if let stress = damage?[i], stress > 0 {
-            cracks(i, stress: stress, origin: a + V3(0, 0, lip.z * sign * 0.12), right: b - a, up: d - a)
+            joint.cracks(i, stress: stress, origin: a + V3(0, 0, lip.z * sign * 0.12), right: b - a, up: d - a)
         }
     }
+}
 
+extension MeshBuilder {
     /// Tapered, kinked fissures grow along the same paths on repeated strikes.
     /// They stay inside the bevel and do not change the collision surface.
     mutating func cracks(_ i: Int, stress: Float, origin: V3, right: V3, up: V3) {
@@ -151,7 +153,7 @@ private struct MasonryBuilder {
                 let p = center + (dir * t + tangent * jitter) * reach
                 let w = tangent * (width * (1 - t * 0.9))
                 let nextLeft = point(p + w), nextRight = point(p - w)
-                joint.patch(rightEdge, nextRight, nextLeft, left, u: normalized(right), v: -normalized(up))
+                patch(rightEdge, nextRight, nextLeft, left, u: normalized(right), v: -normalized(up))
                 left = nextLeft
                 rightEdge = nextRight
             }

@@ -177,6 +177,11 @@ public struct Joint: Codable, Equatable, Sendable {
     public var drive: OrientationDrive?
     /// Largest force and torque the joint transmits before it comes apart.
     public var breakForce, breakTorque: Double?
+    /// Opt in to progressive failure of a fixed joint. Nil keeps the original instantaneous limits.
+    public var bond: BondMaterial? {
+        didSet { if bond == nil { bondDamage = nil } }
+    }
+    public internal(set) var bondDamage: BondDamage?
     public var collideConnected: Bool
 
     public static let linearNames = ["x", "y", "z"]
@@ -228,7 +233,7 @@ public struct Joint: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case kind, a, b, frameA, frameB, linear, angular, drive, breakForce, breakTorque, collideConnected
+        case kind, a, b, frameA, frameB, linear, angular, drive, breakForce, breakTorque, collideConnected, bond, bondDamage
     }
 
     private struct AxisKey: CodingKey {
@@ -248,6 +253,8 @@ public struct Joint: Codable, Equatable, Sendable {
                       breakTorque: c.decodeIfPresent(Double.self, forKey: .breakTorque),
                       collideConnected: c.decodeIfPresent(Bool.self, forKey: .collideConnected) ?? false)
         drive = try c.decodeIfPresent(OrientationDrive.self, forKey: .drive)
+        bond = try c.decodeIfPresent(BondMaterial.self, forKey: .bond)
+        bondDamage = try c.decodeIfPresent(BondDamage.self, forKey: .bondDamage)
         func axes(_ key: CodingKeys, _ names: [String], into list: inout [Axis]) throws {
             guard c.contains(key) else { return }
             let nested = try c.nestedContainer(keyedBy: AxisKey.self, forKey: key)
@@ -283,6 +290,8 @@ public struct Joint: Codable, Equatable, Sendable {
         try c.encodeIfPresent(drive, forKey: .drive)
         try c.encodeIfPresent(breakForce, forKey: .breakForce)
         try c.encodeIfPresent(breakTorque, forKey: .breakTorque)
+        try c.encodeIfPresent(bond, forKey: .bond)
+        try c.encodeIfPresent(bondDamage, forKey: .bondDamage)
         if collideConnected { try c.encode(true, forKey: .collideConnected) }
     }
 }

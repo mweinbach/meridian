@@ -85,7 +85,7 @@ struct PhysicsRest: Codable {
         for joint in joints.values {
             if let b = joint.b { ties.append((body(joint.a), body(b))) }
         }
-        for joint in mechanisms.joints.values {
+        for joint in mechanisms.joints.values where !joint.separated {
             if let b = joint.b { ties.append((body(joint.a), body(b))) }
         }
         for coupling in mechanisms.couplings.values {

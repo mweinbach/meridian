@@ -34,6 +34,7 @@ public struct JointState: Codable, Equatable, Sendable {
     public var swingLimit: Double?
     /// Fraction of the breaking load in use, when the joint can break.
     public var strain: Double?
+    public var bond: BondDamage?
 }
 
 extension Game {
@@ -65,12 +66,12 @@ extension Game {
     public func jointState(named name: String) -> JointState? {
         guard let joint = mechanisms.joints[name] else { return nil }
         let a = carrier(joint.a), b = carrier(joint.b)
-        let pose = JointPose(joint, positionA: a.position, orientationA: a.rotation, positionB: b.position,
+        let pose = JointPose(joint.deformed, positionA: a.position, orientationA: a.rotation, positionB: b.position,
                              orientationB: b.rotation)
         let point = a.position + pose.ra
         let sliding = a.motion.velocity(at: point - a.centre) - b.motion.velocity(at: point - b.centre)
         let turning = a.motion.angular - b.motion.angular
-        let slots = joint.slots, loads = keptLoads(name), all = joint.linear + joint.angular
+        let slots = joint.slots, loads = joint.separated ? nil : keptLoads(name), all = joint.linear + joint.angular
         let limit = joint.cone ? pose.coneLimit(joint) : nil
         var axes = [JointState.Axis](), error = D3.zero, angular = D3.zero
         var force = D3.zero, torque = D3.zero
@@ -86,7 +87,9 @@ extension Game {
                 if value <= range.lower + 0.002 { stop = .lower } else if value >= range.upper - 0.002 { stop = .upper }
                 outside = value < range.lower ? value - range.lower : max(0, value - range.upper)
             }
-            if k < 3 { error[k] = outside } else { angular[k - 3] = outside }
+            if !joint.separated {
+                if k < 3 { error[k] = outside } else { angular[k - 3] = outside }
+            }
             var load = 0.0
             if let loads, loads.count == slots.count {
                 for (n, slot) in slots.enumerated() where slot.role != .drive && slot.axis == k { load += loads[n] }
@@ -103,7 +106,8 @@ extension Game {
         if let most = joint.breakForce { strain = force.norm / most }
         if let most = joint.breakTorque { strain = max(strain ?? 0, torque.norm / most) }
         return JointState(kind: joint.kind, a: joint.a, b: joint.b, axes: axes, error: error.norm, angularError: angular.norm,
-                          force: force.norm, torque: torque.norm, swing: pose.swing, swingLimit: limit, strain: strain)
+                          force: force.norm, torque: torque.norm, swing: pose.swing, swingLimit: limit, strain: strain,
+                          bond: joint.bond.map { _ in joint.bondDamage ?? BondDamage() })
     }
 
     /// The largest drift of any six-axis joint, in metres and radians.

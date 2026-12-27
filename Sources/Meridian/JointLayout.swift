@@ -93,6 +93,18 @@ extension Joint {
         guard breakForce.map({ (0.0001...1e15).contains($0) }) != false,
               breakTorque.map({ (0.0001...1e15).contains($0) }) != false
         else { throw fail("breakForce and breakTorque are 0.0001...1e15") }
+        if let bond {
+            guard kind == .fixed, (linear + angular).allSatisfy({ $0.motion == .locked }), drive == nil,
+                  slots.count == 6,
+                  breakForce != nil || breakTorque != nil else {
+                throw fail("a progressive bond needs a fixed joint with six locks and breakForce or breakTorque")
+            }
+            guard bond.isValid else { throw fail(BondMaterial.requirements) }
+        }
+        if let bondDamage, bond == nil || !bondDamage.isValid { throw fail("invalid bond damage history") }
+        if bondDamage?.slip != nil, !deformed.frameB.position.inWorld {
+            throw fail("the bond's permanent set moves frame B outside the world")
+        }
         let count = slots.count
         guard count <= Self.maximumRows else { throw fail("uses \(count) solver rows; at most \(Self.maximumRows)") }
         guard count > 0 else { throw fail("leaves every axis free and has no motor, spring or friction") }

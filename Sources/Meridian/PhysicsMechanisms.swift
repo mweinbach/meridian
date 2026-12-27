@@ -5,6 +5,7 @@ import Foundation
 /// one another, such as the bones of one ragdoll.
 struct Mechanisms {
     var joints: [String: Joint] = [:]
+    var bondNames = Set<String>()
     var couplings: [String: JointCoupling] = [:]
     var groups: [String: [String]] = [:]
     /// Motion of driven kinematic colliders over this tick, turning included.
@@ -25,7 +26,7 @@ struct Mechanisms {
 
     /// Dynamic bodies held by any joint. They stay awake with their island.
     func attach(_ attached: inout Set<String>, in entities: [String: Entity]) {
-        for joint in joints.values {
+        for joint in joints.values where !joint.separated {
             for id in joint.endpoints {
                 if let entity = entities[id], let owner = Physics.dynamicOwner(entity, in: entities) { attached.insert(owner) }
             }
@@ -66,6 +67,9 @@ struct MechanismState {
     var blocks: [JointBlock] = []
     private var seen: [Int] = []
     var breakable: [Int] = []
+    private var progressive: [(link: Int, force: Double?, torque: Double?)] = []
+    /// Normalized peak for progressive bonds across all solver slices of this tick.
+    var bondPeaks = [String: Double]()
     /// The breakable links of each mechanism. Empty when nothing can break.
     var fragile: [[Int]] = []
     var step = 0.0
@@ -108,6 +112,7 @@ struct MechanismState {
         links.removeAll(keepingCapacity: true)
         loads.removeAll(keepingCapacity: true)
         breakable.removeAll(keepingCapacity: true)
+        progressive.removeAll(keepingCapacity: true)
         // Rows belong to one slice of the links they were built from.
         rows.removeAll(keepingCapacity: true)
         couplingRows.removeAll(keepingCapacity: true)
@@ -115,7 +120,16 @@ struct MechanismState {
         mark.reserveCapacity(names.count * 2)
         var position = [String: Int]()
         for name in names {
-            guard let bound = resolve(definitions.joints[name]!) else { continue }
+            let definition = definitions.joints[name]!
+            guard !definition.separated, var bound = resolve(definition.deformed) else { continue }
+            // Progressive bonds release between ticks. Keep their full reaction for
+            // damage measurement and bypass the instantaneous impulse limiter.
+            if bound.joint.bond != nil {
+                progressive.append((links.count, bound.joint.breakForce, bound.joint.breakTorque))
+                bound.joint.breakForce = nil
+                bound.joint.breakTorque = nil
+                bound.joint.bond = nil
+            }
             let slots = bound.joint.slots
             if bound.joint.breakForce != nil || bound.joint.breakTorque != nil { breakable.append(links.count) }
             if !couplingNames.isEmpty { position[name] = links.count }
@@ -272,6 +286,13 @@ struct MechanismState {
     /// measures an impulse and not a steady force, so it may lower an
     /// estimate but never raise it, the rule contact points follow.
     mutating func keep(sustained: Bool) {
+        for bond in progressive where !still[bond.link] {
+            let impulse = JointRow.transmitted(rows[spans[bond.link]])
+            let force = bond.force.map { impulse.force.norm / (step * $0) } ?? 0
+            let torque = bond.torque.map { impulse.torque.norm / (step * $0) } ?? 0
+            let name = links[bond.link].name
+            bondPeaks[name] = max(bondPeaks[name] ?? 0, force, torque)
+        }
         for index in links.indices where !dead[index] && !still[index] {
             if sustained { for n in loads[index].indices { loads[index][n] = 0 } }
             var torque = D3.zero, turning = false

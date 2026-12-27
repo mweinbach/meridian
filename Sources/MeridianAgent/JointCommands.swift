@@ -59,6 +59,9 @@ extension Catalog {
             "linear": "linearAxes overriding the kind's own", "angular": "angularAxes overriding the kind's own",
             "drive": "orientationDrive or null", "breakForce": "N the joint transmits before it comes apart, or null",
             "breakTorque": "N·m before it comes apart, or null", "collideConnected": "let the two joined bodies touch, default false",
+            "bond": "bondMaterial for progressive damage on a fixed joint with breakForce or breakTorque. Null restores instantaneous breaking",
+            "cutBond": "true to sever this support immediately and retain damage history. Takes only name",
+            "resetBond": "true to clear damage and reconnect a failed bond at its current pose. Takes only name",
             "remove": "true to remove the joint"
         ]),
         "coupling": Operation("Get, set or remove a gear or pulley between one axis of each of two six-axis joints. A gear holds qA + ratio·qB constant; a pulley is a cord that keeps qA + ratio·qB ≤ length.", required: ["name"], [
@@ -67,7 +70,7 @@ extension Catalog {
             "ratio": "1e-6...1e6 in size, either sign, default 1", "length": "pulley cord length in A's units",
             "remove": "true to remove the coupling"
         ]),
-        "jointReport": Operation("Measure six-axis joints and couplings: each axis's position, rate, stop and load, drift from locked and limited axes, transmitted force and torque, and strain towards breaking.", [
+        "jointReport": Operation("Measure six-axis joints and couplings. Includes axes, reactions, strain, bond load, stress, permanent set, fatigue, failure tick and cause. unsupportedFragments lists dynamic fragments with no intact fixed path to an anchor.", [
             "name": "one joint or coupling, default all"
         ]),
         "ragdoll": Operation("Get, build, change or remove an actor's ragdoll. A preset or description fits one hidden body to each bone and joins them; the other fields set how far simulation replaces the clip. Weight 0 plays the clip and carries the bodies; above 0 they simulate, and at 1 the skeleton shows them alone.", required: ["entity"], [
@@ -91,6 +94,16 @@ extension Catalog {
     ]
 
     /// Nested object schemas, for MCP and for checking unknown fields.
+    static let bondMaterial = Operation("Progressive fixed bond. All fields optional. Fractions use the unweakened force and torque limits.", [
+        "endurance": "load fraction below which there is no fatigue, default 0.4",
+        "yieldPoint": "load fraction for permanent set, from endurance to below 1, default 0.75",
+        "plasticRate": "plastic yield rate per second, 0...60, default 2",
+        "fatigueRate": "fatigue rate per second, 0...60, default 0.4",
+        "recovery": "stress recovery per second, 0...60, default 3",
+        "yieldTravel": "permanent travel at full yield in meters, 0...1, default 0.01",
+        "impactEnergy": "local pulse energy at ultimate load in joules, 0.0001...1e15, default 50"
+    ])
+
     static let jointSchemas: [String: Operation] = [
         "ragdollBalance": Operation("Balance and recover using contact impulses and the mass centre. Omitted fields keep their values.", [
             "feet": "one to four ragdoll joint names that can support a stance, default humanoid feet",
@@ -102,6 +115,7 @@ extension Catalog {
         "ragdollHit": Operation("One world-space impulse to a simulated bone.", required: ["joint", "impulse"], [
             "joint": "ragdoll joint name", "impulse": "[x,y,z] in N·s at the bone centre, adding up to 40 m/s"
         ]),
+        "bondMaterial": bondMaterial,
         "jointFrame": jointFrame, "axisLimit": axisLimit, "axisMotor": axisMotor, "axisSpring": axisSpring, "jointAxis": jointAxis,
         "linearAxes": linearAxes, "angularAxes": angularAxes, "orientationDrive": orientationDrive,
         "ragdollBone": ragdollBone, "ragdollDescription": ragdollDescription
@@ -110,7 +124,7 @@ extension Catalog {
     /// The schema each object-valued field holds, by the schema it sits in.
     static let jointNesting: [String: [String: String]] = [
         "bodyJoint": ["frameA": "jointFrame", "frameB": "jointFrame", "linear": "linearAxes", "angular": "angularAxes",
-                      "drive": "orientationDrive"],
+                      "drive": "orientationDrive", "bond": "bondMaterial"],
         "linearAxes": ["x": "jointAxis", "y": "jointAxis", "z": "jointAxis"],
         "angularAxes": ["twist": "jointAxis", "swingY": "jointAxis", "swingZ": "jointAxis"],
         "jointAxis": ["limit": "axisLimit", "motor": "axisMotor", "spring": "axisSpring"],
