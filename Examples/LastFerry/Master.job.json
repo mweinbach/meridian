@@ -1,0 +1,18 @@
+{
+  "items": [
+    {
+      "name": "Last Ferry · captioned master",
+      "scene": "Scenes/main.scene.json",
+      "edit": "Last Ferry",
+      "output": "Renders/LastFerry.mov",
+      "renderer": "metal",
+      "width": 3840,
+      "height": 2160,
+      "fps": 30,
+      "codec": "prores422HQ",
+      "transform": "filmicRec709",
+      "audio": true,
+      "hud": true
+    }
+  ]
+}

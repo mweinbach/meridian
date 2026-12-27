@@ -1,0 +1,12 @@
+{
+  "duration": 486,
+  "keys": [
+    {"tick":0,"move":[0,0,4]},
+    {"tick":63,"action":"interact"},
+    {"tick":75,"move":[0,0,3]},
+    {"tick":95,"action":"respawn"},
+    {"tick":105,"move":[0,0,4]},
+    {"tick":165},
+    {"tick":174,"action":"interact"}
+  ]
+}
