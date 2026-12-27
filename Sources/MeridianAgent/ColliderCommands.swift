@@ -11,7 +11,7 @@ extension Catalog {
     ]
 
     static let colliderCommands: [String: Operation] = [
-        "colliderReport": Operation("Read what an entity's hull, decomposed or mesh collider kept of its mesh: source vertices and triangles, convex parts with their volumes, struck edges of a mesh, enclosed volume, the excess over the source, how far the vertex budget left the hull inside the mesh, centre of mass, principal moments per kilogram and bounds, in metres. Null for a shape that follows from scale alone.", required: ["name"], ["name": "entity ID"]),
+        "colliderReport": Operation("Read a mesh-built collider's source vertex and triangle counts, convex parts and volumes, active edges, volume excess, vertex error, centre of mass, principal moments per kilogram and bounds in metres. For concave solids, fit gives the quality, budgets, sampled fill depth and limits. Mass uses sourceVolume. Null for a shape that follows from scale alone.", required: ["name"], ["name": "entity ID"]),
         "castRay": Operation("Cast a segment against every collider: boxes, spheres, capsules, cylinders, hulls, decompositions, triangle meshes and the openings of fractured walls. Returns the nearest hit with id, point, normal, distance, surface, and the triangle of a mesh or the part of a decomposition, or null. Terrain is not a collider.", required: ["from", "to"], [
             "from": "[x,y,z] start", "to": "[x,y,z] end", "excluding": "entity ID to ignore", "includeTriggers": "boolean, default false"
         ]),
@@ -21,8 +21,9 @@ extension Catalog {
 
     static let colliderFields = [
         "colliderAxis": "long axis of a capsule or cylinder collider: x | y | z, default y. Null clears.",
-        "hullVertices": "most vertices a hull collider, or each part of a decomposed one, may keep: 4...64, default 32. Null clears.",
-        "colliderParts": "most convex parts a decomposed collider may have: 1...32, default 8. Null clears.",
+        "hullVertices": "most vertices per convex part: 4...64, default 32 for hull and decomposed, 64 for concave. Null clears.",
+        "colliderParts": "convex part budget: 1...32, default 8 for decomposed, 16 for concave. Null clears.",
+        "colliderQuality": "concave fit: coarse (20%), balanced (8%, default), fine (2%). Limits volume mismatch and surface deviations. Refuses a missed target. Null clears.",
         "twoSided": "boolean; a body's mesh collider also collides from behind its faces. Does not change how it is drawn. Null clears."
     ]
 
@@ -41,6 +42,7 @@ extension Catalog {
         case "colliderAxis" where operation == "put": shape = choices(ColliderSettings.Axis.allCases.map(\.rawValue), nullable: true)
         case "hullVertices" where operation == "put": shape = integer(ColliderSettings.vertexBudget)
         case "colliderParts" where operation == "put": shape = integer(ColliderSettings.partBudget)
+        case "colliderQuality" where operation == "put": shape = choices(ColliderSettings.Quality.allCases.map(\.rawValue), nullable: true)
         case "twoSided" where operation == "put": shape = ["type": .array([.string("boolean"), .string("null")])]
         case _ where colliderCommands[operation] == nil: return nil
         case "shape": shape = choices(QueryShape.Kind.allCases.map(\.rawValue))
@@ -125,10 +127,13 @@ extension AgentSession {
         }
         let shape = body.shape ?? .box
         var settings = body.collider ?? ColliderSettings()
-        let round = shape == .capsule || shape == .cylinder, convex = shape == .hull || shape == .decomposed
+        let round = shape == .capsule || shape == .cylinder
+        let pieces = shape == .decomposed || shape == .concave
+        let convex = shape == .hull || pieces
         if !round { settings.axis = nil }
         if !convex { settings.vertices = nil }
-        if shape != .decomposed { settings.parts = nil }
+        if !pieces { settings.parts = nil }
+        if shape != .concave { settings.quality = nil }
         if shape != .mesh { settings.twoSided = nil }
         if let value = a.fields["colliderAxis"] {
             if value == .null { settings.axis = nil } else {
@@ -141,7 +146,7 @@ extension AgentSession {
         }
         if let value = a.fields["hullVertices"] {
             if value == .null { settings.vertices = nil } else {
-                guard convex else { throw Fault("hullVertices applies to a hull or decomposed collider") }
+                guard convex else { throw Fault("hullVertices applies to a hull or decomposed or concave collider") }
                 let count = try a.integer("hullVertices", default: 0)
                 guard ColliderSettings.vertexBudget.contains(count) else { throw Fault("hullVertices must be 4...64") }
                 settings.vertices = count
@@ -149,10 +154,19 @@ extension AgentSession {
         }
         if let value = a.fields["colliderParts"] {
             if value == .null { settings.parts = nil } else {
-                guard shape == .decomposed else { throw Fault("colliderParts applies to a decomposed collider") }
+                guard pieces else { throw Fault("colliderParts applies to a decomposed or concave collider") }
                 let count = try a.integer("colliderParts", default: 0)
                 guard ColliderSettings.partBudget.contains(count) else { throw Fault("colliderParts must be 1...32") }
                 settings.parts = count
+            }
+        }
+        if let value = a.fields["colliderQuality"] {
+            if value == .null { settings.quality = nil } else {
+                guard shape == .concave else { throw Fault("colliderQuality applies to a concave collider") }
+                guard let quality = try ColliderSettings.Quality(rawValue: a.string("colliderQuality")) else {
+                    throw Fault("colliderQuality must be coarse, balanced or fine")
+                }
+                settings.quality = quality
             }
         }
         if let value = a.fields["twoSided"] {
@@ -163,7 +177,7 @@ extension AgentSession {
         }
         body.collider = settings.isEmpty ? nil : settings
         if shape == .mesh && body.kind != .kinematic {
-            throw Fault("A mesh collider needs a kinematic body: it has no inside to push a moving body out of. Use collider \"decomposed\" for a dynamic or trigger body.")
+            throw Fault("A mesh collider needs a kinematic body. Use collider \"concave\" for a closed moving solid or \"decomposed\" for a looser fit.")
         }
     }
 }

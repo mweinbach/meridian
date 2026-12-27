@@ -56,7 +56,7 @@ extension Game {
                 add(hull, piece: n)
                 if edges.count - start > share { edges.removeSubrange((start + share)...) }
             }
-            return ColliderOutline(shape: .decomposed, edges: edges, pieces: hulls.count, omitted: total - edges.count)
+            return ColliderOutline(shape: world.body?.shape ?? .decomposed, edges: edges, pieces: hulls.count, omitted: total - edges.count)
         case .mesh(let mesh):
             return mesh.outline(budget: budget, local: local)
         case .capsule, .cylinder:

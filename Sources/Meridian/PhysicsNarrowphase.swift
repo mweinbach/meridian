@@ -30,7 +30,7 @@ extension RigidBody {
     }
 
     /// Smallest dimension that matters to tolerances. A mesh has none of its own.
-    var thickness: Double { half.min() }
+    var thickness: Double { shape?.wallHalfWidth ?? half.min() }
 }
 
 /// Sizes that scale the tolerances of one pair.

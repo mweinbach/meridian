@@ -2,10 +2,22 @@ import Foundation
 
 /// Options of a collider beyond its kind. Saved inside the body only when
 /// one is set, so a box or a sphere writes nothing new.
-public struct ColliderSettings: Codable, Sendable, Equatable {
+public struct ColliderSettings: Codable, Sendable, Hashable {
     public enum Axis: String, Codable, Sendable, CaseIterable {
         case x, y, z
         var index: Int { self == .x ? 0 : (self == .y ? 1 : 2) }
+    }
+    /// Maximum fractional volume mismatch for a closed concave solid.
+    public enum Quality: String, Codable, Sendable, CaseIterable {
+        case coarse, balanced, fine
+
+        public var tolerance: Double {
+            switch self {
+            case .coarse: 0.20
+            case .balanced: 0.08
+            case .fine: 0.02
+            }
+        }
     }
     /// Long axis of a capsule or a cylinder in the entity's own frame. Y when omitted.
     public var axis: Axis?
@@ -15,18 +27,22 @@ public struct ColliderSettings: Codable, Sendable, Equatable {
     public var parts: Int?
     /// A triangle mesh that also collides from behind its faces.
     public var twoSided: Bool?
+    /// Required fit of a concave solid. Balanced when omitted.
+    public var quality: Quality?
 
     public static let vertexBudget = 4...64, partBudget = 1...32
     public static let defaultVertices = 32, defaultParts = 8
+    public static let solidVertices = 64, solidParts = 16
 
-    public init(axis: Axis? = nil, vertices: Int? = nil, parts: Int? = nil, twoSided: Bool? = nil) {
+    public init(axis: Axis? = nil, vertices: Int? = nil, parts: Int? = nil, twoSided: Bool? = nil, quality: Quality? = nil) {
         self.axis = axis
         self.vertices = vertices
         self.parts = parts
         self.twoSided = twoSided
+        self.quality = quality
     }
 
-    public var isEmpty: Bool { axis == nil && vertices == nil && parts == nil && twoSided == nil }
+    public var isEmpty: Bool { axis == nil && vertices == nil && parts == nil && twoSided == nil && quality == nil }
 
     /// Every option belongs to particular shapes. One that the shape would
     /// ignore is rejected, so a typo cannot silently do nothing.
@@ -35,24 +51,25 @@ public struct ColliderSettings: Codable, Sendable, Equatable {
     /// The first option the shape cannot use, in words, or nil.
     func fault(for shape: Body.Shape?) -> String? {
         let round = shape == .capsule || shape == .cylinder
-        let convex = shape == .hull || shape == .decomposed
+        let convex = shape == .hull || shape == .decomposed || shape == .concave
         if axis != nil && !round { return "colliderAxis applies only to a capsule or a cylinder collider" }
         if let vertices {
-            guard convex else { return "hullVertices applies only to a hull or a decomposed collider" }
+            guard convex else { return "hullVertices applies only to a hull, decomposed or concave collider" }
             guard Self.vertexBudget.contains(vertices) else { return "hullVertices must be \(Self.vertexBudget)" }
         }
         if let parts {
-            guard shape == .decomposed else { return "colliderParts applies only to a decomposed collider" }
+            guard shape == .decomposed || shape == .concave else { return "colliderParts applies only to a decomposed or concave collider" }
             guard Self.partBudget.contains(parts) else { return "colliderParts must be \(Self.partBudget)" }
         }
         if twoSided != nil && shape != .mesh { return "twoSided applies only to a mesh collider" }
+        if quality != nil && shape != .concave { return "colliderQuality applies only to a concave collider" }
         return nil
     }
 }
 
 extension Body.Shape {
     /// Built from the entity's mesh and cached, not derived from its scale alone.
-    public var needsMesh: Bool { self == .hull || self == .mesh || self == .decomposed }
+    public var needsMesh: Bool { self == .hull || self == .mesh || self == .decomposed || self == .concave }
 }
 
 /// Collision geometry other than a box or a sphere, in the frame of its
@@ -79,14 +96,19 @@ struct ColliderShape: Sendable {
     /// Squared radii of gyration about the body axes: I = m k².
     let gyration: D3
     let volume: Double
+    /// For a fitted solid the swept feature is a wall, which can be far
+    /// thinner than the bounds measured across the opening.
+    let wallHalfWidth: Double?
 
-    init(form: Form, half: D3, center: D3 = .zero, tilt: Quaternion? = nil, gyration: D3, volume: Double) {
+    init(form: Form, half: D3, center: D3 = .zero, tilt: Quaternion? = nil, gyration: D3, volume: Double,
+         wallHalfWidth: Double? = nil) {
         self.form = form
         self.half = half
         self.center = center
         self.tilt = tilt
         self.gyration = gyration
         self.volume = volume
+        self.wallHalfWidth = wallHalfWidth
     }
 
     /// A capsule or a cylinder follows from the entity's scale: its length
@@ -192,6 +214,18 @@ final class ConvexHull: Sendable {
 /// What a collider built from a mesh kept of it. Lengths are metres in the
 /// entity's scaled axes and volumes cubic metres.
 public struct ColliderReport: Codable, Sendable, Equatable {
+    public struct Fit: Codable, Sendable, Equatable {
+        public var quality: ColliderSettings.Quality
+        public var partBudget, vertexBudget: Int
+        /// Sum of convex part volumes and the permitted fractional mismatch
+        /// from the source. The mass properties use the closed source.
+        public var collisionVolume, excessLimit: Double
+        /// Deepest sampled point of the source surface inside a piece.
+        public var depth, depthLimit: Double
+        /// Maximum permitted shortfall of the vertex-limited hulls, in metres.
+        public var errorLimit: Double
+    }
+    public var fit: Fit?
     public struct Part: Codable, Sendable, Equatable {
         public var vertices, faces: Int
         public var volume: Double
@@ -207,7 +241,7 @@ public struct ColliderReport: Codable, Sendable, Equatable {
     public var volume: Double
     /// Volume enclosed by the source when it is a closed surface.
     public var sourceVolume: Double?
-    /// Collider volume over source volume, minus one. A hull of a convex
+    /// Collision volume over source volume, minus one. A hull of a convex
     /// mesh is near zero; of a concave one it is the space filled in.
     public var excess: Double?
     /// Hull: farthest any source vertex lies outside the hull, which is

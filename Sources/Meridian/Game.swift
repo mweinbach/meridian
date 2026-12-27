@@ -668,11 +668,12 @@ public final class Game {
               (try? updated.prepareVibrations(in: entities, materials: physicalMaterials)) != nil else { return false }
         let rebuilt = [key] + ShapeDependencies.dependants(of: key, in: updated.shapes)
         guard (try? validateDeformables(using: rebuilt, assets: updated)) != nil else { return false }
+        guard (try? validateConcaveSolids(using: rebuilt, assets: updated)) != nil else { return false }
         for name in rebuilt where name != key { resetDeformables(using: name) }
         invalidateDeformations(using: key)
         poses.removeAll(keepingCapacity: true)
         assets = updated
-        refreshColliders(using: key)
+        for name in rebuilt { refreshColliders(using: name) }
         return true
     }
 
@@ -730,6 +731,7 @@ public final class Game {
             try replacement.prepareVibrations(in: entities, materials: physicalMaterials)
             let rebuilt = [key] + ShapeDependencies.dependants(of: key, in: replacement.shapes)
             try validateDeformables(using: rebuilt, assets: replacement)
+            try validateConcaveSolids(using: rebuilt, assets: replacement)
             try publish()
             assets = replacement
             for name in rebuilt { resetDeformables(using: name) }
@@ -737,6 +739,7 @@ public final class Game {
             if !updates.isEmpty { spatialIndex = nil }
             if asset.kind == "groom" { invalidateDeformations(using: key) }
             if asset.kind == "mesh" || asset.kind == "texture" || asset.kind == "model" {
+                for name in rebuilt { refreshColliders(using: name) }
                 wakePhysics()
                 invalidateOcean()
             }
@@ -775,6 +778,7 @@ public final class Game {
         }
         var updated = replacement
         try updated.prepareVibrations(in: entities, materials: physicalMaterials)
+        try validateConcaveSolids(using: [key], assets: updated)
         try publish()
         assets = updated
         if drivers != nil { rebuildDriverPlan() }

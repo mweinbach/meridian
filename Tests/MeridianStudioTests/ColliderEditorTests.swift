@@ -86,6 +86,29 @@ final class ColliderEditorTests: XCTestCase {
         XCTAssertEqual(lines, ["Volume \(String(format: "%.3g m³", Double.pi * r * r * (2 * half + 4.0 / 3 * r)))"])
     }
 
+    @MainActor func testConcaveFitPreviewRefusalAndUndo() throws {
+        let editor = try stage(ShapeRecipe(kind: "torus", radius: 1, thickness: 0.25, segments: 8))
+        XCTAssertNil(editor.setCollider(.concave))
+        XCTAssertNil(editor.setColliderSetting { $0.quality = .fine })
+        let item = try XCTUnwrap(editor.entity)
+        let report = try XCTUnwrap(editor.game.colliderReport(item.id))
+        let wire = try XCTUnwrap(ColliderWire.build(try XCTUnwrap(editor.game.worldEntity(item.id)), in: editor.game, budget: 4096))
+        XCTAssertEqual(wire.shape, .concave)
+        XCTAssertEqual(Set(wire.edges.map(\.piece)).count, report.parts?.count)
+        XCTAssertTrue(ColliderRules.summary(item, in: editor.game).contains { $0.contains("mm") })
+        let steps = editor.history.undo.count
+        XCTAssertNotNil(editor.setColliderSetting { $0.parts = 1 })
+        XCTAssertEqual(editor.history.undo.count, steps)
+        XCTAssertEqual(editor.entity, item)
+        XCTAssertNil(editor.setCollider(.box))
+        XCTAssertNil(editor.entity?.body?.collider)
+        editor.undo()
+        XCTAssertEqual(editor.entity, item)
+        XCTAssertEqual(editor.game.colliderReport(item.id), report)
+        editor.redo()
+        XCTAssertNil(editor.entity?.body?.collider)
+    }
+
     @MainActor func testWireframesFollowTheRealShape() throws {
         let editor = try stage()
         let game = editor.game

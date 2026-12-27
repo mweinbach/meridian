@@ -10,6 +10,7 @@ struct ColliderSection: View {
     let item: Entity
     /// The last change the engine refused, shown until another succeeds.
     @State private var refused: String?
+    @State private var retrySolid = false
 
     private func attempt(_ reason: String?) { refused = reason }
 
@@ -20,10 +21,25 @@ struct ColliderSection: View {
             choice("Collider", value: ColliderRules.title(shape), options: titles, optional: false) { title in
                 guard let next = Meridian.Body.Shape.allCases.first(where: { ColliderRules.title($0) == title }) else { return }
                 attempt(editor.setCollider(next))
-            }.help("The shape the body collides as. Hull, convex pieces and triangle mesh are built from the object's mesh.")
+                retrySolid = false
+                if next == .concave, refused != nil,
+                   case .poorFit? = editor.game.colliderFault(for: ColliderRules.changing(item, to: next)) {
+                    retrySolid = true
+                }
+            }.help("Concave solid fits convex pieces to a closed mesh. Triangle mesh keeps the actual sheet for kinematic bodies.")
             if let reason = refused ?? ColliderRules.refusal(item, in: editor.game) {
                 Label(reason, systemImage: "exclamationmark.triangle").font(.system(size: 11)).foregroundStyle(Ink.gold)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if retrySolid {
+                Menu("Retry with up to 32 pieces") {
+                    ForEach(ColliderSettings.Quality.allCases, id: \.self) { level in
+                        Button(level.rawValue.capitalized) {
+                            attempt(editor.setCollider(.concave, settings: ColliderSettings(parts: 32, quality: level)))
+                            retrySolid = refused != nil
+                        }
+                    }
+                }
             }
             if ColliderRules.takesAxis(shape) {
                 HStack {
@@ -36,15 +52,25 @@ struct ColliderSection: View {
                     }.pickerStyle(.segmented).labelsHidden().frame(width: 111)
                 }.help("The object's own axis the \(shape.rawValue) lies along. Its length is the scale on that axis.")
             }
+            if shape == .concave {
+                let quality = settings?.quality ?? .balanced
+                Picker("Fit", selection: Binding(get: { quality }, set: { next in
+                    attempt(editor.setColliderSetting { $0.quality = next })
+                })) {
+                    ForEach(ColliderSettings.Quality.allCases, id: \.self) { level in
+                        Text("\(level.rawValue.capitalized) · \(Int(level.tolerance * 100))%").tag(level)
+                    }
+                }.help("Maximum volume difference. The fit also checks how far the pieces fill openings or miss the surface.")
+            }
             if ColliderRules.takesCorners(shape) {
-                let corners = settings?.vertices ?? ColliderSettings.defaultVertices
+                let corners = settings?.vertices ?? (shape == .concave ? ColliderSettings.solidVertices : ColliderSettings.defaultVertices)
                 Stepper("Corners at most · \(corners)", value: Binding(get: { corners }, set: { count in
                     attempt(editor.setColliderSetting { $0.vertices = count })
                 }), in: ColliderSettings.vertexBudget)
                 .help("More corners follow a curved mesh more closely and cost more to collide.")
             }
             if ColliderRules.takesPieces(shape) {
-                let parts = settings?.parts ?? ColliderSettings.defaultParts
+                let parts = settings?.parts ?? (shape == .concave ? ColliderSettings.solidParts : ColliderSettings.defaultParts)
                 Stepper("Pieces at most · \(parts)", value: Binding(get: { parts }, set: { count in
                     attempt(editor.setColliderSetting { $0.parts = count })
                 }), in: ColliderSettings.partBudget)
@@ -62,7 +88,8 @@ struct ColliderSection: View {
                                                                     set: { editor.physicsTools.showColliders = $0 }))
                 .help("Draw the collision shape of the selected bodies as wireframe, also while playing.")
         }.controlSize(.small)
-            .onChange(of: item.body?.shape) { refused = nil }
+            .onChange(of: item.body?.shape) { refused = nil; retrySolid = false }
+            .onChange(of: item.id) { refused = nil; retrySolid = false }
     }
 }
 #endif
