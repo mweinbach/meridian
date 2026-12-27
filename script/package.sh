@@ -45,8 +45,14 @@ done
 version="$("$bin/meridian" version)"
 [[ "$version" =~ ^meridian\ [0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Unexpected engine version: $version" >&2; exit 1; }
 version="${version#meridian }"
+for product in meridian-metal meridian-studio; do
+    [[ "$("$bin/$product" --version)" == "$product $version" ]] || {
+        echo "$product does not match engine version $version" >&2
+        exit 1
+    }
+done
 for manifest in plugins/meridian/.claude-plugin/plugin.json plugins/meridian/.codex-plugin/plugin.json; do
-    [[ "$(plutil -extract version raw "$manifest")" == "$version" ]] || {
+    [[ "$(plutil -extract name raw "$manifest")" == meridian && "$(plutil -extract version raw "$manifest")" == "$version" ]] || {
         echo "$manifest does not match engine version $version" >&2
         exit 1
     }
@@ -65,6 +71,9 @@ install -m 755 "$bin/meridian" "$bin/meridian-metal" "$contents/Helpers/"
 strip -x "$contents/MacOS/$name" "$contents/Helpers/"*
 cp -R .claude-plugin .agents plugins "$contents/Resources/Agents/"
 cp Docs/*.md "$contents/Resources/Docs/"
+# Ship small self-contained examples. Their outputs belong in the user's workspace.
+mkdir "$contents/Resources/Examples"
+cp Examples/{smoke,KeyedColliders,GeometryNodes}.jsonl "$contents/Resources/Examples/"
 cp LICENSE "$contents/Resources/"
 cp Sources/CUFBX/LICENSE "$contents/Resources/ufbx-LICENSE"
 find "$contents/Resources" -name .DS_Store -delete
@@ -99,6 +108,7 @@ if [[ ${#notary[@]} -gt 0 ]]; then
         exit 1
     fi
     xcrun stapler staple "$stage/$name.app" >&2
+    xcrun stapler validate "$stage/$name.app" >&2
 fi
 
 if $app_only; then

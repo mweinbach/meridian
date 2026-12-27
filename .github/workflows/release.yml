@@ -1,6 +1,6 @@
 name: Release
-# Run this by hand from main to build, sign and notarize the package install.sh
-# downloads. With "draft" it also starts a release of EngineVersion.current.
+# Run this by hand from main. The default is an ad hoc test artifact.
+# "signed" and "draft" each request Developer ID signing and notarization.
 # Nothing is public until someone publishes that draft, which is also when
 # GitHub creates the tag.
 #
@@ -10,8 +10,12 @@ name: Release
 on:
   workflow_dispatch:
     inputs:
+      signed:
+        description: Sign and notarize the candidate for distribution
+        type: boolean
+        default: false
       draft:
-        description: Start a draft release of this version
+        description: Sign, notarize and start an unpublished draft release of this version
         type: boolean
         default: false
 permissions:
@@ -24,14 +28,16 @@ jobs:
     runs-on: xcode-27
     environment: release
     timeout-minutes: 120
-    permissions:
-      contents: write
+    outputs:
+      tag: ${{ steps.build.outputs.tag }}
+      archive: ${{ steps.build.outputs.archive }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       # Build before the signing key is on the machine.
       - name: Build the three release products
+        id: build
         run: |
           for product in meridian meridian-metal meridian-studio; do
             swift build -c release -j 3 --product "$product"
@@ -43,6 +49,8 @@ jobs:
           echo "MERIDIAN_BIN_DIR=$bin" >> "$GITHUB_ENV"
           echo "RELEASE_TAG=v$version" >> "$GITHUB_ENV"
           echo "RELEASE_ARCHIVE=dist/Meridian-$version-macos-arm64.tar.gz" >> "$GITHUB_ENV"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "archive=dist/Meridian-$version-macos-arm64.tar.gz" >> "$GITHUB_OUTPUT"
       - name: Check that this version is not released yet
         if: inputs.draft
         env:
@@ -50,10 +58,11 @@ jobs:
         run: |
           tags="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$RELEASE_TAG" --jq '.[].ref')"
           if grep -Fxq "refs/tags/$RELEASE_TAG" <<< "$tags"; then
-            echo "$RELEASE_TAG already exists. Raise EngineVersion.current first."
+            echo "$RELEASE_TAG already exists. Raise MeridianVersion.current first."
             exit 1
           fi
       - run: script/import-signing.sh
+        if: inputs.signed || inputs.draft
         env:
           DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
           DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
@@ -62,16 +71,23 @@ jobs:
           NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
       # The recipes render with Metal ray tracing, which hosted runners may
       # lack. Run script/check-skills.sh on a Mac first.
-      - run: script/package.sh
+      - name: Package the local candidate without distribution credentials
+        if: ${{ !inputs.signed && !inputs.draft }}
+        run: |
+          unset MERIDIAN_SIGN_IDENTITY MERIDIAN_NOTARY_KEY MERIDIAN_NOTARY_PROFILE
+          script/package.sh
+        env:
+          MERIDIAN_SKIP_RECIPES: 1
+      - name: Sign, notarize and staple the candidate
+        if: inputs.signed || inputs.draft
+        run: script/package.sh
         env:
           MERIDIAN_SKIP_RECIPES: 1
       - name: Delete the signing key
-        if: always()
+        if: always() && (inputs.signed || inputs.draft)
         run: |
           security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
           rm -f "$RUNNER_TEMP/signing.p12" "$RUNNER_TEMP/notary.p8"
-      - name: Verify the exact release archive, install, upgrade and remove it
-        run: script/check-package.sh --release "$RELEASE_ARCHIVE"
       - uses: actions/upload-artifact@v6
         with:
           name: meridian-macos-arm64
@@ -79,8 +95,55 @@ jobs:
             ${{ env.RELEASE_ARCHIVE }}
             ${{ env.RELEASE_ARCHIVE }}.sha256
           if-no-files-found: error
+  verify:
+    needs: package
+    # Another Mac, without the build products or the release environment.
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v6
+        with:
+          name: meridian-macos-arm64
+          path: dist
+      - name: Verify the downloaded artifact and the isolated installer lifecycle
+        shell: bash
+        env:
+          RELEASE_ARCHIVE: ${{ needs.package.outputs.archive }}
+          SIGNED: ${{ inputs.signed || inputs.draft }}
+        run: |
+          set -eo pipefail
+          script/check-package.sh --fixtures | tee "$RUNNER_TEMP/preflight.txt"
+          flags=()
+          if [[ "$SIGNED" == true ]]; then flags+=(--release); fi
+          script/check-package.sh "${flags[@]}" "$RELEASE_ARCHIVE" | tee -a "$RUNNER_TEMP/preflight.txt"
+      - name: Keep the report even on failure
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: meridian-preflight
+          path: ${{ runner.temp }}/preflight.txt
+          if-no-files-found: warn
+  draft:
+    needs: [package, verify]
+    if: inputs.draft && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          name: meridian-macos-arm64
+          path: dist
       - name: Draft the release
-        if: inputs.draft
-        run: gh release create "$RELEASE_TAG" "$RELEASE_ARCHIVE" "$RELEASE_ARCHIVE.sha256" --draft --target "$GITHUB_SHA" --title "Meridian ${RELEASE_TAG#v}" --generate-notes --repo "$GITHUB_REPOSITORY"
+        run: |
+          checksum="$(cd dist && sha256sum "$(basename "$RELEASE_ARCHIVE")")"
+          [[ "$checksum" == "$(cat "$RELEASE_ARCHIVE.sha256")" ]] || exit 1
+          gh release create "$RELEASE_TAG" "$RELEASE_ARCHIVE" "$RELEASE_ARCHIVE.sha256" --draft --target "$GITHUB_SHA" --title "Meridian ${RELEASE_TAG#v}" --generate-notes --repo "$GITHUB_REPOSITORY"
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.package.outputs.tag }}
+          RELEASE_ARCHIVE: ${{ needs.package.outputs.archive }}

@@ -11,6 +11,7 @@ repository="${MERIDIAN_REPOSITORY:-mweinbach/meridian}"
 version="${MERIDIAN_VERSION:-latest}"
 archive=""
 build=false
+require_release=false
 uninstall=false
 keep_agents=false
 agents=""
@@ -24,6 +25,7 @@ Install Meridian Studio, the meridian command and, if you ask, the agent plugin.
   --agents LIST    Connect agents: all, or a comma-separated list of claude, codex, opencode
   --version X.Y.Z  Install a release other than the latest
   --archive FILE   Install from a package with a matching FILE.sha256
+  --require-release  Require Developer ID and Gatekeeper approval (automatic for downloads)
   --build          Build from this checkout instead of downloading
   --app-dir DIR    Where to put the app (default /Applications, or ~/Applications if that is not writable)
   --uninstall      Disconnect agents and remove the app and the command
@@ -40,6 +42,7 @@ while [[ $# -gt 0 ]]; do
         --agents) value "$@"; agents="$2"; shift ;;
         --version) value "$@"; version="$2"; shift ;;
         --archive) value "$@"; archive="$2"; shift ;;
+        --require-release) require_release=true ;;
         --app-dir) value "$@"; app_dir="$2"; shift ;;
         --build) build=true ;;
         --uninstall) uninstall=true ;;
@@ -58,8 +61,15 @@ if [[ -n "$agents" ]]; then
     done
 fi
 
+require_tools() {
+    local tool
+    for tool in "$@"; do
+        command -v "$tool" >/dev/null || fail "missing required tool: $tool"
+    done
+}
 [[ "$(uname -s)" == Darwin ]] || fail "this installer is for macOS. On Linux or Windows, build the command with: swift build -c release --product meridian"
 [[ "$(uname -m)" == arm64 ]] || fail "Meridian is packaged for Apple silicon only."
+require_tools sw_vers cut plutil pgrep
 [[ "$(sw_vers -productVersion | cut -d. -f1)" -ge 14 ]] || fail "Meridian needs macOS 14 or newer."
 
 launcher="$HOME/.local/bin/meridian"
@@ -93,6 +103,14 @@ if $uninstall; then
     exit 0
 fi
 
+require_tools shasum codesign tar arch
+if ! $build && [[ -z "$archive" ]]; then
+    require_tools curl
+    base="${MERIDIAN_DOWNLOAD_BASE:-https://github.com/$repository/releases}"
+    # A file mirror also exercises the download path with a local ad hoc build.
+    if [[ "$base" != file://* ]]; then require_release=true; fi
+fi
+if $require_release; then require_tools spctl; fi
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 if $build; then
@@ -102,7 +120,6 @@ if $build; then
     command -v swift > /dev/null || fail "--build needs Swift 6.2 or newer. Install Xcode first."
     archive="$("$here/script/package.sh")"
 elif [[ -z "$archive" ]]; then
-    base="${MERIDIAN_DOWNLOAD_BASE:-https://github.com/$repository/releases}"
     if [[ "$version" == latest ]]; then
         # The latest release redirects to its tag.
         tag="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$base/latest" 2>/dev/null | sed 's#.*/##')" || tag=""
@@ -118,10 +135,15 @@ elif [[ -z "$archive" ]]; then
     archive="$work/$file"
 fi
 [[ -f "$archive" ]] || fail "no package at $archive"
+if [[ "$archive" != /* ]]; then archive="$PWD/$archive"; fi
 [[ -f "$archive.sha256" ]] || fail "missing checksum at $archive.sha256"
 # Check the selected archive, even if the checksum file names another file.
 checksum="$(cd "$(dirname "$archive")" && shasum -a 256 -- "$(basename "$archive")")"
 [[ "$checksum" == "$(cat "$archive.sha256")" ]] || fail "the package does not match its checksum."
+filename="$(basename "$archive")"
+[[ "$filename" =~ ^Meridian-([0-9]+\.[0-9]+\.[0-9]+)-macos-arm64\.tar\.gz$ ]] || fail "unexpected archive name: $filename"
+expected="${BASH_REMATCH[1]}"
+[[ "$version" == latest || "${version#v}" == "$expected" ]] || fail "expected version $version, got $expected."
 mkdir "$work/unpacked"
 tar -C "$work/unpacked" -xzf "$archive"
 new="$work/unpacked/$name"
@@ -130,12 +152,34 @@ is_studio "$new" && [[ "$(plutil -extract CFBundleExecutable raw "$info")" == "M
 for executable in "MacOS/Meridian Studio" Helpers/meridian Helpers/meridian-metal; do
     [[ -x "$new/Contents/$executable" ]] || fail "the package is missing $executable."
 done
-codesign --verify --strict --deep "$new" || fail "the package's signature is not valid."
+if $require_release; then
+    # Check the distribution signature before running *any* packaged executable.
+    codesign --verify --strict --deep -R='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13]' "$new" ||
+        fail "expected a valid Developer ID Application signature."
+    spctl --assess --type execute -vv "$new" || fail "Gatekeeper rejected the package."
+else
+    codesign --verify --strict --deep "$new" || fail "the package's signature is not valid."
+fi
 packaged="$(plutil -extract CFBundleShortVersionString raw "$info")"
 [[ "$packaged" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$(plutil -extract CFBundleVersion raw "$info")" == "$packaged" ]] || fail "invalid app version."
-[[ "$(basename "$archive")" == "Meridian-$packaged-macos-arm64.tar.gz" ]] || fail "the archive name does not match app version $packaged."
-[[ "$version" == latest || "${version#v}" == "$packaged" ]] || fail "expected version $version, got $packaged."
-[[ "$("$new/Contents/Helpers/meridian" version)" == "meridian $packaged" ]] || fail "the engine and app versions differ."
+[[ "$expected" == "$packaged" ]] || fail "the archive name does not match app version $packaged."
+resources="$new/Contents/Resources"
+for manifest in "$resources"/Agents/plugins/meridian/.{claude,codex}-plugin/plugin.json; do
+    [[ "$(plutil -extract name raw "$manifest")" == meridian && "$(plutil -extract version raw "$manifest")" == "$packaged" ]] ||
+        fail "expected the meridian $packaged plugin in $manifest."
+done
+for resource in LICENSE ufbx-LICENSE Docs/Installation.md Agents/plugins/meridian/skills/meridian/SKILL.md \
+    Examples/{smoke,KeyedColliders,GeometryNodes}.jsonl; do
+    [[ -s "$resources/$resource" ]] || fail "the package is missing $resource."
+done
+check_version() {
+    local actual
+    actual="$(arch -arm64 "$new/Contents/$1" --version)" || fail "could not read the arm64 $2 version."
+    [[ "$actual" == "$2 $packaged" ]] || fail "expected $2 $packaged, got $actual."
+}
+check_version Helpers/meridian meridian
+check_version Helpers/meridian-metal meridian-metal
+check_version "MacOS/Meridian Studio" meridian-studio
 
 if [[ -z "$app_dir" ]]; then
     if [[ -w /Applications ]]; then app_dir=/Applications

@@ -4,19 +4,19 @@ The installer sets up Meridian Studio and the `meridian` command. One more comma
 
 ## Install
 
-From a checkout, with Xcode installed:
+Before the first GitHub release, use a checkout with Xcode installed, or [check a local candidate](#check-the-package-locally) without changing your installation. To build and install from the checkout:
 
 ```sh
-./install.sh --build --agents all
+./install.sh --build
 ```
 
-From a published release, without a checkout:
+On a Mac without Xcode, use a published release. For a prerelease, specify its version with `--version 2.1.0` (replace this example with the actual version). An unversioned download follows GitHub's latest release, which can exclude betas.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/mweinbach/meridian/main/install.sh | bash -s -- --agents all
+curl -fsSL https://raw.githubusercontent.com/mweinbach/meridian/main/install.sh | bash
 ```
 
-The download form needs a release on GitHub. Without one it stops and says so.
+Downloads require a Developer ID Application signature and Gatekeeper approval before any packaged command runs. No release is published by the local checks below. Use `--archive` only with a trusted local build or add `--require-release` for a distribution archive. The sidecar detects corruption and wrong filenames. Compare the reported SHA-256 and signing team with the release owner's record.
 
 `--agents` takes `all` or a list such as `claude,codex`. Leave it out to install the app and the command only. The installer checks the package against its checksum and code signature, puts `Meridian Studio.app` in `/Applications` (or `~/Applications` if that is not writable) and links `~/.local/bin/meridian` to the engine inside it. Run it again to update.
 
@@ -24,11 +24,28 @@ The download form needs a release on GitHub. Without one it stops and says so.
 | --- | --- |
 | `--version X.Y.Z` | Install a release other than the latest |
 | `--archive FILE` | Install a local package. Keep the matching `FILE.sha256` beside it with both original filenames |
+| `--require-release` | Apply the download signature and Gatekeeper checks to a local archive |
 | `--app-dir DIR` | Install, update or remove only the copy in this directory |
 | `--uninstall` | Disconnect the agents and remove the app and the command |
 | `--uninstall --keep-agents` | Remove the app and its command without changing agent configuration |
 
 Quit Studio before updating or removing it. If the installer cannot link the command, it restores the previous app. Removing a copy leaves projects and commands pointing to other copies alone. Agent connections are removed only when the command points to the copy being removed.
+
+To roll back a working installation, quit Studio and run the installer again with the previous archive and its checksum, or pin a published version with `--version`. Use the same `--app-dir` as before. Keep project backups when trying a new beta. The installer changes the application and launcher, and cannot reverse edits saved in a newer document format.
+
+### Try the bundled examples
+
+In an empty writable directory, use the installed command and the examples in the app. Adjust the path for a different installation directory.
+
+```sh
+examples="/Applications/Meridian Studio.app/Contents/Resources/Examples"
+~/.local/bin/meridian run "$examples/smoke.jsonl"
+~/.local/bin/meridian run "$examples/KeyedColliders.jsonl"
+~/.local/bin/meridian run "$examples/GeometryNodes.jsonl"
+~/.local/bin/meridian bundle GeometryNodes.scene.json "Portable Scene"
+```
+
+These cover a tiny software render, a 60 Hz physics handoff and a procedural scene. Move the exported folder as a unit. The app also carries the Meridian and ufbx license texts in `Contents/Resources`.
 
 ## Connect agents
 
@@ -103,41 +120,42 @@ script/check-skills.sh                      # or name one, such as meridian-film
 script/check-skills.sh --keep meridian-film # keep the projects and look at the renders
 ```
 
-`script/package.sh` builds the app and writes `dist/Meridian-<version>-macos-arm64.tar.gz` with its checksum. It runs the recipes first and stops if one fails. The version comes from `EngineVersion.current`, and both plugin manifests must match it.
+`script/package.sh` builds the app and writes `dist/Meridian-<version>-macos-arm64.tar.gz` with its checksum. It runs the recipes first and stops if one fails. Change `MeridianVersion.current` in `Sources/Meridian/MeridianVersion.swift` and the two plugin manifests together. Packaging checks the CLI, Studio and Metal versions before staging.
 
 ### Check the package locally
 
-On an Apple silicon Mac with Xcode, run this from the checkout:
+Run from the same revision used to build the candidate on Apple silicon, macOS 14 or newer. The fastest check needs no build. It sends a tiny, incomplete archive, a wrong version, corrupt bytes and a missing checksum through the actual installer. It also removes `shasum` from a temporary command search path. Each case must stop for the expected reason and leave the installation alone.
 
 ```sh
-script/check-package.sh
+script/check-package.sh --fixtures
 ```
 
-This builds the three release products with up to three jobs, signs ad hoc and writes a temporary archive and SHA-256 file. It skips the render recipes and ignores signing and notary settings. To check an existing archive against this checkout, pass its path instead:
+For a prepared candidate, keep the original archive and its `.sha256` together. This path needs no build, signing identity or GitHub release. Save stdout for the report and keep stderr visible for diagnostics.
 
 ```sh
-script/check-package.sh dist/Meridian-2.1.0-macos-arm64.tar.gz
+candidate=dist/Meridian-2.1.0-macos-arm64.tar.gz
+script/check-package.sh "$candidate" > "$candidate.preflight.txt"
+cat "$candidate.preflight.txt"
 ```
 
-The check uses a temporary home, applications folder and workspace. It verifies the checksum, signature, bundle versions and CLI link. It starts the Studio and Metal executables with `--help` without opening windows, saves and reloads a tiny scene, reads an installed guide and checks the agent resources. It also starts the bundled MCP server and requests its tool list. A local file mirror exercises the versioned download path, checksum rejection and update. The check tests rollback and removal with `--keep-agents`, then deletes the temporary files. It never connects an agent.
+To build and discard an ad hoc candidate with Xcode, run `script/check-package.sh` without arguments. It builds three release products with up to three jobs, ignores signing and notary settings, and skips the render recipes. To retain an archive, run `script/package.sh` separately.
 
-Use the ad hoc package for local testing. A public release needs a Developer ID signature and Apple notarization:
+The check creates a private home, application directory, CLI link and workspace. It runs outside the checkout with the system search path. `--app-dir` alone would still change the normal CLI link. The check never connects agents or opens a window. It removes its temporary copies on exit.
 
-```sh
-MERIDIAN_SIGN_IDENTITY="Developer ID Application: NAME (TEAM)" MERIDIAN_NOTARY_PROFILE=PROFILE script/package.sh
-```
+* The report records the filename, SHA-256, Mac version and signing details. It checks the app bundle, arm64 executables, CLI link, versions of Studio, CLI, Metal and both plugins, guides, licenses, skills and the bundled server's version and tools. Studio and Metal use `--version` and `--help`.
+* The installed CLI runs the three shipped examples and reopens a scene after the bundle moves. A local file mirror exercises the versioned download without contacting GitHub. The installer must reject missing or bad checksums, restore the app after a launcher conflict, replace the app successfully and remove only the requested copy while preserving projects.
+* With one candidate the update uses the same version. For an actual downgrade and upgrade, supply a compatible earlier archive and sidecar with `script/check-package.sh --previous "$older" "$candidate"`. Both archives must support these version checks. The earlier package is used only in the temporary installation.
+* A failure exits nonzero and records `FAIL` with the stage. Review every `SKIP`. A passing local run permits an ad hoc signature. For a distribution candidate use `script/check-package.sh --release "$candidate"` with Xcode installed. This requires Developer ID and Gatekeeper checks before running the payload, then validates the stapled Apple ticket from the unpacked app. With `--release --previous`, both archives must pass the distribution install checks.
+
+Before sharing a beta, test a downloaded copy in a fresh macOS account on the oldest supported system. Check first launch through Finder, create and reopen a project, and play it with Metal. Record the OS, hardware, version, team and digest alongside the report. The isolated shell preflight cannot verify the interactive session or the download quarantine path.
 
 ### Release on GitHub
 
 Before the first binary release, confirm that the `xcode-27` runner is an Apple silicon Mac with Xcode 27 and that the version tag is unused. Run the skill recipes on a Mac with Metal ray tracing. The release job skips them.
 
-Run the [release workflow](../.github/workflows/release.yml) by hand from `main`. Leave **Start a draft release of this version** unticked for a signed artifact only. The job signs, notarizes and staples the app, then runs the same preflight on the final archive with `--release`. It also checks the Developer ID signature, stapled ticket and Gatekeeper assessment. A failed check stops the release.
+Run the [release workflow](../.github/workflows/release.yml) by hand from `main`. With both options off, it produces an ad hoc test artifact. **Sign and notarize** requests a stapled Developer ID candidate. A second Mac on macOS 26 downloads the exact artifact, runs the isolated rejection fixtures and checks the package against the same commit. Signed runs require `--release`. Download the archive and sidecar from `meridian-macos-arm64` and the report from `meridian-preflight`. The report is retained even when a check fails. Only a successful check of that digest counts.
 
-Tick the box to attach the verified archive and checksum to a draft. Check both assets before publishing it as the latest release. The tag, such as `v2.1.0`, must correspond to the same commit and version. The installer looks for `Meridian-2.1.0-macos-arm64.tar.gz` and `Meridian-2.1.0-macos-arm64.tar.gz.sha256` under that release.
-
-```sh
-gh workflow run release.yml --ref main -f draft=true
-```
+Only select **Start an unpublished draft** when ready to prepare a GitHub release. It also requests signing and notarization. Only the draft job has repository write access. It depends on successful verification and checks the digest again before attaching the two files. No workflow step publishes the draft. Review the signing team, commit, report, notes, beta designation and both assets before a separate manual publication decision. The tag, such as `v2.1.0`, must correspond to the verified commit and version. The installer expects `Meridian-2.1.0-macos-arm64.tar.gz` and `Meridian-2.1.0-macos-arm64.tar.gz.sha256` under that release.
 
 The signing secrets live in the repository's `release` environment, which only `main` can use. Keep it that way: a tag or another branch brings its own copy of the workflow and its scripts, and could read the secrets. Anyone who can push to `main` can use them too. The secrets are:
 

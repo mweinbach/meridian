@@ -5,7 +5,7 @@ import QuartzCore
 import Meridian
 
 private let usage = """
-Usage: meridian-metal [--scene PATH] [--scale 0.1...4] [--exposure EV] [--edr] [--smoke]
+Usage: meridian-metal [--version] [--scene PATH] [--scale 0.1...4] [--exposure EV] [--edr] [--smoke]
   [--metal4 | --classic] [--metalfx] [--view fly|firstPerson|thirdPerson] [--ticks N]
   [--raytrace | --cpu-trace] [--samples 1...4096] [--bounces 1...16] [--denoise | --raw]
   [--capture PATH.png|PATH.hdr|PATH.pfm|PATH.exr --size WIDTHxHEIGHT] [--portrait] [--hud] [--mute]
@@ -257,6 +257,7 @@ private struct Options {
                 guard let raw = args.next()?.split(separator: "-"), raw.count == 2,
                       let first = Int(raw[0]), let last = Int(raw[1]) else { throw UsageError() }
                 frameRange = [first, last]
+            case "--version": print("meridian-metal \(MeridianVersion.current)"); exit(EXIT_SUCCESS)
             case "--help", "-h": print(usage); exit(EXIT_SUCCESS)
             default: throw UsageError()
             }
