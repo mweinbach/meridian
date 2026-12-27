@@ -11,6 +11,12 @@ build_if_stale() {
     if [[ ! -x "$binary" || Package.swift -nt "$binary" ]] ||
         [[ -n "$(find Sources/Meridian Sources/COcean "$@" -type f \
             \( -name '*.swift' -o -name '*.[ch]' \) -newer "$binary" -print)" ]]; then
+        # Linked worktrees have a .git file. Agent reconnects can otherwise
+        # start a separate release build in every checkout at once.
+        if [[ -f .git ]]; then
+            echo "Meridian MCP needs a current $product. Build meridian and meridian-metal explicitly in this worktree before reconnecting." >&2
+            exit 1
+        fi
         swift build -c release -j 4 --product "$product" >&2
     fi
 }
