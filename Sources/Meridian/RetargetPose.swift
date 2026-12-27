@@ -21,7 +21,9 @@ final class RetargetPlans: @unchecked Sendable {
             if let cached = entries.first(where: {
                 $0.source === source && $0.clip == binding.clip && $0.bones == binding.bones
             }) { return cached.plan }
-            let plan = try TransferPlan(binding, clip, from, to)
+            let match = try TransferPlan.matches(binding.bones, from, to)
+            let plan = try TransferPlan(match, from, to)
+            guard clip.drives(plan.nodes) else { throw GLTFError("Clip \(clip.name) does not drive the matched skeleton") }
             if entries.count == 4 { entries.removeFirst() }
             entries.append(Entry(source: source, clip: binding.clip, bones: binding.bones, plan: plan))
             return plan
@@ -29,7 +31,7 @@ final class RetargetPlans: @unchecked Sendable {
     }
 }
 
-private struct TransferPlan {
+struct TransferPlan {
     struct Step {
         let source, parent: Int
         let sourceParent, sourceFrame: GLTFAffine
@@ -44,27 +46,37 @@ private struct TransferPlan {
     let steps: [Step]
     let nodes: Set<Int>
 
-    init(_ binding: Retarget, _ clip: GLTFClip, _ from: GLTFRig, _ to: GLTFRig) throws {
+    /// Also used by the BVH mapping preview, even before a partial map is playable.
+    static func matches(_ bones: [String: String], _ from: GLTFRig, _ to: GLTFRig,
+                        ignoring: Set<String> = []) throws -> [Int] {
         var match = Array(repeating: -1, count: from.links.count)
         var taken = Array(repeating: false, count: to.links.count)
-        for (a, b) in binding.bones {
+        for (a, b) in bones.sorted(by: { $0.key < $1.key }) {
             guard let i = from.byName[a] else { throw GLTFError("Unknown source joint: \(a)") }
             guard let j = to.byName[b] else { throw GLTFError("Unknown target joint: \(b)") }
+            guard !taken[j] else { throw GLTFError("Duplicate destination joint: \(b)") }
             match[i] = j
             taken[j] = true
         }
         for i in from.links.indices where match[i] < 0 {
-            guard let name = from.links[i].name, let j = to.byName[name], !taken[j] else { continue }
+            guard let name = from.links[i].name, !ignoring.contains(name),
+                  let j = to.byName[name], !taken[j] else { continue }
             match[i] = j
             taken[j] = true
         }
         for i in from.links.indices where match[i] < 0 {
-            guard let key = from.links[i].alias, from.byAlias[key] == i,
+            guard let name = from.links[i].name, !ignoring.contains(name),
+                  let key = from.links[i].alias, from.byAlias[key] == i,
                   let j = to.byAlias[key], j >= 0, !taken[j] else { continue }
             match[i] = j
             taken[j] = true
         }
-        guard taken.contains(true) else { throw GLTFError("No matching joints; supply a source-to-target bone map") }
+        return match
+    }
+
+    init(_ match: [Int], _ from: GLTFRig, _ to: GLTFRig, scaleBySpan: Bool = true) throws {
+        let taken = Set(match.filter { $0 >= 0 })
+        guard !taken.isEmpty else { throw GLTFError("No matching joints; supply a source-to-target bone map") }
 
         // Compress both trees only at mapped joints. Helpers and twist bones may
         // differ, but a mapped ancestor must mean the same thing on both rigs.
@@ -76,7 +88,7 @@ private struct TransferPlan {
             }
             return result
         }
-        let src = ancestors(from) { match[$0] >= 0 }, dst = ancestors(to) { taken[$0] }
+        let src = ancestors(from) { match[$0] >= 0 }, dst = ancestors(to) { taken.contains($0) }
         var nodes = Set<Int>()
         var proportion: [Int: Float] = [:]
         var sourceLength: Float = 0, targetLength: Float = 0
@@ -99,7 +111,6 @@ private struct TransferPlan {
                 }
             }
         }
-        guard clip.drives(nodes) else { throw GLTFError("Clip \(clip.name) does not drive the matched skeleton") }
         self.nodes = nodes
         // A total over corresponding spans is invariant to extra helper nodes.
         let overall = sourceLength > 0 ? targetLength / sourceLength : 1
@@ -113,7 +124,7 @@ private struct TransferPlan {
             if j >= 0 {
                 let target = to.links[j]
                 let base = target.parent < 0 ? GLTFAffine.identity : to.links[target.parent].world
-                let scale = proportion[i] ?? overall
+                let scale = scaleBySpan ? (proportion[i] ?? overall) : 1
                 guard scale.isFinite else { throw GLTFError("Invalid skeleton proportions") }
                 destination = try Destination(node: target.node, frame: base.rotationFrame(),
                                               inverse: base.linearInverse(), proportion: scale)
@@ -191,12 +202,19 @@ struct RetargetPose {
     func localPose(_ sample: PoseSample) throws -> [GLTFPose] {
         if binding.weight == 0 { return target.poses }
         let animated = try source.sampled(sample, skeleton: plan.nodes)
+        return try Self.transfer(plan, rest: source.poses, animated: animated, target: target,
+                                 rootMotion: binding.rootMotion, weight: binding.weight)
+    }
+
+    /// Transfer one sampled skeleton, including sources with no mesh or glTF clip.
+    static func transfer(_ plan: TransferPlan, rest: [GLTFPose], animated: [GLTFPose], target: GLTFScene,
+                         rootMotion: Bool, weight: Float) throws -> [GLTFPose] {
         var local = target.poses
         var deltas = Array(repeating: Delta(), count: plan.steps.count)
         for (i, step) in plan.steps.enumerated() {
-            let base = source.poses[step.source], pose = animated[step.source]
+            let base = rest[step.source], pose = animated[step.source]
             var delta = step.parent < 0 ? Delta() : deltas[step.parent]
-            if !step.root || binding.rootMotion {
+            if !step.root || rootMotion {
                 var offset = step.sourceParent.direction(pose.translation - base.translation)
                 if delta.rotation != identityRotation {
                     let rotation = GLTFAffine.trs(.zero, delta.rotation, V3(repeating: 1))
@@ -224,11 +242,11 @@ struct RetargetPose {
             let q = delta.rotation
             if q != identityRotation {
                 let axis = target.frame.transposed(V3(q.x, q.y, q.z))
-                let blended = try gltfSlerp(identityRotation, V4(axis, q.w), binding.weight)
+                let blended = try gltfSlerp(identityRotation, V4(axis, q.w), weight)
                 let rotation = GLTFAffine.trs(.zero, blended, V3(repeating: 1))
                 transform = rotation.applied(to: transform)
             }
-            transform.t = position + target.inverse.direction(delta.offset) * (target.proportion * binding.weight)
+            transform.t = position + target.inverse.direction(delta.offset) * (target.proportion * weight)
             local[target.node].matrix = transform
         }
         return local

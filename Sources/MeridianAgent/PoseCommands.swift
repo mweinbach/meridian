@@ -103,6 +103,17 @@ extension Catalog {
         "entity": "actor entity ID", "sequence": "cutscene whose clock to use; default the world clock"
     ]
     static let poseCommands: [String: Operation] = [
+        "importBVH": Operation("Preview BVH bone matches or bake body motion into a new editable pose clip. Give path or bvh.",
+                               required: ["model"], [
+            "model": "target skinned model asset key", "path": "project or workspace .bvh path", "bvh": "inline BVH text",
+            "name": "new authored clip name, required to bake", "preview": "true to report the mapping without changing the scene",
+            "bones": "BVH name to target joint overrides", "ignore": "source names to skip during matching",
+            "metersPerUnit": "meters per BVH unit, default 0.01", "handedness": "right (default) | left (reflect Z)",
+            "up": "y (default) | z", "rest": "offsets (default) | firstFrame",
+            "root": "travel (default) | inPlace | accumulate", "smoothing": "bounded jitter filter, 0 (default) to 1",
+            "detectContacts": "find low, slow left and right foot intervals, default false",
+            "locks": "array of {foot,from,through} in target names and inclusive 60 Hz ticks; replaces detection on that foot"
+        ]),
         "poseClip": Operation("Get, set or remove (clip: null) an authored clip. It plays anywhere a model clip name does.",
                               required: ["name"], ["name": "clip name, unique among the model's clips", "clip": "poseClip or null"]),
         "poseStack": Operation("Get, set or clear (stack: null) an actor's layers, joint keys and constraints.",
@@ -158,6 +169,9 @@ extension Catalog {
 
     /// Nested object schemas, for MCP and for checking unknown fields.
     static let poseSchemas: [String: Operation] = [
+        "bvhLock": Operation("Plant an ankle in model space.", required: ["foot", "from", "through"], [
+            "foot": "target foot joint", "from": "landing tick", "through": "last planted tick"
+        ]),
         "poseClip": poseClip, "jointCurves": jointCurves, "morphCurve": morphCurve, "rootMotion": rootMotion,
         "poseStack": poseStack, "poseBake": poseBake, "poseLayer": poseLayer, "poseMask": poseMask, "jointTrack": jointTrack,
         "poseConstraint": poseConstraint, "constraintTransform": constraintTransform, "poseTarget": poseTarget,

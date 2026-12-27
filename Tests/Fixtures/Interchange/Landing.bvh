@@ -1,0 +1,31 @@
+HIERARCHY
+ROOT Hips
+{
+    OFFSET 0 92 0
+    CHANNELS 6 Zposition Xposition Yposition Zrotation Xrotation Yrotation
+    JOINT LeftUpLeg
+    {
+        OFFSET 12.2 -1.5 0
+        CHANNELS 3 Xrotation Zrotation Yrotation
+        JOINT LeftLeg
+        {
+            OFFSET 0 -39.5 0
+            CHANNELS 3 Zrotation Yrotation Xrotation
+            JOINT LeftFoot
+            {
+                OFFSET 0 -41 0
+                CHANNELS 3 Yrotation Xrotation Zrotation
+                End Site { OFFSET 0 -8 12 }
+            }
+        }
+    }
+}
+MOTION
+Frames: 6
+Frame Time: 0.0333333333
+0   0  5  0 0 0   0 0 0   0 0 0   0 0 0
+1   0  0  0 0 0   0 0 0   0 0 0   0 0 0
+2   0 -1  0 0 0   0 0 0   0 0 0   0 0 0
+4   0 -2  0 0 0   0 0 0   0 0 0   0 0 0
+6   0 -1  0 0 0   0 0 0   0 0 0   0 0 0
+8   0  2  0 0 0   0 0 0   0 0 0   0 0 0
