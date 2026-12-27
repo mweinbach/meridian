@@ -79,22 +79,22 @@ extension VideoColor {
         let matrix = tags[kCMFormatDescriptionExtension_YCbCrMatrix as String] as? String
         let curve: Transfer
         switch transfer {
-        case kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ as String: curve = .pq
-        case kCVImageBufferTransferFunction_ITU_R_2100_HLG as String: curve = .hlg
-        case kCVImageBufferTransferFunction_Linear as String: curve = .linear
-        case kCVImageBufferTransferFunction_ITU_R_709_2 as String, kCVImageBufferTransferFunction_ITU_R_2020 as String:
+        case (kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ as String): curve = .pq
+        case (kCVImageBufferTransferFunction_ITU_R_2100_HLG as String): curve = .hlg
+        case (kCVImageBufferTransferFunction_Linear as String): curve = .linear
+        case (kCVImageBufferTransferFunction_ITU_R_709_2 as String), (kCVImageBufferTransferFunction_ITU_R_2020 as String):
             curve = .rec709
-        case kCVImageBufferTransferFunction_sRGB as String: curve = .sRGB
+        case (kCVImageBufferTransferFunction_sRGB as String): curve = .sRGB
         case nil: curve = fallback?.transfer ?? .sRGB
         default: throw TrackError("Unsupported movie transfer function '\(transfer ?? "")'")
         }
         let primaries: Primaries
         switch gamut {
-        case kCVImageBufferColorPrimaries_ITU_R_2020 as String: primaries = .rec2020
-        case kCVImageBufferColorPrimaries_P3_D65 as String: primaries = .p3D65
-        case kCVImageBufferColorPrimaries_SMPTE_C as String: primaries = .smpteC
-        case kCVImageBufferColorPrimaries_EBU_3213 as String: primaries = .ebu
-        case kCVImageBufferColorPrimaries_ITU_R_709_2 as String: primaries = .rec709
+        case (kCVImageBufferColorPrimaries_ITU_R_2020 as String): primaries = .rec2020
+        case (kCVImageBufferColorPrimaries_P3_D65 as String): primaries = .p3D65
+        case (kCVImageBufferColorPrimaries_SMPTE_C as String): primaries = .smpteC
+        case (kCVImageBufferColorPrimaries_EBU_3213 as String): primaries = .ebu
+        case (kCVImageBufferColorPrimaries_ITU_R_709_2 as String): primaries = .rec709
         case nil:
             let wide = curve == .pq || curve == .hlg || matrix == (kCVImageBufferYCbCrMatrix_ITU_R_2020 as String)
             primaries = fallback?.primaries ?? (wide ? .rec2020 : .rec709)
