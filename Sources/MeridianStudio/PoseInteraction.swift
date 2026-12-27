@@ -13,6 +13,12 @@ extension Editor {
     func beginBoneSession(_ kind: TransformKind, at pointer: V2, constraint: Constraint = .free, dragging: Bool = false) -> Bool {
         guard var mode = posed, mode.session == nil, let rig = presentedRig() else { return false }
         let bones = editedBones.filter { rig[$0] != nil }
+        if let controls = activeControls, let group = controls.groups.first(where: {
+            $0.sample(at: stackTick)?.mode == .ik && !mode.bones.isDisjoint(with: $0.joints)
+        }) {
+            message = "Drag the \(group.controller) target or pole, or match to FK to pose bones."
+            return false
+        }
         guard let active = mode.active.flatMap({ bones.contains($0) ? $0 : nil }) ?? bones.first else { return false }
         finishGesture()
         beginGesture()
@@ -108,7 +114,8 @@ extension Editor {
 
     func cancelBoneSession() {
         guard var mode = poseMode, mode.session != nil || mode.press != nil else { return }
-        let had = mode.session != nil
+        var had = mode.session != nil
+        if case .goal = mode.press { had = true }
         mode.session = nil
         mode.press = nil
         poseMode = mode
@@ -149,6 +156,19 @@ extension Editor {
             return true
         }
         let select = SelectMode(shift: shift, command: command)
+        if select == .replace, let handle = characterHandles.first(where: { handle in
+            guard handle.selectable, let q = view.project(handle.world) else { return false }
+            return ((q - p) * (q - p)).sum() <= 100
+        }) {
+            finishGesture()
+            beginGesture()
+            guard pending != nil else { return false }
+            mode.press = .goal(handle.part, pole: handle.pole, from: handle.model, start: p)
+            mode.active = handle.joint
+            mode.bones = [handle.joint]
+            poseMode = mode
+            return true
+        }
         if select == .replace, tool != .select, let active = mode.active, let rig = presentedRig(), let bone = rig[active],
            let axis = BoneGizmo.hit(p, kind: gizmoKind, frame: BoneMath.frame(bone.info, space: mode.space, model: poseModelFrame),
                                     pivot: bone.head, view: view) {
@@ -175,6 +195,13 @@ extension Editor {
         guard var mode = posed else { return false }
         if mode.session != nil { driveBoneSession(to: p, view: view); return true }
         switch mode.press {
+        case .goal(let part, let pole, let from, let start):
+            guard let pose = characterModelPose, pending != nil else { return true }
+            let pivot = pose.position + pose.rotation(D3(from) * pose.scale)
+            let delta = view.offset(from: start, to: p, pivot: pivot, constraint: .free, frame: .identity)
+            let point = from + V3(pose.rotation.transposed(delta) / pose.scale)
+            editCharacterControl(part, mode: .ik, target: pole ? nil : point, pole: pole ? point : nil)
+            return true
         case .marquee(let start, _):
             mode.press = .marquee(start: start, end: p)
             poseMode = mode
@@ -203,6 +230,10 @@ extension Editor {
         guard let press = mode.press else { return false }
         mode.press = nil
         poseMode = mode
+        if case .goal(let part, _, _, _) = press {
+            finishGesture(label: "Move \(part.label) control")
+            return true
+        }
         if case .bone(let name, _) = press, mode.bones.count > 1 { clickBone(name, mode: .replace) }
         if case .marquee(let start, _) = press {
             let select = SelectMode(shift: shift, command: command), d = p - start

@@ -22,7 +22,11 @@ struct PoseInspector: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     GroupPanel("Keys", "key") { keys(mode) }
-                    if let name = mode?.active, let bone = editor.presentedRig()?[name] {
+                    if let mode, editor.poseTimelineClip == nil {
+                        GroupPanel("Character controls", "figure.stand") { CharacterPicker(editor: editor, actor: mode.entity) }
+                    }
+                    if let name = mode?.active, let bone = editor.presentedRig()?[name],
+                       editor.activeControls?.group(containing: name)?.sample(at: editor.stackTick)?.mode != .ik {
                         GroupPanel("Bone", "line.diagonal") { boneFields(bone.info) }.id("bone:\(name)")
                     }
                     GroupPanel("Clips", "film") { PoseClipPanel(editor: editor) }

@@ -19,7 +19,7 @@ extension Catalog {
     ])
     static let poseStack = Operation("Layers, joint keys and constraints, applied in that order after the clip.", [
         "layers": "array of poseLayer", "joints": "array of jointTrack", "constraints": "array of poseConstraint",
-        "bake": "optional editable poseBake"
+        "bake": "optional editable poseBake", "controlRig": "optional character rig with its keyed controls"
     ])
     static let poseBake = Operation("Solved keys that take over from the joint constraints in a closed range.", required: ["from", "to", "joints"], [
         "from": "first owner tick", "to": "last owner tick", "joints": "unweighted override joint tracks"
@@ -99,10 +99,32 @@ extension Catalog {
         "rotation": "radians, default 0.002", "translation": "meters, default 0.0005", "scale": "ratio, default 0.001",
         "weight": "morph weight, default 0.001"
     ])
+    private static let controlFields = [
+        "part": "hips, spine, chest, head, leftArm, rightArm, leftLeg or rightLeg",
+        "joints": "one torso joint or three limb joints from top to tip",
+        "visible": "show the group", "selectable": "allow selection"
+    ]
     private static let owner: [String: String] = [
         "entity": "actor entity ID", "sequence": "cutscene whose clock to use; default the world clock"
     ]
     static let poseCommands: [String: Operation] = [
+        "controlRig": Operation("Inspect, suggest, configure or remove character controls. Setup without groups maps complete suggestions.",
+                                required: ["entity"], owner.merging([
+            "action": "inspect (default) | suggest | setup | remove", "groups": "explicit control maps for setup",
+            "tick": "sample inspect on this owner tick, default 0"
+        ]) { a, _ in a }),
+        "controlKey": Operation("Match this limb to IK or FK at a tick. Optional edits move the matched control.",
+                                required: ["entity", "part", "mode", "tick"], owner.merging([
+            "part": "mapped character group", "mode": "ik | fk", "tick": "whole owner tick",
+            "target": "model-space wrist or foot [x,y,z]", "pole": "model-space elbow or knee hint [x,y,z]",
+            "joint": "FK joint in the group, optional for torso controls",
+            "rotation": "[yaw,pitch,roll] radians, IK tip in model space or FK offset from rest",
+            "translation": "FK [x,y,z] from rest, parent frame"
+        ]) { a, _ in a }),
+        "removeControlKey": Operation("Delete a control key, revealing the previous mode or source pose.",
+                                      required: ["entity", "part", "tick"], owner.merging([
+            "part": "mapped character group", "tick": "whole owner tick"
+        ]) { a, _ in a }),
         "poseClip": Operation("Get, set or remove (clip: null) an authored clip. It plays anywhere a model clip name does.",
                               required: ["name"], ["name": "clip name, unique among the model's clips", "clip": "poseClip or null"]),
         "poseStack": Operation("Get, set or clear (stack: null) an actor's layers, joint keys and constraints.",
@@ -158,6 +180,19 @@ extension Catalog {
 
     /// Nested object schemas, for MCP and for checking unknown fields.
     static let poseSchemas: [String: Operation] = [
+        "actorControls": Operation("Character control rig.", required: ["groups"], ["groups": "array of controlGroup"]),
+        "controlMap": Operation("Controller mapping.", required: ["part", "joints"], controlFields),
+        "controlGroup": Operation("A saved control group.", required: ["part", "joints", "visible", "selectable", "keys"],
+                                  controlFields.merging(["keys": "array of controlFrame"]) { a, _ in a }),
+        "controlFrame": Operation("Matched key.", required: ["tick", "local"], [
+            "tick": "owner tick", "local": "local bases in joint order", "goal": "IK control, absent for FK"
+        ]),
+        "controlLocal": Operation("Local affine basis.", required: ["x", "y", "z", "t"], [
+            "x": "first column", "y": "second column", "z": "third column", "t": "translation"
+        ]),
+        "controlGoal": Operation("IK goal.", required: ["target", "pole", "rotation"], [
+            "target": "model point", "pole": "model point", "rotation": "model quaternion [x,y,z,w]"
+        ]),
         "poseClip": poseClip, "jointCurves": jointCurves, "morphCurve": morphCurve, "rootMotion": rootMotion,
         "poseStack": poseStack, "poseBake": poseBake, "poseLayer": poseLayer, "poseMask": poseMask, "jointTrack": jointTrack,
         "poseConstraint": poseConstraint, "constraintTransform": constraintTransform, "poseTarget": poseTarget,
@@ -179,6 +214,12 @@ extension Catalog {
                 case ("poseClip", "rootMotion"): try checkPose(item, "rootMotion", at: nested)
                 case ("poseStack", "layers"): try each("poseLayer")
                 case ("poseStack", "bake"): try checkPose(item, "poseBake", at: nested)
+                case ("poseStack", "controlRig"): try checkPose(item, "actorControls", at: nested)
+                case ("actorControls", "groups"): try each("controlGroup")
+                case ("controlGroup", "keys"): try each("controlFrame")
+                case ("controlFrame", "local"): try each("controlLocal")
+                case ("controlFrame", "goal"): try checkPose(item, "controlGoal", at: nested)
+                case ("controlGoal", "rotation"): break
                 case ("poseStack", "joints"), ("poseBake", "joints"): try each("jointTrack")
                 case ("poseStack", "constraints"): try each("poseConstraint")
                 case ("poseLayer", "mask"): try checkPose(item, "poseMask", at: nested)

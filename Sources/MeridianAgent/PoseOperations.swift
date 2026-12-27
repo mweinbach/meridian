@@ -7,6 +7,7 @@ struct JointList: Encodable { let model: String; let joints: [String] }
 extension AgentSession {
     func poseOperation(_ op: String, _ a: Arguments) throws -> any Encodable {
         switch op {
+        case "controlRig", "controlKey", "removeControlKey": return try controlOperation(op, a)
         case "poseClip":
             let name = try a.string("name")
             guard let value = a.fields["clip"] else {

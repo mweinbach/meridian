@@ -500,19 +500,22 @@ public struct PoseStack: Codable, Equatable, Sendable {
     public var joints: [JointTrack]?
     public var constraints: [PoseConstraint]?
     public var bake: PoseBake?
+    public var controlRig: CharacterRig?
 
-    public init(layers: [PoseLayer]? = nil, joints: [JointTrack]? = nil, constraints: [PoseConstraint]? = nil, bake: PoseBake? = nil) {
+    public init(layers: [PoseLayer]? = nil, joints: [JointTrack]? = nil, constraints: [PoseConstraint]? = nil,
+                bake: PoseBake? = nil, controlRig: CharacterRig? = nil) {
         self.layers = layers
         self.joints = joints
         self.constraints = constraints
         self.bake = bake
+        self.controlRig = controlRig
     }
 
-    public var isEmpty: Bool { (layers ?? []).isEmpty && (joints ?? []).isEmpty && (constraints ?? []).isEmpty && bake == nil }
+    public var isEmpty: Bool { (layers ?? []).isEmpty && (joints ?? []).isEmpty && (constraints ?? []).isEmpty && bake == nil && controlRig == nil }
 
     /// Only whole-entity constraints apply to an entity without a skin.
     var posesJoints: Bool {
-        bake != nil || !(layers ?? []).isEmpty || !(joints ?? []).isEmpty
+        controlRig != nil || bake != nil || !(layers ?? []).isEmpty || !(joints ?? []).isEmpty
             || (constraints ?? []).contains { $0.joint != nil || $0.kind == .limitRotation || $0.kind == .splineIK }
     }
     var needsScene: Bool {

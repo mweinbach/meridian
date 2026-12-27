@@ -153,7 +153,24 @@ extension Game {
             var stack = (sequence == nil ? entity.poseStack : cutscenes[sequence!]?.poses?[id]) ?? PoseStack()
             var tracks = stack.joints ?? []
             var baked = stack.bake?.joints ?? []
-            for joint in offsets.keys.sorted() {
+            var controlled = Set<String>()
+            if stack.bake?.contains(tick) != true, var rig = stack.controlRig, let scene = assets.models[entity.mesh]?.scene {
+                if delete {
+                    for i in rig.groups.indices {
+                        let group = rig.groups[i]
+                        guard group.sample(at: tick) != nil, group.joints.contains(where: { offsets[$0] != nil }) else { continue }
+                        guard channels == nil || channels == Set(PoseChannel.allCases) else {
+                            throw TrackError("Remove the whole \(group.part.label) control key together")
+                        }
+                        rig.groups[i].keys.removeAll { Double($0.tick) == tick }
+                        controlled.formUnion(group.joints)
+                    }
+                } else {
+                    controlled = try rig.writeControlOffsets(offsets, at: tick, channels: channels, scene: scene)
+                }
+                stack.controlRig = rig
+            }
+            for joint in offsets.keys.sorted() where !controlled.contains(joint) {
                 if let i = stack.bake?.index(of: joint, at: tick) {
                     var track = baked[i]
                     key(&track.rotation, &track.translation, &track.scale, offsets[joint]!)

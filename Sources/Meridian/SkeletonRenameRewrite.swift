@@ -32,6 +32,12 @@ extension PoseStack {
             return out
         }
 
+        if ownerUsesSkeleton, var controls = copy.controlRig {
+            for i in controls.groups.indices {
+                controls.groups[i].joints = try rewriteList(controls.groups[i].joints, label: "control rig")
+            }
+            copy.controlRig = controls
+        }
         if ownerUsesSkeleton, var layers = copy.layers {
             for i in layers.indices {
                 guard var mask = layers[i].mask else { continue }
@@ -115,6 +121,7 @@ extension PoseStack {
     /// True if this stack references `joint` on the renamed skeleton.
     func referencesJoint(_ joint: String, ownerUsesSkeleton: Bool, boundEntities: Set<String>) -> Bool {
         if ownerUsesSkeleton {
+            if controlRig?.groups.contains(where: { $0.joints.contains(joint) }) == true { return true }
             for layer in layers ?? [] {
                 if layer.mask?.names.contains(joint) == true { return true }
             }

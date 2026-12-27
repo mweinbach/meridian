@@ -45,6 +45,7 @@ struct PoseSample: Hashable, Sendable {
     var constraints: [ConstraintSample] = []
     var worldBake: [JointSample] = []
     var sequenceBake: [JointSample] = []
+    var controls: [CharacterControlSample] = []
     var ragdoll: RagdollSample?
     /// Shape key values set on the entity, in name order.
     var shapeKeys: [ShapeKeySample] = []
@@ -229,7 +230,7 @@ extension Model {
             // and constraints skip as fixed. It only turns and moves a rest
             // transform, so the components can be recovered without loss.
             if !sample.layers.isEmpty || !sample.keys.isEmpty || !sample.driverJoints.isEmpty || !sample.constraints.isEmpty
-                || !sample.worldBake.isEmpty || !sample.sequenceBake.isEmpty {
+                || !sample.worldBake.isEmpty || !sample.sequenceBake.isEmpty || !sample.controls.isEmpty {
                 for n in local.indices where local[n].matrix != nil && scene.poses[n].matrix == nil {
                     local[n].setLocal(local[n].transform)
                 }
@@ -255,6 +256,7 @@ extension Model {
         if !sample.sequenceBake.isEmpty {
             try scene.layer(PoseSample(current: sample.current, keys: sample.sequenceBake), onto: &local)
         }
+        for control in sample.controls { try scene.apply(control, to: &local) }
         scene.apply(sample.shapeKeys, to: &local)
         if let ragdoll = sample.ragdoll { scene.apply(ragdoll, to: &local) }
         return local

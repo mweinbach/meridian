@@ -30,6 +30,7 @@ extension Editor {
         if case .clip(let name) = target { return game.poseClips[name]?.joints.first { $0.joint == joint }.map { has($0.rotation, $0.translation, $0.scale) } ?? false }
         guard let stack = poseStack(target, of: mode.entity) else { return false }
         let tick = target == .sequence ? poseTick : Double(game.tick)
+        if stack.controlRig?.group(containing: joint)?.sample(at: tick) != nil { return true }
         if let bake = stack.bake, let i = bake.index(of: joint, at: tick) {
             let track = bake.joints[i]
             return has(track.rotation, track.translation, track.scale)

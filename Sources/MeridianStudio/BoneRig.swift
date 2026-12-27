@@ -19,6 +19,7 @@ struct BoneRig {
 
     private(set) var bones: [Bone] = []
     private(set) var index: [String: Int] = [:]
+    var groups: CharacterRig?
 
     init(_ joints: [JointInfo]) {
         for info in joints {
@@ -70,7 +71,7 @@ struct BoneRig {
     /// Ties go to the deeper bone so a hand wins over the forearm it touches.
     func hit(_ p: V2, slop: Float = 7, project: (D3) -> V2?) -> String? {
         var best: (name: String, distance: Float)?
-        for bone in bones {
+        for bone in bones where groups?.group(containing: bone.name)?.canPick != false {
             guard let a = project(bone.head), let b = project(bone.tail) else { continue }
             let d = Self.distance(p, a, b)
             if d <= slop, best.map({ d <= $0.distance + 0.5 }) ?? true { best = (bone.name, d) }
@@ -82,6 +83,7 @@ struct BoneRig {
     func inside(_ a: V2, _ b: V2, project: (D3) -> V2?) -> [String] {
         let low = pointwiseMin(a, b), high = pointwiseMax(a, b)
         return bones.compactMap { bone in
+            guard groups?.group(containing: bone.name)?.canPick != false else { return nil }
             guard let q = project(bone.head), q.x >= low.x, q.x <= high.x, q.y >= low.y, q.y <= high.y else { return nil }
             return bone.name
         }

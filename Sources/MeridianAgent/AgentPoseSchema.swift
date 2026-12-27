@@ -27,6 +27,26 @@ extension MCPServer {
         switch (operation, name) {
         case ("poseClip", "clip"): return object("poseClip", nullable: true)
         case ("poseStack", "stack"): return object("poseStack", nullable: true)
+        case ("poseStack", "controlRig"): return object("actorControls")
+        case ("actorControls", "groups"): return list("controlGroup", max: CharacterPart.allCases.count)
+        case ("controlRig", "action"): return choices(["inspect", "suggest", "setup", "remove"])
+        case ("controlRig", "groups"): return list("controlMap", max: CharacterPart.allCases.count)
+        case ("controlMap", "joints"), ("controlGroup", "joints"): return strings
+        case ("controlMap", "visible"), ("controlMap", "selectable"), ("controlGroup", "visible"), ("controlGroup", "selectable"):
+            return boolean
+        case (_, "part"): return choices(CharacterPart.allCases.map(\.rawValue))
+        case ("controlKey", "mode"): return choices(["ik", "fk"])
+        case ("controlKey", "target"), ("controlKey", "pole"), ("controlGoal", "target"), ("controlGoal", "pole"),
+             ("controlLocal", _): return vector()
+        case ("controlKey", "rotation"): return vector(-PoseClip.rotationLimit, PoseClip.rotationLimit)
+        case ("controlKey", "translation"): return vector(-PoseClip.translationLimit, PoseClip.translationLimit)
+        case ("controlGroup", "keys"): return list("controlFrame", max: Int(PoseClip.maximumTicks) + 1)
+        case ("controlFrame", "local"): return list("controlLocal", max: 3)
+        case ("controlFrame", "goal"): return object("controlGoal")
+        case ("controlKey", "tick"), ("removeControlKey", "tick"), ("controlRig", "tick"), ("controlFrame", "tick"):
+            return number(0, Curve.tickLimit, integer: true)
+        case ("controlGoal", "rotation"):
+            return ["type": .string("array"), "items": .object(number(-1, 1)), "minItems": .integer(4), "maxItems": .integer(4)]
         case (_, "tolerance"): return object("poseTolerance")
         case ("poseClip", "duration"): return number(1, PoseClip.maximumTicks)
         case ("poseClip", "joints"): return list("jointCurves", max: PoseClip.maximumJoints)
