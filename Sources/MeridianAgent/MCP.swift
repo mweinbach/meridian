@@ -101,6 +101,23 @@ public final class MCPServer {
             return .object(shape)
         }
         switch name {
+        case "graph" where operation == "logic":
+            return schema(Catalog.logicGraph, name: "logicGraph", nullable: true, description: description)
+        case "nodes" where operation == "logicGraph":
+            shape = track(Catalog.logicNode, "logicNode", max: LogicGraph.maximumNodes)
+            shape["minItems"] = .integer(1)
+        case "parameters" where operation == "logicGraph", "locals" where operation == "logicGraph":
+            shape = ["type": .string("object"), "maxProperties": .integer(32),
+                     "additionalProperties": .object(["type": .array([.string("integer"), .string("boolean"), .string("string")])])]
+        case "kind" where operation == "logicNode": shape = choices(LogicNode.Kind.allCases.map(\.rawValue))
+        case "comparison" where operation == "logicNode": shape = choices(LogicNode.Comparison.allCases.map(\.rawValue))
+        case "value" where operation == "logicNode": shape["type"] = .array([.string("integer"), .string("boolean"), .string("string")])
+        case "position" where operation == "logicNode":
+            shape = vector(2)
+            shape["items"] = .object(number(0, Double(LogicGraph.canvasLimit)))
+        case "action" where operation == "logicNode":
+            return schema(Catalog.triggerAction, name: "triggerAction", description: description)
+        case _ where operation == "logicNode" || operation == "logicGraph": shape["type"] = .string("string")
         case "uv" where operation == "material": return schema(Catalog.mapping, name: "uvMapping", nullable: true, description: description)
         case _ where Self.interchangeOperations.contains(operation): shape = interchangeShape(name, operation: operation)
         case "objects" where operation == "editMeshes":

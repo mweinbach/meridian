@@ -35,7 +35,8 @@ extension Game {
         } else if edits.values.contains(where: { $0.usesSequence(name) }) {
             throw TrackError("An edit uses sequence \(name); remove its clips first")
         } else if mission?.steps.contains(where: { $0.cutscene == name }) == true ||
-                    triggers.values.contains(where: { $0.enter?.cutscene == name || $0.exit?.cutscene == name }) {
+                    triggers.values.contains(where: { $0.enter?.cutscene == name || $0.exit?.cutscene == name }) ||
+                    logic.values.contains(where: { $0.graph.nodes.contains { $0.action?.cutscene == name } }) {
             throw SceneError.invalidAsset(name)
         }
         if playback?.name == name { stopCutscene() }

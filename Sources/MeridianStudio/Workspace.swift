@@ -145,6 +145,10 @@ struct Workspace: View {
                         } else if let session = editor.detailBake {
                             DetailBakePanel(editor: editor, session: session)
                         } else { Inspector(editor: editor).disabled(editor.playing) }
+                    }.safeAreaInset(edge: .bottom, spacing: 0) {
+                        if editor.playing && !editor.testingPhysics && !editor.game.logic.isEmpty {
+                            LogicPlayTrace(editor: editor)
+                        }
                     }.frame(width: 295)
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)

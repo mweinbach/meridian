@@ -196,7 +196,8 @@ extension Game {
     /// Consume exactly one interaction. Holding a button never skips a second objective.
     @discardableResult public func interact() -> Bool {
         if playback != nil { return skipCutscene() }
-        return completeObjective(automatic: false)
+        let accepted = acceptLogicInteraction()
+        return completeObjective(automatic: false) || accepted
     }
 
     func completeObjective(automatic: Bool, choice: String? = nil) -> Bool {

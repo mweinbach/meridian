@@ -212,6 +212,11 @@ extension Game {
                 for old in ids { actions = actions.renaming(old, to: renamed(old)) }
                 try setTrigger(TriggerBinding(enter: actions.enter, exit: actions.exit, once: actions.once), on: renamed(source))
             }
+            for source in ids {
+                guard var graph = logic[source]?.graph else { continue }
+                for old in ids { graph = graph.renaming(old, to: renamed(old)) }
+                try setLogic(graph, on: renamed(source))
+            }
         } catch {
             remove(name)
             throw error

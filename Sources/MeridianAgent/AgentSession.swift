@@ -73,6 +73,8 @@ private struct Snapshot: Encodable {
     let replay: ReplayState?
     let routes: [String: ActorRoute]
     let triggers: [String: TriggerBinding]
+    let logic: [String: LogicComponent]
+    let logicTrace: [LogicVisit]
     let slides: [String: SlidePlayback]
     let sleepingBodyCount: Int
     let joints: [String: DistanceJoint]
@@ -520,6 +522,10 @@ public final class AgentSession {
                                          walkClip: a.mapName("walkClip", keeping: nil),
                                          idleClip: a.mapName("idleClip", keeping: nil))
             return changed(path)
+        case "logic":
+            let owner = try a.string("name")
+            try game.setLogic(a.logicGraph(), on: owner)
+            return changed(game.logic[owner])
         case "trigger":
             let id = try a.string("name")
             let binding: TriggerBinding? = try a.patch("binding", nil, schema: Catalog.triggerInput)
@@ -635,7 +641,10 @@ public final class AgentSession {
         case "interact":
             guard game.interact() else {
                 if game.playback != nil { throw Fault("This cutscene cannot be skipped") }
-                guard let mission = game.mission else { throw Fault("No mission to interact with") }
+                guard let mission = game.mission else {
+                    throw Fault(game.logic.isEmpty ? "No mission to interact with" :
+                        "Enter an interaction trigger in firstPerson or thirdPerson mode, then interact and step")
+                }
                 guard let step = mission.current else { throw Fault("Mission is finished; use restartMission") }
                 guard game.player != nil else { throw Fault("Interaction requires firstPerson or thirdPerson view") }
                 if let state = step.state, state.choices?.isEmpty == false {
@@ -1149,7 +1158,8 @@ public final class AgentSession {
                         lastFootfall: game.lastFootfall, recentFootfalls: game.recentFootfalls, footstepSounds: game.footstepSounds,
                         replay: game.replay,
                         routes: game.routes,
-                        triggers: game.triggers, slides: game.slides, sleepingBodyCount: game.sleepingBodyCount,
+                        triggers: game.triggers, logic: game.logic, logicTrace: game.logicTrace,
+                        slides: game.slides, sleepingBodyCount: game.sleepingBodyCount,
                         joints: game.joints, bodyJoints: game.bodyJoints,
                         jointStates: game.bodyJoints.keys.reduce(into: [:]) { $0[$1] = game.jointState(named: $1) },
                         couplings: game.couplings, ragdolls: game.ragdolls, brokenJoints: game.brokenJoints,
