@@ -25,6 +25,10 @@ public struct CharacterController: Codable, Sendable, Equatable {
     private var cycle: Float = 0, stride: Float = 0, breath: Float = 0
 
     var gait: (heading: Float?, cycle: Float, stride: Float) { (heading, cycle, stride) }
+    mutating func synchronizePlants(_ phase: Float) {
+        // Footfalls consume the sign, including the exact half-cycle.
+        cycle = (phase < 0.5 ? phase : phase - 1) * (2 * .pi)
+    }
     var showsBody: Bool { mode == .thirdPerson && boom > 0.78 }
     mutating func face(_ yaw: Float) { heading = yaw.remainder(dividingBy: 2 * .pi) }
     var fallingSpeed: Double { max(0, -verticalSpeed) }

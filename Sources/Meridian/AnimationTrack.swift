@@ -37,6 +37,7 @@ struct PoseSample: Hashable, Sendable {
     let current: ClipSample
     var previous: ClipSample?
     var weight: Float = 1
+    var locomotion: LocomotionMix?
     var grounded: GroundedPose?
     var reaches: [ReachSample] = []
     var layers: [LayerSample] = []
@@ -96,7 +97,8 @@ struct PoseClock {
         // colliders visited by a floor probe must never start another probe.
         if let binding = game.avatar, binding.groundFeet == true, entity.id == binding.entity,
            game.player?.grounded == true || shot?.actors?[entity.id] != nil,
-           let raw = sample, let clip = raw.current.clip, clip == binding.idle || clip == binding.walk || clip == binding.run,
+           let raw = sample, let clip = raw.current.clip,
+           raw.locomotion != nil || clip == binding.idle || clip == binding.walk || clip == binding.run,
            var actor = game.entities[entity.id] {
             place(&actor)
             sample = game.groundedPose(raw, actor: actor, avatar: binding)
@@ -192,6 +194,7 @@ extension Assets {
 
 extension GLTFScene {
     func sampled(_ sample: PoseSample, skeleton: Set<Int>? = nil) throws -> [GLTFPose] {
+        if let motion = sample.locomotion { return try sampledLocomotion(motion, skeleton: skeleton) }
         func evaluate(_ key: ClipSample) throws -> [GLTFPose] {
             guard let name = key.clip else { return poses }
             guard let clip = clips.first(where: { $0.name == name }) else { throw GLTFError("Unknown clip \(name)") }
