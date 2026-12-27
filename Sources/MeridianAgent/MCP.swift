@@ -626,6 +626,20 @@ public final class MCPServer {
         case "inner", "outer": shape = number(0, .pi / 2)
         case "scattering": shape = number(0, 8)
         case "castsShadow": shape = ["type": .string("boolean")]
+        case "steps" where operation == "quest":
+            shape = ["type": .string("array"), "items": schema(Catalog.questStep, name: "missionStep"),
+                     "minItems": .integer(1), "maxItems": .integer(Mission.maximumSteps)]
+        case "version" where operation == "quest": shape = ["type": .string("integer"), "minimum": .integer(1)]
+        case "items" where operation == "quest":
+            shape = ["type": .string("array"), "items": .object(["type": .string("string")]), "maxItems": .integer(64)]
+        case "state" where operation == "missionStep": return schema(Catalog.questState, name: "questState")
+        case "choices" where operation == "questState":
+            shape = ["type": .string("array"), "items": schema(Catalog.questChoice, name: "questChoice"),
+                     "minItems": .integer(1), "maxItems": .integer(8)]
+        case "items" where operation == "questState" || operation == "questChoice":
+            return schema(Catalog.questItems, name: "questItems")
+        case _ where operation == "questItems":
+            shape = ["type": .string("object"), "additionalProperties": .object(number(1, 999, integer: true))]
         case "steps": shape = ["type": .string("array"), "items": schema(Catalog.step, name: "missionStep"),
                               "maxItems": .integer(Mission.maximumSteps)]
         default: shape["type"] = .string("string")

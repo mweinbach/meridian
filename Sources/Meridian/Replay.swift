@@ -12,12 +12,15 @@ public struct GameReplay: Codable, Equatable, Sendable {
         public var move: V3?
         public var look: V2?
         public var action: Action?
+        public var decision: QuestDecision?
 
-        public init(tick: Int, move: V3? = nil, look: V2? = nil, action: Action? = nil) {
+        public init(tick: Int, move: V3? = nil, look: V2? = nil, action: Action? = nil,
+                    decision: QuestDecision? = nil) {
             self.tick = tick
             self.move = move
             self.look = look
             self.action = action
+            self.decision = decision
         }
     }
 
@@ -33,6 +36,10 @@ public struct GameReplay: Codable, Equatable, Sendable {
         guard (1...216000).contains(duration), keys.count <= duration else { return false }
         var last = -1
         for key in keys {
+            if let decision = key.decision {
+                guard key.action == nil, !decision.state.isEmpty, decision.state.utf8.count <= 64,
+                      let choice = decision.choice, !choice.isEmpty, choice.utf8.count <= 64 else { return false }
+            }
             guard key.tick > last, key.tick < duration, length(key.move ?? .zero) <= 10000,
                   abs(key.look?.x ?? 0) <= 1000, abs(key.look?.y ?? 0) <= 1000 else { return false }
             last = key.tick
@@ -73,6 +80,9 @@ extension Game {
             if current.remaining == 1 { stopReplay() } else { replay?.tick += 1 }
         }
         guard let key = current.track.key(at: current.tick) else { return Input() }
+        if key.tick == current.tick, let decision = key.decision, let choice = decision.choice {
+            choose(state: decision.state, choice: choice)
+        }
         if key.tick == current.tick, let action = key.action {
             if playback != nil {
                 if action == .interact { skipCutscene() }

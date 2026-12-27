@@ -190,6 +190,7 @@ public final class AgentSession {
             try openProject(pendingProject.path)
         }
         if Catalog.projectCommands[op] != nil { return try projectOperation(op, a) }
+        if Catalog.questCommands[op] != nil { return try questOperation(op, a) }
         if Catalog.curveCommands[op] != nil { return try curveOperation(op, a) }
         if Catalog.driverCommands[op] != nil { return try driverOperation(op, a) }
         if Catalog.collectionCommands[op] != nil { return try collectionOperation(op, a) }
@@ -634,6 +635,9 @@ public final class AgentSession {
                 guard let mission = game.mission else { throw Fault("No mission to interact with") }
                 guard let step = mission.current else { throw Fault("Mission is finished; use restartMission") }
                 guard game.player != nil else { throw Fault("Interaction requires firstPerson or thirdPerson view") }
+                if let state = step.state, state.choices?.isEmpty == false {
+                    throw Fault("Use choose with state \(state.id) and an enabled choice from questStatus")
+                }
                 guard !step.automatic else { throw Fault("Automatic objective; use step while in range of \(step.target)") }
                 throw Fault("Move within \(step.radius) meters of \(step.target) to interact", code: "outOfRange")
             }
@@ -746,7 +750,7 @@ public final class AgentSession {
         return edit
     }
 
-    private func setMission(_ a: Arguments) throws {
+    func setMission(_ a: Arguments, quest: Quest? = nil) throws {
         func title(_ args: Arguments) throws -> String {
             let text = try args.string("title")
             guard text.count <= Mission.maximumTitleLength, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -758,16 +762,18 @@ public final class AgentSession {
         guard values.count <= Mission.maximumSteps else { throw Fault("steps accepts at most \(Mission.maximumSteps) objectives") }
         guard values.isEmpty || a.fields["title"] != nil else { throw Fault("Missing field: title for nonempty steps") }
         let name = try values.isEmpty ? a.string("title", default: "") : title(a)
-        let steps = try Catalog.step.decode(values, at: "steps") { args in
+        let schema = quest == nil ? Catalog.step : Catalog.questStep
+        let steps = try schema.decode(values, at: "steps") { args in
             try MissionStep(target: args.string("target"), title: title(args),
                             radius: args.double("radius", default: 2, in: Mission.radii),
                             automatic: args.bool("automatic", default: false), hide: args.bool("hide", default: false),
                             reveal: args.mapName("reveal", keeping: nil), checkpoint: args.bool("checkpoint", default: false),
                             cutscene: args.mapName("cutscene", keeping: nil),
-                            requiresSight: args.fields["requiresSight"] == nil ? nil : args.bool("requiresSight", default: false))
+                            requiresSight: args.fields["requiresSight"] == nil ? nil : args.bool("requiresSight", default: false),
+                            state: args.fields["state"].map { try Catalog.decodeQuestState($0) })
         }
         do {
-            try game.setMission(title: name, steps: steps)
+            try game.setMission(title: name, steps: steps, quest: quest)
         } catch SceneError.invalidEntity(let id, let reason) {
             if game.entities[id] == nil, let i = steps.firstIndex(where: { $0.target == id || $0.reveal == id }) {
                 let key = steps[i].target == id ? "target" : "reveal"

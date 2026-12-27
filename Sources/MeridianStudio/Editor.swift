@@ -348,8 +348,7 @@ enum StudioError: LocalizedError {
         if next.viewMode != .fly { mode = next.viewMode }
         else if next.mission != nil { mode = .thirdPerson }
         showingMission = url != nil && next.mission != nil
-        missionStep = next.mission?.completedCount ?? 0
-        if next.mission?.finished == true { missionStep -= 1 }
+        missionStep = next.mission?.displayIndex ?? 0
         document = url
         documentBytes = url.flatMap { try? Data(contentsOf: $0) }
         self.root = root
@@ -1247,7 +1246,7 @@ enum StudioError: LocalizedError {
                     if steps[i].target == id { steps[i].target = replacement }
                     if steps[i].reveal == id { steps[i].reveal = replacement }
                 }
-                try game.setMission(title: mission.title, steps: steps)
+                try game.setMission(title: mission.title, steps: steps, quest: mission.quest)
             }
             let members = picked
             if selection == .entity(id) { choose(.entity(replacement)) }
