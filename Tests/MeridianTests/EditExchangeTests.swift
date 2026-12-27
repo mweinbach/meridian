@@ -32,13 +32,18 @@ final class EditExchangeTests: XCTestCase {
             EditVideoClip(clip: panel, at: 60, track: 2)
         ]
         let sounds = [
-            EditAudioClip(audio: "bell", start: 15, trimStart: 0.25, duration: 154, fadeIn: 4, gain: 0.5, loop: true),
+            EditAudioClip(audio: "bell", start: 15, trimStart: 0.25, duration: 154, fadeIn: 4, gain: 0.5, loop: true,
+                          bus: "Foley", send: .init(bus: "Room", gain: 0.375)),
             EditAudioClip(audio: "bell", start: 21, trimStart: 0.0125, duration: 12, fadeOut: 3)
         ]
+        let mix = EditAudioMix(buses: [.init("Scene", mute: true),
+                                       .init("Foley", gainCurve: Curve(constant: 0.75), solo: true, lowDB: 3),
+                                       .init("Room", pan: -0.25, delayTicks: 6)],
+                               defaultBus: "Scene", master: .init("Master", compressor: .init(), ceiling: 0.9))
         let caption = EditOverlay(kind: .text, start: 15, duration: 60, text: "At the door", track: 3)
         intro.grade = CompositeStack(exposure: 0.25)
         let cut = Edit(clips: [intro, rush], fps: 30, handles: 6, grade: CompositeStack(exposure: -0.125),
-                       overlays: [caption], audioTracks: sounds, videoTracks: video)
+                       overlays: [caption], audioTracks: sounds, videoTracks: video, audioMix: mix)
         let sound = try AudioClip(sampleRate: 8_000, frames: Array(repeating: .zero, count: 8_000))
         let conform = EditConform(title: "Handoff", fps: 30, handles: 6, media: "renders/{shot}.####.exr", firstFrame: 1001)
         let plan = try EditOTIO(cut, sequences: sequences, conform: conform, videos: videos, moviePaths: paths)
@@ -62,11 +67,20 @@ final class EditExchangeTests: XCTestCase {
         XCTAssertEqual(try reader.read(file.data).edit, edit)
     }
 
+    func testMixerWithoutExtraAudioTracksSurvivesOTIO() throws {
+        let mix = EditAudioMix(buses: [.init("Scene", gain: 0.5)], defaultBus: "Scene")
+        let edit = Edit(clips: [.init(sequence: "film", shot: "Wide")], audioMix: mix)
+        let data = try EditExport.otio(edit, sequences: sequences, conform: EditConform(title: "Mix", edit: edit))
+        let reader = OTIOReader(sequences: sequences)
+        XCTAssertEqual(try reader.read(data).edit, edit)
+    }
+
     func testMultitrackRoundTripReadsActualStackAndAuthoredSettings() throws {
         let (cut, reader, file) = try fixture()
         XCTAssertEqual(file.events, 5)
         XCTAssertEqual(file.frames, 120)
         XCTAssertTrue(file.warnings.contains { $0.contains("opacity") })
+        XCTAssertTrue(file.warnings.contains { $0.contains("Mixer routing") })
         let result = try reader.read(file.data)
         XCTAssertEqual(result.title, "Handoff")
         XCTAssertEqual(result.edit, cut)
@@ -97,6 +111,13 @@ final class EditExchangeTests: XCTestCase {
             XCTAssertThrowsError(try reader.read(Data(changed.utf8)))
         }
         var document = try XCTUnwrap(JSONSerialization.jsonObject(with: file.data) as? Object)
+        var metadata = document.meridian
+        metadata["audioMix"] = try EditOTIO.object(EditAudioMix())
+        var rerouted = document
+        rerouted["metadata"] = ["meridian": metadata]
+        XCTAssertThrowsError(try reader.read(JSONSerialization.data(withJSONObject: rerouted))) {
+            XCTAssertTrue(String(describing: $0).contains("unknown bus Foley"))
+        }
         var stack = try XCTUnwrap(document["tracks"] as? Object)
         var tracks = try XCTUnwrap(stack["children"] as? [Object])
         var children = try XCTUnwrap(tracks[0]["children"] as? [Object])
@@ -235,6 +256,7 @@ final class EditExchangeTests: XCTestCase {
         import opentimelineio as otio
         t = otio.adapters.read_from_file(sys.argv[1])
         assert t.duration().to_frames(30) == 120
+        assert t.metadata["meridian"]["audioMix"]["buses"][2]["delayTicks"] == 6
         v1, v2, v3, v4 = t.video_tracks()
         assert isinstance(v1[2].media_reference, otio.schema.ImageSequenceReference)
         assert v1[2].media_reference.start_frame == 1001

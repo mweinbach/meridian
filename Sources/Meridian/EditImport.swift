@@ -204,6 +204,7 @@ struct OTIOReader {
         }
         guard linked.isEmpty else { throw TrackError("Linked movie audio refers to a missing picture track") }
         edit.audioTracks = try readAudio(audio, metadata: meta, duration: resolved.duration, grid: grid, warnings: &notes)
+        edit.audioMix = try Self.decode(meta["audioMix"], as: EditAudioMix.self)
         _ = try edit.timeline(sequences, videos: videos)
         return EditImport(title: document.otioName, edit: edit, warnings: notes)
     }

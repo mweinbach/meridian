@@ -155,7 +155,9 @@ struct EditOTIO {
         if events.contains(where: { $0.speedCurve != nil }) {
             notes.append("Speed ramps use a TimeEffect with a Meridian speedCurve. Readers without ramp support see the record duration only.")
         }
-        if edit.audioTracks?.isEmpty == false || edit.pictureClips.contains(where: { $0.gain != nil }) {
+        if edit.audioMix != nil {
+            notes.append("Mixer routing, automation and effects use Meridian metadata. Export a WAV to share the processed mix.")
+        } else if edit.audioTracks?.isEmpty == false || edit.pictureClips.contains(where: { $0.gain != nil }) {
             notes.append("Audio gain, envelopes and fades use Meridian metadata. The timeline does not contain a rendered mix.")
         }
         if edit.pictureClips.contains(where: { $0.video == nil }) {

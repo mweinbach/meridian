@@ -400,6 +400,7 @@ extension EditOTIO {
         if let grade = edit.grade { meta["grade"] = try Self.object(grade) }
         if let overlays = edit.overlays { meta["overlays"] = try overlays.map(Self.object) }
         if let audio = edit.audioTracks { meta["audioTracks"] = try audio.map(Self.object) }
+        if let mix = edit.audioMix { meta["audioMix"] = try Self.object(mix) }
         let document: [String: Any] = ["OTIO_SCHEMA": "Timeline.1", "name": conform.title,
                                        "metadata": ["meridian": meta], "global_start_time": time(rate.hour), "tracks": stack]
         let data = try JSONSerialization.data(withJSONObject: document, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
