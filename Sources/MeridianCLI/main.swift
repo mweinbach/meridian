@@ -10,6 +10,7 @@ Usage: meridian <command> [--workspace DIR] [--project PATH] [--allow-swiftpm]
   mcp             Serve Model Context Protocol tools over stdio with inline PNG previews.
                   --tools compact lists the common tools plus findTools and runTool.
   run FILE        Replay a JSONL scenario. Stop at the first failure and exit nonzero.
+  coop [--demo | PATH]  Play a two-seat relay locally, run the example or open a relay scene/project.
   call OP [JSON]  Run one operation. Add --save to persist the resulting scene.
   project create DIR [--name NAME] [--folder role=path] [--entry PATH] [--terrain]
   project link DIR [--scene PATH]   Open or adopt an existing project.
@@ -53,6 +54,7 @@ private func run() throws -> Int32 {
         return 0
     }
     if SetupCLI.commands.contains(command) { return try SetupCLI.run(command, Array(args), usage: usage) }
+    if command == "coop" { return try CoopCLI.run(Array(args)) }
     if command == "bundle" {
         guard let input = args.popFirst(), let output = args.popFirst() else {
             report(usage)
