@@ -877,7 +877,7 @@ public final class MetalRenderer {
         return (color, frame.main.inverseDepth, oid)
     }
 
-    private func runComposite(_ pass: MetalComposite.Pass, into command: any MTLCommandBuffer) throws {
+    func runComposite(_ pass: MetalComposite.Pass, into command: any MTLCommandBuffer) throws {
         let descriptor = MTLRenderPassDescriptor()
         descriptor.colorAttachments[0].texture = pass.target
         descriptor.colorAttachments[0].loadAction = .dontCare
@@ -969,6 +969,7 @@ public final class MetalRenderer {
                          exposure: settings.exposure, headroom: headroom,
                          transform: transform, grade: grade, depth: depthInput, objectID: reference?.objects ?? encoded.objectID,
                          maskGrid: reference == nil ? metalMaskGrid(settings.renderWidth, settings.renderHeight) : 0,
+                         passes: reference?.passes ?? [:],
                          frameIndex: frameIndex, assetRoot: assetRoot,
                          draw: { try fullscreen($0, into: command) },
                          drawComposite: { try self.runComposite($0, into: command) })

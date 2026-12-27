@@ -970,7 +970,8 @@ public final class DirectMetalRenderer {
         let plan = MetalFrame(scene, width: settings.renderWidth, height: settings.renderHeight, shadowCache: shadowCache)
         let enabled = scene.bloomEnabled
         let req = grade.activeRequiredPasses
-        let reference = try grade?.referenceGuides(scene, width: settings.renderWidth, height: settings.renderHeight, device: device)
+        let reference = try grade?.referenceGuides(scene, width: metalFX ? settings.width : settings.renderWidth,
+                                                   height: metalFX ? settings.height : settings.renderHeight, device: device)
         let needsDepth = reference == nil && req.contains(.depth)
         let needsObject = reference == nil && req.contains(.object)
         let extraObjectDraws = needsObject
@@ -995,6 +996,7 @@ public final class DirectMetalRenderer {
                              exposure: settings.exposure, headroom: headroom,
                              transform: transform, grade: grade, depth: depthInput, objectID: reference?.objects ?? encoded.objectID,
                              maskGrid: reference == nil ? metalMaskGrid(settings.renderWidth, settings.renderHeight) : 0,
+                             passes: reference?.passes ?? [:],
                              frameIndex: frameIndex, assetRoot: assetRoot,
                              draw: { try fullscreen($0, frame: frame, drawable: target.drawable?.texture) },
                              drawComposite: { try self.runComposite($0, frame: frame) })

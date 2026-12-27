@@ -213,9 +213,11 @@ private final class Guides: NSView {
             }
         } else { guides.needsDisplay = true }
         do {
-            let settings = try settings()
+            var settings = try settings()
             if editor.quadView && !editor.playing {
                 mix.show(nil)
+                if rayRenderer != nil { releasePathTracer() }
+                editor.pathTraceStatus.clear()
                 let rendered = try renderQuadImages(settings: settings)
                 quadOverlay.update(rendered)
                 let scene = editor.presentedScene(aspect: settings.renderAspect)
@@ -225,11 +227,16 @@ private final class Guides: NSView {
                 return
             }
             quadOverlay.clear()
+            let look = editor.viewportRender.resolvedPresentation(shot: editor.activeShot, environment: editor.game.environment)
+            var mixed = try editor.editMix(renderer, settings: settings)
+            let graph = try GraphViewport(stack: mixed == nil ? look.grade : nil,
+                                          settings: settings, device: renderer.device)
+            if let graph { settings = graph.settings }
             let scene = editor.presentedScene(aspect: settings.renderAspect)
             if let frame = scene.worldFrame, frame.pending > 0 || frame.stalls > 0 { needsFrame = true }
-            let look = editor.viewportRender.resolvedPresentation(shot: editor.activeShot, environment: editor.game.environment)
-            let mixed = try editor.editMix(renderer, settings: settings)
-                ?? editor.graphPreview(renderer, scene: scene, settings: settings, stack: look.grade)
+            if let graph, graph.fallback != nil {
+                mixed = (try editor.portableGraph(renderer, scene: scene, preview: graph), settings)
+            }
             let mixedLook = editor.previewedEdit == nil ? look.transform
                 : CompositorOperations.editTransform(master: editor.openEdit?.grade, scene: editor.game.environment.grade)
             mix.show(mixed, transform: mixedLook)
@@ -239,7 +246,7 @@ private final class Guides: NSView {
             )
             let frameIndex = editor.game.tick
             let assetRoot = editor.root
-            var compositeError: String? = nil
+            var compositeError = graph?.fallback
             switch decision.action {
             case .raster:
                 if decision.shouldReleaseRenderer { releasePathTracer() }
@@ -295,14 +302,7 @@ private final class Guides: NSView {
                     compositeError = renderer.lastCompositeError
                 }
             }
-            if compositeError != lastCompositeError {
-                if let compositeError {
-                    editor.message = compositeError
-                } else if editor.message == lastCompositeError {
-                    editor.message = nil
-                }
-                lastCompositeError = compositeError
-            }
+            reportCompositeError(compositeError)
             editor.updatePictureInPicture(renderer: renderer)
             lastError = nil
             frames += 1
@@ -317,6 +317,13 @@ private final class Guides: NSView {
         } catch {
             if lastError != String(describing: error) { lastError = String(describing: error); editor.report(error) }
         }
+    }
+
+    private func reportCompositeError(_ error: String?) {
+        guard error != lastCompositeError else { return }
+        if let error { editor.message = error }
+        else if editor.message == lastCompositeError { editor.message = nil }
+        lastCompositeError = error
     }
 
     private func describe(_ scene: RenderScene, settings: RenderSettings, fps: Int? = nil) {
@@ -366,6 +373,14 @@ private final class Guides: NSView {
     func renderCapture() throws -> (HDRFrame, RenderSettings) {
         let (scene, settings) = try prepareCapture()
         if let mixed = try editor.editMix(renderer, settings: settings) { return mixed }
+        let look = editor.viewportRender.resolvedPresentation(shot: editor.activeShot, environment: editor.game.environment)
+        func captured(_ beauty: HDRFrame, from camera: RenderScene) throws -> (HDRFrame, RenderSettings) {
+            guard let stack = look.grade, stack.graph != nil else { return (beauty, settings) }
+            let graded = try CompositeGraphPreview.portableFrame(stack: stack, beauty: beauty, scene: camera,
+                                                                  settings: settings, frameIndex: editor.game.tick,
+                                                                  assetRoot: editor.root)
+            return (graded, settings)
+        }
         if editor.viewportRender.mode == .pathTrace && !editor.playing {
             let tracer = try pathTracer()
             let config = editor.viewportRender.clamped()
@@ -374,11 +389,11 @@ private final class Guides: NSView {
             let frame = try tracer.render(traceScene, settings: settings, samples: config.samples,
                                           bounces: config.bounces, denoise: config.denoise)
             editor.pathTraceStatus.update(completed: config.samples, target: config.samples)
-            return (frame, settings)
+            return try captured(frame, from: traceScene)
         }
         let frame = try renderer.render(scene, settings: settings)
         publishTextureUsage()
-        return (frame, settings)
+        return try captured(frame, from: scene)
     }
 
     /// Render each of the four Quad-View panes via the shared `AppleRenderer`.
@@ -392,21 +407,37 @@ private final class Guides: NSView {
         editor.showGroom(in: source)
         editor.showSculptMode(in: source)
         editor.showWeightPaint(in: source)
+        let look = editor.viewportRender.resolvedPresentation(shot: editor.activeShot, environment: editor.game.environment)
+        let view = look.transform.isSDR ? look.transform : .filmic
+        var compositeError: String?
         var rendered = [QuadViewPane: CGImage]()
         for pane in QuadViewPane.allCases {
             guard let rect = rects[pane], rect.width >= 2, rect.height >= 2 else { continue }
             let pw = max(2, Int((rect.width * scale).rounded()))
             let ph = max(2, Int((rect.height * scale).rounded()))
-            let paneSettings = try RenderSettings(width: pw, height: ph,
-                                                  scale: settings.scale, exposure: settings.exposure)
+            let request = try RenderSettings(width: pw, height: ph, scale: settings.scale, exposure: settings.exposure)
+            let graph = try GraphViewport(stack: look.grade, settings: request, device: renderer.device, quad: true)
+            let paneSettings = graph?.settings ?? request
             let cam = editor.quadViewCamera(for: pane, aspect: paneSettings.renderAspect)
             let scene = source.scene(from: cam, aspect: paneSettings.renderAspect, soloCollection: editor.soloCollection,
                                      pinned: Set(editor.selectedIDs))
-            let frame = try renderer.render(scene, settings: paneSettings)
-            if let image = Editor.image(frame.rgba8(settings: paneSettings), width: pw, height: ph) {
-                rendered[pane] = image
+            if let frame = scene.worldFrame, frame.pending > 0 || frame.stalls > 0 { needsFrame = true }
+            if let graph, let reason = graph.fallback {
+                let frame = try editor.portableGraph(renderer, scene: scene, preview: graph)
+                let rgb = view.rgb8(frame, settings: paneSettings)
+                rendered[pane] = CompositorOperations.cgImage(rgb: rgb, width: paneSettings.width, height: paneSettings.height)
+                compositeError = reason
+            } else if let graph {
+                let rgba = try renderer.graphPane(scene, settings: paneSettings, transform: view, grade: graph.stack,
+                                                  frameIndex: editor.game.tick, assetRoot: editor.root)
+                rendered[pane] = Editor.image(rgba, width: paneSettings.width, height: paneSettings.height)
+                compositeError = compositeError ?? renderer.lastCompositeError
+            } else {
+                let frame = try renderer.render(scene, settings: paneSettings)
+                rendered[pane] = Editor.image(frame.rgba8(settings: paneSettings), width: pw, height: ph)
             }
         }
+        reportCompositeError(compositeError)
         return rendered
     }
 
@@ -424,14 +455,11 @@ private final class Guides: NSView {
         } else {
             quadImages = nil
         }
-        let rgba = frame.rgba8(settings: settings)
-        guard let provider = CGDataProvider(data: Data(rgba) as CFData),
-              let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let image = CGImage(width: settings.width, height: settings.height, bitsPerComponent: 8,
-                                  bitsPerPixel: 32, bytesPerRow: settings.width * 4, space: space,
-                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue), provider: provider,
-                                  decode: nil, shouldInterpolate: true, intent: .defaultIntent),
-              let context = NSGraphicsContext(bitmapImageRep: bitmap) else {
+        let look = editor.viewportRender.resolvedPresentation(shot: editor.activeShot, environment: editor.game.environment)
+        let transform = look.grade?.graph == nil || !look.transform.isSDR ? DisplayTransform.filmic : look.transform
+        let image = CompositorOperations.cgImage(rgb: transform.rgb8(frame, settings: settings),
+                                                 width: settings.width, height: settings.height)
+        guard let context = NSGraphicsContext(bitmapImageRep: bitmap) else {
             throw StudioError.message("Could not read back the Metal viewport.")
         }
         var rect = convert(bounds, to: content)

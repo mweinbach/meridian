@@ -7,10 +7,7 @@ extension CompositeGraph {
                   threads: Int?, imageRoot: URL?, resolveLUT: (String) throws -> CubeLUT) throws -> HDRFrame {
         let width = beauty.width, height = beauty.height, count = beauty.pixels.count
         let order = activeNodes
-        var remaining = [String: Int]()
-        for node in order {
-            for input in node.liveInputs { remaining[input, default: 0] += 1 }
-        }
+        var lifetime = CompositeGraphLifetime(order)
         var images = [String: HDRFrame]()
         func frame(_ pixels: [V3]) -> HDRFrame { HDRFrame(width: width, height: height, pixels: pixels) }
         func apply(_ grade: CompositeStack, _ source: HDRFrame) throws -> HDRFrame {
@@ -78,8 +75,7 @@ extension CompositeGraph {
         for node in order {
             images[node.id] = try render(node)
             for input in node.liveInputs {
-                remaining[input]! -= 1
-                if remaining[input] == 0 { images[input] = nil }
+                if lifetime.consume(input) { images[input] = nil }
             }
         }
         return images[output]!
@@ -98,7 +94,7 @@ extension Compositor {
     }
 }
 
-private extension PassFrame {
+extension PassFrame {
     func compositePixels(_ pass: RenderPass) -> [V3]? {
         func gray(_ values: [Float]) -> [V3] { values.map { V3(repeating: $0) } }
         switch pass {

@@ -172,6 +172,8 @@ final class CompositeFootageTests: XCTestCase {
         XCTAssertEqual(copy, grade)
         XCTAssertTrue(copy.requiredPasses.isEmpty)
         XCTAssertEqual(copy.graph?.requiresCPUFootage, true)
+        let preview = try CompositeGraphPreview(stack: copy, settings: RenderSettings(width: 640, height: 360), metalAvailable: true)
+        guard case .cpu = preview.backend else { return XCTFail("Tracked plates require CPU evaluation") }
         var draft = try XCTUnwrap(copy.graph)
         draft.output = "background"
         XCTAssertFalse(draft.requiresCPUFootage)
