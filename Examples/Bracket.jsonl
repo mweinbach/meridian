@@ -1,0 +1,7 @@
+{"op":"shape","name":"Bracket","kind":"sketch","sketch":{"plane":"xy","unit":"mm","feature":"extrude","size":"6 mm","points":[[0,0],[80,0],[80,20],[20,20],[20,60],[0,60],[60,10]],"hole":{"center":6,"radius":"5 mm"},"constraints":[{"kind":"fixed","points":[0]},{"kind":"horizontal","points":[0,1]},{"kind":"vertical","points":[1,2]},{"kind":"horizontal","points":[2,3]},{"kind":"vertical","points":[3,4]},{"kind":"horizontal","points":[4,5]},{"kind":"vertical","points":[5,0]},{"kind":"length","points":[0,1],"value":"80 mm"},{"kind":"length","points":[1,2],"value":"20 mm"},{"kind":"length","points":[4,5],"value":"20 mm"},{"kind":"length","points":[5,0],"value":"60 mm"},{"kind":"fixed","points":[6]}]}}
+{"op":"put","name":"Left","mesh":"Bracket","position":[-0.1,0,-0.4]}
+{"op":"put","name":"Right","mesh":"Bracket","position":[0.02,0,-0.4]}
+{"op":"sketchInfo","name":"Bracket","snap":{"position":[40.4,0.1],"grid":"5 mm","tolerance":"1 mm"}}
+{"op":"sketchEdit","name":"Bracket","dimension":"7","value":"4 in"}
+{"op":"sketchEdit","name":"Bracket","dimension":"radius","value":"0.6 cm"}
+{"op":"exportSTL","name":"Bracket","path":"Bracket.stl","unit":"mm"}

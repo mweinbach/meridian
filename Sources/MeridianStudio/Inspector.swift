@@ -850,6 +850,7 @@ private struct ShapeFields: View {
             Text("\(graph.nodes.count) nodes · \(graph.groups?.count ?? 0) groups · \(graph.output)")
                 .font(.caption).foregroundStyle(.secondary)
         }
+        else if let sketch = recipe.sketch { SketchFields(editor: editor, key: key, sketch: sketch) }
         else if recipe.isGenerated { GeneratedShapeFields(editor: editor, key: key, recipe: recipe) }
         else if recipe.base == nil { primitiveFields }
         if recipe.kind != "hair" { SmoothingField(editor: editor, key: key, recipe: recipe) }

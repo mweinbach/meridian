@@ -34,7 +34,7 @@ public struct ModelingError: LocalizedError, CustomStringConvertible, Sendable {
 /// `smoothing` radians as the auto-smooth angle (default 30°).
 public struct ShapeRecipe: Codable, Sendable, Equatable {
     public static let kinds = ["box", "roundedBox", "sphere", "cylinder", "cone", "torus", "plane",
-                               "capsule", "tube", "extrude", "lathe", "sweep", "hair", "curve", "text", "loft", "skin"]
+                               "capsule", "tube", "extrude", "lathe", "sweep", "hair", "curve", "text", "loft", "skin", "sketch"]
 
     public var kind: String
     public var radius, height, thickness: Float
@@ -63,6 +63,8 @@ public struct ShapeRecipe: Codable, Sendable, Equatable {
     public var skin: SkinGraph?
     /// Kind `geometry`: local procedural network evaluated before the polygon stack.
     public var geometry: GeometryGraph?
+    /// Kind `sketch`: plane, driving dimensions and solid feature before the polygon stack.
+    public var sketch: SolidSketch?
     /// Another asset whose surface the polygons are drawn on (see `RetopologyTarget`).
     public var retopology: RetopologyTarget?
 
@@ -105,6 +107,7 @@ public struct ShapeRecipe: Codable, Sendable, Equatable {
         loft = try c.decodeIfPresent(LoftShape.self, forKey: .loft)
         skin = try c.decodeIfPresent(SkinGraph.self, forKey: .skin)
         geometry = try c.decodeIfPresent(GeometryGraph.self, forKey: .geometry)
+        sketch = try c.decodeIfPresent(SolidSketch.self, forKey: .sketch)
         retopology = try c.decodeIfPresent(RetopologyTarget.self, forKey: .retopology)
     }
 
@@ -112,6 +115,7 @@ public struct ShapeRecipe: Codable, Sendable, Equatable {
     public var isPolygonal: Bool {
         edits != nil || source != nil || sourcePart != nil || smoothing != nil || kind == "mesh" || kind == "polygons"
             || isGenerated || kind == "skin" || skin != nil || retopology != nil || kind == "geometry" || geometry != nil
+            || kind == "sketch" || sketch != nil
     }
 
     /// Generates outward-facing triangles, unit normals, and top-origin UVs.
@@ -122,7 +126,9 @@ public struct ShapeRecipe: Codable, Sendable, Equatable {
 
     func build(start: ShapeStart?, inputs: PolyModifierInputs) throws -> Mesh {
         guard isPolygonal else { return try primitive() }
-        return try polygons(start: start, inputs: inputs).mesh(smoothingAngle: smoothing ?? .pi / 6)
+        let mesh = try polygons(start: start, inputs: inputs).mesh(smoothingAngle: smoothing ?? .pi / 6)
+        if sketch != nil { try mesh.checkWatertight() }
+        return mesh
     }
 
     func primitive() throws -> Mesh {

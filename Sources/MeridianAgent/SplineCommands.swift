@@ -214,6 +214,7 @@ extension AgentSession {
 extension Catalog {
     /// JSON schema of the spline operations' fields, and of the shape fields they add.
     static func splineParameter(_ name: String, _ description: String, operation: String) -> JSON? {
+        if let field = sketchParameter(name, description, operation: operation) { return field }
         let point: [String: JSON] = ["type": .string("array"), "items": .object(["type": .string("number")]),
                                      "minItems": .integer(3), "maxItems": .integer(3)]
         var shape: [String: JSON]
