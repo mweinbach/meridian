@@ -533,7 +533,12 @@ public final class MCPServer {
         case "uv" where operation == "put": return schema(Catalog.mapping, name: "uvMapping", nullable: true, description: description)
         case "columns", "rows": shape = number(1, 32, integer: true)
         case "strength", "density": shape = number(0.001, 1e6)
-        case "bones":
+        case "scope" where operation == "linkAsset" || operation == "libraryEntities":
+            shape = choices(LibraryScope.allCases.map(\.rawValue))
+        case "discardRemoved" where operation == "refreshAsset":
+            shape = ["type": .string("array"), "items": .object(["type": .string("string")])]
+        case "bindings" where operation == "linkAsset" || operation == "relinkAsset",
+             "bones":
             shape = ["type": .string("object"), "propertyNames": .object(["pattern": .string(#"\S"#)]),
                      "additionalProperties": .object(["type": .string("string"), "pattern": .string(#"\S"#)])]
         case "source" where operation == "retarget", "clip": shape = ["type": .string("string"), "pattern": .string(#"\S"#)]

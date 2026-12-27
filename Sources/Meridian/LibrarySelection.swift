@@ -29,19 +29,29 @@ struct LibraryScene {
         guard snapshot.version == 1 else { throw SceneError.invalidSnapshot }
     }
 
-    /// Follow only the selected instance's provenance. An unrelated object
-    /// with a missing source does not break the entire library.
-    func validateChain(_ original: String, visited: Set<String> = []) throws {
-        guard let upstream = snapshot.assetLinks?[original] else { return }
-        guard !visited.contains(url.path), visited.count < 64 else {
-            throw LibraryIssue(.cycle, "Asset library cycle or chain longer than 64 scenes at \(url.lastPathComponent).")
+    /// A nested revision is virtual until the outer transaction publishes its
+    /// own cache. Resolve file paths relative to the outer asset root so glTF
+    /// sidecars are copied once, directly from their actual source.
+    func resolve(_ link: AssetLink, named name: String, in scene: inout Game.Snapshot,
+                 visited: Set<String>) throws {
+        var owned = Set<String>()
+        guard link.validateIdentity(named: name, owned: &owned) else { throw SceneError.invalidSnapshot }
+        let next = try LibraryScene(link.source, root: root, excluding: consumer)
+        var incoming = try LibrarySelection(next, original: link.original, name: name, id: link.id,
+                                            scope: link.scope, bindings: link.bindings, previous: link, visited: visited)
+        try link.verifyInstalled(in: scene, root: root)
+        try incoming.stage(over: link, in: &scene)
+        var resolved = link
+        resolved.base = incoming.base
+        resolved.prefab = incoming.prefab
+        scene.assetLinks?[name] = resolved
+        let folder = next.root.pathComponents.dropFirst(root.pathComponents.count).joined(separator: "/")
+        if !folder.isEmpty {
+            for (key, file) in incoming.resources.files {
+                incoming.resources.files[key] = file.linked(path: folder + "/" + file.path, physical: file.physicalMaterial)
+            }
         }
-        let next = try LibraryScene(upstream.source, root: root, excluding: consumer)
-        try next.validateChain(upstream.original, visited: visited.union([url.path]))
-        let current = try LibrarySelection(next, entity: upstream.original, name: original, id: upstream.id, checkChain: false)
-        guard current.revision == upstream.revision else {
-            throw LibraryIssue(.changed, "Refresh \(original) in \(url.lastPathComponent) before refreshing its consumers.")
-        }
+        incoming.resources.replace(in: &scene, prefix: link.prefix)
     }
 }
 
@@ -126,7 +136,7 @@ struct LibraryResources: Codable {
         return paths.sorted()
     }
 
-    func digest(root: URL, instance: Entity? = nil, fileRevision: String? = nil) throws -> String {
+    func digest(root: URL, instance: Entity? = nil, group: LibraryGroup? = nil, fileRevision: String? = nil) throws -> String {
         var digest = SHA256Digest()
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -134,6 +144,10 @@ struct LibraryResources: Codable {
         if instance == nil { input.looks = [:] }
         digest.update(try encoder.encode(input))
         if let instance { digest.update(try encoder.encode(instance)) }
+        if let group {
+            digest.update(try encoder.encode(group.objects))
+            digest.update(try encoder.encode(group.relations))
+        }
         digest.update(try fileRevision ?? Self.fileDigest(paths: paths(root: root), root: root))
         return digest.finish()
     }
@@ -164,21 +178,42 @@ private extension SceneAsset {
 }
 
 struct LibrarySelection {
-    var instance: Entity
+    let base: Entity
+    let prefab: LibraryPrefab?
+    var instances: [String: Entity]
     var resources = LibraryResources()
     let revision: String
     let fileRevision: String
     let dependencies: [String]
 
-    init(_ library: LibraryScene, entity original: String, name: String, id: UUID, checkChain: Bool = true) throws {
-        let scene = library.snapshot
-        guard var object = scene.entities.first(where: { $0.id == original }) else {
-            throw LibraryIssue(.missing, "Library entity \(original) is missing from \(library.url.lastPathComponent). Relink it or make it unique.")
+    init(_ library: LibraryScene, original: String, name: String, id: UUID, scope: LibraryScope,
+         bindings: [String: String], previous: AssetLink?, visited: Set<String> = []) throws {
+        guard !visited.contains(library.url.path), visited.count < 64 else {
+            throw LibraryIssue(.cycle, "Library cycle or chain longer than 64 scenes at \(library.url.lastPathComponent).")
         }
-        if checkChain { try library.validateChain(original) }
-        let originalObject = object
+        var scene = library.snapshot
+        let preferred = previous?.original == original ? previous?.prefab?.root : nil
+        var group = try LibraryGroup(scene, original: original, scope: scope, preferredRoot: preferred)
+        // Resolve intersecting nested instances against their current sources
+        // on a private snapshot. Never write the intermediate library or its cache.
+        for (handle, link) in (scene.assetLinks ?? [:]).sorted(by: { $0.key < $1.key }) {
+            guard link.members.values.contains(where: { group.objects[$0] != nil }) else { continue }
+            try library.resolve(link, named: handle, in: &scene, visited: visited.union([library.url.path]))
+            group = try LibraryGroup(scene, original: original, scope: scope, preferredRoot: preferred)
+        }
         let prefix = id.uuidString + "/"
         func key(_ old: String) -> String { prefix + old }
+        var members = [String: String]()
+        for old in group.objects.keys {
+            members[old] = old == group.root ? name : previous?.prefab?.children[old]?.id ?? key(old)
+        }
+        guard Set(members.values).count == members.count, Set(members.keys).isDisjoint(with: bindings.keys) else {
+            throw LibraryIssue(.conflict, "Instance IDs overlap or a binding shadows an internal member.")
+        }
+        var names = LibraryNames(members: members, bindings: bindings, prefix: prefix)
+        for collection in group.relations.collections {
+            names.groups[collection.name] = collection.name == original ? name : key(collection.name)
+        }
         var selected = LibraryResources()
         func physical(_ old: String?) throws -> String? {
             guard let old else { return nil }
@@ -233,7 +268,8 @@ struct LibrarySelection {
                 selected.shapes[new] = recipe
             } else if var binding = scene.bindings?[old] {
                 binding.shape = try geometry(binding.shape)
-                selected.skeletons[key(binding.skeleton)] = scene.skeletons?[binding.skeleton]
+                guard let skeleton = scene.skeletons?[binding.skeleton] else { throw SceneError.missingAsset(binding.skeleton) }
+                selected.skeletons[key(binding.skeleton)] = skeleton
                 binding.skeleton = key(binding.skeleton)
                 selected.bindings[new] = binding
             } else {
@@ -256,66 +292,78 @@ struct LibrarySelection {
             return key(name)
         }
 
-        object.id = name
-        object.parent = nil
-        object.joint = nil
-        // A source constraint must never bind to an unrelated object that
-        // happens to have the same name in the receiving scene.
-        func target(_ reference: String?) throws -> String? {
-            guard let reference else { return nil }
-            guard reference == original else {
-                throw LibraryIssue(.invalid, "\(original) references another scene object, \(reference). Choose a standalone library object.")
+        var objects = [String: Entity]()
+        for var object in group.objects.values.sorted(by: { $0.id < $1.id }) {
+            let sourceID = object.id
+            object.id = try names.target(sourceID)
+            if scope == .entity {
+                object.parent = nil
+                object.joint = nil
             }
-            return name
-        }
-        if let focus = object.camera?.focusTarget { object.camera?.focusTarget = try target(focus) }
-        if var pins = object.deformable?.pins {
-            for i in pins.indices { pins[i].to = try target(pins[i].to) }
-            object.deformable?.pins = pins
-        }
-        if var constraints = object.poseStack?.constraints {
-            for i in constraints.indices {
-                for aim in constraints[i].targets { _ = try target(aim.entity) }
-                if let path = constraints[i].curve { constraints[i].curve = try geometry(path) }
+            try object.mapLibraryReferences(names.target)
+            if var light = object.areaLight {
+                light.includeCollections = try light.includeCollections?.map(names.group).sorted()
+                light.excludeCollections = try light.excludeCollections?.map(names.group).sorted()
+                object.areaLight = light
             }
-            object.poseStack?.constraints = constraints
-            object.poseStack = object.poseStack?.renamingEntity(original, to: name)
+            if var constraints = object.poseStack?.constraints {
+                for i in constraints.indices {
+                    if let path = constraints[i].curve { constraints[i].curve = try geometry(path) }
+                }
+                object.poseStack?.constraints = constraints
+            }
+            object.mesh = try geometry(object.mesh)
+            object.texture = try object.texture.map(file)
+            object.normalMap = try object.normalMap.map(file)
+            object.orm = try object.orm.map(file)
+            object.emissionMap = try object.emissionMap.map(file)
+            object.physicalMaterial = try physical(object.physicalMaterial)
+            if let old = object.visualMaterial, let material = scene.visualMaterials?[old] {
+                selected.looks[key(old)] = try look(material)
+                object.visualMaterial = key(old)
+            } else if let old = object.visualMaterial, VisualMaterial.named(old, library: [:]) == nil {
+                throw SceneError.missingAsset(old)
+            }
+            if let clip = object.audio?.clip { object.audio?.clip = try file(clip) }
+            if let texture = object.particles?.texture { object.particles?.texture = try file(texture) }
+            object.animation = try object.animation.map(animation)
+            if var keys = object.clips {
+                for i in keys.indices { keys[i].clip = try keys[i].clip.map(animation) }
+                object.clips = keys
+            }
+            if var retarget = object.retarget {
+                retarget.source = try geometry(retarget.source)
+                retarget.clip = try animation(retarget.clip)
+                object.retarget = retarget
+            }
+            if var layers = object.poseStack?.layers {
+                for i in layers.indices { layers[i].clip = try animation(layers[i].clip) }
+                object.poseStack?.layers = layers
+            }
+            objects[sourceID] = object
         }
-        object.mesh = try geometry(object.mesh)
-        object.texture = try object.texture.map(file)
-        object.normalMap = try object.normalMap.map(file)
-        object.orm = try object.orm.map(file)
-        object.emissionMap = try object.emissionMap.map(file)
-        object.physicalMaterial = try physical(object.physicalMaterial)
-        if let old = object.visualMaterial, let material = scene.visualMaterials?[old] {
-            selected.looks[key(old)] = try look(material)
-            object.visualMaterial = key(old)
-        } else if let old = object.visualMaterial, VisualMaterial.named(old, library: [:]) == nil {
-            throw SceneError.missingAsset(old)
+        for driver in group.relations.drivers {
+            for variable in driver.variables {
+                if let target = variable.target, case .material(let old) = target, selected.looks[key(old)] == nil {
+                    guard let material = scene.visualMaterials?[old] else { throw SceneError.missingAsset(old) }
+                    selected.looks[key(old)] = try look(material)
+                }
+            }
         }
-        if let clip = object.audio?.clip { object.audio?.clip = try file(clip) }
-        if let texture = object.particles?.texture { object.particles?.texture = try file(texture) }
-        object.animation = try object.animation.map(animation)
-        if var keys = object.clips {
-            for i in keys.indices { keys[i].clip = try keys[i].clip.map(animation) }
-            object.clips = keys
-        }
-        if var retarget = object.retarget {
-            retarget.source = try geometry(retarget.source)
-            retarget.clip = try animation(retarget.clip)
-            object.retarget = retarget
-        }
-        if var layers = object.poseStack?.layers {
-            for i in layers.indices { layers[i].clip = try animation(layers[i].clip) }
-            object.poseStack?.layers = layers
-        }
-        instance = object
+        guard let root = objects[group.root] else { throw SceneError.invalidSnapshot }
+        base = root
+        instances = objects
+        objects[group.root] = nil
+        let relations = try group.relations.mapped(names, collection: scope == .collection ? original : nil)
+        prefab = scope == .entity && bindings.isEmpty ? nil :
+            LibraryPrefab(scope: scope, root: group.root, children: objects, bindings: bindings, relations: relations)
         resources = selected
         // A revision belongs to the source. Two scenes with different local
         // identifiers, placements and caches agree on the upstream revision.
         let inputs = LibraryResources(scene, prefix: prefix, selected: selected)
         dependencies = try selected.paths(root: library.root)
         fileRevision = try LibraryResources.fileDigest(paths: dependencies, root: library.root)
-        revision = try inputs.digest(root: library.root, instance: originalObject, fileRevision: fileRevision)
+        revision = try inputs.digest(root: library.root, instance: group.objects[group.root],
+                                     group: scope == .entity ? nil : group, fileRevision: fileRevision)
     }
 }
