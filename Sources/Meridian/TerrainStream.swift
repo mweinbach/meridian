@@ -5,6 +5,7 @@ struct TerrainPart {
     let mesh: Mesh
     let material: Material
     let center: D3
+    var soil, paving: Mesh?
 }
 
 /// Nested, camera-following grids with a fixed working set. All absolute positions,
@@ -47,7 +48,7 @@ public final class TerrainStream {
             // Include satellite trees and stones beyond the 24 m half-tile.
             // Island groves additionally follow a radial shoreline search.
             let island = abs(x - 45) < 64 && abs(z + 170) < 58
-            return edit.intersects(x: x, z: z, half: island ? 54 : 32)
+            return edit.intersects(x: x, z: z, half: island ? 54 : 36)
         }
     }
 
@@ -138,6 +139,23 @@ public final class TerrainStream {
     /// Elevation of the underlying terrain, including the lake bed below sea level.
     public func height(x: Double, z: Double) -> Double { field.height(x, z) }
     public func normal(x: Double, z: Double) -> V3 { field.normal(x, z) }
+    public func habitat(x: Double, z: Double) -> TerrainHabitat { field.habitat(x, z) }
+
+    func grade(at index: Int) -> TerrainGrade? {
+        guard edits.indices.contains(index), edits[index].mode.isRoute else { return nil }
+        return field.sculpt.stamps.first(where: { $0.edit == edits[index] })?.grade
+    }
+
+    func hasRoom(at p: SIMD2<Double>, radius: Double) -> Bool {
+        for stamp in field.sculpt.stamps where stamp.grade != nil || stamp.edit.mode == .exclude {
+            let edit = stamp.edit
+            guard edit.intersects(x: p.x, z: p.y, half: 0, padding: radius) else { continue }
+            if let route = stamp.grade {
+                if let hit = route.nearest(p.x, p.y, coarse: true), hit.distance < radius + edit.radius { return false }
+            } else { return false }
+        }
+        return true
+    }
 
     /// Gameplay visibility and sound use the physics height field. Sampling
     /// does not move the renderer's streaming window to a listener or target.
@@ -152,6 +170,7 @@ public final class TerrainStream {
     }
 
     func footing(at point: D3) -> FootstepSurface {
+        if field.sculpt.pavement(point.x, point.z) { return .gravel }
         let slope = 1 - field.normal(point.x, point.z).y
         let h = Float(point.y)
         if h - 185 * slope >= 155 { return .snow }
@@ -165,7 +184,7 @@ public final class TerrainStream {
     @discardableResult func replaceEdits(_ edits: [TerrainEdit]) -> Bool {
         // A zero-strength stroke is still part of the authored history but
         // must not retessellate the base field or disturb an existing fit.
-        func neutral(_ edit: TerrainEdit) -> Bool { edit.mode != .flatten && edit.value == 0 }
+        func neutral(_ edit: TerrainEdit) -> Bool { edit.mode != .flatten && !edit.mode.isRoute && edit.value == 0 }
         let active = edits.contains(where: neutral) ? edits.filter { !neutral($0) } : edits
         let changed = field.replaceEdits(active)
         self.edits = edits
@@ -173,7 +192,7 @@ public final class TerrainStream {
         pending = nil
         for tile in resident.keys where changed.contains(where: tile.affected) { dirtyGround.insert(tile) }
         for tile in scenery.keys where changed.contains(where: tile.affected) { dirtyScenery.insert(tile) }
-        let reshaped = changed.contains { $0.mode != .clear }
+        let reshaped = changed.contains { $0.mode.shapesGround }
         if reshaped {
             for tile in shoreTiles.keys where changed.contains(where: tile.affected) { shoreTiles[tile] = nil }
         }
@@ -241,9 +260,23 @@ public final class TerrainStream {
 
     public func draws(around position: D3) -> [Draw] {
         load(around: position)
-        return parts.map { part in
-            Draw(mesh: part.mesh, material: part.material, offset: V3(part.center - position))
+        var result = [Draw]()
+        result.reserveCapacity(parts.count)
+        var roads = [Draw]()
+        for part in parts {
+            let offset = V3(part.center - position)
+            if let mesh = part.paving {
+                let gravel = Material(color: V3(0.41, 0.39, 0.36), roughness: 0.95, albedo: part.material.albedo)
+                let road = Draw(mesh: mesh, material: gravel, offset: offset)
+                guard let soil = part.soil else { result.append(road); continue }
+                roads.append(road)
+                result.append(Draw(mesh: soil, material: part.material, offset: offset))
+            } else {
+                result.append(Draw(mesh: part.mesh, material: part.material, offset: offset))
+            }
         }
+        result.append(contentsOf: roads)
+        return result
     }
 
     /// The closest scenery cell subdivides needles and adds ground cover for
@@ -495,6 +528,9 @@ public final class TerrainStream {
         }
         for i in stride(from: 0, to: base.count, by: 3) {
             triangle(base[i], base[i + 1], base[i + 2])
+        }
+        if candidates.contains(where: { stamps[$0].edit.mode == .road }) {
+            return field.sculpt.pavedPart(vertices: vertices, indices: indices, material: material, center: D3(cx, cy, cz))
         }
         let mesh = Mesh(vertices: vertices, indices: indices)
         return TerrainPart(mesh: mesh, material: material, center: D3(cx, cy, cz))

@@ -851,6 +851,22 @@ private final class Guides: NSView {
         }
         if let goal = editor.destination, let p = project(goal) { ring(p, 7, .systemOrange, 2) }
         if editor.tool == .sculpt {
+            if editor.brush.action == .path {
+                let draft = editor.gradeDraft
+                var connected = false
+                let path = NSBezierPath()
+                for sample in draft.preview {
+                    guard let p = project(sample) else { connected = false; continue }
+                    if connected { path.line(to: point(p)) } else { path.move(to: point(p)) }
+                    connected = true
+                }
+                stroke(path, draft.mode == .road ? .systemYellow : .systemBlue, 2)
+                for (i, knot) in draft.points.enumerated() {
+                    if let p = project(knot) { ring(p, 5, i == draft.selected ? .systemOrange : .white, 2) }
+                }
+                if let cursor { ring(cursor, 5, .systemTeal, 1.5) }
+                return
+            }
             guard let cursor else { return }
             guard let hit = brushHit else {
                 ring(cursor, 6, .systemOrange, 1.5)
@@ -880,7 +896,11 @@ private final class Guides: NSView {
             ring(cursor, 3, .white, 1.5)
             if feedback == nil {
                 let values = String(format: "  ·  R %.2f m  ·  Y %.2f m", brush.radius, hit.y)
-                badge(action.rawValue + values, tint: color)
+                if action == .paint, let site = editor.game.terrainHabitat(x: hit.x, z: hit.z) {
+                    let preset = editor.brush.biome.kind
+                    let report = String(format: " %.0f%%  ·  Wet %.2f  ·  %.1f°", 100 * site[preset], site.moisture, site.slope)
+                    badge(preset.rawValue.capitalized + report, tint: color)
+                } else { badge(action.rawValue + values, tint: color) }
             }
             return
         }
@@ -1135,6 +1155,10 @@ private final class Guides: NSView {
         if editor.shots.pickingFocus != nil { editor.pickFocusTarget(uv: p / size, aspect: aspect); refreshGuides(); return }
         if event.modifierFlags.contains(.option) { start(.orbit, at: p); return }
         if editor.tool == .sculpt {
+            if editor.brush.action == .path {
+                if let hit = brushHit { editor.gradeDraft.add(hit, moving: event.modifierFlags.contains(.shift)) }
+                return
+            }
             start(.sculpt, at: p)
             editor.beginStroke()
             editor.paint(at: brushHit, shift: event.modifierFlags.contains(.shift))

@@ -81,8 +81,11 @@ struct Catalog: Encodable {
     static func brush(_ description: String, center: String) -> Operation {
         Operation(description, required: [center, "radius", "mode", "value"], [
             center: "[x,z] world coordinates, each within ±1e13", "radius": "meters in 0.5...256",
-            "mode": "raise | flatten | smooth | clear", "value": "raise: signed meters ±100; flatten: absolute elevation ±1024; smooth: blend 0...1; clear: fraction of vegetation removed 0...1",
-            "falloff": "outer fraction feathered in 0...1, default 0.5; 0 is a hard disk"
+            "mode": "raise | flatten | smooth | clear | paint | exclude | road | river",
+            "value": "raise: signed meters ±100; flatten: absolute elevation ±1024; smooth/clear/paint/exclude: blend 0...1; road/river: absolute Y at first control",
+            "falloff": "outer fraction feathered in 0...1, default 0.5; 0 is a hard disk",
+            "knots": "road/river only: 1...64 subsequent [x,y,z] controls after the first at center XZ and value Y. Radius 2...32 is half-width including banks; falloff 0.15...0.8",
+            "biome": "paint only: {kind: woodland|meadow|marsh|natural, seed, altitude, moisture, maxSlope, density}. Natural restores the base mix"
         ])
     }
     static let edit = brush("One saved terrain brush stroke.", center: "center")
@@ -153,9 +156,18 @@ struct Catalog: Encodable {
             "xz": "[x,z] world coordinates"
         ]),
         "terrainPoint": Operation("Find a world [x,y,z] on terrain beneath a screen point, or null on a miss. Use x and z with sculpt.", Catalog.screen),
+        "terrainHabitat": Operation("Read terrain height, slope in degrees, moisture, exclusion and biome weights.", required: ["xz"], [
+            "xz": "[x,z] world coordinates"
+        ]),
+        "placeStreet": Operation("Bake solid editable lots and exclusion stamps along a road or river. Returns the new root names. Skips steep, flooded and reserved sites.", required: ["route", "name"], [
+            "route": "zero-based /terrainEdits index of a road or river", "name": "new entity prefix",
+            "source": "optional registered mesh/model facing +Z, default modular shopfronts",
+            "side": "left, right or both (default) facing downstream", "seed": "integer 0...2147483647",
+            "spacing": "station spacing 6...128 m, default 12", "setback": "clearance beyond the shoulder 0...64 m, default 2"
+        ]),
         "sculpt": Catalog.brush("Apply one terrain stroke and return the saved terrainEdit. Inspect /terrainEdits for history.", center: "xz"),
         "replaceTerrainEdits": Operation("Replace the full stroke history for undo or replay. Returns the new count.", required: ["edits"], [
-            "edits": "up to \(TerrainEdit.maximumCount) terrainEdit objects as in /terrainEdits, with center [x,z]; [] clears"
+            "edits": "terrainEdit objects as in /terrainEdits, with center [x,z]. Up to \(TerrainEdit.maximumCount) stamps and path controls combined. [] clears"
         ]),
         "camera": Operation("Patch the fly camera. Returns the complete camera.", [
             "lens": "thin lens object or null for a pinhole",

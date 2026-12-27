@@ -2010,7 +2010,7 @@ public final class Game {
         guard spray.isEmpty || ((snapshot.environment?.ocean?.spray ?? 0) > 0 &&
             spray.count <= HullSplash.capacity && spray.allSatisfy({ $0.valid(at: snapshot.tick) }))
         else { throw corrupt("oceanSpray needs ocean spray above 0 and at most \(HullSplash.capacity) live splashes") }
-        guard (snapshot.terrain || edits.isEmpty), edits.count <= TerrainEdit.maximumCount,
+        guard (snapshot.terrain || edits.isEmpty), TerrainEdit.count(in: edits) <= TerrainEdit.maximumCount,
               edits.allSatisfy(\.isValid), events.count <= FractureEvent.capacity,
               events.allSatisfy({ $0.valid(at: snapshot.tick) }),
               zip(events, events.dropFirst()).allSatisfy({ $0.tick <= $1.tick })

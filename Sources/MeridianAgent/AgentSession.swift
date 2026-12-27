@@ -408,6 +408,7 @@ public final class AgentSession {
             let xz = try a.vector("xz", default: SIMD2<Double>.zero)
             guard Camera(position: D3(xz.x, 0, xz.y)).isValid else { throw Fault("Coordinates outside world") }
             return ["height": game.groundHeight(x: xz.x, z: xz.y)]
+        case "terrainHabitat", "placeStreet": return try landscapeOperation(op, a)
         case "terrainPoint":
             let (uv, aspect) = try screenPoint(a)
             guard let point = game.terrainPoint(uv: uv, aspect: aspect) else { return JSON.null }
@@ -737,9 +738,11 @@ public final class AgentSession {
 
     private func terrainEdit(_ a: Arguments, center: String) throws -> TerrainEdit {
         guard let mode = try TerrainEdit.Mode(rawValue: a.string("mode")) else { throw Fault("Unknown terrain brush mode") }
-        let edit = try TerrainEdit(center: a.vector(center, default: .zero), radius: a.double("radius", default: 1, in: 0.5...256),
+        var edit = try TerrainEdit(center: a.vector(center, default: .zero), radius: a.double("radius", default: 1, in: 0.5...256),
                                    mode: mode, value: a.double("value", default: 0, in: -1024...1024),
                                    falloff: a.double("falloff", default: 0.5, in: 0...1))
+        if a.fields["knots"] != nil { edit.knots = try a.vectors("knots") }
+        if let input = a.fields["biome"] { edit.biome = try Catalog.biome.decode(input, at: "biome", readBiome) }
         guard edit.isValid else { throw Fault("Invalid terrain coordinates or value for \(mode.rawValue)") }
         return edit
     }

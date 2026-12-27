@@ -128,6 +128,9 @@ enum StudioError: LocalizedError {
     @Published var basinProbe = V2(0.25, 0.5) { didSet { viewport?.refreshGuides() } }
     @Published var tool: Tool = .move { didSet { invalidate() } }
     @Published var brush = TerrainBrush() { didSet { viewport?.refreshGuides() } }
+    @Published var gradeDraft = GradeDraft() {
+        didSet { if tool == .sculpt && brush.action == .path { viewport?.refreshGuides() } }
+    }
     private var stroke: TerrainStroke?
     @Published var impactRadius = 1.12
     @Published var impactEnergy: Float = 2.5
@@ -315,6 +318,7 @@ enum StudioError: LocalizedError {
         if playing { beforePlay = nil; viewport?.setPlaying(false) }
         finishGesture()
         game = next
+        gradeDraft = GradeDraft()
         destination = nil
         pickingDestination = false
         opening = next.playback

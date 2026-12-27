@@ -61,6 +61,29 @@ public final class MCPServer {
             ["type": .string("array"), "items": schema(definition, name: label), "maxItems": .integer(max)]
         }
         let brush = operation == "sculpt" || operation == "terrainEdit"
+        if brush && name == "biome" { return schema(Catalog.biome, name: "terrainBiome", description: description) }
+        if brush && name == "knots" {
+            return .object(["type": .string("array"), "items": .object(vector(3)), "minItems": .integer(1),
+                            "maxItems": .integer(64), "description": .string(description)])
+        }
+        if operation == "terrainBiome" || operation == "placeStreet" {
+            switch name {
+            case "kind": shape = choices(TerrainBiome.Kind.allCases.map(\.rawValue))
+            case "seed": shape = number(0, 2147483647, integer: true)
+            case "altitude", "moisture":
+                shape = vector(2)
+                shape["items"] = .object(name == "moisture" ? number(0, 1) : number(-1024, 1024))
+            case "maxSlope": shape = number(0, 90)
+            case "density": shape = number(0, 1)
+            case "route": shape = number(0, 4095, integer: true)
+            case "side": shape = choices(TerrainStreet.Side.allCases.map(\.rawValue))
+            case "spacing": shape = number(6, 128)
+            case "setback": shape = number(0, 64)
+            default: shape = ["type": .string("string")]
+            }
+            shape["description"] = .string(description)
+            return .object(shape)
+        }
         if let shot = shotParameter(name, operation: operation) {
             shape = shot
             shape["description"] = .string(description)
@@ -667,7 +690,8 @@ public final class MCPServer {
                     "then": .object(["properties": .object(["value": .object(["minimum": .integer(low), "maximum": .integer(high)])])])
                 ])
             }
-            shape["allOf"] = .array([limits("raise", -100, 100), limits("smooth", 0, 1), limits("clear", 0, 1)])
+            shape["allOf"] = .array([limits("raise", -100, 100), limits("smooth", 0, 1), limits("clear", 0, 1),
+                                     limits("paint", 0, 1), limits("exclude", 0, 1)])
         }
         return .object(shape)
     }
