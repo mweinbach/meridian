@@ -24,6 +24,9 @@ extension Catalog {
     static let liquid = Operation("A stationary, yawable liquid volume. Use the unit cube without a rigid collider. Dimensions are full extents in meters.", [
         "size": "[width, height, depth] in local meters", "spacing": "rest particle spacing in meters, 0.002...4",
         "budget": "realTime (default, \(LiquidBudget.realTime.particles) particles) or offline (\(LiquidBudget.offline.particles) particles, for baking). Controls the allocation limit without reseeding.",
+        "backend": "cpu (default) or metal for pressure. Inspect liquidReport.performance for completed work and fallback.",
+        "refineSurface": "locally subdivide thin and curved free surfaces within a fixed vertex budget, default false",
+        "spray": "impact foam and airborne optical tracers, 0...1, default 0",
         "fillMin": "initial normalized corner measured from the domain minimum", "fillMax": "opposite normalized corner",
         "initialVelocity": "local m/s", "gravity": "local acceleration vector in m/s² or null to inherit world gravity",
         "density": "kg/m³, 1...20000, or null to inherit world water density",

@@ -9,6 +9,11 @@ public struct LiquidReport: Encodable, Sendable {
     public let tick, particles: Int
     public let budget: LiquidBudget
     public let particleLimit: Int
+    public let backend: LiquidBackend
+    public let performance: LiquidPerformance?
+    public let foamParcels, sprayTracers: Int
+    /// Largest reconstruction already requested for this tick, if any.
+    public let surfaceVertices, surfaceTriangles: Int?
     public let center: D3
     public let peakSpeed, meanSpeed, volume: Float
     public let lower, upper: V3
@@ -58,7 +63,11 @@ extension Game {
         }
         let count = state.positions.count
         let position = tank.position + frame.rotate(center / Double(count))
+        let shell = liquidMeshes[id]?.values.max { $0.indices.count < $1.indices.count }
         return LiquidReport(tick: tick, particles: count, budget: settings.budget, particleLimit: settings.budget.particles,
+                            backend: settings.backend, performance: state.performance,
+                            foamParcels: state.spray?.foamParcels ?? 0, sprayTracers: state.spray?.drops.count ?? 0,
+                            surfaceVertices: shell?.vertices.count, surfaceTriangles: shell.map { $0.indices.count / 3 },
                             center: position, peakSpeed: peak, meanSpeed: sum / Float(count),
                             volume: Float(count) * powf(settings.spacing, 3), lower: minP, upper: maxP,
                             gravity: frame.rotate(D3(settings.gravity)), momentum: frame.rotate(momentum) * parcel,

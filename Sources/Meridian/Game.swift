@@ -1438,6 +1438,10 @@ public final class Game {
             var volume = entity
             volume.uv = nil
             output.append(draw(volume, mesh: mesh, material: surface, part: 0, eye: eye))
+            if (entity.liquid?.spray ?? 0) > 0,
+               let spray = liquidStates[entity.id]?.spray?.draw(tank: entity, eye: eye) {
+                output.append(spray)
+            }
             return
         }
         if let model = assets.models[entity.mesh] {

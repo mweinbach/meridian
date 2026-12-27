@@ -31,21 +31,22 @@ public enum LiquidSurface {
     /// Supply the solver's tank size to contain the reconstructed shell at
     /// solid walls. Empty, non-finite or oversized domains return an empty mesh.
     public static func mesh(positions: [V3], spacing: Float, quality: Quality = .live,
-                            tankSize: V3? = nil) -> Mesh {
-        mesh(positions: positions, spacing: spacing, quality: quality, tankSize: tankSize, flow: nil)
+                            tankSize: V3? = nil, refineSurface: Bool = false) -> Mesh {
+        mesh(positions: positions, spacing: spacing, quality: quality, tankSize: tankSize,
+             flow: nil, refineSurface: refineSurface)
     }
 
     static func mesh(state: LiquidState, settings: LiquidSettings, quality: Quality,
                      mapping: UVMapping? = nil) -> Mesh {
         let flow = LiquidSurfaceFlow(state, settings: settings, trackCurrent: mapping != nil)
         let shell = mesh(positions: state.positions, spacing: settings.spacing, quality: quality,
-                         tankSize: settings.size, flow: flow)
+                         tankSize: settings.size, flow: flow, refineSurface: settings.refineSurface == true)
         guard let mapping else { return shell }
         return chart(shell, mapping: mapping, transport: flow.transport, velocity: flow.velocity(at:))
     }
 
     private static func mesh(positions: [V3], spacing: Float, quality: Quality,
-                             tankSize: V3?, flow: LiquidSurfaceFlow?) -> Mesh {
+                             tankSize: V3?, flow: LiquidSurfaceFlow?, refineSurface: Bool) -> Mesh {
         if let size = tankSize, !D3(size).inWorld || size.min() <= 0 {
             return Mesh(vertices: [], indices: [])
         }
@@ -53,7 +54,8 @@ public enum LiquidSurface {
             return Mesh(vertices: [], indices: [])
         }
         let (field, rows) = grid.field(positions, tankSize: tankSize)
-        return grid.contour(field, rows: rows, flow: flow)
+        let budget = refineSurface ? 16_384 << (quality.samples - 2) : 0
+        return grid.contour(field, rows: rows, flow: flow, tankSize: tankSize, refinementBudget: budget)
     }
 
     private struct Grid {
@@ -173,7 +175,8 @@ public enum LiquidSurface {
             return (field, rows)
         }
 
-        func contour(_ field: [Float], rows: [SIMD2<Int>], flow: LiquidSurfaceFlow?) -> Mesh {
+        func contour(_ field: [Float], rows: [SIMD2<Int>], flow: LiquidSurfaceFlow?,
+                     tankSize: V3?, refinementBudget: Int) -> Mesh {
             let corners = [0, 1, width, width + 1, slice, slice + 1, slice + width, slice + width + 1]
             let strides = [1, width, slice]
             let table = LiquidSurface.triangles
@@ -234,6 +237,9 @@ public enum LiquidSurface {
                 }
             }
             orientThinSheets(&mesh, edgeNormals: edgeNormals)
+            if refinementBudget > 0 {
+                LiquidSurface.refine(&mesh, cell: cell, tankSize: tankSize, flow: flow, budget: refinementBudget)
+            }
             return mesh.build()
         }
 
