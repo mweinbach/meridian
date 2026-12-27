@@ -93,7 +93,7 @@ public final class TimedEdit {
 
     /// A player for the soundtrack. Sound is mixed from each clip's live events on the 60 Hz clock, and every
     /// clip steps from its sequence's start even beside a cache, so its reverb and loops are warm either way.
-    public func soundPlayer() throws -> EditPlayer { try RenderEdit.player(plan, game: scene) }
+    public func soundPlayer() throws -> EditPlayer { try EditPlayer(scene, edit: edit) }
 
     /// True when edit ticks `n` and `n + 1` are two sides of a cut: a change
     /// of clips without a dissolve, or a cut inside a clip that plays through.

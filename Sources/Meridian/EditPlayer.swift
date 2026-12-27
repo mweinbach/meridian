@@ -63,14 +63,15 @@ public final class EditPlayer {
     private let passTracer = PassTracer()
 
     public init(_ base: Game, edit: Edit, warmup: Int = 30) throws {
-        self.edit = edit
-        timeline = try edit.timeline(base.cutscenes, videos: base.videos)
-        if edit.audioMix != nil {
-            for track in edit.audioTracks ?? [] where base.sound(track.audio) == nil {
+        let cut = try edit.resolved(base.cutscenes, videos: base.videos, edits: base.edits)
+        self.edit = cut.edit
+        timeline = cut.timeline
+        if cut.edit.audioMix != nil {
+            for track in cut.edit.audioTracks ?? [] where base.sound(track.audio) == nil {
                 throw TrackError("Missing mixer input \(track.audio)")
             }
         }
-        mixer = edit.audioMix.map(EditBusMixer.init)
+        mixer = cut.edit.audioMix.map(EditBusMixer.init)
         media = EditMedia(base)
         self.base = base
         self.warmup = warmup

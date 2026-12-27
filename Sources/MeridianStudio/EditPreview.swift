@@ -21,9 +21,10 @@ import Meridian
     init(_ base: Game, name: String, edit: Edit, token: UUID, at tick: Int) throws {
         self.base = base
         self.edit = name
-        cut = edit
         self.token = token
-        player = try EditPlayer(base, edit: edit)
+        let start = try EditPlayer(base, edit: edit)
+        player = start
+        cut = start.edit
         player.keepsSeekCheckpoints = true
         try player.seek(to: tick)
     }
@@ -34,7 +35,7 @@ import Meridian
     /// True when the current tick has an active grade or overlay that must be
     /// composited through `EditMixView` rather than drawn as a raw single clip.
     var needsComposite: Bool {
-        player.layers.contains { player.timeline.allSpans[$0.clip].clip.video != nil || $0.clip >= cut.clips.count }
+        player.layers.contains { player.timeline.allSpans[$0.clip].clip.video != nil || $0.clip >= player.timeline.spans.count }
             || player.hasActiveGrade() || !EditOverlayRenderer.active(cut.overlays, at: tick).isEmpty
     }
 

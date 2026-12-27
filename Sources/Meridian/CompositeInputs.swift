@@ -43,7 +43,7 @@ extension Game {
                 if plan.item.grade != nil { return inputs.paths }
             }
             let timeline = try edit.timeline(cutscenes, videos: videos)
-            for span in timeline.allSpans {
+            for span in timeline.allSpans.prefix(edit.pictureClips.count) {
                 let clip = span.clip
                 if clip.grade != nil || clip.video != nil {
                     inputs.add(clip.grade)

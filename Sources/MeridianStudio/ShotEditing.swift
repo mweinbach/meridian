@@ -14,7 +14,7 @@ extension Editor {
     }
 
     /// Replace the open sequence's shots. Edits that cut the sequence by shot
-    /// name follow a rename, so they are set aside and restored around the change.
+    /// name follow a rename together with multicam angles and audio masters.
     func updateShots(_ label: String?, renaming: (old: String, new: String)? = nil, _ change: (Cutscene) throws -> Cutscene) {
         guard let original = sequence, !playing else { return }
         let next: Cutscene
@@ -22,23 +22,10 @@ extension Editor {
         guard next != original else { return }
         let name = sequenceName
         edit(label) { game in
-            var held: [(String, Edit)] = []
-            if let renaming {
-                for (key, cut) in game.edits.sorted(by: { $0.key < $1.key }) where cut.pictureClips.contains(where: { $0.sequence == name && $0.shot == renaming.old }) {
-                    var renamed = cut
-                    for i in renamed.clips.indices where renamed.clips[i].sequence == name && renamed.clips[i].shot == renaming.old {
-                        renamed.clips[i].shot = renaming.new
-                    }
-                    for (i, lane) in (cut.videoTracks ?? []).enumerated()
-                        where lane.clip.sequence == name && lane.clip.shot == renaming.old {
-                        renamed.videoTracks?[i].clip.shot = renaming.new
-                    }
-                    held.append((key, renamed))
-                    try game.setEdit(nil, named: key)
-                }
-            }
-            do { try game.setCutscene(next, named: name) } catch let error as TrackError { throw StudioError.message(error.message) }
-            for (key, cut) in held { try game.setEdit(cut, named: key) }
+            do {
+                if let renaming { try game.setCutscene(next, named: name, renamingShot: renaming) }
+                else { try game.setCutscene(next, named: name) }
+            } catch let error as TrackError { throw StudioError.message(error.message) }
         }
     }
 

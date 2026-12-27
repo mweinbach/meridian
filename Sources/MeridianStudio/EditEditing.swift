@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 /// `Game.edits` edited from the edit panel: one undo step per change, and one
 /// per drag. Drags apply each change to the edit as it was when the drag began.
 extension Editor {
-    var editOperations: EditOperations { EditOperations(sequences: game.cutscenes, videos: game.videos) }
+    var editOperations: EditOperations { EditOperations(sequences: game.cutscenes, videos: game.videos, edits: game.edits) }
     var openEdit: Edit? { shots.edit.flatMap { game.edits[$0] } }
 
     func openEditNamed(_ name: String?) {
@@ -33,11 +33,10 @@ extension Editor {
 
     func renameEdit(_ old: String, to proposed: String) {
         let new = proposed.trimmingCharacters(in: .whitespaces)
-        guard new != old, let cut = game.edits[old] else { return }
+        guard new != old, game.edits[old] != nil else { return }
         guard !new.isEmpty, game.edits[new] == nil else { message = "Choose an unused, nonblank edit name."; return }
         edit("Rename edit \(old)") { game in
-            try game.setEdit(nil, named: old)
-            try game.setEdit(cut, named: new)
+            try game.renameEdit(old, to: new)
         }
         if game.edits[new] != nil { shots.edit = new }
     }
@@ -86,9 +85,10 @@ extension Editor {
             if game.edits[name] != nil { openEditNamed(name) }
             return
         }
-        let at = index ?? shots.clip.map { $0 + 1 }
+        let count = openEdit?.clips.count ?? 0
+        let at = max(0, min(count, index ?? shots.clip.map { $0 + 1 } ?? count))
         updateEdit("Add \(clip.label) to edit") { try editOperations.inserting(clip, into: $0, at: at) }
-        shots.clip = at ?? (openEdit.map { $0.clips.count - 1 })
+        if openEdit?.clips.count == count + 1 { shots.clip = at }
     }
 
     func removeClip(_ index: Int) {
@@ -426,6 +426,10 @@ extension Editor {
     /// Write the open edit as a CMX 3600 EDL or an OpenTimelineIO file.
     func exportEdit(otio: Bool) {
         guard let name = shots.edit, let cut = openEdit else { return }
+        guard !cut.clips.contains(where: { $0.isCompound || $0.masterAudio != nil }) else {
+            message = "Render this edit to keep nested cuts and linked master sound. Conform needs individual clips with their own audio."
+            return
+        }
         let panel = NSSavePanel()
         panel.title = otio ? "Export OpenTimelineIO" : "Export EDL"
         panel.allowedContentTypes = [UTType(filenameExtension: otio ? "otio" : "edl") ?? .data]

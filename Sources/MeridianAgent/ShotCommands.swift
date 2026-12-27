@@ -211,14 +211,14 @@ extension AgentSession {
             }
             try game.setEdit(edit, named: name)
             guard let edit else { return changed(edit) }
-            let warnings = try edit.timeline(game.cutscenes, videos: game.videos).handleWarnings(edit.handles ?? 0)
+            let warnings = try edit.timeline(game.cutscenes, videos: game.videos, edits: game.edits).handleWarnings(edit.handles ?? 0)
             guard !warnings.isEmpty, case .object(var reply) = try JSONDecoder().decode(JSON.self, from: JSONEncoder().encode(edit))
             else { return changed(edit) }
             reply["warnings"] = .array(warnings.map(JSON.string))
             return changed(JSON.object(reply))
         case "sampleEdit":
             let chosen = try chosenEdit(a)
-            let timeline = try chosen.timeline(game.cutscenes, videos: game.videos)
+            let timeline = try chosen.timeline(game.cutscenes, videos: game.videos, edits: game.edits)
             let tick = a.fields["tick"] == nil ? nil : try a.integer("tick", default: 0)
             if let tick, !(0..<timeline.duration).contains(tick) { throw Fault("tick must be 0..<\(timeline.duration)") }
             let activeOverlays = tick.map { t in
