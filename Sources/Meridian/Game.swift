@@ -102,6 +102,8 @@ public struct Entity: Codable, Sendable, Equatable {
     public var shapeKeys: [String: Float]?
     /// Makes this entity a camera that shots can look through. Never drawn.
     public var camera: CameraRig?
+    /// Opt this prop into the scene's static render cells. Simulation never moves into a page.
+    public var streamed: Bool?
     var fragment: FractureFragment?
 
     public init(id: String, mesh: String = "cube", position: D3, scale: V3 = V3(repeating: 1),
@@ -197,12 +199,22 @@ public final class Game {
     public var residentCount: Int { terrain?.residentCount ?? 0 }
     public var meridianAssets: [String: SceneAsset] { assets.files }
     public var terrainEnabled: Bool { terrain != nil }
-    var assets = Assets()
+    var assets = Assets() { didSet { worldPager = nil } }
+    public private(set) var worldStreaming: WorldStreaming?
+    var worldPager: WorldPager?
+
+    public func setWorldStreaming(_ settings: WorldStreaming?) throws {
+        try settings?.validate()
+        guard worldStreaming != settings else { return }
+        worldStreaming = settings
+        worldPager = nil
+    }
+
     public internal(set) var assetLinks: [String: AssetLink] = [:]
     private var remainder = 0.0
     private var levelStart: (state: Snapshot, library: Assets)?
     private var moving = Set<String>()
-    private var renderOrder: [String]?
+    private var renderOrder: [String]? { didSet { if renderOrder == nil { worldPager = nil } } }
     private var colliderIDs: [String]?
     var spatialIndex: ColliderIndex?
     var rainPhase = D3.zero
@@ -291,21 +303,21 @@ public final class Game {
     private static let geometryCPUs = ProcessInfo.processInfo.activeProcessorCount
     private var poseTick = -1
     private var poses: [PoseKey: BakedPose] = [:]
-    public internal(set) var mission: Mission?
+    public internal(set) var mission: Mission? { didSet { if oldValue?.steps != mission?.steps { worldPager = nil } } }
     public internal(set) var cutscenes: [String: Cutscene] = [:] {
-        didSet { presentedShot = nil; colliderAnimation = nil }
+        didSet { presentedShot = nil; colliderAnimation = nil; worldPager = nil }
     }
     /// The playing sequence with its current shot's visibility tracks.
     var presentedShot: (name: String, shot: Int?, sequence: Cutscene)?
     /// Named edits of sequences and shots, with transitions.
     public internal(set) var edits: [String: Edit] = [:]
     /// Property loops on the world clock, keyed by name.
-    public internal(set) var animations: [String: SceneLoop] = [:] { didSet { colliderAnimation = nil } }
+    public internal(set) var animations: [String: SceneLoop] = [:] { didSet { colliderAnimation = nil; worldPager = nil } }
     var colliderAnimation: ColliderAnimation?
     /// Property drivers evaluated in topological order during presentation; nil when empty.
-    public internal(set) var drivers: [PropertyDriver]?
+    public internal(set) var drivers: [PropertyDriver]? { didSet { worldPager = nil } }
     /// Named entity collections for visibility and locking; nil when empty.
-    public internal(set) var collections: [SceneCollection]?
+    public internal(set) var collections: [SceneCollection]? { didSet { worldPager = nil } }
     var driverPlan: DriverPlan = .empty
     var driverStage: DriverStage?
     var evaluatingDrivers = false
@@ -371,6 +383,7 @@ public final class Game {
     }
     public var environment = SceneEnvironment() {
         didSet {
+            if worldPager != nil && oldValue.lights != environment.lights { worldPager = nil }
             if let ocean = environment.ocean { environment.ocean = physics.binding(ocean) }
             if environment.weatherSystem == nil { surfaceWater = 0 }
             if (environment.weatherSystem == nil) != (oldValue.weatherSystem == nil) { rainField = nil }
@@ -398,7 +411,7 @@ public final class Game {
     public internal(set) var ragdolls: [String: Ragdoll] = [:]
     var jointMeshes: [String: (axis: V3, mesh: Mesh)] = [:]
     public internal(set) var routes: [String: ActorRoute] = [:]
-    public internal(set) var triggers: [String: TriggerBinding] = [:]
+    public internal(set) var triggers: [String: TriggerBinding] = [:] { didSet { worldPager = nil } }
     public internal(set) var slides: [String: SlidePlayback] = [:]
     public private(set) var brokenJoints: [String] = []
     /// Stable ID order; compare across ticks to detect player entry and exit.
@@ -940,6 +953,10 @@ public final class Game {
     }
 
     private func refreshBindings(_ entity: Entity, replacing old: Entity?) {
+        if entity.streamed == true || old?.streamed == true || entity.parent != old?.parent ||
+            entity.camera != old?.camera || entity.poseStack != old?.poseStack ||
+            entity.deformable?.pins != old?.deformable?.pins || entity.light != old?.light ||
+            entity.areaLight != old?.areaLight { worldPager = nil }
         if old == nil { renderOrder = nil }
         invalidateOcean()
         if slides[entity.id] != nil && (!entity.canSlide || entity.position != old?.position) { stopSlide(entity.id) }
@@ -1004,6 +1021,7 @@ public final class Game {
     }
 
     func setVisibility(_ id: String, hidden: Bool?) {
+        if entities[id]?.streamed == true && entities[id]?.hidden != hidden { worldPager = nil }
         if (entities[id]?.hidden == true) != (hidden == true) {
             cachedOceanCovers = nil
             if environment.ocean?.volume != nil || visibilityAffectsBed(id) { invalidateOcean() }
@@ -1503,7 +1521,7 @@ public final class Game {
     /// Path tracers integrate light transport themselves and can skip the raster irradiance pass.
     public func scene(indirect: Bool = true, from override: Camera? = nil,
                       liquidQuality: LiquidSurface.Quality? = nil, showAvatar: Bool = false, aspect: Float? = nil,
-                      forRender: Bool = false, soloCollection: String? = nil) -> RenderScene {
+                      forRender: Bool = false, soloCollection: String? = nil, pinned: Set<String> = []) -> RenderScene {
         var clock = poseClock
         // An external portrait lens can see the body even when the player's
         // own first-person or retracted camera must hide it.
@@ -1536,8 +1554,11 @@ public final class Game {
         } : nil
         let drainage = breakers?.water
         let beds = breakerBeds
+        let collectionFilter = collectionVisibilityFilter(forRender: forRender, soloCollection: soloCollection)
+        let pages = forRender || soloCollection != nil ? nil : streamedWorld(camera, aspect: aspect, pinned: pinned,
+                                                                          mask: collectionFilter)
         var draws = terrain?.draws(around: camera.position) ?? []
-        draws.reserveCapacity(draws.count + entities.count)
+        draws.reserveCapacity(draws.count + (pages?.direct.count ?? entities.count) + (pages?.draws.count ?? 0))
         var water: (index: Int, task: SceneGeometryTask<OceanSurface>)?
         let surfaceOcean = contactOcean
         if let ocean = surfaceOcean {
@@ -1589,8 +1610,8 @@ public final class Game {
         func keep(_ map: Texture2D?) {
             if let map, knownMaps.insert(ObjectIdentifier(map)).inserted { actorMaps.append(map) }
         }
-        let collectionFilter = collectionVisibilityFilter(forRender: forRender, soloCollection: soloCollection)
-        for id in orderedIDs {
+        if let pages { draws.append(contentsOf: pages.draws) }
+        for id in pages?.direct ?? orderedIDs {
             guard var entity = entities[id] else { continue }
             if let cinematic, entity.hidden != true {
                 if id == cinematic, let model = assets.models[entity.mesh] {
@@ -1733,6 +1754,7 @@ public final class Game {
         frame.geometryError = environment.geometryError ?? 1
         frame.emitterBudget = environment.emitterBudget ?? EmitterLights.most
         frame.textureBudgetMiB = environment.textureBudgetMiB
+        frame.worldFrame = pages?.frame
         if override == nil && environment.textureBudgetMiB == nil {
             frame.upcomingCamera = playback == nil ? approachingCamera() : destination
             if let playback, !playback.paused, let shot = cutscenes[playback.name],
@@ -1828,6 +1850,7 @@ public final class Game {
         /// Compact half-float smoke grids populated only by `SimulationCache` (`nil` in `save()`).
         var smokeStates: [String: CachedSmokeGrid]? = nil
         var assetLinks: [String: AssetLink]? = nil
+        var worldStreaming: WorldStreaming? = nil
         /// Per-tick events for sequential gameplay only. Never part of a scene save.
         var gameplay: BakedTick? = nil
     }
@@ -1905,7 +1928,7 @@ public final class Game {
                                 sculptNotes: assets.sculptNotes.isEmpty ? nil : assets.sculptNotes,
                                 sculptCheckpoints: assets.sculptCheckpoints.isEmpty ? nil : assets.sculptCheckpoints,
                                 sculptMaterials: assets.sculptMaterials.isEmpty ? nil : assets.sculptMaterials,
-                                assetLinks: assetLinks.isEmpty ? nil : assetLinks)
+                                assetLinks: assetLinks.isEmpty ? nil : assetLinks, worldStreaming: worldStreaming)
     }
 
     public func load(_ data: Data, asProgress: Bool = false) throws {
@@ -2128,6 +2151,7 @@ public final class Game {
     }
 
     private func validateRestoredState(_ snapshot: Snapshot, in restored: [String: Entity], library: Assets) throws {
+        try snapshot.worldStreaming?.validate()
         for (id, work) in snapshot.waterDragWork ?? [:] {
             guard restored[id]?.body?.displacesWater == true, work.isValid else {
                 throw corrupt("waterDragWork for \(id) needs a body that displaces water")
@@ -2226,6 +2250,8 @@ public final class Game {
     func install(_ snapshot: Snapshot, library: Assets, restored: [String: Entity], prewarmParticles: Bool = true,
                  continuing sequence: BakedTick? = nil) {
         assets = library
+        worldStreaming = snapshot.worldStreaming
+        worldPager = nil
         assetLinks = snapshot.assetLinks ?? [:]
         entities = restored
         moving = Set(snapshot.entities.lazy.filter(\.moves).map(\.id))

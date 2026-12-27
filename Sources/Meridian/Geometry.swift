@@ -547,6 +547,7 @@ public struct Draw: Sendable {
 }
 
 public struct RenderScene: Sendable {
+    public internal(set) var worldFrame: WorldFrame?
     public let camera: Camera
     public let draws: [Draw]
     public var sunDirection, sunColor: V3

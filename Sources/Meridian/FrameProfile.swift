@@ -57,6 +57,7 @@ public struct FrameProfile: Codable, Sendable {
     public let budgetMS: Double
     public let peakSample: Float
     public let terrainLoads, prefetchedLoads: Int
+    public let world: WorldProfile?
     public let slowest: [SlowFrame]
 
     /// Exercise the actual scene, including character motion, weather and sound.
@@ -79,6 +80,7 @@ public struct FrameProfile: Codable, Sendable {
         var peak: Float = 0
         var maxSleepingBodies = 0, maxLights = 0
         var loads = 0, prefetched = 0
+        var world = game.worldStreaming.map { _ in WorldProfile() }
         var slowest = [SlowFrame]()
         func now() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
         for n in 0..<(warmup + frames) {
@@ -96,6 +98,7 @@ public struct FrameProfile: Codable, Sendable {
             let result = try draw(snapshot, settings)
             let end = now()
             guard n >= warmup else { continue }
+            if let frame = snapshot.worldFrame { world?.record(frame) }
             let center = result.pixels[result.width * (result.height / 2) + result.width / 2]
             guard length(center).isFinite else {
                 throw SceneError.invalidSnapshot(reason: "Frame \(n - warmup) rendered a value that is not finite at the center pixel")
@@ -141,6 +144,6 @@ public struct FrameProfile: Codable, Sendable {
                     maxVoices: maxVoices, maxFootstepVoices: maxFootstepVoices,
                     maxImpactVoices: maxImpacts, maxFluidVoices: maxFlows, maxSleepingBodies: maxSleepingBodies,
                     maxLights: maxLights, budgetMS: budget, peakSample: peak,
-                    terrainLoads: loads, prefetchedLoads: prefetched, slowest: slowest)
+                    terrainLoads: loads, prefetchedLoads: prefetched, world: world, slowest: slowest)
     }
 }
