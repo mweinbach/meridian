@@ -168,8 +168,9 @@ extension RenderJobPlan {
         hash.update("\(renderer.traced != nil) \(renderer.renderWithPasses != nil)")
         if let edit { hash.update(try encoder.encode(edit)) }
         if item.cache != nil {
-            let sequences = Set(edit?.clips.map(\.sequence) ?? [item.sequence].compactMap { $0 })
-            for sequence in sequences.sorted() {
+            let sequences = edit?.pictureClips.compactMap { $0.video == nil ? $0.sequence : nil }
+                ?? [item.sequence].compactMap { $0 }
+            for sequence in Set(sequences).sorted() {
                 guard let url = cacheURL(base: base, sequence: sequence) else { continue }
                 hash.update(sequence)
                 if FileManager.default.fileExists(atPath: url.path) { hash.update(try RenderDigest.file(url)) }

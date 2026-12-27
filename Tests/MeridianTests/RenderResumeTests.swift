@@ -221,6 +221,45 @@ final class RenderResumeTests: XCTestCase {
         XCTAssertEqual(try run(item, game, root).skipped, 1)
     }
 
+    func testReplacingOnlyTheIndependentTrackCacheInvalidatesResume() throws {
+        let root = try folder(), game = Game(terrain: false)
+        try game.upsert(Entity(id: "falling", position: D3(0, 1, 0), body: Body(mass: 1)))
+        let camera = CameraKey(tick: 0, position: D3(0, 0, 4))
+        try game.setCutscene(Cutscene(duration: 2, cameras: [camera]), named: "base")
+        try game.setCutscene(Cutscene(duration: 12, cameras: [camera]), named: "inset")
+        let top = EditVideoClip(clip: EditClip(sequence: "inset", start: 10), at: 0)
+        try game.setEdit(Edit(clips: [EditClip(sequence: "base")], videoTracks: [top]), named: "cut")
+
+        // Encode the falling body's height so the two bake qualities give distinct pixels.
+        let probe = FrameRenderer(name: "height", indirect: false) { scene, settings, _ in
+            let height = try XCTUnwrap(scene.allDraws.first).offset.y
+            return HDRFrame(width: settings.width, height: settings.height,
+                            pixels: Array(repeating: V3(repeating: height), count: settings.width * settings.height))
+        }
+        for timed in [false, true] {
+            let cache = root.appendingPathComponent("inset.mcache")
+            let source = SimulationCacheSource(sequence: "inset")
+            var item = job("cut-\(timed).####.exr")
+            item.ticks = nil
+            item.edit = "cut"
+            item.cache = "{sequence}.mcache"
+            if timed { item.subTick = .blend }
+            let output = "cut-\(timed).0001.exr"
+            func bake(_ substeps: Int) throws {
+                try SimulationCache.bake(game, source: source, frames: 12, to: cache,
+                                         options: .init(quality: .init(substeps: substeps), replace: true))
+            }
+            try bake(1)
+            XCTAssertEqual(try run(item, game, root, renderer: probe).written, 1)
+            let before = try Compositor.loadImage(output, root: root).pixels[0]
+            XCTAssertEqual(try run(item, game, root, renderer: probe).skipped, 1)
+            try bake(8)
+            XCTAssertEqual(try run(item, game, root, renderer: probe).written, 1)
+            XCTAssertNotEqual(try Compositor.loadImage(output, root: root).pixels[0], before)
+            XCTAssertEqual(try run(item, game, root, renderer: probe).skipped, 1)
+        }
+    }
+
     func testSteppedAndTimedSequencesAndEditsShareResumeRules() throws {
         let root = try folder(), game = Game(terrain: false)
         try game.setCutscene(Cutscene(duration: 4, cameras: [CameraKey(tick: 0, position: D3(0, 0, 2))]), named: "take")

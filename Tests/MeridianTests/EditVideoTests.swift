@@ -197,6 +197,7 @@ final class EditVideoTests: XCTestCase {
 
         var item = RenderJobItem(output: "frames/picture.####.png")
         item.edit = "rushes"
+        item.cache = root.appendingPathComponent("cache-{sequence}.mcache").path
         item.fps = 60
         item.width = 32
         item.height = 18
@@ -207,6 +208,9 @@ final class EditVideoTests: XCTestCase {
         XCTAssertEqual(linear.image.pixels, blend.pixels)
         let sheet = try RenderSequence.render(plan, base: root, live: reopened, renderer: unexpected)
         XCTAssertEqual(sheet.written, 10)
+        // Footage has no simulation sequence. An empty-name cache is unrelated.
+        try Data("unrelated".utf8).write(to: root.appendingPathComponent("cache-.mcache"))
+        XCTAssertEqual(try RenderSequence.render(plan, base: root, live: reopened, renderer: unexpected).skipped, 10)
         let pngs = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("frames").path).filter { $0 != ".meridian-resume" }
         XCTAssertEqual(pngs.count, 10)
 
