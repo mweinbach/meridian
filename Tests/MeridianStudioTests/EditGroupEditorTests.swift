@@ -4,6 +4,28 @@ import Meridian
 @testable import MeridianStudio
 
 final class EditGroupEditorTests: XCTestCase {
+    @MainActor func testNewParentPreservesFractionalPictureRateAfterReload() throws {
+        let editor = try ShotFixture.editor()
+        for rate in PictureRate.choices where rate.denominator != 1 {
+            let name = "Take \(rate.numerator)"
+            var child = Edit(clips: [.init(sequence: "scene", shot: "wide")])
+            child.pictureRate = rate
+            try editor.game.setEdit(child, named: name)
+            editor.openEditNamed(name)
+
+            editor.insertNest(name, newParent: true)
+            let parent = try XCTUnwrap(editor.shots.edit)
+            XCTAssertEqual(editor.openEdit?.clips.first?.nestedEdit, name)
+            XCTAssertEqual(editor.openEdit?.pictureRate, rate)
+
+            let reopened = Game(terrain: false)
+            try reopened.load(editor.game.save())
+            XCTAssertEqual(reopened.edits[parent]?.pictureRate, rate)
+            XCTAssertEqual(reopened.edits[parent]?.clips.first?.nestedEdit, name)
+            XCTAssertEqual(try reopened.editTimeline(parent).duration, try reopened.editTimeline(name).duration)
+        }
+    }
+
     @MainActor func testRippleSplitAndFlattenOnlyChangeTheSelectedInstance() throws {
         let editor = try ShotFixture.editor()
         let source = Edit(clips: [.init(sequence: "scene", shot: "wide"), .init(sequence: "scene", shot: "close")], fps: 60)

@@ -102,7 +102,8 @@ extension Editor {
         guard let child = game.edits[name] else { return }
         let instance = EditClip(nestedEdit: name)
         if !newParent, openEdit != nil { appendPicture(instance); return }
-        saveGroupCut(Edit(clips: [instance], fps: child.fps), label: "New parent of \(name)")
+        let parent = Edit(clips: [instance], fps: child.fps, fpsDenominator: child.fpsDenominator)
+        saveGroupCut(parent, label: "New parent of \(name)")
     }
 
     private func saveGroupCut(_ cut: Edit, label: String) {
