@@ -59,6 +59,8 @@ import Meridian
 /// stays responsive. Cancel stops after the current frame and leaves no
 /// partial movie. Resume verifies sequence frames against their render inputs.
 @MainActor final class RenderQueue: ObservableObject {
+    /// Session-only. Shared jobs own their progress on the mounted volume.
+    @Published var sharedRender: URL?
     @Published private(set) var entries = [RenderEntry]()
     @Published private(set) var storageWarning: String?
     private var storage: RenderQueueStorage?

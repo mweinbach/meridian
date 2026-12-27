@@ -4,6 +4,8 @@ import Foundation
 /// indirect irradiance pass; path tracers integrate light themselves. The seed
 /// is a pure function of the pose's clip tick, so a re-rendered frame matches.
 public struct FrameRenderer {
+    /// Workers keep the original shutter clock and fence publication at the frame store.
+    var assignment: RenderFrameAssignment?
     public let name: String
     public let indirect: Bool
     public let samples, bounces: Int?
@@ -190,10 +192,11 @@ public enum RenderSequence {
         let startTick = game.playback?.tick
         let schedule = MovieShutter(ticks: ticks, fps: plan.fps, degrees: plan.shutter, frameAligned: plan.item.shot != nil)
         let passes = Set(plan.passes).union(activeGrade?.requiredPasses ?? [])
-        let store = try RenderFrameStore(plan, game: game, base: base, renderer: renderer, ticks: ticks, frames: 0..<schedule.frames)
+        let indices = renderer.assignment?.frames ?? 0..<schedule.frames
+        let store = try RenderFrameStore(plan, game: game, base: base, renderer: renderer, ticks: ticks, frames: indices)
         // Motion needs the pose one tick before each rendered frame opens.
         let motionTicks = passes.contains(.motion)
-            ? Set((0..<schedule.frames).filter { !store.skipped.contains($0) }.map { schedule[$0].first - 1 }.filter { $0 >= 0 }) : []
+            ? Set(indices.filter { !store.skipped.contains($0) }.map { schedule[$0].first - 1 }.filter { $0 >= 0 }) : []
         var priorScenes = [Int: RenderScene]()
         let requestedTraced = plan.tracedPasses(passes, renderer: renderer, sampled: sampling.samples != nil)
         let legacyPasses = passes.subtracting(requestedTraced)
@@ -214,8 +217,8 @@ public enum RenderSequence {
             }
             var rendered: HDRFrame?
             var renderedAOV: PassFrame?
-            while frame < schedule.frames, schedule[frame].first <= tick {
-                let window = schedule[frame], skipping = store.skipped.contains(frame)
+            while frame < indices.upperBound, schedule[frame].first <= tick {
+                let window = schedule[frame], skipping = frame < indices.lowerBound || store.skipped.contains(frame)
                 if previous?.continues(into: game) != false {
                     if !skipping {
                         if exposure.samples == 0 {
@@ -266,8 +269,10 @@ public enum RenderSequence {
                     written += 1
                     renderSeconds += (clock.now - started).seconds
                 }
-                progress(RenderProgress(item: item, name: plan.name, frame: frame, frames: schedule.frames,
-                                        written: !skipping, seconds: skipping ? 0 : (clock.now - started).seconds))
+                if frame >= indices.lowerBound {
+                    progress(RenderProgress(item: item, name: plan.name, frame: frame, frames: schedule.frames,
+                                            written: !skipping, seconds: skipping ? 0 : (clock.now - started).seconds))
+                }
                 exposure = MovieExposure()
                 previous = nil
                 data = nil
@@ -276,12 +281,13 @@ public enum RenderSequence {
                 frame += 1
             }
             if motionTicks.contains(tick) { priorScenes[tick + 1] = current() }
+            if renderer.assignment != nil && frame >= indices.upperBound { break }
             game.step(Input())
         }
-        guard frame == schedule.frames else { throw RenderJobError("\(plan.name): incomplete sequence") }
+        guard frame == indices.upperBound else { throw RenderJobError("\(plan.name): incomplete sequence") }
         var report = RenderItemReport(name: plan.name, output: plan.output, renderer: renderer.name,
                                 width: settings.width, height: settings.height, fps: plan.fps, ticks: ticks,
-                                frames: frame, written: written, skipped: frame - written, renderedPoses: renders,
+                                frames: indices.count, written: written, skipped: indices.count - written, renderedPoses: renders,
                                 integratedFrames: integrated, samples: renderer.samples, bounces: renderer.bounces,
                                 passes: plan.passes, secondsPerFrame: written > 0 ? renderSeconds / Double(written) : nil,
                                 seconds: (clock.now - began).seconds)

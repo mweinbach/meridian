@@ -1,5 +1,13 @@
 import Foundation
 
+/// Encode and hash outside the shared lock. The lease holder installs the
+/// receipt and all its files together while the coordinator excludes takeover.
+struct RenderFrameAssignment {
+    let frames: Range<Int>
+    let key: String
+    let publish: (Int, () throws -> Void) throws -> Void
+}
+
 /// A receipt belongs to one numbered beauty and its separate passes. Validate
 /// the entire requested range before writing anything, including on strict jobs.
 struct RenderFrameStore {
@@ -34,20 +42,35 @@ struct RenderFrameStore {
     private let plan: RenderJobPlan
     private let base: URL
     private let key: String
+    private let assignment: RenderFrameAssignment?
     private(set) var skipped = Set<Int>()
 
     init(_ plan: RenderJobPlan, game: Game, base: URL, renderer: FrameRenderer, ticks: Int,
          edit: Edit? = nil, frames: Range<Int>) throws {
-        self.plan = plan
-        self.base = URL(fileURLWithPath: base.path, isDirectory: true)
-        key = try plan.renderKey(game: game, base: self.base, renderer: renderer, ticks: ticks, edit: edit)
+        let directory = URL(fileURLWithPath: base.path, isDirectory: true)
+        let input = try plan.renderKey(game: game, base: directory, renderer: renderer, ticks: ticks, edit: edit)
+        self.init(plan, base: directory, key: input, assignment: renderer.assignment)
+        if let assignment {
+            guard input == assignment.key, frames == assignment.frames else {
+                throw RenderJobError("\(plan.name): render inputs, renderer or frame range differ from the shared job")
+            }
+        }
         if !plan.overwrite {
             for frame in frames {
                 try Task.checkCancellation()
-                if try check(frame).matches { skipped.insert(frame) }
+                if try check(frame, strict: assignment != nil).matches { skipped.insert(frame) }
             }
         }
     }
+
+    init(_ plan: RenderJobPlan, base: URL, key: String, assignment: RenderFrameAssignment? = nil) {
+        self.plan = plan
+        self.base = base
+        self.key = key
+        self.assignment = assignment
+    }
+
+    func verified(_ frame: Int) throws -> Bool { try check(frame, strict: true).matches }
 
     private func url(_ path: String) -> URL {
         URL(fileURLWithPath: path, relativeTo: base).standardizedFileURL
@@ -73,17 +96,35 @@ struct RenderFrameStore {
         return RenderDigest.of(Data(file.path.utf8)) + "." + file.pathExtension
     }
 
-    private func check(_ frame: Int) throws -> (matches: Bool, owned: [String: Stamp]) {
+    private func check(_ frame: Int, strict: Bool) throws -> (matches: Bool, owned: [String: Stamp]) {
         let files = FileManager.default
         let expected = outputs(frame)
         let present = expected.filter { files.fileExists(atPath: $0.path) }
-        guard let first = present.first else { return (false, [:]) }
+        let marker = receipt(frame)
+        if strict {
+            for file in expected + [marker] {
+                if (try? files.destinationOfSymbolicLink(atPath: file.path)) != nil {
+                    throw RenderJobError("Shared render cannot replace a symbolic link at \(file.path)")
+                }
+            }
+        }
+        if present.isEmpty && !(strict && files.fileExists(atPath: marker.path)) { return (false, [:]) }
+        let first = present.first ?? marker
         guard plan.resume else { throw RenderJobError("\(first.path) exists; set resume or overwrite") }
         func conflict(_ file: URL) -> RenderJobError {
-            RenderJobError("\(file.path) has missing or mismatched render provenance. Use a different output or set overwrite to replace it.")
+            if strict {
+                return RenderJobError("\(file.path) has unverified content. Preserve it and choose a fresh shared output.")
+            }
+            return RenderJobError("\(file.path) has missing or mismatched render provenance. Use a different output or set overwrite to replace it.")
         }
-        guard let data = try? Data(contentsOf: receipt(frame)),
+        guard let data = try? Data(contentsOf: marker),
               let record = try? JSONDecoder().decode(Receipt.self, from: data) else { throw conflict(first) }
+        if strict {
+            guard record.key == key, record.index == frame,
+                  Set(record.outputs.keys) == Set(expected.map { storageName($0, frame: frame) }) else {
+                throw RenderJobError("\(first.path) belongs to a different shared render or pass set")
+            }
+        }
         var matches = record.key == key && record.index == frame && present.count == expected.count
         var owned = record.previous.merging(record.outputs) { _, latest in latest }
         for file in present {
@@ -118,16 +159,24 @@ struct RenderFrameStore {
             stamps[name] = try Stamp(stage.appendingPathComponent(name))
         }
         try Task.checkCancellation()
-        let old: [String: Stamp]
-        if plan.overwrite { old = [:] }
-        else { old = try check(frame).owned }
-        let record = Receipt(key: key, index: frame, outputs: stamps, previous: old)
-        try JSONEncoder().encode(record).write(to: marker, options: .atomic)
-        for file in destinations {
-            if file.deletingLastPathComponent() != marker.deletingLastPathComponent().deletingLastPathComponent() {
-                try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        func install() throws {
+            let old: [String: Stamp]
+            if plan.overwrite { old = [:] }
+            else {
+                let existing = try check(frame, strict: assignment != nil)
+                if assignment != nil && existing.matches { return }
+                old = existing.owned
             }
-            try files.install(stage.appendingPathComponent(storageName(file, frame: frame)), at: file)
+            let record = Receipt(key: key, index: frame, outputs: stamps, previous: old)
+            try JSONEncoder().encode(record).write(to: marker, options: .atomic)
+            for file in destinations {
+                if file.deletingLastPathComponent() != marker.deletingLastPathComponent().deletingLastPathComponent() {
+                    try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                }
+                try files.install(stage.appendingPathComponent(storageName(file, frame: frame)), at: file)
+            }
         }
+        if let assignment { try assignment.publish(frame, install) }
+        else { try install() }
     }
 }
