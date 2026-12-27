@@ -4,6 +4,45 @@ import Meridian
 @testable import MeridianStudio
 
 final class EditVideoStudioTests: XCTestCase {
+    @MainActor func testImportedMovieOfflinePreviewAndUndoableRelink() async throws {
+        guard #available(macOS 26, *) else { throw XCTSkip("Fixture encoding requires macOS 26") }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let editor = try Editor(url: nil, audioEnabled: false)
+        editor.install(Game(terrain: false), url: nil, root: root, name: "LinkedVideo", selection: .world)
+        let movie = root.appendingPathComponent("interview.mov")
+        let frames = FrameRenderer(name: "cyan", indirect: false) { _, settings, _ in
+            HDRFrame(width: settings.renderWidth, height: settings.renderHeight,
+                     pixels: [V3](repeating: V3(0, 1, 1), count: settings.renderWidth * settings.renderHeight))
+        }
+        let settings = try RenderSettings(width: 192, height: 108)
+        try await AppleMovie.export(Game(terrain: false), to: movie, frames: frames, settings: settings,
+                                    ticks: 18, hud: false, audio: false)
+        editor.importAsset(movie, kind: "video", assign: false)
+        let key = try XCTUnwrap(editor.game.videos.keys.first)
+        let imported = try XCTUnwrap(editor.game.meridianAssets[key])
+        XCTAssertNotNil(imported.videoLink?.sourceSHA256)
+        let ready = try await imported.makingVideoProxy(root: root)
+        editor.edit("Preview") { try $0.register(ready, as: key, assetRoot: root) }
+        try editor.game.setEdit(Edit(clips: [EditClip(video: key)]), named: "cut")
+        editor.openEditNamed("cut")
+        try FileManager.default.removeItem(at: SceneAsset.resolve(imported.path, root: root))
+        let preview = try XCTUnwrap(editor.editPreview())
+        XCTAssertGreaterThan(try preview.picture(frames, settings: settings).pixels[80].y, 0.25)
+        XCTAssertThrowsError(try preview.player.picture(frames, settings: settings, display: true))
+        editor.importAsset(movie, kind: "video", assign: false, relinkVideo: key)
+        XCTAssertEqual(editor.game.videoStatus(key)?.source, .online)
+        XCTAssertEqual(editor.game.videos.count, 1)
+        XCTAssertNotEqual(editor.game.meridianAssets[key]?.path, imported.path)
+        XCTAssertEqual(editor.game.meridianAssets[key]?.videoLink, ready.videoLink)
+        editor.undo()
+        XCTAssertEqual(editor.game.videoStatus(key)?.source, .missing)
+        XCTAssertEqual(editor.game.videoStatus(key)?.proxy, .ready)
+        editor.redo()
+        XCTAssertEqual(editor.game.videoStatus(key)?.source, .online)
+    }
+
     @MainActor func testLayerAtPlayheadMixedPreviewAndUndo() throws {
         let editor = try ShotFixture.editor()
         let base = EditClip(sequence: "scene", start: 0, end: 90)

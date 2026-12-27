@@ -3,6 +3,7 @@ import Foundation
 @preconcurrency import AVFoundation
 import CoreGraphics
 import CoreMedia
+import CoreVideo
 #endif
 
 /// Metadata only. Neither snapshots nor simulation forks carry decoded frames.
@@ -10,48 +11,43 @@ public struct VideoInfo: Codable, Equatable, Sendable {
     public let width, height, ticks: Int
     public let fps: Double
     public let hasAudio: Bool
+    public internal(set) var color: VideoColor?
 }
 
 extension Game {
     public var videos: [String: VideoInfo] { assets.videos.mapValues(\.info) }
 }
 
-struct VideoMedia: Sendable {
+struct VideoFile: Sendable {
     let url: URL
     let info: VideoInfo
     let origin: Double
+    let stamp: VideoStamp
 
-    init(_ url: URL, key: String, path: String) throws {
+    init(_ url: URL) throws {
         self.url = url
-        guard FileManager.default.isReadableFile(atPath: url.path) else {
-            throw TrackError("Missing video '\(key)' at \(path). Restore the file or relink the asset.")
-        }
+        stamp = try VideoStamp(url)
         #if canImport(AVFoundation)
-        do {
-            let result: (VideoInfo, Double) = try readMedia {
-                let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
-                guard let track = try await asset.loadTracks(withMediaType: .video).first else {
-                    throw TrackError("no video stream")
-                }
-                let (size, transform, rate, range) = try await track.load(.naturalSize, .preferredTransform, .nominalFrameRate, .timeRange)
-                let shape = size.applying(transform)
-                guard (0...86_400).contains(range.duration.seconds), range.duration.seconds > 0,
-                      range.start.seconds.isFinite, (1...16384).contains(abs(shape.width)), (1...16384).contains(abs(shape.height))
-                else { throw TrackError("invalid dimensions or duration (maximum 24 hours)") }
-                let audio = try await asset.loadTracks(withMediaType: .audio).first != nil
-                // Round the exact track time up once. A floating conversion can
-                // add a spurious blank tick at an integral out point.
-                let ticks = Int(range.duration.convertScale(60, method: .roundAwayFromZero).value)
-                return (VideoInfo(width: Int(abs(shape.width)), height: Int(abs(shape.height)), ticks: ticks,
-                                  fps: Double(rate), hasAudio: audio), range.start.seconds)
-            }
-            info = result.0
-            origin = result.1
-        } catch {
-            throw TrackError("Cannot open video '\(key)' at \(path): \(error)")
+        let result: (VideoInfo, Double) = try readMedia {
+            let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+            guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw TrackError("no video stream") }
+            let (size, transform, rate, range) = try await track.load(.naturalSize, .preferredTransform, .nominalFrameRate, .timeRange)
+            let shape = CGRect(origin: .zero, size: size).applying(transform)
+            guard (0...86_400).contains(range.duration.seconds), range.duration.seconds > 0,
+                  range.start.seconds.isFinite, (1...16384).contains(shape.width), (1...16384).contains(shape.height),
+                  rate.isFinite, rate >= 0 else { throw TrackError("invalid dimensions or duration (maximum 24 hours)") }
+            let audio = try await asset.loadTracks(withMediaType: .audio).first != nil
+            let format = try await track.load(.formatDescriptions).first
+            // Round the exact track time up once. A floating conversion can
+            // add a spurious blank tick at an integral out point.
+            let ticks = Int(range.duration.convertScale(60, method: .roundAwayFromZero).value)
+            return (VideoInfo(width: Int(shape.width.rounded()), height: Int(shape.height.rounded()), ticks: ticks,
+                              fps: Double(rate), hasAudio: audio, color: try VideoColor(format: format)), range.start.seconds)
         }
+        info = result.0
+        origin = result.1
         #else
-        throw TrackError("Video '\(key)' at \(path) requires AVFoundation on an Apple platform")
+        throw TrackError("Video requires AVFoundation on an Apple platform")
         #endif
     }
 }
@@ -63,7 +59,7 @@ private final class MediaResult<T>: @unchecked Sendable {
     var value: Result<T, Error>?
 }
 
-private func readMedia<T: Sendable>(_ work: @escaping @Sendable () async throws -> T) throws -> T {
+func readMedia<T: Sendable>(_ work: @escaping @Sendable () async throws -> T) throws -> T {
     let box = MediaResult<T>(), done = DispatchSemaphore(value: 0)
     Task.detached {
         do { box.value = .success(try await work()) } catch { box.value = .failure(error) }
@@ -76,54 +72,20 @@ private func readMedia<T: Sendable>(_ work: @escaping @Sendable () async throws 
 /// A decoder belongs to one playing clip. Pictures use presentation times,
 /// including variable frame rates, rotation metadata and nonzero track starts.
 private final class VideoDecoder {
-    let media: VideoMedia
+    let media: VideoFile
     let asset: AVURLAsset
-    let frames: AVAssetImageGenerator
-    private var last: (time: CMTime, size: CGSize, image: CGImage)?
+    private var frames: VideoPictures?
     private var audio = [Int: [Float]]()
 
-    init(_ media: VideoMedia) {
+    init(_ media: VideoFile) {
         self.media = media
         asset = AVURLAsset(url: media.url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
-        frames = AVAssetImageGenerator(asset: asset)
-        frames.appliesPreferredTrackTransform = true
-        frames.requestedTimeToleranceBefore = .zero
-        frames.requestedTimeToleranceAfter = .zero
-    }
-
-    private static let linear: [Float] = (0..<256).map { i in
-        let c = Float(i) / 255
-        return c <= 0.04045 ? c / 12.92 : powf((c + 0.055) / 1.055, 2.4)
     }
 
     func picture(tick: Double, width: Int, height: Int) throws -> HDRFrame {
-        let time = CMTime(seconds: media.origin + tick / 60, preferredTimescale: 600_000)
-        let image: CGImage
-        let size = CGSize(width: width, height: height)
-        if let last, last.time == time, last.size == size { image = last.image }
-        else {
-            frames.maximumSize = size
-            image = try readMedia { [frames] in try await frames.image(at: time).image }
-            last = (time, size, image)
-        }
-        var bytes = [UInt8](repeating: 0, count: width * height * 4)
-        try bytes.withUnsafeMutableBytes { raw in
-            guard let context = CGContext(data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8,
-                                          bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
-                throw TrackError("Cannot allocate a video frame at \(width) × \(height)")
-            }
-            context.interpolationQuality = .high
-            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        }
-        let linear = Self.linear
-        let pixels: [V3] = stride(from: 0, to: bytes.count, by: 4).map { i in
-            let r = linear[Int(bytes[i])]
-            let g = linear[Int(bytes[i + 1])]
-            let b = linear[Int(bytes[i + 2])]
-            return V3(r, g, b)
-        }
-        return HDRFrame(width: width, height: height, pixels: pixels)
+        let live = try frames ?? VideoPictures(asset: asset, color: media.info.color)
+        frames = live
+        return try live.picture(tick: tick, width: width, height: height)
     }
 
     /// Decode one second of stereo PCM surrounding a request. Index by sample
@@ -174,6 +136,7 @@ private final class VideoDecoder {
 /// in-points at the same time, so readers are keyed by clip, not asset name.
 final class EditMedia {
     let videos: [String: VideoMedia]
+    var preview = false
     #if canImport(AVFoundation)
     private var readers = [Int: VideoDecoder]()
     #endif
@@ -189,11 +152,9 @@ final class EditMedia {
     #if canImport(AVFoundation)
     private func decoder(_ span: EditTimeline.Span) throws -> VideoDecoder {
         guard let key = span.clip.video, let media = videos[key] else { throw TrackError("Missing video '\(span.clip.label)'") }
-        guard FileManager.default.isReadableFile(atPath: media.url.path) else {
-            throw TrackError("Missing video '\(key)' at \(media.url.lastPathComponent). Restore the file or relink the asset.")
-        }
-        if let existing = readers[span.index] { return existing }
-        let made = VideoDecoder(media)
+        let file = try media.file(forPreview: preview, key: key)
+        if let existing = readers[span.index], existing.media.url == file.url { return existing }
+        let made = VideoDecoder(file)
         readers[span.index] = made
         return made
     }

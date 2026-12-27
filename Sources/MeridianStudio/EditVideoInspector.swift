@@ -30,12 +30,13 @@ extension Editor {
 struct VideoSourceMenu: View {
     @ObservedObject var editor: Editor
     let inspect: () -> Void
+    @State private var building: String?
 
     var body: some View {
         Menu {
             Button("Import Movie…") { editor.importPanel(kind: "video", assign: false) }
             ForEach(editor.game.videos.keys.sorted(), id: \.self) { key in
-                    Menu(key) {
+                Menu(key) {
                     Button(editor.openEdit == nil ? "New Edit from Movie" : "Insert in Main Cut") {
                         editor.appendPicture(EditClip(video: key))
                         editor.shots.previewEdit = true
@@ -47,6 +48,8 @@ struct VideoSourceMenu: View {
                             inspect()
                         }
                     }
+                    Divider()
+                    mediaControls(key)
                 }
             }
             if let cut = editor.openEdit, let i = editor.shots.clip, cut.clips.indices.contains(i) {
@@ -54,8 +57,55 @@ struct VideoSourceMenu: View {
                 Divider()
                 Button("Layer \(clip.label) at Playhead") { editor.addPictureTrack(clip); inspect() }
             }
-        } label: { Image(systemName: "film.stack") }
+        } label: {
+            Image(systemName: building == nil ? "film.stack" : "film.stack.fill")
+        }
         .menuStyle(.borderlessButton).fixedSize().help("Import video, insert a movie or layer footage at the playhead")
+    }
+
+    @ViewBuilder private func mediaControls(_ key: String) -> some View {
+        if let file = editor.game.meridianAssets[key], let status = editor.game.videoStatus(key),
+           let info = editor.game.videos[key] {
+            Text("\(info.width) × \(info.height) · \(info.color?.primaries.rawValue ?? "RGB") · \(info.color?.transfer.rawValue.uppercased() ?? "SDR")")
+            Text("Original \(status.source.rawValue) · Proxy \(status.proxy.rawValue)")
+            if let preview = status.proxyInfo, status.usesProxy {
+                Text("Preview \(preview.width) × \(preview.height) · Export uses original")
+            } else if status.source == .online {
+                Text("Preview and export use original")
+            } else {
+                Text("Relink original for full resolution and export")
+            }
+            if building == key {
+                Text("Creating preview proxy…")
+            } else {
+                Button(status.proxy == .none ? "Create Preview Proxy" : "Rebuild Preview Proxy") { createProxy(file, for: key) }
+                    .disabled(status.source != .online || building != nil || editor.playing)
+            }
+            if status.proxy != .none {
+                Button(status.previewEnabled ? "Use Original for Preview" : "Use Proxy for Preview") {
+                    editor.edit("Change preview media") { game in
+                        try game.register(file.previewingVideoProxy(!status.previewEnabled), as: key, assetRoot: editor.root)
+                    }
+                }.disabled(editor.playing || (!status.previewEnabled && status.proxy != .ready))
+            }
+            Button("Relink Original…") { editor.importPanel(kind: "video", relinkVideo: key) }
+            Button("Replace Footage…") { editor.importPanel(kind: "video", relinkVideo: key, replace: true) }
+        }
+    }
+
+    private func createProxy(_ file: SceneAsset, for key: String) {
+        let root = editor.root, game = editor.game
+        building = key
+        Task {
+            defer { building = nil }
+            do {
+                let asset = try await file.makingVideoProxy(root: root)
+                guard game === editor.game, editor.root == root, editor.game.meridianAssets[key] == file, !editor.playing else {
+                    throw StudioError.message("Movie or document changed while creating the proxy. The link was left unchanged.")
+                }
+                editor.edit("Create preview proxy") { try $0.register(asset, as: key, assetRoot: root) }
+            } catch { editor.report(error) }
+        }
     }
 }
 

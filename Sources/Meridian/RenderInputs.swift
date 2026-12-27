@@ -54,7 +54,17 @@ extension Game {
                 continue
             }
             let file = try SceneAsset.resolve(asset.path, root: assets.fileRoots[key] ?? root)
-            hash.update(try RenderDigest.file(file))
+            if let movie = assets.videos[key] {
+                // Reject offline/changed sources even on a resumed job. Frames
+                // from the old 8-bit image generator need a different key.
+                let original = try movie.file(forPreview: false, key: key)
+                let identity = try VideoStamp.digest(original.url)
+                if let link = asset.videoLink, link.sourceSHA256 != identity {
+                    throw TrackError("Movie '\(key)' changed since it was linked. Restore or relink the original before rendering.")
+                }
+                hash.update("scene-linear-movie-v1")
+                hash.update(identity)
+            } else { hash.update(try RenderDigest.file(file)) }
             for path in try SceneAsset.dependencies(of: file) {
                 hash.update(path)
                 hash.update(try RenderDigest.file(SceneAsset.resolve(path, root: file.deletingLastPathComponent())))
