@@ -20,6 +20,14 @@ When no grade is set (or `enabled` is `false`) and `transform` is left at `filmi
 
 PNG outputs accept the four SDR transforms (`filmic`, `filmicRec709`, `agx`, `agxPunchy`). EXR outputs always store scene-linear values.
 
+## Moving looks between projects
+
+Keep compositor images (`.exr`) and 3D LUTs (`.cube`) at their saved relative paths under the project root, even when the scene is several folders deep. A standalone copy or unpacked game uses the directory containing the scene. Neither input needs a registration in the asset library.
+
+* **Studio Save As** copies the scene and preset looks, shots, edit masters, clips and independent video tracks. It also carries available files for disabled layers, bypassed stacks and disconnected nodes. Missing draft files can stay offline. Missing enabled inputs and different destination files stop the transfer. Identical files can be reused.
+* **Game packages** include enabled inputs for every stored look. Muted branches and disconnected drafts stay out of the resource list.
+* **Studio's render queue** copies the selected shot's active inputs from a temporary project into its private snapshot. Saved projects keep their files in place. Retrying a job checks the selected media against its recorded contents. Frames and caches still go to the job's output and cache paths.
+
 ## Precedence
 
 Grades can be stored on four levels (with `EditClip.grade` and master `Edit.grade` used in edits):

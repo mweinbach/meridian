@@ -326,7 +326,8 @@ public enum RenderContactSheet {
         if FileManager.default.fileExists(atPath: target.path) && !plan.overwrite {
             throw RenderJobError("\(target.path) exists; set overwrite to replace it")
         }
-        let stills = try RenderEdit.stills(player, base: game, renderer: renderer, settings: plan.settings, display: true)
+        let stills = try RenderEdit.stills(player, base: game, renderer: renderer, settings: plan.settings, display: true,
+                                           assetRoot: Compositor.jobAssetRoot(scene: plan.item.scene, base: base))
         let cell = (plan.settings.width, plan.settings.height)
         let columns = Int(Double(stills.count).squareRoot().rounded(.up)), rows = (stills.count + columns - 1) / columns
         let width = columns * cell.0 + (columns + 1) * gap, height = rows * cell.1 + (rows + 1) * gap

@@ -71,13 +71,13 @@ struct RenderQueueStorage: Sendable {
             try data.write(to: folder.appendingPathComponent("scene.json"), options: .atomic)
             try game.writeSculpts(assetRoot: assets)
             if copyAssets {
-                for asset in game.meridianAssets.values where asset.kind != "sculpt" {
-                    try SceneAsset.copy(from: SceneAsset.resolve(asset.path, root: root),
-                                        to: SceneAsset.resolve(asset.path, root: assets))
-                }
+                var transfer = SceneFileTransfer()
+                try transfer.include(game, from: root, to: assets, for: .render(entry.plan))
+                try transfer.copy()
             }
-            return Snapshot(assetRoot: copyAssets ? assets : root,
-                            assetKey: try game.renderAssetKey(entry.plan, base: entry.base),
+            let assetRoot = copyAssets ? assets : root
+            return Snapshot(assetRoot: assetRoot,
+                            assetKey: try game.renderAssetKey(entry.plan, root: assetRoot),
                             sceneKey: RenderDigest.of(data))
         } catch {
             try? FileManager.default.removeItem(at: folder)
@@ -90,13 +90,13 @@ struct RenderQueueStorage: Sendable {
         if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
     }
 
-    @concurrent func restore(_ snapshot: Snapshot, id: UUID, plan: RenderJobPlan, base: URL) async throws -> sending Game {
+    @concurrent func restore(_ snapshot: Snapshot, id: UUID, plan: RenderJobPlan) async throws -> sending Game {
         let folder = folder(id)
         let data = try Data(contentsOf: folder.appendingPathComponent("scene.json"))
         guard RenderDigest.of(data) == snapshot.sceneKey else { throw RenderJobError("The queued scene is damaged.") }
         let scene = Game(terrain: false)
         try scene.restoreRenderSnapshot(data, root: snapshot.assetRoot, overlay: folder.appendingPathComponent("Assets"))
-        guard try scene.renderAssetKey(plan, base: base) == snapshot.assetKey else {
+        guard try scene.renderAssetKey(plan, root: snapshot.assetRoot) == snapshot.assetKey else {
             throw RenderJobError("Assets changed after queueing. Restore the original files or queue a new shot.")
         }
         return scene

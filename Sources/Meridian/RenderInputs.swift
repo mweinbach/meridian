@@ -44,7 +44,11 @@ extension Game {
     /// Scene JSON names files by relative path. Bind the render to their
     /// content, including glTF sidecars, in-memory edits and compositor inputs.
     package func renderAssetKey(_ plan: RenderJobPlan, base: URL) throws -> String {
-        let root = Compositor.jobAssetRoot(scene: plan.item.scene, base: base)
+        try renderAssetKey(plan, root: Compositor.jobAssetRoot(scene: plan.item.scene, base: base))
+    }
+
+    /// The queue knows the document or private snapshot directory directly.
+    package func renderAssetKey(_ plan: RenderJobPlan, root: URL) throws -> String {
         var hash = SHA256Digest()
         for (key, asset) in meridianAssets.sorted(by: { $0.key < $1.key }) {
             try Task.checkCancellation()
@@ -90,39 +94,7 @@ extension Game {
         }
         hash.update(values: [live.a, live.b])
 
-        var grades = [CompositeStack?]()
-        if RenderEdit.handles(plan) {
-            let edit = try RenderEdit.edit(for: plan, in: self)
-            grades.append(Compositor.activeEditGrade(item: plan.item.grade, edit: edit.grade))
-            for clip in edit.pictureClips {
-                let sequence = cutscenes[clip.sequence]
-                let shot = clip.shot.flatMap { sequence?.shot(named: $0) }
-                let env = clip.video == nil ? (shot?.base(environment, presets: environmentPresets) ?? environment) : nil
-                grades.append(Compositor.activeClipGrade(item: plan.item.grade, clip: clip.grade,
-                                                         shot: shot?.grade, environment: env?.grade))
-                if clip.shot == nil, clip.grade == nil, plan.item.grade == nil {
-                    for take in sequence?.shots ?? [] {
-                        grades.append(take.base(environment, presets: environmentPresets)?.grade)
-                    }
-                }
-            }
-        } else {
-            let shot = plan.item.sequence.flatMap { cutscenes[$0] }.flatMap { cut in
-                plan.item.shot.flatMap { cut.shot(named: $0) }
-            }
-            let env = shot?.base(environment, presets: environmentPresets) ?? currentEnvironment
-            grades.append(plan.grade(for: shot, environment: env))
-        }
-        var paths = Set<String>()
-        for case let grade? in grades where grade.isEnabled {
-            paths.formUnion(grade.lutPaths())
-            if let graph = grade.graph {
-                for node in graph.activeNodes where node.kind == .image {
-                    if let path = node.path { paths.insert(path) }
-                }
-            }
-        }
-        for path in paths.sorted() {
+        for path in try compositePaths(for: plan).sorted() {
             hash.update(path)
             let url = try SceneAsset.resolve(path, root: root)
             hash.update(try RenderDigest.file(url))

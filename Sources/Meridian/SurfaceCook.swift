@@ -29,6 +29,11 @@ struct SurfaceCook {
             default: break
             }
         }
+        // An EXR may double as a texture or panorama. The compositor needs
+        // the original channels at the authored resolution.
+        for path in game.compositePaths() where path.lowercased().hasSuffix(".exr") {
+            files[try SceneAsset.resolve(path, root: stage)] = .preserve
+        }
         for file in models { try cookModel(file) }
         for (file, sky) in skies where files[file] == nil {
             if let data = panorama(sky) { try data.write(to: file, options: .atomic) }
