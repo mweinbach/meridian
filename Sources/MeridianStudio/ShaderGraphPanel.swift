@@ -30,7 +30,8 @@ private struct ShaderLayout {
         }
         let end = 22 + CGFloat((columns.values.max() ?? -1) + 1) * 266
         origins[Self.surface] = CGPoint(x: end, y: 22)
-        size = CGSize(width: end + Self.width + 22, height: 32 + CGFloat(rows.values.max() ?? 1) * 166)
+        let surfaceHeight = 130 + 28 * CGFloat(ShaderGraph.surface.count)
+        size = CGSize(width: end + Self.width + 22, height: max(surfaceHeight, 32 + CGFloat(rows.values.max() ?? 1) * 166))
     }
 }
 
@@ -52,8 +53,9 @@ struct ShaderGraphPanel: View {
         return panel
     }
 
-    private var images: [String] {
-        editor.game.meridianAssets.filter { $0.value.kind == "texture" }.keys.sorted()
+    private func images(_ kind: ShaderGraph.Kind) -> [String] {
+        let asset = kind == .normalImage ? "normal" : "texture"
+        return editor.game.meridianAssets.filter { $0.value.kind == asset }.keys.sorted()
     }
 
     var body: some View {
@@ -77,13 +79,14 @@ struct ShaderGraphPanel: View {
                     Menu("Add node") {
                         ForEach(ShaderGraph.Kind.allCases, id: \.rawValue) { kind in
                             Button(kind.rawValue) {
-                                edit { $0.add(kind, texture: kind == .image ? images.first : nil) }
-                            }.disabled(kind == .image && images.isEmpty)
+                                edit { $0.add(kind, texture: kind.defaults["texture"] == nil ? nil : images(kind).first) }
+                            }.disabled(kind.defaults["texture"] != nil && images(kind).isEmpty)
                         }
                     }.frame(width: 130).disabled(draft.nodes.count >= ShaderGraph.maxNodes)
-                    if images.isEmpty {
-                        Button("Import texture…") { editor.importPanel(kind: "texture", assign: false) }
-                    }
+                    Menu("Import") {
+                        Button("Color…") { editor.importPanel(kind: "texture", assign: false) }
+                        Button("Normal…") { editor.importPanel(kind: "normal", assign: false) }
+                    }.fixedSize()
                     if draft.nodes.isEmpty {
                         Button("Checker example") { edit { $0 = .example } }
                     } else {
@@ -92,6 +95,17 @@ struct ShaderGraphPanel: View {
                     Spacer()
                     if linkStart != nil {
                         Button("Cancel link") { linkStart = nil }.keyboardShortcut(.cancelAction)
+                    }
+                }
+                if let graph = look.shaderGraph {
+                    HStack {
+                        Text(graph.delivery).foregroundStyle(.secondary)
+                            .help(graph.diagnostics(alphaCutoff: look.alphaCutoff ?? 0).joined(separator: "\n"))
+                        Spacer()
+                        Picker("UV bake", selection: Binding(get: { draft.bakeSize },
+                            set: { size in edit { $0.bakeSize = size } })) {
+                            ForEach(ShaderGraph.resolutions, id: \.self) { size in Text("\(size)²").tag(size) }
+                        }.fixedSize()
                     }
                 }
                 board(draft, graph: look.shaderGraph)
@@ -139,7 +153,7 @@ struct ShaderGraphPanel: View {
     }
 
     private func tone(_ type: ShaderGraph.Socket) -> Color {
-        switch type { case .uv: .cyan; case .scalar: .orange; case .color: .mint }
+        switch type { case .uv: .cyan; case .scalar: .orange; case .color: .mint; case .normal: .purple }
     }
 
     private func source(_ g: ShaderWiring, _ id: String, _ port: String) -> String? {
@@ -251,7 +265,7 @@ struct ShaderGraphPanel: View {
             }.frame(height: 30)
         } else if case .text(let current) = value {
             Picker("Image", selection: Binding(get: { current }, set: { update(.text($0)) })) {
-                ForEach(images, id: \.self) { key in Text(key).tag(key) }
+                ForEach(images(kind), id: \.self) { key in Text(key).tag(key) }
             }.frame(height: 30)
         }
     }

@@ -6,10 +6,12 @@ import Meridian
 struct ShaderWiring {
     var nodes: [String: TextureNode]
     var outputs: [String: String]
+    var bakeSize: Int
 
     init(_ graph: ShaderGraph?) {
         nodes = graph?.nodes ?? [:]
         outputs = graph?.outputs ?? [:]
+        bakeSize = graph?.bakeSize ?? 256
     }
 
     static let example: Self = {
@@ -57,7 +59,7 @@ extension Editor {
         change(&next)
         do {
             let graph = next.nodes.isEmpty && next.outputs.isEmpty ? nil
-                : try ShaderGraph(nodes: next.nodes, outputs: next.outputs)
+                : try ShaderGraph(nodes: next.nodes, outputs: next.outputs, bakeSize: next.bakeSize)
             guard graph != look.shaderGraph else { return nil }
             look.shaderGraph = graph
             edit("Edit \(name) shader", coalesce: field.map { "graph:\(name):\($0)" }) {

@@ -128,7 +128,10 @@ public final class GLRenderer {
             bind(m.normalMap, unit: 1)
             bind(m.orm, unit: 2)
         }
-        if program === surface || program === strands { bindGraph(m) }
+        if program === surface || program === strands {
+            bind(m.emissionMap, unit: 4)
+            bindGraph(m)
+        }
         let id = Geometry.Key(mesh: ObjectIdentifier(draw.mesh), strand: strandOptics != nil)
         if geometry[id] == nil {
             let key = ObjectIdentifier(draw.mesh.topology)

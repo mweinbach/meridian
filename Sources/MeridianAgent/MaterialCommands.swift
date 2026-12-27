@@ -4,7 +4,7 @@ import Meridian
 extension Catalog {
     static let materialCommands: [String: Operation] = [
         "material": Operation("Manage the scene's named surface materials. Bind with put.visualMaterial; an entity's inline color tints, emission adds (its map and strength override), nonzero metallic, roughness other than 0.7 and any map, shading, alphaCutoff, uv or physicalMaterial override the material.", required: ["action"], [
-            "action": "list | get | set | rename | remove | assign | users | extract",
+            "action": "list | get | set | rename | remove | assign | users | extract | shaderInfo (backend diagnostics)",
             "name": "material key; built-in presets: \(VisualMaterial.presets.keys.sorted().joined(separator: ", "))",
             "base": "set: copy a material or preset before applying fields",
             "color": "base color linear RGB", "emission": "emitted radiance linear RGB",
@@ -12,7 +12,7 @@ extension Catalog {
             "emissionStrength": "multiplier on emitted radiance, 0...65504, or null for 1",
             "metallic": "0...1", "roughness": "0...1",
             "shaderInputs": "set: patch {nodeID:{input:value,...},...} on the stored live graph without resending it. Use null on an input to disconnect or reset it.",
-            "shaderGraph": "live {nodes:{id:{kind,...inputs}},outputs:{color,roughness,metallic}} or null to clear. Link by node ID. Kinds: \(ShaderGraph.Kind.allCases.map(\.rawValue).joined(separator: ", ")). See Docs/ShaderGraphs.md",
+            "shaderGraph": "{nodes:{id:{kind,...inputs}},outputs:{\(ShaderGraph.surface.map { $0.name + " " + $0.type.rawValue }.joined(separator: ", "))},bakeSize?} or null. Link by node ID. Up to \(ShaderGraph.maxNodes) nodes and \(ShaderGraph.maxImages) images. Layer outputs and large networks use UV maps. Keep facing on color, roughness or metallic within \(ShaderGraph.liveNodes) nodes and \(ShaderGraph.maxTextures) textures. Kinds: \(ShaderGraph.Kind.allCases.map(\.rawValue).joined(separator: ", ")). See Docs/ShaderGraphs.md",
             "texture": "sRGB color texture key or null", "normalMap": "normal key or null", "orm": "ORM key or null",
             "height": "height texture key or null; exported as USD displacement",
             "shading": "standard | foliage | skin | hair | fabric | eye | glass or null",
@@ -59,7 +59,7 @@ extension AgentSession {
         let allowed: Set<String>
         switch action {
         case "list": allowed = []
-        case "get", "users", "remove": allowed = ["name"]
+        case "get", "users", "remove", "shaderInfo": allowed = ["name"]
         case "set": allowed = ["name", "base", "color", "emission", "metallic", "roughness", "texture", "normalMap", "orm",
                                "height", "shading", "alphaCutoff", "uv", "physicalMaterial", "emissionMap", "emissionStrength",
                                "specular", "specularTint", "ior", "clearcoat", "clearcoatRoughness",
@@ -114,9 +114,12 @@ extension AgentSession {
             let names = Set(game.entities.values.compactMap(\.visualMaterial))
             return MaterialListing(materials: game.visualMaterials, presets: VisualMaterial.presets.keys.sorted(),
                                    users: Dictionary(uniqueKeysWithValues: names.map { ($0, game.visualMaterialUsers($0)) }))
-        case "get":
+        case "get", "shaderInfo":
             let name = try a.string("name")
             guard let value = game.visualMaterial(named: name) else { throw Fault("Unknown material \(name)", code: "notFound") }
+            if action == "shaderInfo" {
+                return value.shaderGraph?.diagnostics(alphaCutoff: value.alphaCutoff ?? 0) ?? ["No shader graph"]
+            }
             return value
         case "users": return game.visualMaterialUsers(try a.string("name"))
         case "remove":
@@ -199,8 +202,8 @@ private func applyShaderEdit(_ a: Arguments, to m: inout VisualMaterial) throws 
         if let value = a.fields["shaderGraph"] {
             guard a.fields["shaderInputs"] == nil else { throw Fault("Supply shaderGraph or shaderInputs per edit") }
             if value == .null { m.shaderGraph = nil; return }
-            guard case .object(let fields) = value, Set(fields.keys) == ["nodes", "outputs"] else {
-                throw Fault("shaderGraph needs exactly nodes and outputs")
+            guard case .object(let fields) = value, Set(fields.keys).subtracting(["bakeSize"]) == ["nodes", "outputs"] else {
+                throw Fault("shaderGraph needs nodes, outputs and optional bakeSize")
             }
             m.shaderGraph = try decoder.decode(ShaderGraph.self, from: encoder.encode(value))
         } else if let delta = a.fields["shaderInputs"] {
@@ -219,7 +222,7 @@ private func applyShaderEdit(_ a: Arguments, to m: inout VisualMaterial) throws 
                 }
                 nodes[id] = node
             }
-            m.shaderGraph = try ShaderGraph(nodes: nodes, outputs: graph.outputs)
+            m.shaderGraph = try ShaderGraph(nodes: nodes, outputs: graph.outputs, bakeSize: graph.bakeSize)
         }
     } catch let error as TextureGraphError { throw Fault(error.message) }
     catch is DecodingError { throw Fault("Invalid shader data. Link nodes by ID and use literal parameters.") }
@@ -251,12 +254,13 @@ extension MCPServer {
             return ["type": .array([.string("object"), .string("null")]),
                     "properties": .object(["nodes": .object(["type": .string("object"),
                         "maxProperties": .integer(ShaderGraph.maxNodes), "additionalProperties": node]),
+                        "bakeSize": .object(["type": .string("integer"), "enum": .array(ShaderGraph.resolutions.map { .integer($0) })]),
                         "outputs": .object(["type": .string("object"),
                             "properties": .object(sockets),
                             "additionalProperties": .bool(false)])]),
                     "required": .array([.string("nodes"), .string("outputs")]), "additionalProperties": .bool(false)]
         case "action":
-            return ["type": .string("string"), "enum": .array(["list", "get", "set", "rename", "remove", "assign", "users", "extract"].map(JSON.string))]
+            return ["type": .string("string"), "enum": .array(["list", "get", "set", "rename", "remove", "assign", "users", "extract", "shaderInfo"].map(JSON.string))]
         case "color", "emission":
             return ["type": .string("array"), "items": .object(["type": .string("number"), "minimum": .integer(0)]),
                     "minItems": .integer(3), "maxItems": .integer(3)]

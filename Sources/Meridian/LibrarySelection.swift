@@ -210,12 +210,12 @@ struct LibrarySelection {
             result.opacityMap = try material.opacityMap.map(file)
             if let graph = material.shaderGraph, !graph.textureKeys.isEmpty {
                 var nodes = graph.nodes
-                for (id, node) in graph.nodes where node.kind == "image" {
+                for (id, node) in graph.nodes where node.kind == "image" || node.kind == "normalImage" {
                     if case .text(let texture) = node.inputs["texture"] {
                         nodes[id]?.inputs["texture"] = .text(try file(texture))
                     }
                 }
-                result.shaderGraph = try ShaderGraph(nodes: nodes, outputs: graph.outputs)
+                result.shaderGraph = try ShaderGraph(nodes: nodes, outputs: graph.outputs, bakeSize: graph.bakeSize)
             }
             return result
         }

@@ -84,6 +84,7 @@ struct USDStageWriter {
             if track.parts.isEmpty || track.deforms || restyled {
                 // A camera entity or hidden standalone area light is never drawn; its placeholder mesh would enclose the lens or block the emitter.
                 var draws = (source.camera != nil || (source.areaLight != nil && source.hidden == true)) ? [] : game.draws(for: world, eye: world.position)
+                draws = draws.map { $0.portableDraw() }
                 if track.parts.isEmpty && options.polygons {
                     track.polygon = try USDPolygonMesh(source, draws: draws, world: matrix, game: game, cage: options.subdivision)
                 }

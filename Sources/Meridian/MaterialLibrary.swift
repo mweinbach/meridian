@@ -94,7 +94,7 @@ extension Game {
                 var outputs = graph.outputs
                 if entity.overridesRoughness { outputs["roughness"] = nil }
                 if entity.overridesMetallic { outputs["metallic"] = nil }
-                material.shaderGraph = try ShaderGraph(nodes: graph.nodes, outputs: outputs)
+                material.shaderGraph = try ShaderGraph(nodes: graph.nodes, outputs: outputs, bakeSize: graph.bakeSize)
             }
         }
         try setVisualMaterial(material, named: key)

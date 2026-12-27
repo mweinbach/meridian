@@ -5,6 +5,34 @@ import XCTest
 @testable import MeridianStudio
 
 final class MaterialLibraryEditorTests: XCTestCase {
+    @MainActor func testShaderLayerAtomicUndoAndBakeResolution() throws {
+        let editor = try stage()
+        let name = try XCTUnwrap(editor.createMaterial())
+        editor.editShader(name) { draft in
+            draft.add(.noise)
+            draft.add(.normalMap)
+            draft.link("noise", to: nil, port: "bump")
+            draft.link("normalMap", to: nil, port: "normal")
+            draft.bakeSize = 128
+        }
+        let graph = try XCTUnwrap(editor.game.visualMaterials[name]?.shaderGraph)
+        XCTAssertEqual(graph.bakeSize, 128)
+        XCTAssertEqual(graph.outputs["normal"], "normalMap")
+        let count = editor.history.undo.count
+        editor.editShader(name) { $0.link("noise", to: nil, port: "normal") }
+        XCTAssertEqual(editor.history.undo.count, count)
+        XCTAssertEqual(editor.game.visualMaterials[name]?.shaderGraph, graph)
+        editor.editShader(name) {
+            $0.remove("noise")
+            $0.bakeSize = 512
+        }
+        XCTAssertNil(editor.game.visualMaterials[name]?.shaderGraph?.outputs["bump"])
+        editor.undo()
+        XCTAssertEqual(editor.game.visualMaterials[name]?.shaderGraph, graph)
+        editor.redo()
+        XCTAssertEqual(editor.game.visualMaterials[name]?.shaderGraph?.bakeSize, 512)
+    }
+
     @MainActor func testShaderGraphLiveRewireDeleteUndoRedoAndReload() throws {
         let editor = try stage()
         let key = try XCTUnwrap(editor.createMaterial())
