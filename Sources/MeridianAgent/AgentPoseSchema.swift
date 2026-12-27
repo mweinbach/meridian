@@ -25,6 +25,22 @@ extension MCPServer {
         let curve = filmSchema(Catalog.curve, name: "curve")
         let boolean: [String: JSON] = ["type": .string("boolean")]
         switch (operation, name) {
+        case ("faceMap", "bindings"): return list("faceBinding", max: 256)
+        case ("faceTake", "take"): return object("faceTake")
+        case ("faceTake", "cues"): return list("faceCue", max: 36_000)
+        case ("faceTake", "samples"): return list("faceSample", max: 216_001)
+        case ("faceTake", "offset"): return number(-216000, 216000, integer: true)
+        case ("faceTake", "blend"): return number(0, 30, integer: true)
+        case ("faceTake", "smoothing"): return number(0, 12, integer: true)
+        case ("faceTake", "strength"): return number(0, 2)
+        case ("faceTake", "preview"): return boolean
+        case ("faceTake", "envelope"), (_, "control"), ("faceBinding", "shape"): return ["type": .string("string")]
+        case ("faceBinding", "target"): return number(0, 255, integer: true)
+        case ("faceBinding", "gain"): return number(-10, 10)
+        case ("faceBinding", "axis"): return choices(FaceBinding.Axis.allCases.map(\.rawValue))
+        case ("faceCue", "start"), ("faceCue", "end"), ("faceSample", "time"): return number(0, PoseClip.maximumTicks / 60)
+        case ("faceCue", "strength"): return number(0, 1)
+        case ("faceSample", "weights"): return ["type": .string("object"), "additionalProperties": .object(number(-1, 1))]
         case ("poseClip", "clip"): return object("poseClip", nullable: true)
         case ("poseStack", "stack"): return object("poseStack", nullable: true)
         case (_, "tolerance"): return object("poseTolerance")

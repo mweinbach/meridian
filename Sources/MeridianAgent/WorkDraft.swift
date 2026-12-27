@@ -76,7 +76,7 @@ extension AgentSession {
             "inspectMesh", "repairMesh", "decimateMesh", "unwrapMesh", "booleanMesh", "retopologizeMesh", "retopologyTarget", "retopologyInfo", "remeshMesh", "transferAttributes",
             "paintSurface", "paintStrokes", "paintInfo", "flattenPaint",
             "generateForm", "formNodes", "sweepMesh", "scatter", "generateGrowth", "curveEdit", "importSVG", "fontInfo",
-            "poseClip", "poseStack", "jointKey", "capturePose", "convertClip", "bakePose", "mirrorClip", "editClip",
+            "poseClip", "poseStack", "jointKey", "capturePose", "convertClip", "bakePose", "mirrorClip", "editClip", "faceMap", "faceTake",
             "removePoseBake", "setConstraintInverse", "switchSpace", "setDriver", "removeDriver",
             "setCollection", "removeCollection",
             "shapeRename", "shapeRemove", "shapeDependencies", "shapeModifiers", "geometryEdit", "geometryInfo",

@@ -103,6 +103,19 @@ extension Catalog {
         "entity": "actor entity ID", "sequence": "cutscene whose clock to use; default the world clock"
     ]
     static let poseCommands: [String: Operation] = [
+        "faceMap": Operation("Inspect a character's face targets or replace its reusable control bindings.",
+                             required: ["entity"], [
+            "entity": "skinned actor ID", "bindings": "array of faceBinding, [] clears, omit to inspect"
+        ]),
+        "faceTake": Operation("Bake timed face cues and capture samples into editable curves of an existing poseClip.",
+                              required: ["entity", "clip"], [
+            "entity": "actor with a faceMap", "clip": "authored clip on the actor's model",
+            "take": "inline faceTake document", "path": "or a project-relative .json faceTake file",
+            "envelope": "or a dialogue audio key for a jawOpen level preview (no phoneme recognition)",
+            "offset": "override offset in signed 60 Hz ticks", "strength": "override take gain, 0...2",
+            "blend": "override crossfade half-width, 0...30 ticks", "smoothing": "override smoothing radius, 0...12 ticks",
+            "preview": "true returns the proposed editable clip and diagnostics without storing it"
+        ]),
         "poseClip": Operation("Get, set or remove (clip: null) an authored clip. It plays anywhere a model clip name does.",
                               required: ["name"], ["name": "clip name, unique among the model's clips", "clip": "poseClip or null"]),
         "poseStack": Operation("Get, set or clear (stack: null) an actor's layers, joint keys and constraints.",
@@ -158,6 +171,7 @@ extension Catalog {
 
     /// Nested object schemas, for MCP and for checking unknown fields.
     static let poseSchemas: [String: Operation] = [
+        "faceBinding": faceBinding, "faceTake": faceDocument, "faceCue": faceCue, "faceSample": faceSample,
         "poseClip": poseClip, "jointCurves": jointCurves, "morphCurve": morphCurve, "rootMotion": rootMotion,
         "poseStack": poseStack, "poseBake": poseBake, "poseLayer": poseLayer, "poseMask": poseMask, "jointTrack": jointTrack,
         "poseConstraint": poseConstraint, "constraintTransform": constraintTransform, "poseTarget": poseTarget,
@@ -174,6 +188,8 @@ extension Catalog {
                     for (i, entry) in try args.array(name).enumerated() { try checkPose(entry, child, at: "\(nested)[\(i)]") }
                 }
                 switch (schema, name) {
+                case ("faceTake", "cues"): try each("faceCue")
+                case ("faceTake", "samples"): try each("faceSample")
                 case ("poseClip", "joints"): try each("jointCurves")
                 case ("poseClip", "morphs"): try each("morphCurve")
                 case ("poseClip", "rootMotion"): try checkPose(item, "rootMotion", at: nested)
