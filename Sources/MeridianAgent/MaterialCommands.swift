@@ -279,7 +279,9 @@ extension MCPServer {
                     "enum": .array(ShadingModel.allCases.map { JSON.string($0.rawValue) } + [.null])]
         case "entities": return ["type": .string("array"), "items": .object(["type": .string("string")])]
         case "keepOverrides", "deforming", "camera", "lights": return ["type": .string("boolean")]
-        case "ticks" where operation == "exportAlembic": return number(0, 216000, integer: true)
+        case "mode" where operation == "exportFBX":
+            return ["type": .string("string"), "enum": .array([.string("snapshot"), .string("animated")])]
+        case "ticks" where operation == "exportAlembic" || operation == "exportFBX": return number(0, 216000, integer: true)
         case "ticks": return number(0, Double(USDExportOptions.maximumTicks), integer: true)
         case "stride": return number(1, 600, integer: true)
         case "aspect": return number(0.1, 10)

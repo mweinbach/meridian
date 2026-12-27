@@ -20,6 +20,15 @@ public struct Model: Sendable {
     public let parts: [Part]
     let control: ControlPose?
     let scene: GLTFScene?
+    // Static parts are baked into model space. Keep just the source node
+    // frames and part ranges for hierarchy export, not a second vertex set.
+    var staticNodes: [StaticNode] = []
+    struct StaticNode: Sendable {
+        let id, parent: Int
+        let name: String?
+        let local: GLTFPose
+        let parts: Range<Int>
+    }
     package var hasAnimationData: Bool { scene != nil || alembic != nil }
     var alembic: AlembicCache?
     public var animations: [String] { scene?.clips.map(\.name) ?? ((alembic?.duration ?? 0) > 0 ? [AlembicCache.clip] : []) }
@@ -33,6 +42,7 @@ public struct Model: Sendable {
     }
 
     init(editing source: Model, changes: [Int: ModelPartChange]) throws {
+        staticNodes = source.staticNodes
         var edited = source.parts, updated = source.scene
         for index in changes.keys.sorted() {
             let part = source.parts[index], change = changes[index]!
@@ -71,6 +81,7 @@ public struct Model: Sendable {
         parts = isStatic ? Self.preparingDetail(baked) : baked
         control = isStatic ? nil : ControlPose(baked, refinements: loaded.refinements)
         scene = isStatic ? nil : loaded
+        if isStatic { staticNodes = loaded.staticNodes }
     }
 
     /// Sample a looping clip in seconds. Unknown clips and non-finite sample
@@ -369,6 +380,22 @@ extension GLTFScene {
             offset -= instances[index].primitives.count
         }
         throw ModelingError("Invalid model part \(part)")
+    }
+
+    /// Active nodes in parent-first order, including non-joint helpers.
+    var exportNodes: [(node: Int, parent: Int)] { order.map { ($0, parent[$0]) } }
+
+    fileprivate var staticNodes: [Model.StaticNode] {
+        var ranges: [Int: Range<Int>] = [:], start = 0
+        for instance in instances {
+            let end = start + instance.primitives.count
+            ranges[instance.node] = start..<end
+            start = end
+        }
+        return order.map { node in
+            Model.StaticNode(id: node, parent: parent[node], name: nodeNames[node],
+                             local: poses[node], parts: ranges[node] ?? (0..<0))
+        }
     }
 
     /// Each baked part's node, skin and primitive, in bake order, for exporters.

@@ -7,7 +7,8 @@ import UniformTypeIdentifiers
 extension InterchangeMenu {
     func installGeometryInterchange(in menu: NSMenu) {
         for (title, action) in [("Import FBX…", #selector(openFBX)), ("Import Alembic…", #selector(openCache)),
-                                ("Export FBX Snapshot…", #selector(saveFBX)), ("Export Alembic…", #selector(saveCache))] {
+                                ("Export FBX Snapshot…", #selector(saveFBX)), ("Export Animated FBX…", #selector(saveRig)),
+                                ("Export Alembic…", #selector(saveCache))] {
             menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
         }
     }
@@ -15,6 +16,7 @@ extension InterchangeMenu {
     @objc private func openFBX() { editor?.geometryImportPanel("fbx") }
     @objc private func openCache() { editor?.geometryImportPanel("abc") }
     @objc private func saveFBX() { editor?.geometryExportPanel("fbx") }
+    @objc private func saveRig() { editor?.geometryExportPanel("fbx", rigged: true) }
     @objc private func saveCache() { editor?.geometryExportPanel("abc") }
 }
 
@@ -23,6 +25,7 @@ extension InterchangeMenu {
     @Published var take = ""
     @Published var selected = false
     @Published var animated = false
+    var rigged = false
     @Published var sequence = ""
     @Published var ticks = 120
     @Published var stride = 2
@@ -38,8 +41,11 @@ private struct GeometryForm: View {
         Form {
             if let sequences {
                 if let selected { Toggle("Only \(selected) and its children", isOn: $choices.selected) }
-                if format == "abc" {
-                    Toggle("Bake animation", isOn: $choices.animated)
+                if format == "abc" || choices.rigged {
+                    Toggle(choices.rigged ? "Bake scene performance" : "Bake animation", isOn: $choices.animated)
+                    if choices.rigged {
+                        TextField("Model take (blank for all)", text: $choices.take).disabled(choices.animated)
+                    }
                     Group {
                         Picker("Simulate", selection: $choices.sequence) {
                             Text("From current state").tag("")
@@ -49,7 +55,9 @@ private struct GeometryForm: View {
                             .disabled(!choices.sequence.isEmpty)
                         Stepper("Sample every \(choices.stride) ticks", value: $choices.stride, in: 1...600)
                     }.disabled(!choices.animated)
-                    Text("Visible fixed-topology polygon meshes, in world space. No materials.").foregroundStyle(.secondary)
+                    Text(choices.rigged ? "Hierarchy, linear skin, morph targets and base color. Bake a scene range to include staging and constraints." :
+                         "World-space polygons with animated UVs. Topology changes hold until the next mesh. Materials are omitted.")
+                        .foregroundStyle(.secondary)
                 } else {
                     Text("Current pose with material factors. Joints, motion and maps are omitted.").foregroundStyle(.secondary)
                 }
@@ -110,14 +118,16 @@ extension Editor {
         }
     }
 
-    func geometryExportPanel(_ format: String) {
+    func geometryExportPanel(_ format: String, rigged: Bool = false) {
         guard !playing, materialStudio.transfer == nil else { return }
         focusViewport()
         finishGesture()
         let panel = NSSavePanel(), choices = GeometryChoices()
         let selected = selectedIDs.count == 1 ? selectedIDs.first : nil
         choices.selected = selected != nil
-        panel.title = format == "fbx" ? "Export FBX Snapshot" : "Export Alembic"
+        choices.rigged = rigged
+        if rigged { choices.stride = 1 }
+        panel.title = rigged ? "Export Animated FBX" : (format == "fbx" ? "Export FBX Snapshot" : "Export Alembic")
         panel.allowedContentTypes = [UTType(filenameExtension: format) ?? .data]
         panel.allowsOtherFileTypes = false
         panel.nameFieldStringValue = (selected ?? sceneName) + "." + format
@@ -128,14 +138,16 @@ extension Editor {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let game = self.game, studio = materialStudio
         let sequence = choices.animated && !choices.sequence.isEmpty ? choices.sequence : nil
-        let ticks: Int? = sequence == nil ? (choices.animated ? choices.ticks : 0) : nil
+        let ticks: Int? = sequence == nil && choices.animated ? choices.ticks : nil
+        let take = rigged && !choices.animated && !choices.take.isEmpty ? choices.take : nil
         studio.transfer = "Exporting \(url.lastPathComponent)"
         studio.transferTask = Task { [weak self] in
             defer { studio.transfer = nil; studio.transferTask = nil }
             do {
-                let count = try await writeGeometry(game.fork(), url: url, format: format, root: choices.selected ? selected : nil,
-                                                    ticks: ticks, stride: choices.stride, sequence: sequence)
-                self?.message = "Exported \(url.lastPathComponent) · \(count) sample\(count == 1 ? "" : "s")."
+                let (count, notes) = try await writeGeometry(game.fork(), url: url, format: format, root: choices.selected ? selected : nil,
+                                                             ticks: ticks, stride: choices.stride, sequence: sequence, rigged: rigged, take: take)
+                self?.message = (["Exported \(url.lastPathComponent) · \(count) sample\(count == 1 ? "" : "s")."] + notes)
+                    .joined(separator: "\n")
             } catch { if !Task.isCancelled { self?.report(error) } }
         }
     }
@@ -154,18 +166,26 @@ extension Editor {
 }
 
 @concurrent private func writeGeometry(_ copy: sending Game, url: URL, format: String, root: String?,
-                                       ticks: Int?, stride: Int, sequence: String?) async throws -> Int {
+                                       ticks: Int?, stride: Int, sequence: String?, rigged: Bool, take: String?) async throws -> (Int, [String]) {
     let data: Data, count: Int
+    let notes: [String]
     if format == "abc" {
         let cache = try copy.exportAlembic(root: root, ticks: ticks, stride: stride, sequence: sequence)
         data = cache.data
         count = cache.samples
+        notes = cache.warnings
+    } else if rigged {
+        let export = try copy.exportAnimatedFBX(root: root, ticks: ticks, stride: stride, sequence: sequence, clip: take)
+        data = export.data
+        count = export.samples
+        notes = (export.takes.isEmpty ? [] : ["Takes · " + export.takes.joined(separator: ", ")]) + export.warnings
     } else {
         data = try copy.exportFBX(root: root)
         count = 1
+        notes = ["Snapshot bakes the current pose. Joints, clips and texture maps are omitted."]
     }
     try Task.checkCancellation()
     try data.write(to: url, options: .atomic)
-    return count
+    return (count, notes)
 }
 #endif

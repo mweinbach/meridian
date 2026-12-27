@@ -53,6 +53,62 @@ private final class FBXModel {
     private var materials: [Row] = [], images: [Row] = [], skins: [Row] = []
     private var materialIDs: [UInt32: Int] = [:]
     private var remainingCorners = 8_388_608
+    private var remainingDeltas = 8_388_608
+    private var remainingWeights = 8_388_608
+    private var remainingInfluences = 8_388_608
+    private var morphs: [(node: UInt32, channels: [Blend])] = []
+
+    /// One glTF target for each FBX in-between. glTF only needs a single
+    /// weights sampler per mesh, even when several channels drive it.
+    private struct Blend {
+        let channel: UnsafeMutablePointer<ufbx_blend_channel>
+        let keys: [ufbx_blend_keyframe]
+
+        func weights(at value: Double) -> [Float] {
+            if keys.count == 1 { return [Float(value / keys[0].target_weight)] }
+            var result = [Float](repeating: 0, count: keys.count)
+            let side = keys.indices.filter { value > 0 ? keys[$0].target_weight > 0 : keys[$0].target_weight < 0 }
+            var previous: Int?, next: Int?
+            for i in value > 0 ? side : Array(side.reversed()) {
+                previous = next
+                next = i
+                if abs(keys[i].target_weight) > abs(value) { break }
+            }
+            if let next {
+                let low = previous.map { keys[$0].target_weight } ?? 0
+                let t = Float((value - low) / (keys[next].target_weight - low))
+                result[next] = t
+                if let previous { result[previous] = 1 - t }
+            }
+            return result
+        }
+    }
+
+    private func blends(_ mesh: ufbx_mesh) throws -> [Blend] {
+        var result: [Blend] = []
+        guard mesh.num_triangles > 0, mesh.num_triangles <= remainingCorners / 3 else {
+            throw ModelingError("FBX needs a mesh within the 8M corner budget")
+        }
+        for i in 0..<mesh.blend_deformers.count {
+            let channels = mesh.blend_deformers.data[i]!.pointee.channels
+            for j in 0..<channels.count {
+                let ptr = channels.data[j]!, keys = ptr.pointee.keyframes
+                guard keys.count > 0 else { warnings.insert("Empty FBX blend channels were omitted."); continue }
+                guard keys.count <= remainingDeltas / (mesh.num_triangles * 3) else {
+                    throw ModelingError("FBX exceeds 8M morph corner offsets. Split the mesh or remove unused shapes.")
+                }
+                remainingDeltas -= keys.count * mesh.num_triangles * 3
+                let frames = Array(UnsafeBufferPointer(start: keys.data, count: keys.count))
+                guard frames.allSatisfy({ $0.target_weight.isFinite && $0.target_weight != 0 }),
+                      zip(frames, frames.dropFirst()).allSatisfy({ $0.target_weight < $1.target_weight }) else {
+                    throw ModelingError("FBX blend channel \(ptr.pointee.name.text) needs distinct nonzero target weights")
+                }
+                if frames.count > 1 { warnings.insert("Progressive FBX shapes were split into targets and sampled at 60 Hz.") }
+                result.append(Blend(channel: ptr, keys: frames))
+            }
+        }
+        return result
+    }
 
     private func view(_ data: Data) -> Int {
         while bin.count % 4 != 0 { bin.append(0) }
@@ -84,10 +140,13 @@ private final class FBXModel {
             throw ModelingError("FBX exceeds 100000 scene nodes or 256 animation takes")
         }
         guard source.meshes.count > 0 else { throw ModelingError("FBX contains no polygon meshes") }
-        guard source.blend_deformers.count == 0, source.cache_deformers.count == 0 else {
-            throw ModelingError("FBX blend shapes and vertex caches are unsupported. Bake them to Alembic.")
+        guard source.cache_deformers.count == 0 else {
+            throw ModelingError("FBX vertex caches are unsupported. Bake them to Alembic.")
         }
         if source.lights.count + source.cameras.count > 0 { warnings.insert("FBX lights and cameras are omitted.") }
+        if source.constraints.count > 0 {
+            warnings.insert("Imported evaluated FBX tracks. Rig controls and constraint relationships are omitted.")
+        }
         var nodes: [Row] = [], meshes: [Row] = []
         for i in 0..<source.nodes.count {
             try Task.checkCancellation()
@@ -99,9 +158,26 @@ private final class FBXModel {
                 row["children"] = (0..<node.children.count).map { Int(node.children.data[$0]!.pointee.typed_id) }
             }
             if let mesh = node.mesh {
-                let parts = try primitives(mesh, node: node)
+                let blends = try blends(mesh.pointee)
+                let parts = try primitives(mesh, node: node, blends: blends)
                 row["mesh"] = meshes.count
-                meshes.append(["name": node.name.text, "primitives": parts])
+                var geometry: Row = ["name": node.name.text, "primitives": parts]
+                if !blends.isEmpty {
+                    var names: [String] = []
+                    for blend in blends {
+                        let name = blend.channel.pointee.name.text
+                        for key in blend.keys {
+                            guard let geometry = key.shape else { throw ModelingError("FBX shape is missing on \(node.name.text)") }
+                            let target = geometry.pointee.name.text
+                            let label = blend.keys.count == 1 && !name.isEmpty ? name : target
+                            names.append(label.isEmpty ? "Shape \(names.count + 1)" : label)
+                        }
+                    }
+                    geometry["extras"] = ["targetNames": names]
+                    geometry["weights"] = blends.flatMap { $0.keys.map { Float($0.effective_weight) } }
+                    morphs.append((node.typed_id, blends))
+                }
+                meshes.append(geometry)
                 if mesh.pointee.skin_deformers.count > 0 {
                     row["skin"] = try addSkin(mesh.pointee.skin_deformers.data[0]!.pointee)
                 }
@@ -144,7 +220,11 @@ private final class FBXModel {
                     look["baseColorTexture"] = ["index": images.count]
                     images.append(["bufferView": view(data), "mimeType": png ? "image/png" : "image/jpeg"])
                 } else { warnings.insert("Only PNG and JPEG embedded base color maps are supported.") }
-            } else { warnings.insert("External FBX textures are omitted. Embed the base color map in the FBX.") }
+            } else {
+                let file = map.relative_filename.text.replacingOccurrences(of: "\\", with: "/").split(separator: "/").last
+                let reference = file.map { " (\($0.prefix(100)))" } ?? ""
+                warnings.insert("External FBX base color map\(reference) omitted. Embed a PNG or JPEG for a portable model.")
+            }
         }
         if (source?.textures.count ?? 0) > (tint?.texture == nil ? 0 : 1) {
             warnings.insert("Only the embedded base color texture is mapped.")
@@ -173,7 +253,7 @@ private final class FBXModel {
         return skins.count - 1
     }
 
-    private func primitives(_ ptr: UnsafeMutablePointer<ufbx_mesh>, node: ufbx_node) throws -> [Row] {
+    private func primitives(_ ptr: UnsafeMutablePointer<ufbx_mesh>, node: ufbx_node, blends: [Blend]) throws -> [Row] {
         var mesh = ptr.pointee
         guard mesh.num_triangles > 0, mesh.num_triangles <= remainingCorners / 3,
               mesh.vertex_position.exists, mesh.vertex_normal.exists else {
@@ -182,12 +262,16 @@ private final class FBXModel {
         remainingCorners -= mesh.num_triangles * 3
         guard mesh.skin_deformers.count <= 1 else { throw ModelingError("Multiple skin deformers on one FBX mesh") }
         let skin = mesh.skin_deformers.count > 0 ? mesh.skin_deformers.data[0]?.pointee : nil
+        let sets = ((skin?.max_weights_per_vertex ?? 0) + 3) / 4
+        guard sets <= remainingInfluences / (mesh.num_triangles * 3) else { throw ModelingError("Oversized FBX influence palette") }
+        remainingInfluences -= sets * mesh.num_triangles * 3
         var result: [Row] = []
         var triangles = [UInt32](repeating: 0, count: mesh.max_face_triangles * 3)
         for i in 0..<mesh.material_parts.count {
             let group = mesh.material_parts.data[i]
             guard group.num_triangles != 0 else { continue }
-            var positions: [Float] = [], normals: [Float] = [], uv: [Float] = [], joints: [UInt16] = [], weights: [Float] = []
+            var positions: [Float] = [], normals: [Float] = [], uv: [Float] = [], vertices: [Int] = []
+            var joints = [[UInt16]](repeating: [], count: sets), weights = [[Float]](repeating: [], count: sets)
             for f in 0..<group.num_faces {
                 if f.isMultiple(of: 4096) { try Task.checkCancellation() }
                 let face = mesh.faces.data[Int(group.face_indices.data[f])]
@@ -203,37 +287,57 @@ private final class FBXModel {
                         let tex = ufbx_get_vertex_vec2(&mesh.vertex_uv, c)
                         uv += [Float(tex.x), Float(1 - tex.y)]
                     }
+                    let vertex = Int(mesh.vertex_indices.data[c])
+                    if !blends.isEmpty { vertices.append(vertex) }
                     if let skin {
-                        let vertex = Int(mesh.vertex_indices.data[c])
                         guard vertex < skin.vertices.count, skin.clusters.count <= 65536 else { throw ModelingError("Invalid FBX skin") }
                         let span = skin.vertices.data[vertex]
                         guard span.num_weights > 0 else { throw ModelingError("FBX skin has unweighted vertices") }
-                        if span.num_weights > 4 { warnings.insert("Kept the four strongest joint influences per vertex and renormalized.") }
-                        var ids = SIMD4<UInt16>.zero, w = V4.zero
-                        for j in 0..<min(4, Int(span.num_weights)) {
-                            let item = skin.weights.data[Int(span.weight_begin) + j]
-                            guard Int(item.cluster_index) < skin.clusters.count else { throw ModelingError("Invalid FBX joint index") }
-                            ids[j] = UInt16(item.cluster_index)
-                            w[j] = Float(item.weight)
+                        for set in 0..<sets {
+                            var ids = SIMD4<UInt16>.zero, w = V4.zero
+                            for j in 0..<4 where set * 4 + j < Int(span.num_weights) {
+                                let item = skin.weights.data[Int(span.weight_begin) + set * 4 + j]
+                                guard Int(item.cluster_index) < skin.clusters.count else { throw ModelingError("Invalid FBX joint index") }
+                                ids[j] = UInt16(item.cluster_index)
+                                w[j] = Float(item.weight)
+                            }
+                            joints[set] += [ids.x, ids.y, ids.z, ids.w]
+                            weights[set] += [w.x, w.y, w.z, w.w]
                         }
-                        joints += [ids.x, ids.y, ids.z, ids.w]
-                        let sum = w.sum()
-                        guard sum > 0, sum.isFinite else { throw ModelingError("FBX skin contains invalid weights") }
-                        w /= sum
-                        weights += [w.x, w.y, w.z, w.w]
                     }
                 }
             }
             guard !positions.isEmpty else { throw ModelingError("FBX triangulation produced no faces") }
             var attributes = ["POSITION": accessor(positions, "VEC3", 3, bounds: true), "NORMAL": accessor(normals, "VEC3", 3)]
             if !uv.isEmpty { attributes["TEXCOORD_0"] = accessor(uv, "VEC2", 2) }
-            if !joints.isEmpty {
-                attributes["JOINTS_0"] = accessor(joints, "VEC4", 4)
-                attributes["WEIGHTS_0"] = accessor(weights, "VEC4", 4)
+            for set in joints.indices {
+                attributes["JOINTS_\(set)"] = accessor(joints[set], "VEC4", 4)
+                attributes["WEIGHTS_\(set)"] = accessor(weights[set], "VEC4", 4)
             }
             let slot = Int(group.index)
             let surface = slot < node.materials.count ? node.materials.data[slot]?.pointee : nil
-            result.append(["attributes": attributes, "material": material(surface)])
+            var primitive: Row = ["attributes": attributes, "material": material(surface)]
+            if !blends.isEmpty {
+                var targets: [[String: Int]] = []
+                for key in blends.flatMap(\.keys) {
+                    try Task.checkCancellation()
+                    guard let shape = key.shape else { throw ModelingError("Missing FBX shape on \(node.name.text)") }
+                    var offsets: [Float] = [], deltas: [Float] = []
+                    for point in vertices {
+                        let index = Int(ufbx_get_blend_shape_offset_index(shape, point))
+                        let src = shape.pointee
+                        offsets += index < src.position_offsets.count ? src.position_offsets.data[index].floats : [0, 0, 0]
+                        if src.normal_offsets.count > 0 {
+                            deltas += index < src.normal_offsets.count ? src.normal_offsets.data[index].floats : [0, 0, 0]
+                        }
+                    }
+                    var target = ["POSITION": accessor(offsets, "VEC3", 3, bounds: true)]
+                    if !deltas.isEmpty { target["NORMAL"] = accessor(deltas, "VEC3", 3) }
+                    targets.append(target)
+                }
+                primitive["targets"] = targets
+            }
+            result.append(primitive)
         }
         return result
     }
@@ -255,10 +359,10 @@ private final class FBXModel {
             let take = bake.pointee
             var channels: [Row] = [], samplers: [Row] = []
             let origin = take.playback_duration > 0 ? take.playback_time_begin : take.key_time_min
-            func channel(_ node: UInt32, _ path: String, _ times: [Double], _ values: [Float]) {
+            func channel(_ node: UInt32, _ path: String, _ times: [Double], _ values: [Float], morphCount: Int = 0) {
                 guard !times.isEmpty else { return }
                 var t: [Float] = [], v: [Float] = []
-                let width = path == "rotation" ? 4 : 3
+                let width = morphCount > 0 ? morphCount : (path == "rotation" ? 4 : 3)
                 for (j, seconds) in times.enumerated() {
                     let time = Float(max(0, seconds - origin))
                     if t.last == time { t.removeLast(); v.removeLast(width) }
@@ -273,8 +377,8 @@ private final class FBXModel {
                     let last = Array(v.suffix(width))
                     v += last
                 }
-                samplers.append(["input": accessor(t, "SCALAR", 1, bounds: true),
-                                 "output": accessor(v, "VEC\(width)", width)])
+                let output = morphCount > 0 ? accessor(v, "SCALAR", 1) : accessor(v, "VEC\(width)", width)
+                samplers.append(["input": accessor(t, "SCALAR", 1, bounds: true), "output": output])
                 channels.append(["sampler": samplers.count - 1, "target": ["node": node, "path": path]])
             }
             for j in 0..<take.nodes.count {
@@ -285,6 +389,38 @@ private final class FBXModel {
                 channel(id, "translation", p.map(\.time), p.flatMap { $0.value.floats })
                 channel(id, "rotation", q.map(\.time), q.flatMap { $0.value.floats })
                 channel(id, "scale", s.map(\.time), s.flatMap { $0.value.floats })
+            }
+            for morph in morphs {
+                var times = Set<Double>()
+                let width = morph.channels.reduce(0) { $0 + $1.keys.count }
+                for blend in morph.channels {
+                    guard let element = ufbx_find_baked_element_by_element_id(bake, blend.channel.pointee.element_id) else { continue }
+                    let props = element.pointee.props
+                    for j in 0..<props.count where props.data[j].name.text == "DeformPercent" {
+                        let keys = props.data[j].keys
+                        for k in 0..<keys.count { times.insert(keys.data[k].time) }
+                    }
+                }
+                guard !times.isEmpty else { continue }
+                let duration = take.playback_duration > 0 ? take.playback_duration : take.key_time_max - origin
+                guard duration.isFinite, duration >= 0, duration <= 86_400,
+                      duration * 60 <= Double(remainingWeights / width) else {
+                    throw ModelingError("Shorten the FBX take. Morph animation exceeds 24 hours or 8M sampled weights.")
+                }
+                for tick in 0..<Int(ceil(duration * 60)) { times.insert(origin + Double(tick) / 60) }
+                times.insert(origin + duration)
+                guard times.count <= remainingWeights / width else { throw ModelingError("FBX exceeds 8M sampled morph weights") }
+                remainingWeights -= times.count * width
+                let samples = times.sorted()
+                var values: [Float] = []
+                for (index, time) in samples.enumerated() {
+                    if index.isMultiple(of: 1024) { try Task.checkCancellation() }
+                    for blend in morph.channels {
+                        let value = ufbx_evaluate_blend_weight(stack.anim, blend.channel, time)
+                        values += blend.weights(at: value)
+                    }
+                }
+                channel(morph.node, "weights", samples, values, morphCount: width)
             }
             if !channels.isEmpty { animations.append(["name": stack.name.text, "channels": channels, "samplers": samplers]) }
         }
