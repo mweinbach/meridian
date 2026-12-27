@@ -423,9 +423,39 @@ extension Editor {
         }
     }
 
+    /// Keep the original cut open until the conform and its asset checks pass.
+    func importOpenTimelineIO() {
+        let panel = NSOpenPanel()
+        panel.title = "Import OpenTimelineIO"
+        panel.allowedContentTypes = [UTType(filenameExtension: "otio") ?? .data]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try importOTIO(Data(contentsOf: url)) }
+        catch { report(error) }
+    }
+
+    func importOTIO(_ data: Data) throws {
+        let result = try EditImport.otio(data, game: game, assetRoot: root)
+        let title = result.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = String((title.isEmpty ? "Imported Edit" : title).prefix(150))
+        var name = base, suffix = 2
+        while game.edits[name] != nil { name = "\(base) \(suffix)"; suffix += 1 }
+        edit("Import edit \(name)") { try $0.setEdit(result.edit, named: name) }
+        guard game.edits[name] != nil else { return }
+        openEditNamed(name)
+        if !result.warnings.isEmpty { message = result.warnings.joined(separator: "\n") }
+    }
+
     /// Write the open edit as a CMX 3600 EDL or an OpenTimelineIO file.
-    func exportEdit(otio: Bool) {
+    func exportEdit(otio: Bool, reference: Bool = false) {
         guard let name = shots.edit, let cut = openEdit else { return }
+        var format: EditExchangeFormat = otio ? .otio : .edl
+        if reference {
+            let choose = NSOpenPanel()
+            choose.title = "Choose a Full-Length Render at Source Timecode Zero"
+            choose.allowedContentTypes = [.movie]
+            guard choose.runModal() == .OK, let movie = choose.url else { return }
+            format = .referenceEDL(movie)
+        }
         let panel = NSSavePanel()
         panel.title = otio ? "Export OpenTimelineIO" : "Export EDL"
         panel.allowedContentTypes = [UTType(filenameExtension: otio ? "otio" : "edl") ?? .data]
@@ -433,8 +463,9 @@ extension Editor {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             let conform = EditConform(title: name, fps: cut.fps ?? 24, handles: cut.handles ?? 0)
-            if otio { try EditExport.otio(cut, game: game, assetRoot: root, conform: conform).write(to: url) }
-            else { try EditExport.edl(cut, sequences: game.cutscenes, conform: conform).write(to: url, atomically: true, encoding: .utf8) }
+            let file = try EditExport.exchange(cut, game: game, assetRoot: root, conform: conform, format: format)
+            try file.data.write(to: url, options: .atomic)
+            if !file.warnings.isEmpty { message = file.warnings.joined(separator: "\n") }
         } catch { report(error) }
     }
 }

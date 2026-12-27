@@ -120,6 +120,7 @@ extension MCPServer {
         case "acceptableMM" where operation == "shotReport": return number(1e-4, 10)
         case "minimum" where operation == "shotReport": return number(0, 1)
         case "firstFrame" where operation == "exportEdit": return number(0, 9_999_999, integer: true)
+        case "replace" where operation == "importEdit": return ["type": .string("boolean")]
         default: return nil
         }
     }

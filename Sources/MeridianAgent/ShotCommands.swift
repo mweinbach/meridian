@@ -107,11 +107,15 @@ extension Catalog {
         "sampleEdit": Operation("An edit's clips on the record timeline and, at a tick, the pictures and sound mixed there.", [
             "name": "edit name", "sequence": "use the sequence's shots in order instead", "tick": "record tick to inspect"
         ]),
-        "exportEdit": Operation("Write an edit as a CMX 3600 EDL or OpenTimelineIO JSON for conforming shot renders.", required: ["path"], [
+        "importEdit": Operation("Conform an OpenTimelineIO cut against registered footage, sounds and sequences. Validates every track before changing the scene.", required: ["name", "path"], [
+            "name": "destination edit name", "path": "project-relative .otio file", "replace": "replace an existing edit, default false"
+        ]),
+        "exportEdit": Operation("Write multitrack OpenTimelineIO or a CMX 3600 picture EDL. Returns timing, event count and interchange warnings.", required: ["path"], [
             "name": "edit name", "sequence": "use the sequence's shots in order instead", "path": "project-relative .edl or .otio file",
             "media": "render pattern with {sequence}, {shot} and {edit}, default renders/{sequence}/{shot}.mov",
             "fps": "24, 25, 30 or 60; default the edit's", "handles": "ticks the renders include around each shot; default the edit's",
-            "firstFrame": "number of the first file of an image sequence, default 1"
+            "firstFrame": "number of the first file of an image sequence, default 1",
+            "reference": "for .edl only, link an existing full-length project movie as one flattened picture event, source timecode zero"
         ])
     ]
 }
@@ -239,6 +243,15 @@ extension AgentSession {
             }, tick: tick, pictures: tick.map { timeline.layers(at: $0).map { EditSample.Layer(clip: $0.clip, tick: $0.tick, sourceTick: $0.sourceTick, weight: $0.weight) } },
                sound: tick.map { timeline.audio(at: $0).map { EditSample.Voice(clip: $0.clip, tick: $0.tick, gain: [$0.gain.0, $0.gain.1]) } },
                overlays: activeOverlays, audioTracks: activeAudio)
+        case "importEdit":
+            let name = try a.string("name"), path = try a.string("path")
+            let replace = try a.bool("replace", default: false)
+            guard replace || game.edits[name] == nil else { throw Fault("Edit '\(name)' already exists. Choose another name or set replace to true.") }
+            let data = try Data(contentsOf: file(path, suffix: ".otio"))
+            let imported = try EditImport.otio(data, game: game, assetRoot: root)
+            try game.setEdit(imported.edit, named: name)
+            return changed(JSON.object(["name": .string(name), "events": .integer(imported.edit.pictureClips.count),
+                                        "warnings": .array(imported.warnings.map(JSON.string))]))
         case "exportEdit":
             let edit = try chosenEdit(a), path = try a.string("path")
             let title = try a.optionalString("name") ?? a.string("sequence")
@@ -248,12 +261,17 @@ extension AgentSession {
             conform.firstFrame = try a.integer("firstFrame", default: 1)
             let otio = path.lowercased().hasSuffix(".otio")
             let url = try file(path, suffix: otio ? ".otio" : ".edl")
-            let data = otio ? try EditExport.otio(edit, game: game, assetRoot: root, conform: conform)
-                : Data(try EditExport.edl(edit, sequences: game.cutscenes, conform: conform).utf8)
-            try data.write(to: url, options: .atomic)
-            let events = try EditExport.events(edit, sequences: game.cutscenes, conform: conform)
-            return JSON.object(["path": .string(path), "bytes": .integer(data.count), "events": .integer(events.count),
-                                "frames": .integer(events.last?.recordOut ?? 0)])
+            var format: EditExchangeFormat = otio ? .otio : .edl
+            if let reference = try a.optionalString("reference") {
+                guard !otio, ["mov", "mp4", "m4v"].contains((reference as NSString).pathExtension.lowercased()) else {
+                    throw Fault("reference requires an .edl destination and a .mov, .mp4 or .m4v render")
+                }
+                format = .referenceEDL(try file(reference, suffix: "." + (reference as NSString).pathExtension.lowercased()))
+            }
+            let result = try EditExport.exchange(edit, game: game, assetRoot: root, conform: conform, format: format)
+            try result.data.write(to: url, options: .atomic)
+            return JSON.object(["path": .string(path), "bytes": .integer(result.data.count), "events": .integer(result.events),
+                                "frames": .integer(result.frames), "warnings": .array(result.warnings.map(JSON.string))])
         default: throw Fault("Unknown shot operation \(op)")
         }
     }
