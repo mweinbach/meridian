@@ -1,0 +1,14 @@
+{
+  "items": [
+    {"edit":"Last Ferry","name":"Arrival","output":"Renders/01-squall-####.png","renderer":"software","width":256,"height":144,"fps":30,"frameRange":[301,301],"overwrite":true},
+    {"edit":"Last Ferry","name":"Ivo","output":"Renders/02-keeper-####.png","renderer":"software","width":256,"height":144,"fps":30,"frameRange":[481,481],"overwrite":true},
+    {"edit":"Last Ferry","name":"Rue","output":"Renders/03-hood-####.png","renderer":"software","width":256,"height":144,"fps":30,"frameRange":[981,981],"overwrite":true},
+    {"edit":"Last Ferry","name":"Offer","output":"Renders/04-offer-####.png","renderer":"software","width":256,"height":144,"fps":30,"frameRange":[1451,1451],"overwrite":true},
+    {"edit":"Last Ferry","name":"Power cut","output":"Renders/05-handoff-####.png","renderer":"software","width":256,"height":144,"fps":30,"frameRange":[1651,1651],"overwrite":true},
+    {"edit":"Last Ferry","name":"Listen","output":"Renders/06-breath-####.png","renderer":"software","width":256,"height":144,"fps":30,"frameRange":[2031,2031],"overwrite":true},
+    {"edit":"Last Ferry","name":"Recognition","output":"Renders/07-recognition-####.png","renderer":"software","width":256,"height":144,"fps":30,"frameRange":[2561,2561],"overwrite":true},
+    {"edit":"Last Ferry","name":"Socket","output":"Renders/08-socket-####.png","renderer":"software","width":256,"height":144,"fps":30,"frameRange":[3051,3051],"overwrite":true},
+    {"edit":"Last Ferry","name":"Generator","output":"Renders/09-relight-####.png","renderer":"software","width":256,"height":144,"fps":30,"frameRange":[3401,3401],"overwrite":true},
+    {"edit":"Last Ferry","name":"Answer","output":"Renders/10-reply-####.png","renderer":"software","width":256,"height":144,"fps":30,"frameRange":[4031,4031],"overwrite":true}
+  ]
+}

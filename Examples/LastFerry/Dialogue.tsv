@@ -1,0 +1,23 @@
+slot	sequence	localTick	recordTick	duration	caption
+R01	Arrival	318	318	198	Rue   /   Wait! Is that the last ferry?
+I01	Stubs	48	888	144	Ivo   /   You missed her by two minutes.
+R02	Stubs	306	1146	184	Rue   /   Then why is she still out there?
+I02	Soundings	40	1600	196	Ivo   /   Fog. She's waiting for our lights.
+R03	Soundings	310	1870	218	Rue   /   My little girl's on that boat.
+I03	Offer	69	2349	211	Ivo   /   Take this. Both hands on the bar.
+R04	Offer	337	2617	133	Rue   /   What about you?
+I04	Offer	480	2760	184	Ivo   /   I need one free for the lever.
+R05	Crossing	36	3036	142	Rue   /   My hands are shaking.
+I05	Crossing	333	3333	152	Ivo   /   So are mine.
+R06	Crossing	641	3641	128	Rue   /   I've got it.
+R07	Code	58	4618	154	Rue   /   Two taps. That's her.
+I06	Code	268	4828	116	Ivo   /   Your girl?
+R08	Code	454	5014	244	Rue   /   She taps the window every time we pass.
+I07	Socket	34	5434	189	Ivo   /   Set the lamp on the brass plate.
+R09	Socket	290	5690	112	Rue   /   Like this?
+I08	Socket	498	5898	180	Ivo   /   Keep it there while I pull.
+R10	Generator	34	6274	96	Rue   /   Ready.
+I09	Generator	179	6419	116	Ivo   /   Together.
+R11	Return	76	7276	181	Rue   /   She thinks you answer her.
+I10	Return	349	7549	157	Ivo   /   I do.
+G01	Alongside	65	-	185	Ivo   /   There she is. Welcome home.
