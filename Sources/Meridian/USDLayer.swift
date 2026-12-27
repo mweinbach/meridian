@@ -15,10 +15,22 @@ struct USDArcEdit {
 }
 
 indirect enum USDValue: Equatable {
+    // Adjacent int64 point IDs can round to the same Double.
+    case integer(Int64)
     case number(Double), string(String), asset(String), path(String), token(String)
     case tuple([USDValue]), list([USDValue]), dictionary([String: USDValue]), arc(USDArc), none
 
-    var number: Double? { if case .number(let v) = self { v } else { nil } }
+    var number: Double? {
+        switch self {
+        case .number(let v): v
+        case .integer(let v): Double(v)
+        default: nil
+        }
+    }
+    var pointID: Int64? {
+        if case .integer(let v) = self { return v }
+        return number.flatMap { Int64(exactly: $0) }
+    }
     var text: String? {
         switch self {
         case .string(let s), .token(let s), .asset(let s), .path(let s): s
@@ -50,25 +62,42 @@ struct USDAttribute {
         return samples.last { $0.time <= time }?.value ?? samples.first?.value
     }
 
-    /// Samples win over a default here, as USD resolves them, and numbers
-    /// between two samples blend linearly, quaternions along the shorter arc;
-    /// anything else holds.
-    func interpolated(at time: Double) -> USDValue? {
-        guard !samples.isEmpty else { return value }
-        // Samples are sorted: find the first one after `time`.
+    /// First sample strictly after a time. Integer point data (indices,
+    /// identities and masks) uses the preceding sample without interpolation.
+    private func upperBound(_ time: Double) -> Int {
         var next = 0, high = samples.count
         while next < high {
             let middle = (next + high) / 2
             if samples[middle].time > time { high = middle } else { next = middle + 1 }
         }
+        return next
+    }
+
+    func held(at time: Double) -> USDValue? {
+        guard !samples.isEmpty else { return value }
+        return samples[max(0, upperBound(time) - 1)].value
+    }
+
+    /// Samples win over a default here, as USD resolves them, and numbers
+    /// between two samples blend linearly, quaternions along the shorter arc.
+    func interpolated(at time: Double) -> USDValue? {
+        guard !samples.isEmpty else { return value }
+        let next = upperBound(time)
         guard next < samples.count else { return samples.last?.value }
         guard next > 0 else { return samples[0].value }
         let a = samples[next - 1], b = samples[next]
         let u = (time - a.time) / (b.time - a.time)
-        guard u.isFinite else { return a.value }
-        if type.hasPrefix("quat"), let from = Self.quaternion(a.value), let to = Self.quaternion(b.value) {
-            let q = from.slerp(to: to, u)
-            return .tuple([q.w, q.x, q.y, q.z].map { .number($0) })
+        guard u.isFinite, u > 0 else { return a.value }
+        if type.hasPrefix("quat") {
+            func rotate(_ x: USDValue, _ y: USDValue) -> USDValue {
+                guard let from = Self.quaternion(x), let to = Self.quaternion(y) else { return x }
+                let q = from.slerp(to: to, u)
+                return .tuple([q.w, q.x, q.y, q.z].map { .number($0) })
+            }
+            if case .list(let x) = a.value, case .list(let y) = b.value, x.count == y.count {
+                return .list(zip(x, y).map { rotate($0, $1) })
+            }
+            if case .tuple = a.value { return rotate(a.value, b.value) }
         }
         return Self.blend(a.value, b.value, u)
     }
@@ -102,6 +131,8 @@ final class USDPrim {
     var attributes: [String: USDAttribute] = [:]
     var relationships: [String: [String]] = [:]
     var children: [USDPrim] = []
+    /// Geometry and looks can be read once per composed prototype.
+    var prototypePath: String?
     weak var parent: USDPrim?
 
     /// Rebase prim and property paths together, without matching siblings

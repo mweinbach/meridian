@@ -42,7 +42,7 @@ struct USDStageWriter {
             if tracks[id] == nil {
                 let parent = source.parent.flatMap { exported.contains($0) ? $0 : nil }
                 var track = USDTrack(id: id, parent: id == options.root ? nil : parent, first: time,
-                                     matrices: USDCurve(tolerance: tolerance),
+                                     matrices: USDCurve(tolerance: tolerance ?? 0),
                                      deforms: options.deforming && Self.deforms(source, in: game),
                                      light: source.light, areaLight: source.areaLight, visualMaterial: source.visualMaterial)
                 if full, let light = world.light { track.lightCurves = USDLightCurves(tolerance: tolerance, cone: light.cone != nil) }
@@ -279,7 +279,9 @@ struct USDStageWriter {
         } else {
             for (i, part) in track.parts.enumerated() {
                 if i == 0, let polygon = track.polygon, track.parts.count == 1 { polygon.write(name: parts[i], material: part.first?.1.material ?? "", out: &out) }
-                else { USDMeshText.write(part, name: parts[i], out: &out) }
+                else if !track.deforms, part.count == 1, !part[0].1.points.isEmpty {
+                    out.staticMesh(part, name: parts[i], parent: primPath)
+                } else { USDMeshText.write(part, name: parts[i], out: &out) }
             }
         }
         if let volume = activeVolume, type == "Volume" {

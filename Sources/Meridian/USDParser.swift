@@ -4,7 +4,7 @@ import Foundation
 /// authored opinions until the stronger layers and their selections are known.
 struct USDParser {
     private enum Token: Equatable {
-        case word(String), number(Double), string(String), asset(String), path(String), mark(UInt8), end
+        case word(String), number(Double), integer(Int64), string(String), asset(String), path(String), mark(UInt8), end
     }
     private let bytes: [UInt8]
     private var i = 0
@@ -71,8 +71,10 @@ struct USDParser {
                 if (bytes[i] == 45 || bytes[i] == 43) && !(bytes[i - 1] == 101 || bytes[i - 1] == 69) { break }
                 i += 1
             }
-            guard let value = Double(String(decoding: bytes[start..<i], as: UTF8.self)) else { throw failure("Invalid number") }
-            token = .number(value)
+            let literal = String(decoding: bytes[start..<i], as: UTF8.self)
+            guard let value = Double(literal) else { throw failure("Invalid number") }
+            if abs(value) >= 9_007_199_254_740_992, let id = Int64(literal) { token = .integer(id) }
+            else { token = .number(value) }
             return
         }
         if Self.isWord(c) || c == 45 && i + 3 < bytes.count && bytes[i + 1] == 105 {
@@ -142,6 +144,7 @@ struct USDParser {
     private mutating func value() throws -> USDValue {
         switch token {
         case .number(let v): try advance(); return .number(v)
+        case .integer(let v): try advance(); return .integer(v)
         case .string(let s): try advance(); return .string(s)
         case .asset(let s):
             try advance()

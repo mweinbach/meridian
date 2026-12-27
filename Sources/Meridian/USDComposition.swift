@@ -25,6 +25,7 @@ final class USDComposition {
         var metadata: [String: USDValue] = [:]
         var roots: [String] = []
         var index: [String: [Spec]] = [:]
+        var rate = 24.0
     }
 
     /// A prim opinion, its layer of origin and the reference that places it.
@@ -35,6 +36,7 @@ final class USDComposition {
         var mounted = ""
         var offset = 0.0
         var scale = 1.0
+        var rate = 24.0
 
         func at(_ child: USDPrim) -> Self {
             var copy = self
@@ -74,7 +76,7 @@ final class USDComposition {
         }
     }
 
-    func stage() throws -> USDLayer {
+    func stage(animatePoints: Bool = false, maxSamples: Int = 100_000) throws -> USDLayer {
         do {
             let root = try stack(assets.root)
             result.metadata = root.metadata
@@ -85,7 +87,7 @@ final class USDComposition {
         } catch let issue as ConversionFailure {
             throw issue.cause
         }
-        try result.expandInstancers()
+        try result.expandInstancers(animated: animatePoints, maxSamples: maxSamples)
         return result
     }
 
@@ -107,16 +109,20 @@ final class USDComposition {
     private func stack(_ root: String) throws -> Stack {
         if let existing = stacks[root] { return existing }
         var stack = Stack(), seen: Set<String> = []
-        func collect(_ name: String, offset: Double, scale: Double, parents: Set<String>) throws {
+        func collect(_ name: String, offset: Double, scale: Double, parentRate: Double?, parents: Set<String>) throws {
             guard !parents.contains(name), parents.count < 64 else {
                 result.warnings.append("\(name): sublayer cycle or depth limit")
                 return
             }
             guard seen.insert(name).inserted else { return }
             let layer = try read(name)
+            let rate = layer.metadata["timeCodesPerSecond"]?.number ?? layer.metadata["framesPerSecond"]?.number ?? 24
+            guard rate.isFinite, rate > 0 else { throw USDError("\(name): invalid layer time code rate") }
+            if name == root { stack.rate = rate }
+            let scale = scale * ((parentRate ?? rate) / rate)
             stack.metadata.merge(layer.metadata) { strong, _ in strong }
             for prim in layer.prims {
-                let spec = Spec(prim: prim, file: name, stack: root, offset: offset, scale: scale)
+                let spec = Spec(prim: prim, file: name, stack: root, offset: offset, scale: scale, rate: rate)
                 if stack.index[prim.path] == nil { stack.roots.append(prim.name) }
                 var pending = [prim]
                 while let p = pending.popLast() {
@@ -130,14 +136,15 @@ final class USDComposition {
                     continue
                 }
                 do {
-                    try collect(file, offset: offset + arc.offset * scale, scale: scale * arc.scale, parents: parents.union([name]))
+                    try collect(file, offset: offset + arc.offset * scale, scale: scale * arc.scale, parentRate: rate,
+                                parents: parents.union([name]))
                 } catch {
                     if error is ConversionFailure { throw error }
                     result.warnings.append("\(name): sublayer \(arc.file): \(error)")
                 }
             }
         }
-        try collect(root, offset: 0, scale: 1, parents: [])
+        try collect(root, offset: 0, scale: 1, parentRate: nil, parents: [])
         stacks[root] = stack
         return stack
     }
@@ -196,26 +203,51 @@ final class USDComposition {
                     continue
                 }
                 var target = arc.target
-                if target.isEmpty, let name = stack.metadata["defaultPrim"]?.text { target = "/" + name }
-                guard !target.isEmpty, let sources = stack.index[target] else {
-                    result.warnings.append("\(path): \(key) \(file) has no \(target.isEmpty ? "defaultPrim" : "prim " + target)")
-                    continue
+                if target.isEmpty, let name = stack.metadata["defaultPrim"]?.text {
+                    target = name.hasPrefix("/") ? name : "/" + name
                 }
                 let id = file + "#" + target
                 guard !ancestors.contains(id) else {
                     result.warnings.append("\(path): \(key) cycle through \(file)<\(target)> skipped")
                     continue
                 }
+                let next = ancestors.union([id])
+                guard let sources = try opinions(at: target, in: stack, ancestors: next, depth: depth + 1) else {
+                    result.warnings.append("\(path): \(key) \(file) has no \(target.isEmpty ? "defaultPrim" : "prim " + target)")
+                    continue
+                }
+                // Arc offsets are in the authoring layer's clock. Only the
+                // referenced codes (including its sublayer offsets) change rate.
+                let factor = arc.scale * spec.rate / stack.rate
                 let mounted = sources.map { source in
                     var s = source
-                    s.original = target
+                    s.original = source.prim.path
                     s.mounted = path
-                    s.offset = spec.offset + (arc.offset + source.offset * arc.scale) * spec.scale
-                    s.scale *= arc.scale * spec.scale
+                    s.offset = spec.offset + (arc.offset + source.offset * factor) * spec.scale
+                    s.scale *= factor * spec.scale
                     return s
                 }
-                specs += try expand(mounted, at: path, ancestors: ancestors.union([id]), selections: selected, depth: depth + 1)
+                specs += try expand(mounted, at: path, ancestors: next, selections: selected, depth: depth + 1)
             }
+        }
+        return specs
+    }
+
+    /// A shell may only author a reference and an over. Its named child
+    /// then lives in the referenced layer, outside the shell's raw index.
+    private func opinions(at target: String, in stack: Stack, ancestors: Set<String>, depth: Int) throws -> [Spec]? {
+        let direct = stack.index[target]
+        if direct?.contains(where: { $0.prim.specifier == "def" }) == true { return direct }
+        let parts = target.split(separator: "/")
+        guard parts.count > 1, let root = parts.first else { return direct }
+        var path = "/" + String(root)
+        guard var specs = stack.index[path] else { return nil }
+        for child in parts.dropFirst() {
+            let parents = try expand(specs, at: path, ancestors: ancestors, selections: [:], depth: depth)
+            guard parents.compactMap({ $0.prim.metadata["active"]?.number }).first != 0 else { return nil }
+            specs = parents.compactMap { s in s.prim.children.first { $0.name == child }.map { s.at($0) } }
+            if specs.isEmpty { return nil }
+            path += "/" + String(child)
         }
         return specs
     }
@@ -255,6 +287,9 @@ final class USDComposition {
             }
             for (key, attribute) in p.attributes {
                 var a = spec.attribute(attribute)
+                guard a.samples.allSatisfy({ $0.time.isFinite }) else {
+                    throw USDError("\(path).\(key): layer time mapping produced a non-finite code in \(spec.file)")
+                }
                 if var strong = prim.attributes[key] {
                     if strong.value == nil, strong.samples.isEmpty {
                         strong.value = a.value
