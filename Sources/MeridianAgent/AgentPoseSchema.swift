@@ -34,6 +34,15 @@ extension MCPServer {
         case ("poseClip", "rootMotion"): return object("rootMotion")
         case ("poseStack", "layers"): return list("poseLayer", max: PoseStack.maximumLayers)
         case ("poseStack", "bake"): return object("poseBake")
+        case ("poseStack", "bakes"): return list("poseBake", max: PoseStack.maximumBakes)
+        case ("bakePose", "joints"): return strings
+        case ("bakePose", "replace"), ("poseBake", "muted"), ("poseTake", "muted"), ("poseLayer", "endExclusive"): return boolean
+        case ("jointKey", "take"): return ["type": .string("string")]
+        case ("editPoseStrip", "action"): return choices(PoseStripAction.allCases.map(\.rawValue))
+        case ("editPoseStrip", "index"), ("editPoseStrip", "lane"): return number(0, Double(PoseStack.maximumLayers - 1), integer: true)
+        case ("editPoseStrip", "ticks"): return number(1, 2e9, integer: true)
+        case ("editPoseStrip", "tick"), ("editPoseStrip", "through"),
+             ("poseLayer", "fadeFrom"), ("poseLayer", "fadeTo"): return number(-1e9, 1e9, integer: true)
         case ("poseStack", "joints"), ("poseBake", "joints"): return list("jointTrack", max: PoseStack.maximumJointTracks)
         case ("poseStack", "constraints"): return list("poseConstraint", max: PoseStack.maximumConstraints)
         case ("poseConstraint", "limits"): return list("jointLimit", max: PoseClip.maximumJoints)

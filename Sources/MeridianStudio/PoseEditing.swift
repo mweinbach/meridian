@@ -30,8 +30,8 @@ extension Editor {
         if case .clip(let name) = target { return game.poseClips[name]?.joints.first { $0.joint == joint }.map { has($0.rotation, $0.translation, $0.scale) } ?? false }
         guard let stack = poseStack(target, of: mode.entity) else { return false }
         let tick = target == .sequence ? poseTick : Double(game.tick)
-        if let bake = stack.bake, let i = bake.index(of: joint, at: tick) {
-            let track = bake.joints[i]
+        if let (take, i) = stack.bakeTrack(for: joint, at: tick) {
+            let track = stack.bakes[take].joints[i]
             return has(track.rotation, track.translation, track.scale)
         }
         return stack.joints?.first { $0.joint == joint }.map { has($0.rotation, $0.translation, $0.scale) } ?? false
@@ -45,7 +45,8 @@ extension Editor {
         case .entity: return (.stack(entity: mode.entity, sequence: nil), Double(game.tick))
         case .sequence:
             guard sequence != nil else { return (.stack(entity: mode.entity, sequence: nil), Double(game.tick)) }
-            if keying || timeline.autoKey || hasPoseKeys(joint, channel, in: .sequence) {
+            if keying || timeline.autoKey || sequence?.poses?[mode.entity]?.bakeTrack(for: joint, at: poseTick) != nil
+                || hasPoseKeys(joint, channel, in: .sequence) {
                 return (.stack(entity: mode.entity, sequence: sequenceName), poseTick)
             }
             return (.stack(entity: mode.entity, sequence: nil), Double(game.tick))

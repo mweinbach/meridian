@@ -93,6 +93,7 @@ Limits:
 
 - 16 layers;
 - 256 joint tracks;
+- 64 baked takes, each with up to 256 joint tracks;
 - 32 constraints.
 
 Sequence stack keys lie within the sequence's duration.
@@ -104,6 +105,18 @@ Open **Layers** in Studio pose mode. A new strip starts at the playhead and span
 Click or drag the sequence ruler to preview a tick. **To playhead** places an entire strip there. Use **Source in** and **Source out** to choose part of the clip without changing the library. Adjust **Speed** or **Offset s** to retime or slip that section. Duplicate, mute and reorder strips to compare takes. To crossfade two override strips, overlap them and set **Fade in** on the later layer. Leave the earlier one at full weight through the overlap. Fading both also reveals the base pose.
 
 The diamonds key weight, influence and path offset at the current owner tick. Auto-key uses that same clock. A first key at tick 37 creates a single key at 37. Use the diamond again at another tick to begin interpolating between values.
+
+Right-click a strip or open **Action** next to its range. **Split** creates two independently editable lanes referencing the same clip. The right lane owns the cut tick. Both halves keep source phase, speed, masks and the complete weight curve. A cut inside a fade retains its original slope. **Reuse** places another copy at the playhead on the chosen lane. **Blend into** extends the earlier action through the transition and fades in a later override lane. Put the playhead where the incoming lane should reach its authored weight. Each command is one undo step.
+
+For the same edits via the agent, use `editPoseStrip` with `entity`, optional `sequence`, and zero-based `index`. The destination `lane` is the final index after the operation. These commands split an existing strip spanning ticks 20–80, blend its halves for six ticks and reuse the first action in lane 2. Each lane still references the saved clip.
+
+```json
+{"op":"editPoseStrip","entity":"Arm","sequence":"Flex","index":0,"action":"split","tick":40}
+{"op":"editPoseStrip","entity":"Arm","sequence":"Flex","index":0,"action":"blend","lane":1,"ticks":6}
+{"op":"editPoseStrip","entity":"Arm","sequence":"Flex","index":0,"action":"reuse","lane":2,"tick":85}
+```
+
+`trim` sets the visible owner window with `tick` and `through` while pinning the source time. `move` accepts a new `tick`, a destination `lane` or both. `remove` discards one strip. Moving and reusing carry the weight curve and fade positions. The owner must have room for the moved keys. A split stores `endExclusive` on the left and retains `fadeFrom` or `fadeTo` when a cut crosses a fade. Ordinary strips still include both endpoints.
 
 Use the same fields in `poseStack` for entities or sequences. This example uses the arm in [RiggedArm.jsonl](../Examples/RiggedArm.jsonl). The second strip fades a shorter interval of Curl over the first one, then gives control back. Read the stack before replacing it so you keep unrelated tracks and constraints.
 
@@ -164,8 +177,10 @@ Stacks that follow other entities, the camera or a sequence evaluate on the pres
 | `capturePose` | `capturePose(of:sequence:tick:joints:)` | The presented pose as offsets from rest: the named joints, or every joint off rest. `mirror` swaps sides first. `into` keys the result into a clip or into the world or sequence stack at tick `at`. |
 | `jointKey` | `keyPose(_:into:at:channels:interpolation:delete:)` | Sets or deletes one joint's keys in a clip or a stack. Only the given channels are written. |
 | `convertClip` | `convertClip(_:model:as:tolerance:)` | Samples a clip at every tick into an authored clip. Douglas-Peucker reduction keeps linear keys within `tolerance`. Joints and morph weights that never leave rest are dropped. |
-| `bakePose` | `bakePose(of:sequence:from:through:tolerance:)` | Solves every tick of an inclusive range into separate, editable override keys. Keeps the original stack. |
-| `removePoseBake` | `removePoseBake(of:sequence:)` | Discards the baked keys and their edits. The live stack plays at all ticks again. |
+| `bakePose` | `bakePose(of:sequence:from:through:tolerance:name:joints:replace:)` | Records a named take over an inclusive range. Each joint gets reduced override curves. |
+| `poseTake` | `PoseStack.bakeIndex(named:)` | Selects a take and returns its curves. Pass `muted` to toggle playback. |
+| `removePoseBake` | `removePoseBake(of:sequence:named:)` | Discards one named take. Omitting its name requires exactly one take. |
+| `editPoseStrip` | `PoseStack.editStrip(_:action:at:through:lane:ticks:)` | Split, trim, reuse, move, blend or remove a layer. |
 | `mirrorClip` | `mirrorClip(_:as:)`, `mirroredPose(_:model:)` | Swaps left and right joint names: `Left`/`Right`, `.L`/`.R`, `_L`/`_R`, `L_`/`R_` and the like. Each key is reflected across the model's YZ plane. |
 | `editClip` | `PoseClip.trimmed(from:through:)`, `retimed(by:)`, `loopMatched(blend:)` | Trims the clip, retimes it, then eases its end into its first frame. |
 | `exportAnimatedModel` | `exportAnimatedModel(_:assetRoot:clips:)` | Writes a GLB that Blender and other tools can read. |
@@ -178,9 +193,23 @@ Stacks that follow other entities, the camera or a sequence evaluate on the pres
 
 For example, run [RiggedArm](../Examples/RiggedArm.jsonl) through the Flex sequence setup, then run [the range bake](../Examples/RiggedArmBake.jsonl) in the same session. The second example replaces the clip layer with a chain and records ticks 10 through 50. Compare the forearm at ticks 0, 30 and 90 before and after baking. Moving the target later affects ticks 0 and 90 immediately. Tick 30 keeps the solved keys.
 
-Each world or sequence stack can hold one `bake` with integer `from` and `to` and an array of `joints`. The range includes both endpoints on that stack's clock, including a one-tick range. At times strictly outside it, evaluation uses the original tracks and live constraints, with their weights, interpolation and handles unchanged. Inside it the solved keys take over from that stack's joint constraints. Whole-entity constraints stay live throughout.
+Open **Constraints → Bake to keys** in Studio. Enter a name, both endpoint ticks and optionally select **Selected bones only**. Click a take’s name to select its bones and sequence keys. Use its speaker button to compare against the live solve. The menu replaces just that take from the current live motion or removes it. Studio keeps each take’s curves on separate sequence rows, including repeated corrections of the same hand.
 
-Inspect the curves with `poseStack`. Within the bake, `jointKey` and Studio bone edits on a baked joint write to the solved curves. Other joints and ticks still edit the source. Studio also shows separate baked channels on the sequence timeline. Saving the scene preserves both sets of curves. Remove the bake before making another one on the same stack.
+Each take owns just its listed joints on its owner’s clock. Ranges are closed, including a one-tick range. On the same stack a joint can have only one owner at any tick, even a shared endpoint. Muting reserves the range. Simultaneous edits of different limbs are allowed. The original actions, keys and constraints stay stored. A solver that only writes owned joints pauses. A mixed chain solves its free joints, then the take overrides the owned local offsets. Whole-entity constraints stay live. World overrides precede live sequence constraints and sequence takes.
+
+`bakePose` defaults to all constrained joints. Pass exact joint names to include just one limb or to capture FK motion. A missing name generates Bake, Bake 2 and so on. With `replace:true`, the named take is excluded from sampling and its old range and joints are reused unless supplied. Overlap conflicts fail before storing the result. Bone edits and `jointKey` go to the active take for that joint and time. Outside it, or when muted, edits go to the source. Supplying `take` to `jointKey` requires an exact active owner.
+
+For example, after the Flex setup, record two corrections and leave the second one live.
+
+```json
+{"op":"bakePose","entity":"Arm","sequence":"Flex","name":"Grip","from":10,"to":25}
+{"op":"bakePose","entity":"Arm","sequence":"Flex","name":"Release","from":40,"to":50}
+{"op":"poseTake","entity":"Arm","sequence":"Flex","name":"Release","muted":true}
+{"op":"bakePose","entity":"Arm","sequence":"Flex","name":"Grip","replace":true}
+{"op":"removePoseBake","entity":"Arm","sequence":"Flex","name":"Grip"}
+```
+
+`poseStack` reads the ordered `bakes` array. A single default take retains the `bake` field for existing clients. Old unnamed single-bake documents keep their original full-stack solver behavior, including their closed endpoints. The two fields are mutually exclusive.
 
 How the tools work:
 

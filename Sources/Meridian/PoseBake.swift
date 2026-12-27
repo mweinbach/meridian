@@ -3,14 +3,21 @@ import Foundation
 /// Editable solved offsets on the owner's clock. The source tracks and
 /// constraints stay on the stack, ready to play outside this closed interval.
 public struct PoseBake: Codable, Equatable, Sendable {
+    /// An unnamed legacy bake owns the original stack's complete solve.
+    public var name: String?
+    public var muted: Bool?
     public var from, to: Int
     public var joints: [JointTrack]
 
-    public init(from: Int, to: Int, joints: [JointTrack]) {
+    public init(from: Int, to: Int, joints: [JointTrack], name: String? = nil, muted: Bool? = nil) {
+        self.name = name
+        self.muted = muted
         self.from = from
         self.to = to
         self.joints = joints
     }
+
+    public var title: String { name ?? "Bake" }
 
     public func contains(_ tick: Double) -> Bool { Double(from) <= tick && tick <= Double(to) }
 
@@ -24,18 +31,34 @@ extension PoseClock {
     /// A bake occupies its owner's place in solver order. A live sequence
     /// constraint can still move an actor with a world-clock bake.
     func stackWithBake(_ base: PoseSample?, _ entity: Entity) -> PoseSample? {
-        guard posing, entity.poseStack?.bake != nil || shot?.poses?[entity.id]?.bake != nil else {
+        guard posing, entity.poseStack?.bakes.isEmpty == false || shot?.poses?[entity.id]?.bakes.isEmpty == false else {
             return stacked(base, entity)
         }
         var clock = self
         func solvedKeys(_ stack: PoseStack?, tick: Int, sequence: String?) -> [JointSample] {
             let time = Double(tick) + fraction
-            guard let stack, let bake = stack.bake, bake.contains(time) else { return [] }
+            guard let stack else { return [] }
+            let active = stack.bakes.filter {
+                $0.muted != true && $0.contains(time)
+                    && !(recordingTake?.entity == entity.id && recordingTake?.sequence == sequence && recordingTake?.name == $0.title)
+            }
+            guard !active.isEmpty else { return [] }
+            let tracks = active.flatMap(\.joints)
+            let owned = Set(tracks.map(\.joint))
+            let fullSolve = stack.bakes.count == 1 && active[0].name == nil
+            let scene = game?.assets.models[entity.mesh]?.scene
             for (index, constraint) in (stack.constraints ?? []).enumerated() where !constraint.isWholeEntityConstraint {
+                // Leave a mixed IK chain live for its unowned links. The owner's
+                // solved offsets override just the owned links after that pass.
+                if !fullSolve {
+                    guard let scene, let rig = scene.rig else { continue }
+                    let writes = Game.constrainedJoints([constraint], rig: rig, limits: scene.jointLimits)
+                    guard writes.allSatisfy(owned.contains) else { continue }
+                }
                 clock.skippedConstraints.insert(SkippedConstraint(entity: entity.id, sequence: sequence, index: index))
             }
             func vector(_ curves: [Curve]?) -> V3? { curves.map { V3($0.map { Float($0.value(at: time)) }) } }
-            return bake.joints.map { track in
+            return tracks.map { track in
                 JointSample(joint: track.joint, blend: .override,
                             rotation: track.rotation.map { RotationSpline($0).value(at: time).gltf },
                             translation: vector(track.translation), scale: vector(track.scale), weight: 1)
@@ -131,12 +154,13 @@ extension Game {
         return names
     }
 
-    /// Record the result of the joint constraints as an editable range of
-    /// override keys. Source keys and constraints remain available at every
-    /// other time. Remove the bake to return to the original motion.
+    /// Record solved offsets on this stack's clock. By default record every
+    /// constrained joint. Explicit names allow just one limb, including FK.
+    /// Replacement samples the live source with the previous take excluded.
     @discardableResult
     public func bakePose(of id: String, sequence: String? = nil, from start: Int? = nil, through end: Int? = nil,
-                         tolerance: PoseTolerance = PoseTolerance()) throws -> [String] {
+                         tolerance: PoseTolerance = PoseTolerance(), name: String? = nil,
+                         joints selection: [String]? = nil, replace: Bool = false) throws -> [String] {
         guard tolerance.isValid else { throw TrackError("Tolerances must be 0...1") }
         guard let entity = entities[id] else { throw SceneError.invalidEntity(id, reason: "does not exist, so its pose cannot be baked") }
         let span: ClosedRange<Int>
@@ -146,23 +170,36 @@ extension Game {
         } else {
             span = 0...1_000_000_000
         }
-        let first = start ?? span.lowerBound, last = end ?? (sequence == nil ? tick : span.upperBound)
+        var stack = (sequence == nil ? entity.poseStack : cutscenes[sequence!]?.poses?[id]) ?? PoseStack()
+        let index = replace ? try stack.bakeIndex(named: name) : nil
+        let previous = index.map { stack.bakes[$0] }
+        let first = start ?? previous?.from ?? span.lowerBound
+        let last = end ?? previous?.to ?? (sequence == nil ? tick : span.upperBound)
         guard span.contains(first), span.contains(last), first <= last, last - first <= Int(PoseClip.maximumTicks) else {
             throw TrackError("Bake range \(first)...\(last) must lie in \(span.lowerBound)...\(span.upperBound), at most \(Int(PoseClip.maximumTicks)) ticks")
         }
-        guard var stack = sequence == nil ? entity.poseStack : cutscenes[sequence!]?.poses?[id] else {
-            throw TrackError("\(id) has no pose stack to bake")
-        }
         guard let scene = assets.models[entity.mesh]?.scene, let rig = scene.rig else { throw TrackError("\(id) has no skinned model") }
-        guard stack.bake == nil else { throw TrackError("Remove the existing bake before baking again") }
         let baked = (stack.constraints ?? []).filter { !$0.isWholeEntityConstraint }
-        let names = Self.constrainedJoints(baked, rig: rig, limits: scene.jointLimits)
+        let names = selection ?? previous?.joints.map(\.joint) ?? Self.constrainedJoints(baked, rig: rig, limits: scene.jointLimits)
         guard !names.isEmpty else { throw TrackError("\(id) has no joint constraints to bake") }
+        guard Set(names).count == names.count else { throw TrackError("A joint can appear only once in a pose take") }
         guard names.count <= PoseStack.maximumJointTracks else { throw TrackError("Baking would exceed \(PoseStack.maximumJointTracks) joint tracks") }
-        let nodes = names.map { rig.links[rig.byName[$0]!].node }
+        guard replace || stack.bakes.count < PoseStack.maximumBakes else { throw TrackError("At most \(PoseStack.maximumBakes) pose takes") }
+        var label = name ?? previous?.title ?? "Bake"
+        if name == nil && !replace {
+            var n = 1
+            while stack.bakes.contains(where: { $0.title == label }) { n += 1; label = "Bake \(n)" }
+        }
+        try stack.checkTake(label, from: first, to: last, joints: names, replacing: index)
+        let nodes = try names.map { name in
+            guard let link = rig.byName[name] else { throw TrackError("No joint named '\(name)'") }
+            return rig.links[link].node
+        }
         var samples = Array(repeating: JointSamples(), count: names.count)
         for t in first...last {
-            let (_, _, local) = try evaluatedPose(id, clock: evaluationClock(sequence: sequence, tick: t))
+            var clock = try evaluationClock(sequence: sequence, tick: t)
+            if replace { clock.recordingTake = (id, sequence, label) }
+            let (_, _, local) = try evaluatedPose(id, clock: clock)
             for (n, node) in nodes.enumerated() {
                 samples[n].append(rest: scene.poses[node], posed: local[node])
             }
@@ -172,18 +209,20 @@ extension Game {
             let (r, t, s) = try samples[n].curves(tolerance, start: Double(first), keepAll: true)
             tracks.append(JointTrack(joint: name, blend: .override, rotation: r, translation: t, scale: s))
         }
-        stack.bake = PoseBake(from: first, to: last, joints: tracks)
+        let take = PoseBake(from: first, to: last, joints: tracks, name: label, muted: previous?.muted)
+        if let index { stack.bakes[index] = take } else { stack.bakes.append(take) }
         if let sequence { try setPoseStack(stack, on: id, in: sequence) } else { try setPoseStack(stack, on: id) }
         return names
     }
 
     /// Discard just the baked keys, including any edits made to those keys.
     @discardableResult
-    public func removePoseBake(of id: String, sequence: String? = nil) throws -> [String] {
-        guard var stack = sequence == nil ? entities[id]?.poseStack : cutscenes[sequence!]?.poses?[id], let bake = stack.bake else {
+    public func removePoseBake(of id: String, sequence: String? = nil, named name: String? = nil) throws -> [String] {
+        guard var stack = sequence == nil ? entities[id]?.poseStack : cutscenes[sequence!]?.poses?[id] else {
             throw TrackError("\(id) has no pose bake to remove")
         }
-        stack.bake = nil
+        let index = try stack.bakeIndex(named: name)
+        let bake = stack.bakes.remove(at: index)
         if let sequence { try setPoseStack(stack, on: id, in: sequence) } else { try setPoseStack(stack, on: id) }
         return bake.joints.map(\.joint)
     }

@@ -28,6 +28,20 @@ final class PoseStripTests: XCTestCase {
         return Double(local[node].translation.x - scene.poses[node].translation.x) * 100
     }
 
+    func testOverrideHandoffSamplesBothLanesWithoutExposingRest() throws {
+        let game = try scene()
+        var stack = PoseStack(layers: [
+            PoseLayer(clip: "Slide", speed: 0, offset: 0.25, inTick: 0, outTick: 20),
+            PoseLayer(clip: "Slide", speed: 0, offset: 0.75, inTick: 20, outTick: 50)
+        ])
+        try stack.editStrip(0, action: .blend, lane: 1, ticks: 10)
+        let lanes = try XCTUnwrap(stack.layers)
+        for tick in [19.99, 20, 20.125, 24.5, 25, 29.9, 30, 30.01] {
+            let expected = 15 + 30 * min(1, max(0, (tick - 20) / 10))
+            XCTAssertEqual(try centimeters(game, lanes, at: tick), expected, accuracy: 1e-4, "tick \(tick)")
+        }
+    }
+
     func testLegacyStartIsUnboundedAndExplicitFalseDisablesEachLoop() throws {
         let game = try scene()
         let old = try JSONDecoder().decode(PoseLayer.self, from: Data(#"{"clip":"Slide","start":20}"#.utf8))

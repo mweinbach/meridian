@@ -19,10 +19,11 @@ extension Catalog {
     ])
     static let poseStack = Operation("Layers, joint keys and constraints, applied in that order after the clip.", [
         "layers": "array of poseLayer", "joints": "array of jointTrack", "constraints": "array of poseConstraint",
-        "bake": "optional editable poseBake"
+        "bake": "legacy single poseBake", "bakes": "array of named poseBake takes, mutually exclusive with bake"
     ])
     static let poseBake = Operation("Solved keys that take over from the joint constraints in a closed range.", required: ["from", "to", "joints"], [
-        "from": "first owner tick", "to": "last owner tick", "joints": "unweighted override joint tracks"
+        "from": "first owner tick", "to": "last owner tick", "joints": "unweighted override joint tracks",
+        "name": "unique take name", "muted": "skip the take while retaining its keys"
     ])
     static let poseLayer = Operation("A clip blended over the motion below.", required: ["clip"], [
         "clip": "clip name on the actor's model", "blend": "override (default) | additive", "mask": "optional poseMask",
@@ -32,7 +33,8 @@ extension Catalog {
         "outTick": "last active owner tick, greater than inTick",
         "trimFrom": "first source tick, default 0", "trimTo": "last source tick, default clip duration",
         "blendIn": "fade up from zero over this many owner ticks", "blendOut": "fade down to zero over this many owner ticks",
-        "muted": "skip this layer without removing it"
+        "muted": "skip this layer without removing it", "endExclusive": "right half owns the exact split tick",
+        "fadeFrom": "original fade start after splitting", "fadeTo": "original fade end after splitting"
     ])
     static let poseMask = Operation("Joints a layer affects.", [
         "include": "subtree root joints, default every joint", "exclude": "subtree root joints to leave out",
@@ -110,6 +112,7 @@ extension Catalog {
         "jointKey": Operation("Key or delete one joint's offsets at a tick in a clip, or in an actor's joint tracks.",
                               required: ["joint", "tick"], owner.merging([
             "clip": "authored clip to key instead of an actor", "joint": "rig joint name", "tick": "clip or owner tick ≥ 0",
+            "take": "require this active take to own the joint and tick",
             "rotation": "[yaw,pitch,roll] radians from rest", "translation": "[x,y,z] meters from rest", "scale": "[x,y,z] factors",
             "interpolation": "constant | linear | bezier (default)", "delete": "remove keys at this tick from the given channels or all"
         ]) { a, _ in a }),
@@ -126,9 +129,20 @@ extension Catalog {
             "model": "skinned model asset key", "clip": "clip to convert", "name": "new authored clip name", "tolerance": "poseTolerance"
         ]),
         "bakePose": Operation("Bake joint constraints to editable keys in an inclusive range. Keeps all original tracks and constraints.", required: ["entity"], owner.merging([
-            "from": "first tick, default 0", "to": "last tick, default the sequence end or the current world tick", "tolerance": "poseTolerance"
+            "from": "first tick, default 0", "to": "last tick, default the sequence end or the current world tick", "tolerance": "poseTolerance",
+            "name": "unique take name", "joints": "exact joints to own, default all constrained joints",
+            "replace": "re-solve one named take from live motion, reusing omitted range and joint selection"
         ]) { a, _ in a }),
-        "removePoseBake": Operation("Remove the baked keys and resume live constraints throughout the stack.", required: ["entity"], owner),
+        "poseTake": Operation("Select a take by name and return its keys. Optionally mute or unmute it.", required: ["entity", "name"], owner.merging([
+            "name": "take name", "muted": "true to resume live motion, false to play the take"
+        ]) { a, _ in a }),
+        "removePoseBake": Operation("Remove one take and resume its original motion.", required: ["entity"],
+                                    owner.merging(["name": "required when the stack has several takes"]) { a, _ in a }),
+        "editPoseStrip": Operation("Edit one action lane without changing its source clip. Returns the updated layers.", required: ["entity", "index", "action"], owner.merging([
+            "index": "zero-based source layer", "action": "split | trim | reuse | move | blend | remove",
+            "tick": "cut, new in tick, or placement tick", "through": "last owner tick for trim",
+            "lane": "zero-based destination lane, or later override lane for blend", "ticks": "positive blend duration"
+        ]) { a, _ in a }),
         "setConstraintInverse": Operation("Compute and store the exact inverse transform on a childOf constraint at a tick so enabling it causes zero pop.",
                                           required: ["entity", "index"], owner.merging([
             "index": "0-based constraint index in the pose stack",
@@ -179,6 +193,7 @@ extension Catalog {
                 case ("poseClip", "rootMotion"): try checkPose(item, "rootMotion", at: nested)
                 case ("poseStack", "layers"): try each("poseLayer")
                 case ("poseStack", "bake"): try checkPose(item, "poseBake", at: nested)
+                case ("poseStack", "bakes"): try each("poseBake")
                 case ("poseStack", "joints"), ("poseBake", "joints"): try each("jointTrack")
                 case ("poseStack", "constraints"): try each("poseConstraint")
                 case ("poseLayer", "mask"): try checkPose(item, "poseMask", at: nested)

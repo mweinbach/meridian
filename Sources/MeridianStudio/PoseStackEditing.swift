@@ -46,19 +46,13 @@ extension Editor {
     }
 
     func removePoseLayer(_ i: Int) {
-        editPoseStack("Remove layer") { stack in
-            guard var layers = stack.layers, layers.indices.contains(i) else { return }
-            layers.remove(at: i)
-            stack.layers = layers.isEmpty ? nil : layers
-        }
+        editPoseStack("Remove layer") { try $0.editStrip(i, action: .remove) }
     }
 
     /// Later layers apply over earlier ones; moving changes the order.
     func movePoseLayer(_ i: Int, by step: Int) {
         editPoseStack("Reorder layers") { stack in
-            guard var layers = stack.layers, layers.indices.contains(i), layers.indices.contains(i + step) else { return }
-            layers.swapAt(i, i + step)
-            stack.layers = layers
+            try stack.editStrip(i, action: .move, lane: i + step)
         }
     }
 

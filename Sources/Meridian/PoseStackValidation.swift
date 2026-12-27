@@ -13,7 +13,8 @@ extension Assets {
         let model = models[entity.mesh], scene = model?.scene, rig = scene?.rig
         if stack.posesJoints && rig == nil { throw fail("layers, joint keys and joint constraints need a skinned model") }
         let range = span ?? -Curve.tickLimit...Curve.tickLimit
-        if let bake = stack.bake {
+        guard stack.bakes.count <= PoseStack.maximumBakes else { throw fail("at most \(PoseStack.maximumBakes) pose takes") }
+        for (index, bake) in stack.bakes.enumerated() {
             guard bake.from >= 0, bake.from <= bake.to, bake.to <= 1_000_000_000,
                   bake.to - bake.from <= Int(PoseClip.maximumTicks),
                   range.contains(Double(bake.from)), range.contains(Double(bake.to)) else {
@@ -22,6 +23,7 @@ extension Assets {
             guard !bake.joints.isEmpty, bake.joints.allSatisfy({ $0.blend != .additive && $0.weight == nil }) else {
                 throw fail("a bake needs unweighted override joint tracks")
             }
+            try stack.checkTake(bake.title, from: bake.from, to: bake.to, joints: bake.joints.map(\.joint), replacing: index)
             try validatePoseStack(PoseStack(joints: bake.joints), on: entity, span: Double(bake.from)...Double(bake.to))
         }
         func unit(_ curve: Curve?, _ what: String) throws {
@@ -37,13 +39,18 @@ extension Assets {
             guard (-16...16).contains(layer.speed ?? 1), abs(layer.offset ?? 0) <= 1e6, (-1_000_000_000...1_000_000_000).contains(layer.start ?? 0) else {
                 throw fail("layer \(n) needs speed in -16...16, |offset| ≤ 1e6 s and |start| ≤ 1e9 ticks")
             }
-            if layer.inTick != nil || layer.outTick != nil || layer.blendIn != nil || layer.blendOut != nil {
+            if layer.inTick != nil || layer.outTick != nil || layer.blendIn != nil || layer.blendOut != nil
+                || layer.endExclusive == true || layer.fadeFrom != nil || layer.fadeTo != nil {
                 guard let first = layer.inTick, let last = layer.outTick,
                       range.contains(Double(first)), range.contains(Double(last)), first < last else {
                     throw fail("layer \(n) needs inTick < outTick on the owner's clock")
                 }
                 let rise = layer.blendIn ?? 0, fall = layer.blendOut ?? 0
-                let length = last - first
+                let a = layer.fadeFrom ?? first, b = layer.fadeTo ?? last
+                guard (-1_000_000_000...first).contains(a), (last...1_000_000_000).contains(b) else {
+                    throw fail("layer \(n) needs fadeFrom ≤ inTick and fadeTo ≥ outTick in ±1e9")
+                }
+                let length = b - a
                 guard (0...length).contains(rise), (0...(length - rise)).contains(fall) else {
                     throw fail("layer \(n) blendIn and blendOut must be nonnegative and fit between inTick and outTick")
                 }
