@@ -1,5 +1,5 @@
 import Foundation
-import Meridian
+@testable import Meridian
 import XCTest
 
 final class AssetLibraryTests: XCTestCase {

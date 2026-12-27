@@ -61,7 +61,7 @@ final class ShotCommandTests: XCTestCase {
         try send(#"{"op":"cameraMove","sequence":"scene","kind":"bank","from":60,"to":90,"degrees":25}"#)
         try send(#"{"op":"cameraMove","sequence":"scene","kind":"shake","from":60,"to":90,"amplitude":1,"frequency":10,"rollAmplitude":0.2,"seed":4}"#)
         let report = try send(#"{"op":"shotReport","sequence":"scene","tick":75}"#)
-        XCTAssertNotNil(report.at("/optics/focalLengthMM"))
+        XCTAssertNotNil(try report.at("/optics/focalLengthMM"))
     }
 
     func testCamerasShotsAndMovesAreAuthoredThroughCommands() throws {

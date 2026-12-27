@@ -52,7 +52,7 @@ final class LastFerryWorkflowTests: XCTestCase {
         return delivery
     }
 
-    private func checkEdit(_ game: Game) throws {
+    private func checkEdit(_ game: Game, gameplay: Game) throws {
         let cut = try EditPlayer(game, edit: title)
         XCTAssertEqual(cut.duration, 140 * 60)
         XCTAssertEqual(cut.edit.fps, 30)
@@ -64,7 +64,8 @@ final class LastFerryWorkflowTests: XCTestCase {
         }
         let rows = try String(contentsOf: source.appendingPathComponent("Dialogue.tsv"), encoding: .utf8)
             .split(separator: "\n").dropFirst().map { $0.components(separatedBy: "\t") }
-        let captions = game.cutscenes.values.flatMap { $0.cues ?? [] }.compactMap(\.caption)
+        let ending = try XCTUnwrap(gameplay.cutscenes["Alongside"])
+        let captions = (Array(game.cutscenes.values) + [ending]).flatMap { $0.cues ?? [] }.compactMap(\.caption)
         XCTAssertEqual(Set(captions), Set(rows.compactMap(\.last)))
         XCTAssertEqual(rows.count, 22)
         XCTAssertEqual(Set(rows.compactMap(\.first)).count, rows.count)
@@ -74,7 +75,7 @@ final class LastFerryWorkflowTests: XCTestCase {
             guard row.count == 6, let start = Int(row[2]), let length = Int(row[4]) else {
                 return XCTFail("Invalid cue sheet row \(row)")
             }
-            let take = try XCTUnwrap(game.cutscenes[row[1]])
+            let take = try XCTUnwrap((row[1] == "Alongside" ? gameplay : game).cutscenes[row[1]])
             let cue = try XCTUnwrap(take.cues?.first { $0.tick == start && $0.caption != nil }, row[0])
             XCTAssertEqual(cue.caption, row[5], row[0])
             XCTAssertEqual(cue.duration, length, row[0])
@@ -190,7 +191,8 @@ final class LastFerryWorkflowTests: XCTestCase {
         XCTAssertNil(movie.item.frameRange)
         var preview = try job("Preview")
         let plans = try preview.plans()
-        let focus = ["Ivo head", "Ivo eye L", "Rue eye L", "Wick", "West grip", "Wick",
+        // The head is a transform pivot. Its hat supplies visible geometry in the wide shot.
+        let focus = ["Ivo hat", "Ivo eye L", "Rue eye L", "Wick", "West grip", "Wick",
                      "Rue eye L", "Wick", "Port", "Reply"]
         guard plans.count == shots.count, plans.allSatisfy({ plan in
             plan.format == .png && plan.renderer == .software && plan.item.edit == title &&
@@ -235,7 +237,9 @@ final class LastFerryWorkflowTests: XCTestCase {
         XCTAssertNotNil(game.environment.ocean)
         XCTAssertNil(game.mission)
         XCTAssertGreaterThan(try XCTUnwrap(game.sound("Wash")).frames.count, 48_000)
-        try checkEdit(game)
+        let gameplay = Game(terrain: false)
+        _ = try gameplay.openScene(at: delivery.appendingPathComponent("Scenes/NightShift.scene.json"))
+        try checkEdit(game, gameplay: gameplay)
         try checkTransfer(game)
         try checkMix(game)
         try checkJobs(game, at: delivery, session: session)
