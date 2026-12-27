@@ -85,8 +85,10 @@ struct PictureCheck {
     mutating func consume(_ sample: CMSampleBuffer) throws {
         let frame = expected.frames.lowerBound + count
         let pts = CMTime(value: Int64(count), timescale: 30)
+        // AVAssetReader can omit duration on decompressed ProRes frames.
+        // Consecutive PTS checks and the verified video track end still bound every frame.
         guard count < expected.frames.count, sample.numSamples == 1, sample.presentationTimeStamp == pts,
-              sample.duration == CMTime(value: 1, timescale: 30) else {
+              !sample.duration.isValid || sample.duration == CMTime(value: 1, timescale: 30) else {
             throw DeliveryFailure("Record frame \(frame + 1) expected PTS \(count)/30 and duration 1/30 s, got \(sample.presentationTimeStamp.seconds) s for \(sample.duration.seconds) s")
         }
         guard let image = sample.imageBuffer, CVPixelBufferGetWidth(image) == expected.width,
