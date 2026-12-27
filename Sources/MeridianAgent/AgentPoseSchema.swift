@@ -25,6 +25,19 @@ extension MCPServer {
         let curve = filmSchema(Catalog.curve, name: "curve")
         let boolean: [String: JSON] = ["type": .string("boolean")]
         switch (operation, name) {
+        case ("importBVH", "bones"):
+            return ["type": .string("object"), "additionalProperties": .object(["type": .string("string")])]
+        case ("importBVH", "preview"), ("importBVH", "detectContacts"): return boolean
+        case ("importBVH", "ignore"): return strings
+        case ("importBVH", "metersPerUnit"): return number(1e-8, 1e4)
+        case ("importBVH", "smoothing"): return number(0, 1)
+        case ("importBVH", "up"): return choices(BVHOptions.Up.allCases.map(\.rawValue))
+        case ("importBVH", "handedness"): return choices(BVHOptions.Handedness.allCases.map(\.rawValue))
+        case ("importBVH", "rest"): return choices(BVHOptions.Rest.allCases.map(\.rawValue))
+        case ("importBVH", "root"): return choices(BVHOptions.Root.allCases.map(\.rawValue))
+        case ("importBVH", "locks"): return list("bvhLock", max: 256)
+        case ("bvhLock", "from"), ("bvhLock", "through"): return number(0, PoseClip.maximumTicks, integer: true)
+        case ("importBVH", "bvh"), ("bvhLock", "foot"): return ["type": .string("string")]
         case ("poseClip", "clip"): return object("poseClip", nullable: true)
         case ("poseStack", "stack"): return object("poseStack", nullable: true)
         case (_, "tolerance"): return object("poseTolerance")
