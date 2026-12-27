@@ -786,8 +786,8 @@ enum CompositeOps {
         return kernel
     }
 
-    private static func gaussianBlurScalar(_ src: [Float], width: Int, height: Int, radius: Float,
-                                           threads: Int?) -> [Float] {
+    static func gaussianBlurScalar(_ src: [Float], width: Int, height: Int, radius: Float,
+                                   threads: Int?) -> [Float] {
         let kernel = gaussianKernel(radius: radius)
         let half = kernel.count >> 1
         var temp = [Float](repeating: 0, count: width * height)

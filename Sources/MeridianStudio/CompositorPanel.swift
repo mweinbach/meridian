@@ -266,6 +266,7 @@ struct CompositorPanel: View {
     @ObservedObject var editor: Editor
     @State private var selectedIndex: Int?
     @State private var selectedNode: String?
+    @State private var previewFrame: Int?
     @State private var previewMode: GradePreviewMode = .split
     @State private var split: Double = 0.5
     @State private var preview: CompositorOperations.PreviewImages?
@@ -312,8 +313,10 @@ struct CompositorPanel: View {
         .onChange(of: scope.title(in: editor)) { _, _ in
             selectedIndex = nil
             selectedNode = nil
+            previewFrame = nil
             discardPreview()
         }
+        .onChange(of: previewFrame) { _, _ in discardPreview() }
         .onChange(of: stack) { _, _ in discardPreview() }
         .onChange(of: editor.shots.editTick) { _, _ in
             if scope == .clip || scope == .master { discardPreview() }
@@ -435,7 +438,7 @@ struct CompositorPanel: View {
 
     @ViewBuilder private var graphSection: some View {
         if let graph = stack?.graph {
-            CompositeGraphEditor(editor: editor, graph: graph, selection: $selectedNode)
+            CompositeGraphEditor(editor: editor, graph: graph, selection: $selectedNode, previewFrame: $previewFrame)
             let node = graph.nodes.first { $0.id == selectedNode } ?? graph.nodes.first { $0.id == graph.output }
             if let node, let layer = node.layer {
                 layerInspector(index: .node(node.id), layer: layer)
@@ -822,13 +825,15 @@ struct CompositorPanel: View {
         let base: Game?
         do { base = target == nil ? nil : try editor.game.fork() }
         catch { renderingPreview = false; previewError = error.localizedDescription; return }
-        let frameIndex = editor.game.tick
+        let frameOverride = activeStack?.graph == nil ? nil : previewFrame
+        let frameIndex = frameOverride ?? editor.game.tick
         previewTask = Task.detached(priority: .userInitiated) {
             let result: Result<CompositorOperations.PreviewImages, Error>
             do {
                 if let target, let base {
                     result = .success(try CompositorOperations.renderEditPreview(
-                        base, edit: target.edit, tick: target.tick, clip: target.clip, exposure: exposure, assetRoot: assetRoot
+                        base, edit: target.edit, tick: target.tick, clip: target.clip, exposure: exposure, assetRoot: assetRoot,
+                        frameIndex: frameOverride
                     ))
                 } else if let scene {
                     result = .success(try CompositorOperations.renderPreview(

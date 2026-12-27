@@ -11,9 +11,7 @@ private struct CompositeInputs {
         paths.formUnion(grade.lutPaths(includeDisabled: includeDisabled))
         guard let graph = grade.graph else { return }
         let nodes = includeDisabled ? graph.nodes : graph.activeNodes
-        for node in nodes where node.kind == .image {
-            if let path = node.path { paths.insert(path) }
-        }
+        for node in nodes { paths.formUnion(node.imagePaths) }
     }
 }
 

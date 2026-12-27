@@ -1,0 +1,24 @@
+{
+  "graph": {
+    "nodes": [
+      {"id": "background", "kind": "beauty"},
+      {"id": "take", "kind": "plate", "plate": {"firstFrame": 20, "paths": ["take020.exr", "take021.exr"]}},
+      {"id": "garbage", "kind": "roto", "roto": {
+        "keys": [
+          {"frame": 20, "points": [[0.25, 0.375], [0.5, 0.375], [0.5, 0.625], [0.25, 0.625]], "feather": 0.015625},
+          {"frame": 22, "points": [[0.22, 0.375], [0.53, 0.375], [0.53, 0.625], [0.22, 0.625]], "feather": 0.03125}
+        ]
+      }},
+      {"id": "follow", "kind": "track", "input": "garbage", "track": {
+        "mode": "matchMove",
+        "samples": [
+          {"frame": 20, "points": [[0.375, 0.5]]},
+          {"frame": 21, "points": [[0.625, 0.375]]}
+        ]
+      }},
+      {"id": "over", "kind": "key", "input": "background", "foreground": "take", "factor": "follow",
+       "key": {"screen": "green", "spill": 1, "view": "over"}}
+    ],
+    "output": "over"
+  }
+}

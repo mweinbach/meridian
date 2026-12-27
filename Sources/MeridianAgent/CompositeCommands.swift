@@ -27,7 +27,7 @@ extension Catalog {
             "grade": "optional inline compositeStack object; omit to use the scene or active shot grade",
             "transform": "filmic | filmicRec709 | agx | agxPunchy | pq | hlg | linear; default active grade's transform, shot transform or agx",
             "exposure": "display exposure offset in EV, -24...24, default 0",
-            "frameIndex": "integer frame index used for deterministic lens grain, default live tick (or 0 for input EXR)",
+            "frameIndex": "integer plate, tracking, roto and lens grain frame, default live tick (or 0 for input EXR)",
             "png": "optional *.png graded display-mapped output (requires an SDR transform)",
             "beforePng": "optional *.png ungraded display-mapped output with the same transform and exposure",
             "exr": "optional *.exr graded scene-linear output (preserves auxiliary pass layers untouched)",
@@ -80,6 +80,10 @@ extension Catalog {
                                     "foreground": .object(["type": .string("string")]),
                                     "factor": .object(["type": .string("string")]),
                                     "path": .object(["type": .string("string")]),
+                                    "plate": .object(["type": .string("object")]),
+                                    "track": .object(["type": .string("object")]),
+                                    "roto": .object(["type": .string("object")]),
+                                    "key": .object(["type": .string("object")]),
                                     "pass": .object(choices(RenderPass.allCases.filter { $0 != .object }.map(\.rawValue))),
                                     "layer": .object(["type": .string("object")]),
                                     "mask": .object(["type": .string("object")]),
@@ -315,6 +319,10 @@ extension AgentSession {
         guard var graph = stack.graph else { return }
         for i in graph.nodes.indices {
             if let path = graph.nodes[i].path, path.hasPrefix("@") { graph.nodes[i].path = try expanded(path) }
+            if var plate = graph.nodes[i].plate {
+                plate.paths = try plate.paths.map { $0.hasPrefix("@") ? try expanded($0) : $0 }
+                graph.nodes[i].plate = plate
+            }
             if var layer = graph.nodes[i].layer {
                 try expand(&layer)
                 graph.nodes[i].layer = layer
@@ -338,7 +346,7 @@ extension AgentSession {
         guard let raw = a.fields["grade"] else { throw Fault("Missing field: grade") }
         let stack = try decodeGrade(raw)
         try validateLUTs(in: stack, includeDisabled: true)
-        for path in Set(stack.graph?.nodes.compactMap(\.path) ?? []) {
+        for path in Set(stack.graph?.nodes.flatMap(\.imagePaths) ?? []).sorted() {
             do { _ = try Compositor.loadImage(path, root: root) }
             catch let error as CompositeError { throw Fault(error.message) }
         }
