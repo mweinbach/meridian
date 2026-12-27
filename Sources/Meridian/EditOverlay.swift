@@ -464,39 +464,9 @@ public enum EditAudioMixer {
         var touched = false
         for track in tracks {
             guard tick >= track.start, let clip = sound(track.audio), !clip.frames.isEmpty else { continue }
-            let trim = track.trimStart ?? 0
-            let totalTicks = effectiveDuration(track, clip: clip, trim: trim, editDuration: editDuration)
-            let baseLocal = Double(tick - track.start)
-            guard baseLocal < totalTicks else { continue }
-            let srcRate = Double(clip.sampleRate)
-            let count = clip.frames.count
-            let dCount = Double(count)
-            let loops = track.loop == true
-            for s in 0..<framesPerTick {
-                let local = baseLocal + (Double(s) + 0.5) / Double(framesPerTick)
-                guard local >= 0, local < totalTicks else { continue }
-                let gain = effectiveGain(track, localTick: local, totalTicks: totalTicks)
-                guard gain > 0 else { continue }
-                var pos = (trim + local * Game.timeStep) * srcRate
-                let sample: V2
-                if loops {
-                    pos = pos.truncatingRemainder(dividingBy: dCount)
-                    if pos < 0 { pos += dCount }
-                    let floorPos = pos.rounded(.down)
-                    let i0 = Int(floorPos) % count
-                    let i1 = (i0 + 1) % count
-                    let frac = Float(pos - floorPos)
-                    sample = clip.frames[i0] * (1 - frac) + clip.frames[i1] * frac
-                } else {
-                    guard pos >= 0, pos < dCount else { continue }
-                    let floorPos = pos.rounded(.down)
-                    let i0 = Int(floorPos)
-                    let i1 = min(count - 1, i0 + 1)
-                    let frac = Float(pos - floorPos)
-                    sample = clip.frames[i0] * (1 - frac) + clip.frames[i1] * frac
-                }
-                buffer[s * 2] += sample.x * gain
-                buffer[s * 2 + 1] += sample.y * gain
+            render(track, clip: clip, at: tick, editDuration: editDuration) { i, sample in
+                buffer[i] += sample.x
+                buffer[i + 1] += sample.y
                 touched = true
             }
         }
@@ -513,6 +483,42 @@ public enum EditAudioMixer {
                 buffer[i] = v < 0 ? -limited : limited
             }
         }
+    }
+
+    /// The same sample positions, loop seam, fades and local automation feed either
+    /// the original direct mix or a bus and its optional post-fader send.
+    static func render(_ track: EditAudioClip, clip: AudioClip, at tick: Int, editDuration: Int,
+                       add: (Int, V2) -> Void) {
+        let trim = track.trimStart ?? 0
+        let total = effectiveDuration(track, clip: clip, trim: trim, editDuration: editDuration)
+        let start = Double(tick - track.start)
+        guard start < total else { return }
+        let rate = Double(clip.sampleRate), count = clip.frames.count
+        let loops = track.loop == true
+        let gainCurve = AudioAutomation(track.gainCurve), panCurve = AudioAutomation(track.panCurve)
+        for s in 0..<framesPerTick {
+            let local = start + (Double(s) + 0.5) / Double(framesPerTick)
+            guard local >= 0, local < total else { continue }
+            let gain = effectiveGain(track, localTick: local, totalTicks: total, automation: gainCurve)
+            guard gain > 0 else { continue }
+            var pos = (trim + local * Game.timeStep) * rate
+            if loops {
+                pos = pos.truncatingRemainder(dividingBy: Double(count))
+                if pos < 0 { pos += Double(count) }
+            } else if pos < 0 || pos >= Double(count) { continue }
+            let floorPos = pos.rounded(.down)
+            let i0 = Int(floorPos) % count
+            let i1 = loops ? (i0 + 1) % count : min(count - 1, i0 + 1)
+            let frac = Float(pos - floorPos)
+            let sample = clip.frames[i0] * (1 - frac) + clip.frames[i1] * frac
+            let pan = (track.pan ?? 0) + Float(panCurve.value(at: local, or: 0))
+            add(s * 2, balance(sample * gain, pan: pan))
+        }
+    }
+
+    static func balance(_ sample: V2, pan: Float) -> V2 {
+        let p = min(1, max(-1, pan))
+        return V2(sample.x * (1 - max(0, p)), sample.y * (1 + min(0, p)))
     }
 
     /// Resample an interleaved stereo 48 kHz source chunk cache (keyed by whole 60 Hz source tick,
@@ -579,11 +585,16 @@ public enum EditAudioMixer {
     }
 
     static func effectiveGain(_ track: EditAudioClip, localTick: Double, totalTicks: Double) -> Float {
+        effectiveGain(track, localTick: localTick, totalTicks: totalTicks, automation: AudioAutomation(track.gainCurve))
+    }
+
+    private static func effectiveGain(_ track: EditAudioClip, localTick: Double, totalTicks: Double,
+                                      automation: AudioAutomation) -> Float {
         var env = 1.0
         if let fi = track.fadeIn, fi > 0 { env *= min(1, max(0, localTick / Double(fi))) }
         if let fo = track.fadeOut, fo > 0 { env *= min(1, max(0, (totalTicks - localTick) / Double(fo))) }
         var g = Double(track.gain ?? 1.0)
-        if let curve = track.gainCurve { g *= curve.value(at: localTick) }
+        g *= automation.value(at: localTick, or: 1)
         g = min(Double(EditAudioClip.gainRange.upperBound), max(0, g)) * env
         return Float(g)
     }

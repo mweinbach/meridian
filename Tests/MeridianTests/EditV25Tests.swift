@@ -454,6 +454,24 @@ final class EditV25Tests: XCTestCase {
         XCTAssertEqual(timedInfo.frames, 10)
         XCTAssertGreaterThan(timedInfo.rms, 0.25)
 
+        // Both movie paths must hear the same bus attenuation over the same
+        // trimmed interval. The AAC round trip permits a small level error.
+        var routed = edit
+        routed.audioMix = EditAudioMix(buses: [.init("Line", gain: 0.5)], defaultBus: "Line")
+        try game.setEdit(routed, named: "cut")
+        let mixURL = root.appendingPathComponent("mix.mov")
+        let mixPlayer = try EditPlayer(game, edit: routed)
+        try await AppleEditMovie.export(mixPlayer, base: game, to: mixURL, frames: flat, settings: settings,
+                                       fps: 30, audio: true, frameRange: 10...19)
+        let mix = try await readMovie(mixURL)
+        XCTAssertEqual(mix.frames, loud.frames)
+        XCTAssertEqual(mix.rms, loud.rms * 0.5, accuracy: 0.025)
+        let timedMixURL = root.appendingPathComponent("mix-timed.mov")
+        try await AppleTimedMovie.export(try TimedEdit(plan, game: game, base: root), to: timedMixURL, frames: flat)
+        let timedMix = try await readMovie(timedMixURL)
+        XCTAssertEqual(timedMix.frames, timedInfo.frames)
+        XCTAssertEqual(timedMix.rms, timedInfo.rms * 0.5, accuracy: 0.025)
+
         // 24 fps sample-accurate range export.
         let fps24URL = root.appendingPathComponent("fps24.mov")
         let fps24Report = try await AppleEditMovie.export(

@@ -239,12 +239,19 @@ public struct EditAudioClip: Codable, Equatable, Sendable {
     public var gain: Float?
     /// Optional curve evaluated over clip-local ticks 0...duration multiplying `gain`, clamped 0...4.
     public var gainCurve: Curve?
+    /// Stereo balance (-1 left, +1 right). The optional curve adds a clip-local offset.
+    public var pan: Float?
+    public var panCurve: Curve?
+    /// Destination and optional second, post-fader feed. Nil follows the edit's default bus.
+    public var bus: String?
+    public var send: EditAudioSend?
     /// Wrap to the start of the source clip when reaching its end, default false.
     public var loop: Bool?
 
     public init(audio: String, start: Int, name: String? = nil, trimStart: Double? = nil,
                 duration: Int? = nil, fadeIn: Int? = nil, fadeOut: Int? = nil,
-                gain: Float? = nil, gainCurve: Curve? = nil, loop: Bool? = nil) {
+                gain: Float? = nil, gainCurve: Curve? = nil, loop: Bool? = nil,
+                pan: Float? = nil, panCurve: Curve? = nil, bus: String? = nil, send: EditAudioSend? = nil) {
         self.audio = audio
         self.start = start
         self.name = name
@@ -255,6 +262,10 @@ public struct EditAudioClip: Codable, Equatable, Sendable {
         self.gain = gain
         self.gainCurve = gainCurve
         self.loop = loop
+        self.pan = pan
+        self.panCurve = panCurve
+        self.bus = bus
+        self.send = send
     }
 
     public var label: String { (name?.isEmpty == false ? name! : audio) }
@@ -285,6 +296,8 @@ public struct EditAudioClip: Codable, Equatable, Sendable {
         if let gainCurve, let problem = gainCurve.problem {
             throw fail("gainCurve: \(problem)")
         }
+        if let pan, !(-1...1).contains(pan) { throw fail("pan must be in -1...1") }
+        if let problem = panCurve?.problem { throw fail("panCurve: \(problem)") }
         if let assets, assets.sounds[audio] == nil {
             throw fail("no audio asset named \(audio)")
         }
@@ -305,6 +318,8 @@ public struct Edit: Codable, Equatable, Sendable {
     public var overlays: [EditOverlay]?
     /// Extra audio clips mixed into the edit's stereo 48 kHz soundtrack.
     public var audioTracks: [EditAudioClip]?
+    /// Nil keeps the original direct sum and soft knee for existing cuts.
+    public var audioMix: EditAudioMix?
     /// Independently placed picture clips, composited over the primary cut in lane order.
     public var videoTracks: [EditVideoClip]?
 
@@ -313,18 +328,20 @@ public struct Edit: Codable, Equatable, Sendable {
 
     public init(clips: [EditClip], fps: Int? = nil, handles: Int? = nil,
                 grade: CompositeStack? = nil, overlays: [EditOverlay]? = nil,
-                audioTracks: [EditAudioClip]? = nil, videoTracks: [EditVideoClip]? = nil) {
+                audioTracks: [EditAudioClip]? = nil, videoTracks: [EditVideoClip]? = nil,
+                audioMix: EditAudioMix? = nil) {
         self.clips = clips
         self.fps = fps
         self.handles = handles
         self.grade = grade
         self.overlays = overlays
         self.audioTracks = audioTracks
+        self.audioMix = audioMix
         self.videoTracks = videoTracks
     }
 
     enum CodingKeys: String, CodingKey {
-        case clips, fps, handles, grade, overlays, audioTracks, videoTracks
+        case clips, fps, handles, grade, overlays, audioTracks, videoTracks, audioMix
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -335,6 +352,7 @@ public struct Edit: Codable, Equatable, Sendable {
         try c.encodeIfPresent(grade, forKey: .grade)
         if let overlays, !overlays.isEmpty { try c.encode(overlays, forKey: .overlays) }
         if let audioTracks, !audioTracks.isEmpty { try c.encode(audioTracks, forKey: .audioTracks) }
+        try c.encodeIfPresent(audioMix, forKey: .audioMix)
         if let videoTracks, !videoTracks.isEmpty { try c.encode(videoTracks, forKey: .videoTracks) }
     }
 
@@ -437,6 +455,10 @@ public struct EditTimeline: Sendable {
                 throw TrackError("An edit can have at most \(EditAudioClip.maximumCount) audio tracks")
             }
             for (i, track) in audioTracks.enumerated() { try track.validate(index: i) }
+        }
+        try edit.audioMix?.validate(tracks: edit.audioTracks ?? [])
+        if edit.audioMix == nil, edit.audioTracks?.contains(where: { $0.bus != nil || $0.send != nil }) == true {
+            throw TrackError("An audio route needs an edit mixer")
         }
         let grid = EditFrameGrid(edit.fps ?? 24)
         var spans = [Span](), record = 0

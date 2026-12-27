@@ -1,0 +1,56 @@
+{
+  "version": 1, "seed": 7, "terrain": false, "tick": 0, "remainder": 0,
+  "camera": {"position":[0,1,4], "yaw":0, "pitch":0, "fovY":0.9, "near":0.1, "far":50000},
+  "entities": [
+    {"id":"Relay", "mesh":"sphere", "position":[-0.7,1,0], "scale":[0.8,0.8,0.8],
+     "color":[0.09,0.48,0.37], "emission":[0,0,0], "metallic":0.25, "roughness":0.4,
+     "velocity":[0,0,0], "yaw":0, "roll":0, "spin":0},
+    {"id":"Bell", "mesh":"sphere", "position":[0.7,1,0], "scale":[0.8,0.8,0.8],
+     "color":[0.85,0.49,0.1], "emission":[0,0,0], "metallic":0.55, "roughness":0.45,
+     "velocity":[0,0,0], "yaw":0, "roll":0, "spin":0}
+  ],
+  "meridianAssets": {
+    "RelayClick": {"kind":"audio", "path":"ignition.wav"},
+    "Chime": {"kind":"audio", "path":"watch-bell.wav"},
+    "Motor": {"kind":"audio", "path":"dynamo.wav"},
+    "Footstep": {"kind":"audio", "path":"boards-a.wav"}
+  },
+  "cutscenes": {
+    "Test stage": {"duration":240, "cameras":[
+      {"tick":0, "position":[0,1,4], "fovY":0.9},
+      {"tick":120, "position":[0.3,1,3.5], "fovY":0.9}
+    ]}
+  },
+  "edits": {
+    "Channel Check": {
+      "fps":30,
+      "clips":[{"sequence":"Test stage", "start":0, "end":120, "gain":0},
+               {"sequence":"Test stage", "start":120, "end":240, "gain":0}],
+      "audioTracks":[
+        {"audio":"Motor", "start":0, "duration":240, "fadeIn":12, "fadeOut":24, "loop":true,
+         "gain":0.3, "bus":"Bed"},
+        {"audio":"RelayClick", "start":24, "gain":0.8, "pan":-0.5, "bus":"Dialogue",
+         "send":{"bus":"Room", "gain":0.18}},
+        {"audio":"Chime", "start":100, "gain":0.65, "bus":"Dialogue",
+         "panCurve":{"keys":[{"tick":0, "value":0.65, "interpolation":"linear"}, {"tick":96, "value":0.1}]},
+         "send":{"bus":"Room", "gain":0.22}},
+        {"audio":"Footstep", "start":120, "gain":0.6, "pan":-0.3, "bus":"Foley"}
+      ],
+      "audioMix":{
+        "defaultBus":"Foley",
+        "buses":[
+          {"name":"Dialogue", "compressor":{"thresholdDB":-20, "ratio":3}},
+          {"name":"Bed", "gainCurve":{"keys":[
+            {"tick":0, "value":1, "interpolation":"linear"},
+            {"tick":24, "value":0.28, "interpolation":"linear"},
+            {"tick":140, "value":0.28, "interpolation":"linear"},
+            {"tick":184, "value":1}
+          ]}},
+          {"name":"Foley", "lowDB":2},
+          {"name":"Room", "highDB":-9, "gain":0.8, "delayTicks":6}
+        ],
+        "master":{"name":"Master", "ceiling":0.96}
+      }
+    }
+  }
+}
