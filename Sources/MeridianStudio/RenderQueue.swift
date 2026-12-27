@@ -10,6 +10,7 @@ import Meridian
     let id: UUID
     let plan: RenderJobPlan
     let base: URL
+    fileprivate var assetRoot: URL?
     fileprivate var scene: Game?
     fileprivate(set) var snapshot: RenderQueueStorage.Snapshot?
     @Published fileprivate(set) var status = Status.queued
@@ -123,8 +124,12 @@ import Meridian
         let copy = try game.fork()
         copy.stopCutscene()
         let entry = RenderEntry(plan: plan, base: base, scene: copy, frames: plan.contactSheet ? 1 : plan.frames(ticks: length))
+        let root = assetRoot ?? Compositor.jobAssetRoot(scene: item.scene, base: entry.base)
+        entry.assetRoot = root
         if let storage {
-            entry.snapshot = try storage.capture(entry, game: copy, root: assetRoot ?? base, copyAssets: copyAssets)
+            entry.snapshot = try storage.capture(entry, game: copy, root: root, copyAssets: copyAssets)
+            // The staging project can disappear before the very first frame.
+            if copyAssets { entry.scene = nil }
             do { try storage.write(entries + [entry]) }
             catch {
                 try? storage.remove(entry.id)
@@ -195,7 +200,9 @@ import Meridian
             let status: RenderEntry.Status
             do {
                 guard let self else { return }
-                try await self.render(next)
+                try await Compositor.$queuedAssetRoot.withValue(next.snapshot?.assetRoot ?? next.assetRoot) {
+                    try await self.render(next)
+                }
                 status = .done
             } catch is CancellationError {
                 status = .cancelled
@@ -218,7 +225,7 @@ import Meridian
         if let copy = entry.scene {
             scene = try copy.fork()
         } else if let storage, let snapshot = entry.snapshot {
-            scene = try await storage.restore(snapshot, id: entry.id, plan: plan, base: base)
+            scene = try await storage.restore(snapshot, id: entry.id, plan: plan)
         } else {
             throw RenderJobError("Missing scene snapshot for \(plan.name)")
         }

@@ -7,7 +7,7 @@ import Meridian
 struct PaintDocumentTransfer {
     private(set) var folders: [String: String] = [:]
     private(set) var maps: [String: String] = [:]
-    private var files: [(source: URL, target: URL)] = []
+    var files = SceneFileTransfer()
 
     mutating func include(_ document: SurfacePaint, from folder: String, root: URL,
                           to destination: String, in target: URL, assets: [String: SceneAsset]) throws {
@@ -26,33 +26,7 @@ struct PaintDocumentTransfer {
         for file in paths.sorted() + ["paint.json"] {
             let source = try SceneAsset.resolve(folder + "/" + file, root: root)
             let output = try SceneAsset.resolve(destination + "/" + file, root: target)
-            guard try source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
-                throw SceneError.invalidAsset(source.path)
-            }
-            if FileManager.default.fileExists(atPath: output.path) {
-                guard FileManager.default.contentsEqual(atPath: source.path, andPath: output.path) else {
-                    throw StudioError.message("A different \(output.path) already exists. Choose another destination.")
-                }
-            } else {
-                files.append((source, output))
-            }
-        }
-    }
-
-    /// Publish the document after its tiles. If the scene fails to save, remove
-    /// only files created by this transfer, never a pre-existing destination.
-    func copy(_ save: () throws -> Void) throws {
-        var copied: [URL] = []
-        do {
-            for (source, target) in files {
-                try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try FileManager.default.copyItem(at: source, to: target)
-                copied.append(target)
-            }
-            try save()
-        } catch {
-            for file in copied.reversed() { try? FileManager.default.removeItem(at: file) }
-            throw error
+            try files.include(source, to: output)
         }
     }
 }

@@ -249,12 +249,18 @@ public enum Compositor {
         return try apply(stack, to: target, passes: passes, frameIndex: frameIndex)
     }
 
-    /// Resolve the root directory for LUT assets during a render job item.
+    /// Studio renders a live document or private queue snapshot. Keep that
+    /// override local to the worker task, separate from output and cache URLs.
+    @TaskLocal package static var queuedAssetRoot: URL?
+
+    /// Project scenes (including nested levels) share the manifest's root.
+    /// Standalone scenes and unpacked builds keep media beside the scene.
     public static func jobAssetRoot(scene: String?, base: URL) -> URL {
+        if let queuedAssetRoot { return queuedAssetRoot }
         guard let scene else { return base }
         let url = URL(fileURLWithPath: scene, relativeTo: base).standardizedFileURL
-        if let located = try? GameProject.locate(url).1 { return located.root }
-        return base
+        guard let located = try? GameProject.locate(url) else { return base }
+        return located.project?.root ?? located.scene.deletingLastPathComponent()
     }
 }
 

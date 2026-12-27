@@ -130,19 +130,15 @@ extension Editor {
         }
         let folder = project?.root ?? (projectPrefix(for: destination) == nil ? destination.deletingLastPathComponent() : root)
         let moving = folder.standardizedFileURL != root.standardizedFileURL
-        let transfer = moving ? try paintTransfer(to: folder, project: project) : PaintDocumentTransfer()
+        var transfer = moving ? try paintTransfer(to: folder, project: project) : PaintDocumentTransfer()
         let oldPaths = game.meridianAssets.filter { transfer.maps[$0.key] != nil }.mapValues(\.path)
         if moving {
-            for (key, asset) in game.meridianAssets where asset.kind != "sculpt" && transfer.maps[key] == nil {
-                let source = try SceneAsset.resolve(asset.path, root: root)
-                let target = try SceneAsset.resolve(asset.path, root: folder)
-                try SceneAsset.copy(from: source, to: target)
-            }
+            try transfer.files.include(game, from: root, to: folder, for: .saveAs(paintMaps: transfer.maps))
         }
         game.relocatePaintMaps(transfer.maps)
         do {
             let data = try game.save(startingWith: opening)
-            try transfer.copy {
+            try transfer.files.copy {
                 try game.writeSculpts(assetRoot: folder)
                 try data.write(to: destination, options: .atomic)
             }
@@ -151,6 +147,7 @@ extension Editor {
             throw error
         }
         if moving {
+            game.relocateAssetRoots(to: folder)
             updateHistory { $0.followCopy(to: folder, assets: game.meridianAssets) }
             for open in paintBook.open {
                 guard let path = transfer.folders[open.name] else { continue }
