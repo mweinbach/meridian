@@ -11,6 +11,8 @@ Curves are the [animation curves](AnimationCurves.md): 60 Hz ticks, `constant`, 
 
 Like property tracks, everything here changes only what is presented and what joint-attached children follow. Physics colliders, `worldEntity` and the gameplay clock never see it.
 
+For mouth cues, blink and gaze, see [Face animation](FaceAnimation.md). The bake lands in this same clip library and can be edited on the same timeline.
+
 ## A reach on the example rig
 
 Paste these commands into `.build/release/meridian serve`, run from the repository root. You can also send them over MCP, using each `op` as the tool name. The rig is `Examples/Models/Courier.gltf`, which uses Mixamo joint names.

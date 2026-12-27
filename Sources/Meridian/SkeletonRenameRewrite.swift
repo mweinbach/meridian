@@ -158,6 +158,9 @@ extension Game {
         if !rewriteReferences {
             for id in entities.keys.sorted() {
                 let entity = entities[id]!
+                if boundEntities.contains(id), entity.faceMap?.contains(where: { $0.joint == joint }) == true {
+                    throw ModelingError("Joint '\(joint)' is used by \(id)'s face map; pass rewriteReferences to update it")
+                }
                 if let parent = entity.parent, boundEntities.contains(parent), entity.joint == joint {
                     throw ModelingError("Joint '\(joint)' is referenced by entity \(id) (attached to \(parent)); pass rewriteReferences to update it")
                 }
@@ -219,6 +222,13 @@ extension Game {
             var copy = original
             var jointChanged = false
             var stackChanged = false
+            if boundEntities.contains(id), var map = copy.faceMap {
+                for i in map.indices where map[i].joint == joint {
+                    map[i].joint = new
+                    stackChanged = true
+                }
+                copy.faceMap = map
+            }
             if let parent = copy.parent, boundEntities.contains(parent), copy.joint == joint {
                 copy.joint = new
                 jointChanged = true

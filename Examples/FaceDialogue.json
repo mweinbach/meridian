@@ -1,0 +1,25 @@
+{
+  "offset": 6,
+  "blend": 2,
+  "smoothing": 1,
+  "cues": [
+    {"start": 0.00, "end": 0.10, "control": "sil"},
+    {"start": 0.10, "end": 0.21, "control": "M"},
+    {"start": 0.21, "end": 0.42, "control": "AA"},
+    {"start": 0.42, "end": 0.56, "control": "M"},
+    {"start": 0.56, "end": 0.75, "control": "AA", "strength": 0.7},
+    {"start": 0.75, "end": 1.25, "control": "sil"},
+    {"start": 1.25, "end": 1.44, "control": "OO"},
+    {"start": 1.44, "end": 1.56, "control": "M"},
+    {"start": 1.56, "end": 1.80, "control": "AA"},
+    {"start": 1.80, "end": 2.00, "control": "sil"}
+  ],
+  "samples": [
+    {"time": 0.00, "weights": {"smile": 0, "blink": 0, "look": -0.3}},
+    {"time": 0.82, "weights": {"smile": 0.45, "blink": 0, "look": -0.3}},
+    {"time": 0.88, "weights": {"blink": 1}},
+    {"time": 0.97, "weights": {"blink": 0, "look": 0.65}},
+    {"time": 1.25, "weights": {"smile": 0.25}},
+    {"time": 2.00, "weights": {"smile": 0, "look": 0}}
+  ]
+}

@@ -8,6 +8,7 @@ extension AgentSession {
     func poseOperation(_ op: String, _ a: Arguments) throws -> any Encodable {
         switch op {
         case "importBVH": return try importBVH(a)
+        case "faceMap", "faceTake": return try faceOperation(op, a)
         case "poseClip":
             let name = try a.string("name")
             guard let value = a.fields["clip"] else {

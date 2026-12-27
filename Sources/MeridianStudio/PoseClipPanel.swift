@@ -37,7 +37,12 @@ struct PoseClipPanel: View {
             Button("Export GLB…", action: editor.exportAnimatedGLB).help("Write the model with its authored clips as glTF animations")
         }.controlSize(.small)
         BVHImportButton(editor: editor)
-        if let name = open, let clip = editor.game.poseClips[name] { settings(name, clip) }
+        if let name = open, let clip = editor.game.poseClips[name] {
+            if let actor = editor.posed?.entity {
+                FaceClipPanel(editor: editor, actor: actor, name: name).id([actor, name])
+            }
+            settings(name, clip)
+        }
     }
 
     @ViewBuilder private func settings(_ name: String, _ clip: PoseClip) -> some View {

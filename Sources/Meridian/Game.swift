@@ -100,6 +100,8 @@ public struct Entity: Codable, Sendable, Equatable {
     public var poseStack: PoseStack?
     /// Shape key values on this entity, by key name, over the model's own.
     public var shapeKeys: [String: Float]?
+    /// Reusable expression, viseme and capture bindings for this character.
+    public var faceMap: [FaceBinding]?
     /// Makes this entity a camera that shots can look through. Never drawn.
     public var camera: CameraRig?
     var fragment: FractureFragment?
