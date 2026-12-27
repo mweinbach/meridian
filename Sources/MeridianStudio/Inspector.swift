@@ -271,6 +271,10 @@ struct Inspector: View {
             Entry(value: item.id, numeric: false) { editor.rename(item.id, to: $0) }
         }.padding(.horizontal, 10).frame(height: 30).well().padding(.horizontal, 14).padding(.bottom, 12)
         VStack(spacing: 7) {
+            Toggle("Stream static scenery", isOn: Binding(get: { item.streamed == true }, set: { enabled in
+                editor.modify { $0.streamed = enabled ? true : nil }
+            })).controlSize(.small)
+                .help("Enable streaming in World. Selected, animated and simulated objects stay at full detail.")
             choice("Mesh", value: item.mesh, options: editor.game.meshNames, optional: false) { key in
                 if let key { editor.replaceMesh(with: key) }
             }.disabled(item.fracture != nil)
@@ -636,6 +640,7 @@ struct Inspector: View {
         let env = editor.shownEnvironment
         EnvironmentPresetPanel(editor: editor)
         WorldPhysicsPanel(editor: editor)
+        WorldStreamingPanel(editor: editor)
         PhysicalMaterialPanel(editor: editor, item: nil)
         GroupPanel("Environment", "sun.max") {
             Text(game.terrainEnabled ? "Terrain · Seed \(game.seed)" : "Empty stage").foregroundStyle(Ink.muted)

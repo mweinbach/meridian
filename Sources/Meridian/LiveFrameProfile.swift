@@ -19,6 +19,7 @@ package struct LiveFrameProfile: Encodable, Sendable {
         let cpuFrameMS, submissionMS: Double
         let uploadBytes, prefetchUploadBytes: Int
     }
+    let world: WorldProfile?
     let slowest: [SlowFrame]
 
     // Matches the renderer's three reusable command and uniform slots.
@@ -61,6 +62,7 @@ package struct LiveFrameProfile: Encodable, Sendable {
         submission.reserveCapacity(frames)
         gpuSeconds.reserveCapacity(frames)
         var maxPending = 0
+        var world = game.worldStreaming.map { _ in WorldProfile() }
         func batch(_ count: Int, timed: Bool) throws -> Int {
             var completed = 0
             func retire() throws {
@@ -84,6 +86,7 @@ package struct LiveFrameProfile: Encodable, Sendable {
                     pending.append(try submit(scene, index % depth))
                     if timed {
                         let end = now()
+                        if let frame = scene.worldFrame { world?.record(frame) }
                         submission.append(end - encoding)
                         cpu.append(end - start)
                         let ms = Double(end - start) / 1e6
@@ -119,7 +122,7 @@ package struct LiveFrameProfile: Encodable, Sendable {
                     cpuFrameP50MS: work.median, cpuFrameP95MS: work.p95, cpuFrameP99MS: work.p99,
                     gpuFrameMeanMS: gpu?.mean, gpuFrameP50MS: gpu?.median,
                     gpuFrameP95MS: gpu?.p95, gpuFrameP99MS: gpu?.p99,
-                    slowest: slowest)
+                    world: world, slowest: slowest)
     }
 }
 #endif

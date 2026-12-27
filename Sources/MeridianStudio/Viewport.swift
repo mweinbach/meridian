@@ -226,6 +226,7 @@ private final class Guides: NSView {
             }
             quadOverlay.clear()
             let scene = editor.presentedScene(aspect: settings.renderAspect)
+            if let frame = scene.worldFrame, frame.pending > 0 || frame.stalls > 0 { needsFrame = true }
             let look = editor.viewportRender.resolvedPresentation(shot: editor.activeShot, environment: editor.game.environment)
             let mixed = try editor.editMix(renderer, settings: settings)
                 ?? editor.graphPreview(renderer, scene: scene, settings: settings, stack: look.grade)
@@ -319,6 +320,7 @@ private final class Guides: NSView {
     }
 
     private func describe(_ scene: RenderScene, settings: RenderSettings, fps: Int? = nil) {
+        if editor.worldFrame != scene.worldFrame { editor.worldFrame = scene.worldFrame }
         let count = scene.visibleDraws(aspect:settings.renderAspect, height:settings.renderHeight).reduce(0) { $0 + $1.mesh.indexCount/3 }
         let rate = fps.map { "   ·   \($0) FPS" } ?? ""
         let stats = "\(count.formatted()) tris   ·   \(settings.renderWidth) × \(settings.renderHeight)\(rate)"
@@ -398,7 +400,8 @@ private final class Guides: NSView {
             let paneSettings = try RenderSettings(width: pw, height: ph,
                                                   scale: settings.scale, exposure: settings.exposure)
             let cam = editor.quadViewCamera(for: pane, aspect: paneSettings.renderAspect)
-            let scene = source.scene(from: cam, aspect: paneSettings.renderAspect, soloCollection: editor.soloCollection)
+            let scene = source.scene(from: cam, aspect: paneSettings.renderAspect, soloCollection: editor.soloCollection,
+                                     pinned: Set(editor.selectedIDs))
             let frame = try renderer.render(scene, settings: paneSettings)
             if let image = Editor.image(frame.rgba8(settings: paneSettings), width: pw, height: ph) {
                 rendered[pane] = image

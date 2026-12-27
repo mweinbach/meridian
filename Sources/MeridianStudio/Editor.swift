@@ -271,6 +271,7 @@ enum StudioError: LocalizedError {
     @Published var collapsed = Set<String>()
     @Published var stats = ""
     @Published var textureUsage: TextureResidency?
+    @Published var worldFrame: WorldFrame?
     @Published var message: String?
     @Published private(set) var sceneName: String
     var testingPhysics: Bool { physicsOrigin != nil }
