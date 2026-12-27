@@ -292,6 +292,8 @@ public final class Game {
     private var poseTick = -1
     private var poses: [PoseKey: BakedPose] = [:]
     public internal(set) var mission: Mission?
+    public internal(set) var hud: HUDLayout?
+    var hudFocus = HUDFocus()
     public internal(set) var cutscenes: [String: Cutscene] = [:] {
         didSet { presentedShot = nil; colliderAnimation = nil }
     }
@@ -1782,6 +1784,7 @@ public final class Game {
         let avatar: PlayerAvatar?
         var shapes: [String: ShapeRecipe]?
         let mission: Mission?
+        let hud: HUDLayout?
         let terrainEdits: [TerrainEdit]?
         let fractures: [FractureEvent]?
         let oceanSpray: [HullSplash]?
@@ -1869,7 +1872,7 @@ public final class Game {
                                 environment: environment,
                                 environmentPresets: environmentPresets.isEmpty ? nil : environmentPresets,
                                 player: player, avatar: avatar, shapes: shapes,
-                                mission: mission, terrainEdits: terrainEdits.isEmpty ? nil : terrainEdits,
+                                mission: mission, hud: hud, terrainEdits: terrainEdits.isEmpty ? nil : terrainEdits,
                                 fractures: fractureEvents.isEmpty ? nil : fractureEvents,
                                 oceanSpray: oceanSpray.isEmpty ? nil : oceanSpray,
                                 waterDragWork: dragWork.isEmpty ? nil : dragWork,
@@ -1949,6 +1952,7 @@ public final class Game {
             // transforms at the inspection point, even mid-mission.
             copy.replay = nil
             copy.mission = nil
+            copy.hud = nil
             copy.stopCutscene()
         } else { copy.levelStart = levelStart }
         copy.lastFootfall = lastFootfall
@@ -2221,6 +2225,7 @@ public final class Game {
             else { throw corrupt("its playback names cutscene \(current.name), which is missing or shorter than tick \(current.tick)") }
         }
         try snapshot.mission?.validate(in: restored, cutscenes: shots)
+        try snapshot.hud?.validate(textures: library.textures)
     }
 
     func install(_ snapshot: Snapshot, library: Assets, restored: [String: Entity], prewarmParticles: Bool = true,
@@ -2287,6 +2292,8 @@ public final class Game {
         clothMeshes.removeAll()
         clothGrids.removeAll()
         mission = snapshot.mission
+        hud = snapshot.hud
+        hudFocus = HUDFocus()
         cutscenes = snapshot.cutscenes ?? [:]
         animations = snapshot.animations ?? [:]
         drivers = snapshot.drivers?.isEmpty == false ? snapshot.drivers : nil

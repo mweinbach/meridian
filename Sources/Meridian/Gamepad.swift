@@ -15,6 +15,9 @@ public struct GamepadState: Sendable, Equatable {
         public static let sprint = Self(rawValue: 16)
         public static let impact = Self(rawValue: 32)
         public static let descend = Self(rawValue: 64)
+        public static let previous = Self(rawValue: 128)
+        public static let next = Self(rawValue: 256)
+        public static let menu = Self(rawValue: 512)
     }
 
     public var movement, aim: V2
@@ -34,6 +37,9 @@ public struct GamepadState: Sendable, Equatable {
         var state = Self(movement: V2(pad.leftThumbstick.xAxis.value, pad.leftThumbstick.yAxis.value),
                          aim: V2(pad.rightThumbstick.xAxis.value, pad.rightThumbstick.yAxis.value))
         if pad.buttonA.isPressed { state.buttons.insert(.jump) }
+        if pad.dpad.up.isPressed || pad.dpad.left.isPressed { state.buttons.insert(.previous) }
+        if pad.dpad.down.isPressed || pad.dpad.right.isPressed { state.buttons.insert(.next) }
+        if pad.buttonMenu.isPressed { state.buttons.insert(.menu) }
         if pad.buttonX.isPressed { state.buttons.insert(.interact) }
         if pad.buttonB.isPressed { state.buttons.insert(.respawn) }
         if pad.buttonY.isPressed { state.buttons.insert(.view) }
@@ -52,6 +58,8 @@ public struct GamepadController: Sendable {
     public var showsPrompts = false
     private var pressed: GamepadState.Buttons = []
     private var jumpTick: Int?
+    private var menuDirection = 0
+    private var waitForRelease = false
     public var deadZone: Float
     public var turnRate: V2
 
@@ -65,6 +73,12 @@ public struct GamepadController: Sendable {
         if !down.isEmpty || (next.movement != state.movement && stick(next.movement) != .zero)
             || (next.aim != state.aim && stick(next.aim) != .zero) { showsPrompts = true }
         pressed.formUnion(down)
+        let y = next.movement.y
+        let direction = y > 0.6 ? -1 : y < -0.6 ? 1 : 0
+        if direction != 0 && direction != menuDirection {
+            pressed.insert(direction < 0 ? .previous : .next)
+        }
+        if direction != 0 || abs(y) < 0.35 { menuDirection = direction }
         state = next
     }
 
@@ -80,6 +94,8 @@ public struct GamepadController: Sendable {
         showsPrompts = false
         pressed = []
         jumpTick = nil
+        menuDirection = 0
+        waitForRelease = false
     }
 
     private func stick(_ raw: V2) -> V2 {
@@ -89,7 +105,7 @@ public struct GamepadController: Sendable {
         return raw * (min(1, (length - threshold) / (1 - threshold)) / length)
     }
 
-    public mutating func input(for game: Game, merging other: Input = Input()) -> Input {
+    public mutating func input(for game: Game, merging other: Input = Input(), hudEnabled: Bool = true) -> Input {
         let edges = pressed
         pressed = []
         if other != Input(), edges.isEmpty { showsPrompts = false }
@@ -98,6 +114,25 @@ public struct GamepadController: Sendable {
             if edges.contains(.interact) { game.skipCutscene() }
             jumpTick = nil
             return .init()
+        }
+        let modal = hudEnabled && game.hudCapturesInput
+        if hudEnabled, edges.contains(.menu), game.handleHUD(.toggle) {
+            jumpTick = nil
+            waitForRelease = true
+            return .init()
+        }
+        if modal {
+            jumpTick = nil
+            if edges.contains(.respawn) { game.handleHUD(.cancel) }
+            else if !edges.isDisjoint(with: [.jump, .interact]) { game.handleHUD(.accept) }
+            else if edges.contains(.previous) { game.handleHUD(.previous) }
+            else if edges.contains(.next) { game.handleHUD(.next) }
+            waitForRelease = !state.buttons.isEmpty || stick(state.movement) != .zero || stick(state.aim) != .zero
+            return .init()
+        }
+        if waitForRelease {
+            waitForRelease = !state.buttons.isEmpty || stick(state.movement) != .zero || stick(state.aim) != .zero
+            return other
         }
         if edges.contains(.view) {
             switch game.viewMode {

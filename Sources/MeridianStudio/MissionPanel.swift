@@ -63,10 +63,20 @@ extension Editor {
 
 struct MissionPanel: View {
     @ObservedObject var editor: Editor
+    @State private var editingHUD = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                Button {
+                    editor.focusViewport()
+                    editingHUD = true
+                } label: {
+                    Label("Edit game HUD…", systemImage: "rectangle.inset.filled.and.person.filled")
+                        .frame(maxWidth: .infinity)
+                }
+                .disabled(editor.playing)
+                .sheet(isPresented: $editingHUD) { HUDPanel(editor: editor) }
                 if let mission = editor.game.mission {
                     let index = editor.missionStep
                     titleField("Mission title", mission.title, symbol: "flag.fill") { title in

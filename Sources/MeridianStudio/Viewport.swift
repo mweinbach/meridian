@@ -28,6 +28,7 @@ private final class Guides: NSView {
     private let mix = EditMixView(frame: .zero)
     private let quadOverlay = QuadViewOverlay(frame: .zero)
     private let objectives = MissionOverlay(frame: .zero)
+    private var hudDrag = false
     private var sound: AppleSound?
     private var completed: Int?
     private var held = Set<UInt16>()
@@ -95,11 +96,12 @@ private final class Guides: NSView {
         }
     }
     func setPlaying(_ active: Bool) {
+        hudDrag = false
         feedback = nil
         clearWaterReading()
         aim = active && editor.game.entities.values.contains { $0.fracture != nil }
         refreshGuides()
-        objectives.isHidden = !active
+        objectives.isHidden = !active || editor.testingPhysics
         if active {
             quadOverlay.clear()
             completed = editor.game.mission?.completedCount
@@ -470,6 +472,11 @@ private final class Guides: NSView {
         pad.showsPrompts = false
         let key = event.keyCode
         let flags = event.modifierFlags
+        if editor.playing, !editor.testingPhysics, objectives.handleHUDKey(event, game: editor.game) {
+            held.removeAll(keepingCapacity: true)
+            look = .zero
+            return
+        }
         if !editor.playing, editor.boneEditKey(code: key, text: event.charactersIgnoringModifiers ?? "", shift: flags.contains(.shift),
                                                command: flags.contains(.command), option: flags.contains(.option),
                                                control: flags.contains(.control), repeating: event.isARepeat,
@@ -606,6 +613,7 @@ private final class Guides: NSView {
     @objc func paste(_ sender: Any?) { editor.pastePose() }
 
     override func keyUp(with event: NSEvent) {
+        _ = objectives.handleHUDKey(event, game: editor.game)
         if editor.paintKeyUp(code: event.keyCode) { return }
         if editor.groomKeyUp(code: event.keyCode) { return }
         held.remove(event.keyCode)
@@ -629,9 +637,14 @@ private final class Guides: NSView {
             // on displays that deliver several frames per simulation tick.
             let tick = editor.game.tick
             var input = Input(move: movement, look: turning + look / Float(max(Game.timeStep, dt)))
+            if !editor.testingPhysics && editor.game.hudCapturesInput {
+                held.removeAll(keepingCapacity: true)
+                look = .zero
+                input = Input()
+            }
             if window?.isKeyWindow == true && window?.firstResponder === self {
                 pad.pollApple()
-                input = pad.input(for: editor.game, merging: input)
+                input = pad.input(for: editor.game, merging: input, hudEnabled: !editor.testingPhysics)
                 if editor.mode != editor.game.viewMode { editor.mode = editor.game.viewMode }
             }
             editor.game.advance(input, seconds: dt)
@@ -692,6 +705,10 @@ private final class Guides: NSView {
     override func mouseEntered(with event: NSEvent) { track(pixel(event)) }
     override func mouseMoved(with event: NSEvent) {
         let p = pixel(event)
+        if editor.playing, !editor.testingPhysics, editor.game.hudCapturesInput {
+            editor.game.handleHUDPointer(at: p, in: objectives.hudViewport, press: false)
+            return
+        }
         track(p)
         if editor.boneEditPointerMoved(p, view: rays) { refreshGuides() }
         if editor.posePointerMoved(p, view: rays) { refreshGuides() }
@@ -1069,6 +1086,8 @@ private final class Guides: NSView {
         pad.showsPrompts = false
         window?.makeFirstResponder(self)
         let p = pixel(event)
+        hudDrag = editor.playing && !editor.testingPhysics && editor.game.handleHUDPointer(at: p, in: objectives.hudViewport)
+        if hudDrag { return }
         if editor.playing { inspectWater(at:p); return }
         track(p)
         if editor.quadView {
@@ -1220,7 +1239,10 @@ private final class Guides: NSView {
     }
     override func rightMouseDragged(with event: NSEvent) {
         let delta = V2(Float(event.deltaX), -Float(event.deltaY)) * 0.004
-        if editor.playing { look += delta; return }
+        if editor.playing {
+            if editor.testingPhysics || !editor.game.hudCapturesInput { look += delta }
+            return
+        }
         if editor.quadView, let qd = quadDrag, qd.pane.isOrthographic {
             mouseDragged(with: event)
             return
@@ -1264,6 +1286,7 @@ private final class Guides: NSView {
     }
     override func mouseUp(with event: NSEvent) {
         defer { resumePathTraceIfNeeded() }
+        if hudDrag && event.type == .leftMouseUp { hudDrag = false; return }
         if let gizmo = quadGizmo {
             quadGizmo = nil
             if distance(gizmo.start, pixel(event)) >= 3 { editor.confirmTransform() } else { editor.cancelTransform() }
@@ -1328,6 +1351,7 @@ private final class Guides: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if hudDrag { return }
         if editor.playing { rightMouseDragged(with: event); return }
         if let gizmo = quadGizmo {
             guard editor.transform != nil else { quadGizmo = nil; return }

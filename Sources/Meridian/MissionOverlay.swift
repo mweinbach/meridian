@@ -1,6 +1,37 @@
 #if os(macOS)
 import AppKit
 
+extension HUDPresentation {
+    /// Call with a top-left origin, in the same units as the viewport.
+    public func paint(in context: CGContext, viewport: HUDViewport) {
+        var hud = PortableHUD()
+        hud.compose(self, in: viewport)
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.setLineCap(.round)
+        for stroke in hud.strokes {
+            let c = stroke.color, p = stroke.endpoints, r = CGFloat(stroke.shape.z)
+            let ink = CGColor(srgbRed: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: CGFloat(c.w))
+            if stroke.shape.x == 0 && stroke.shape.y == 0 && (p.x != p.z || p.y != p.w) {
+                context.setStrokeColor(ink)
+                context.setLineWidth(2 * r)
+                context.move(to: CGPoint(x: CGFloat(p.x), y: CGFloat(p.y)))
+                context.addLine(to: CGPoint(x: CGFloat(p.z), y: CGFloat(p.w)))
+                context.strokePath()
+            } else {
+                let dx = CGFloat(stroke.shape.x) + r, dy = CGFloat(stroke.shape.y) + r
+                let box = CGRect(x: CGFloat(p.x) - dx, y: CGFloat(p.y) - dy, width: 2 * dx, height: 2 * dy)
+                context.setFillColor(ink)
+                if r == 0 { context.fill(box) }
+                else {
+                    context.addPath(CGPath(roundedRect: box, cornerWidth: r, cornerHeight: r, transform: nil))
+                    context.fillPath()
+                }
+            }
+        }
+    }
+}
+
 /// A non-interactive layer in display points. The world renders at any resolution;
 /// progress, compass and action prompts stay legible at the display's native scale.
 @MainActor public final class MissionOverlay: NSView {
@@ -9,6 +40,31 @@ import AppKit
     private var camera = Camera()
     private var impact = false
     private var gamepad = false
+    private var authored: HUDPresentation?
+    private var ownedKeys = Set<UInt16>()
+
+    /// The same physical key positions work in both AppKit hosts. Keep
+    /// ownership until key-up even when confirmation closes the menu.
+    public func handleHUDKey(_ event: NSEvent, game: Game) -> Bool {
+        let key = event.keyCode
+        if event.type == .keyUp { return ownedKeys.remove(key) != nil }
+        if !event.isARepeat { ownedKeys.remove(key) }
+        guard game.hud != nil, !event.modifierFlags.contains(.command) else { return false }
+        if event.isARepeat && ownedKeys.contains(key) { return true }
+        let input: HUDInput?
+        switch key {
+        case 123, 126, 13: input = .previous
+        case 124, 125, 1: input = .next
+        case 36, 76, 49, 3: input = .accept
+        case 53, 51: input = .cancel
+        case 48: input = .toggle
+        default: input = nil
+        }
+        guard game.hudCapturesInput || (!event.isARepeat && input == .toggle) else { return false }
+        if !event.isARepeat, let input, !game.handleHUD(input) { return false }
+        ownedKeys.insert(key)
+        return true
+    }
     private static let ink = NSColor(srgbRed: 0.032, green: 0.085, blue: 0.107, alpha: 0.85)
     private static let gold = NSColor(srgbRed: 1, green: 0.825, blue: 0.46, alpha: 1)
     private static let mint = NSColor(srgbRed: 0.59, green: 0.94, blue: 0.83, alpha: 1)
@@ -17,10 +73,13 @@ import AppKit
 
     public func update(_ game: Game, gamepad: Bool = false) {
         let scene = game.cutsceneStatus
-        let next = game.player == nil || scene != nil ? nil : game.missionStatus
-        guard gamepad != self.gamepad || scene?.caption != shot?.caption || scene?.skippable != shot?.skippable ||
+        let display = game.hudPresentation(gamepad: gamepad)
+        let next = game.player == nil || scene != nil || display != nil ? nil : game.missionStatus
+        guard display != authored || gamepad != self.gamepad ||
+              scene?.caption != shot?.caption || scene?.skippable != shot?.skippable ||
               next != status || impact != game.hasFractures || (next != nil && game.camera != camera) else { return }
         shot = scene
+        authored = display
         self.gamepad = gamepad
         impact = game.hasFractures
         status = next
@@ -29,13 +88,26 @@ import AppKit
     }
 
     public override func draw(_ dirtyRect: NSRect) {
+        if let authored, let context = NSGraphicsContext.current?.cgContext {
+            context.translateBy(x: 0, y: bounds.height)
+            context.scaleBy(x: 1, y: -1)
+            authored.paint(in: context, viewport: hudViewport)
+            return
+        }
         Self.paint(status, camera: camera, size: bounds.size, impact: impact, shot: shot, gamepad: gamepad)
+    }
+
+    public var hudViewport: HUDViewport {
+        let insets = safeAreaInsets
+        return HUDViewport(size: V2(Float(bounds.width), Float(bounds.height)),
+                           topLeft: V2(Float(insets.left), Float(insets.top)),
+                           bottomRight: V2(Float(insets.right), Float(insets.bottom)))
     }
 
     /// The same overlay as live play. HDR exports intentionally omit display-referred UI.
     public static func capture(_ game: Game, frame: HDRFrame, settings: RenderSettings) throws -> Data {
         let status = game.player == nil ? nil : game.missionStatus
-        guard status != nil || game.hasFractures || game.playback != nil else { return frame.png(settings: settings) }
+        guard status != nil || game.hasFractures || game.playback != nil || game.hud != nil else { return frame.png(settings: settings) }
         var pixels = frame.rgba8(settings: settings)
         guard let image = try composite(game, into: &pixels, settings: settings),
               let result = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
@@ -50,16 +122,19 @@ import AppKit
         let camera: Camera
         let impact: Bool
         let shot: CutsceneStatus?
+        let authored: HUDPresentation?
 
         init(_ game: Game) {
             status = game.player == nil ? nil : game.missionStatus
             camera = game.camera
             impact = game.hasFractures
             shot = game.cutsceneStatus
+            authored = game.hudPresentation()
         }
 
         /// Only a caption, as an edit shows it.
         init(caption: String) {
+            authored = nil
             status = nil
             camera = Camera()
             impact = false
@@ -84,6 +159,13 @@ import AppKit
             NSGraphicsContext.saveGraphicsState()
             defer { NSGraphicsContext.restoreGraphicsState() }
             NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+            if let display = overlay.authored {
+                if movie { return nil }
+                context.translateBy(x: 0, y: CGFloat(h))
+                context.scaleBy(x: 1, y: -1)
+                display.paint(in: context, viewport: HUDViewport(size: V2(Float(w), Float(h))))
+                return context.makeImage()
+            }
             let scale = max(1, CGFloat(h) / 650)
             context.scaleBy(x: scale, y: scale)
             paint(overlay.status, camera: overlay.camera, size: NSSize(width: CGFloat(w) / scale, height: CGFloat(h) / scale),

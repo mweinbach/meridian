@@ -624,6 +624,8 @@ public final class MCPServer {
         case "inner", "outer": shape = number(0, .pi / 2)
         case "scattering": shape = number(0, 8)
         case "castsShadow": shape = ["type": .string("boolean")]
+        case "layout" where operation == "setHUD": shape = hudSchema
+        case "command" where operation == "hudInput": shape = choices(HUDInput.allCases.map(\.rawValue))
         case "steps": shape = ["type": .string("array"), "items": schema(Catalog.step, name: "missionStep"),
                               "maxItems": .integer(Mission.maximumSteps)]
         default: shape["type"] = .string("string")

@@ -116,6 +116,7 @@ extension Game {
         try next?.validate(in: entities, cutscenes: cutscenes)
         restoreVisibility()
         mission = next
+        hudFocus = HUDFocus()
         recordMissionStart()
     }
 
@@ -224,6 +225,7 @@ extension Game {
         guard playback == nil, let previous = mission else { return false }
         restoreVisibility()
         mission = Mission(title: previous.title, steps: previous.steps)
+        hudFocus = HUDFocus()
         mission?.start = previous.start
         if previous.start != nil { respawn() }
         return true

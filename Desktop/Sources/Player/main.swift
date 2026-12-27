@@ -83,25 +83,66 @@ func play(window: OpaquePointer, options: Options) throws {
     var first = true
     var pendingTicks = 0.0, mouse = V2.zero
     var captured = false, jump = false
+    var ownedKeys = Set<Int>()
+    func routeHUD(_ point: V2, press: Bool) -> Bool {
+        guard game.hud != nil, !captured else { return false }
+        var w: Int32 = 0, h: Int32 = 0, pw: Int32 = 0, ph: Int32 = 0
+        guard SDL_GetWindowSize(window, &w, &h), SDL_GetWindowSizeInPixels(window, &pw, &ph), w > 0, h > 0 else {
+            return game.hudCapturesInput
+        }
+        let size = V2(Float(pw), Float(ph))
+        let p = point * size / V2(Float(w), Float(h))
+        return game.handleHUDPointer(at: p, in: HUDViewport(size: size), press: press)
+    }
     while true {
+        if captured && game.hudCapturesInput {
+            SDL_SetWindowRelativeMouseMode(window, false)
+            captured = false
+        }
         var completed = game.mission?.completedCount ?? 0
         while SDL_PollEvent(&event) {
             if event.type == SDL_EVENT_QUIT.rawValue { return }
+            if event.type == SDL_EVENT_KEY_UP.rawValue { ownedKeys.remove(Int(event.key.scancode.rawValue)) }
             if event.type == SDL_EVENT_GAMEPAD_ADDED.rawValue || event.type == SDL_EVENT_GAMEPAD_REMOVED.rawValue {
                 pad?.refresh()
             }
             if event.type == SDL_EVENT_WINDOW_FOCUS_LOST.rawValue {
+                ownedKeys.removeAll()
                 SDL_SetWindowRelativeMouseMode(window, false)
                 captured = false
                 mouse = .zero
                 jump = false
             } else if event.type == SDL_EVENT_MOUSE_BUTTON_DOWN.rawValue {
                 pad?.useKeyboard()
+                if routeHUD(V2(event.button.x, event.button.y), press: true) { continue }
+                if game.hudCapturesInput { continue }
                 if SDL_SetWindowRelativeMouseMode(window, !captured) { captured.toggle() }
             } else if event.type == SDL_EVENT_MOUSE_MOTION.rawValue && captured {
-                mouse += V2(event.motion.xrel, -event.motion.yrel)
+                if !game.hudCapturesInput { mouse += V2(event.motion.xrel, -event.motion.yrel) }
+            } else if event.type == SDL_EVENT_MOUSE_MOTION.rawValue && game.hudCapturesInput {
+                _ = routeHUD(V2(event.motion.x, event.motion.y), press: false)
             } else if event.type == SDL_EVENT_KEY_DOWN.rawValue && !event.key.repeat {
                 pad?.useKeyboard()
+                if game.hud != nil {
+                    let input: HUDInput?
+                    switch event.key.scancode {
+                    case SDL_SCANCODE_UP, SDL_SCANCODE_LEFT, SDL_SCANCODE_W: input = .previous
+                    case SDL_SCANCODE_DOWN, SDL_SCANCODE_RIGHT, SDL_SCANCODE_S: input = .next
+                    case SDL_SCANCODE_SPACE, SDL_SCANCODE_RETURN, SDL_SCANCODE_KP_ENTER, SDL_SCANCODE_F: input = .accept
+                    case SDL_SCANCODE_ESCAPE, SDL_SCANCODE_BACKSPACE: input = .cancel
+                    case SDL_SCANCODE_TAB: input = .toggle
+                    default: input = nil
+                    }
+                    if game.hudCapturesInput || input == .toggle {
+                        let consumed = input.map { game.handleHUD($0) } ?? true
+                        if consumed {
+                            ownedKeys.insert(Int(event.key.scancode.rawValue))
+                            jump = false
+                            mouse = .zero
+                            continue
+                        }
+                    }
+                }
                 if game.replay != nil && event.key.scancode != SDL_SCANCODE_R { continue }
                 if game.playback != nil && event.key.scancode != SDL_SCANCODE_R {
                     if event.key.scancode == SDL_SCANCODE_F { game.skipCutscene() }
@@ -146,7 +187,7 @@ func play(window: OpaquePointer, options: Options) throws {
             }
         }
         let keys = SDL_GetKeyboardState(nil)!
-        func down(_ key: SDL_Scancode) -> Bool { keys[Int(key.rawValue)] }
+        func down(_ key: SDL_Scancode) -> Bool { !ownedKeys.contains(Int(key.rawValue)) && keys[Int(key.rawValue)] }
         if down(SDL_SCANCODE_ESCAPE) { return }
         func axis(_ positive: SDL_Scancode, _ negative: SDL_Scancode) -> Float {
             (down(positive) ? 1 : 0) - (down(negative) ? 1 : 0)
@@ -168,7 +209,7 @@ func play(window: OpaquePointer, options: Options) throws {
             pendingTicks -= Double(ticks)
             let arrows = V2(axis(SDL_SCANCODE_RIGHT, SDL_SCANCODE_LEFT), axis(SDL_SCANCODE_UP, SDL_SCANCODE_DOWN))
             let look = arrows * 1.45 + mouse * (0.0025 / Float(Game.timeStep * Double(ticks)))
-            let input = Input(move: move, look: look)
+            let input = game.hudCapturesInput ? Input() : Input(move: move, look: look)
             game.step(pad?.input(input, window: window, game: game) ?? input, ticks: ticks)
             mouse = .zero
             jump = false

@@ -31,13 +31,13 @@ public struct PortableHUD: Sendable {
         }
     }
 
-    private var buttons: [(action: Action, min: V2, max: V2)] = []
-    public private(set) var strokes = [Stroke]()
-    private var scale: Float = 1
-    private let navy = V4(0.025, 0.085, 0.145, 0.91)
-    private let seafoam = V4(0.51, 0.92, 0.84, 1)
-    private let ivory = V4(1, 0.97, 0.89, 1)
-    private let gold = V4(1, 0.79, 0.38, 1)
+    var buttons: [(action: Action, min: V2, max: V2)] = []
+    public internal(set) var strokes = [Stroke]()
+    var scale: Float = 1
+    let navy = V4(0.025, 0.085, 0.145, 0.91)
+    let seafoam = V4(0.51, 0.92, 0.84, 1)
+    let ivory = V4(1, 0.97, 0.89, 1)
+    let gold = V4(1, 0.79, 0.38, 1)
     private let muted = V4(0.64, 0.78, 0.80, 1)
 
     public init() {}
@@ -121,7 +121,8 @@ public struct PortableHUD: Sendable {
     /// Reuse the same HUD for successive frames to retain its instance buffer.
     /// `skip` false leaves out the interactive skip prompt, as stills do.
     public mutating func layout(_ game: Game, width: Int, height: Int, touch: Bool = false,
-                                gamepad: Bool = false, feedback: String? = nil, skip: Bool = true) {
+                                gamepad: Bool = false, feedback: String? = nil, skip: Bool = true,
+                                topLeft: V2 = .zero, bottomRight: V2 = .zero) {
         strokes.removeAll(keepingCapacity: true)
         buttons.removeAll(keepingCapacity: true)
         guard width > 0, height > 0 else { return }
@@ -144,6 +145,10 @@ public struct PortableHUD: Sendable {
                 box(width - span - 38, height - 41, span + 24, 28, 12, navy)
                 label(text, width - span - 26, height - 32, 10, ivory)
             }
+            return
+        }
+        if let display = game.hudPresentation(gamepad: gamepad, touch: touch) {
+            compose(display, in: HUDViewport(size: V2(w, h), topLeft: topLeft, bottomRight: bottomRight))
             return
         }
         tools(game, size: V2(w, h) / scale, touch: touch, gamepad: gamepad)
@@ -229,7 +234,7 @@ public struct PortableHUD: Sendable {
         toast(feedback, at: bottom + 9)
     }
 
-    private static func wrap(_ text: String, columns: Int) -> [String] {
+    static func wrap(_ text: String, columns: Int) -> [String] {
         var rows = [String]()
         var tail = text[...]
         while tail.count > columns {

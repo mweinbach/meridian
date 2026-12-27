@@ -55,6 +55,8 @@ private struct Snapshot: Encodable {
     let playerTriggers: [String]
     let mission: Mission?
     let missionStatus: MissionStatus?
+    let hud: HUDLayout?
+    let focusedHUDChoice: Int?
     let physics: WorldPhysics
     let physicalMaterials: [String: PhysicalMaterial]
     let visualMaterials: [String: VisualMaterial]
@@ -626,6 +628,16 @@ public final class AgentSession {
         case "mission":
             try setMission(a)
             return changed(game.missionStatus)
+        case "setHUD":
+            let layout: HUDLayout? = try a.patch("layout", nil)
+            try game.setHUD(layout)
+            return changed(game.hud)
+        case "hudInput":
+            let command = try a.string("command")
+            guard let input = HUDInput(rawValue: command), game.handleHUD(input) else {
+                throw Fault("No active menu for \(command). Use previous, next, accept, cancel or toggle.")
+            }
+            return changed(game.focusedHUDChoice)
         case "interact":
             guard game.interact() else {
                 if game.playback != nil { throw Fault("This cutscene cannot be skipped") }
@@ -1127,6 +1139,7 @@ public final class AgentSession {
                         lastDamage: lastDamage, tick: game.tick, camera: game.viewCamera,
                         viewMode: game.viewMode, player: game.player, avatar: game.avatar, contacts: game.contacts,
                         playerTriggers: game.playerTriggers, mission: game.mission, missionStatus: game.missionStatus,
+                        hud: game.hud, focusedHUDChoice: game.focusedHUDChoice,
                         physics: game.physics, physicalMaterials: game.physicalMaterials,
                         visualMaterials: game.visualMaterials, footwear: game.footwear,
                         usesRecordedAudio: game.usesRecordedAudio, environment: game.environment, environmentPresets: game.environmentPresets,
