@@ -78,6 +78,7 @@ extension AgentSession {
             "generateForm", "formNodes", "sweepMesh", "scatter", "generateGrowth", "curveEdit", "importSVG", "fontInfo",
             "poseClip", "poseStack", "jointKey", "capturePose", "convertClip", "bakePose", "mirrorClip", "editClip",
             "removePoseBake", "setConstraintInverse", "switchSpace", "setDriver", "removeDriver",
+            "propHandoff", "removePropHandoff",
             "setCollection", "removeCollection",
             "shapeRename", "shapeRemove", "shapeDependencies", "shapeModifiers", "geometryEdit", "geometryInfo",
             "bodyJoint", "coupling", "ragdoll",

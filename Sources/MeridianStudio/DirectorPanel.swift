@@ -56,6 +56,7 @@ struct DirectorPanel: View {
                         CuePanel(editor: editor, shot: shot).id(editor.sequenceName)
                         ActorTrackPanel(editor: editor, shot: shot)
                         ClipTrackPanel(editor: editor, shot: shot).id(editor.entity?.id)
+                        PropHandoffPanel(editor: editor, shot: shot).id(editor.sequenceName)
                         if let actor = editor.entity, let rig = editor.game.model(actor.mesh), rig.jointNames.count >= 3 {
                             ReachTrackPanel(editor: editor, actor: actor.id, joints: rig.jointNames)
                                 .id([editor.sequenceName, actor.id])

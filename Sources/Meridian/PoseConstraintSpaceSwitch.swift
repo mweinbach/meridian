@@ -25,6 +25,13 @@ public struct SpaceSwitchResult: Encodable, Equatable, Sendable {
 }
 
 extension PoseConstraint {
+    /// Shared by live space switching and rigid props compiled to collider curves.
+    mutating func matchSpace(childWorld: ConstraintTransform, parentWorld: ConstraintTransform) -> ConstraintTransform {
+        let offset = Self.childOfInverse(childWorld: childWorld, parentWorld: parentWorld)
+        inverse = offset
+        return offset
+    }
+
     /// Compute the exact `childOf` inverse transform `parentWorld⁻¹ * childWorld`
     /// so that `parentWorld.applied(to: inverse) == childWorld` (zero pop).
     public static func childOfInverse(childWorld: ConstraintTransform,
@@ -178,8 +185,7 @@ extension Game {
         clock.skippedConstraints.insert(SkippedConstraint(entity: id, sequence: sequence, index: index))
         let childWorld = try capturedWorldTransform(of: id, joint: constraint.joint, clock: clock)
         let parentWorld = try capturedTargetWorldTransform(target, for: id, clock: clock)
-        let inverse = PoseConstraint.childOfInverse(childWorld: childWorld, parentWorld: parentWorld)
-        list[index].inverse = inverse
+        let inverse = list[index].matchSpace(childWorld: childWorld, parentWorld: parentWorld)
         if keyInfluence {
             let prev = list[index].influence.map { $0.value(at: Double(Swift.max(0, at - 1))) } ?? 0
             list[index].influence = Self.stepInfluenceCurve(list[index].influence, at: at, before: prev, value: 1)
@@ -233,9 +239,7 @@ extension Game {
         var computedInverse: ConstraintTransform?
         if let index, let target = list[index].target {
             let parentWorld = try capturedTargetWorldTransform(target, for: id, clock: captureClock)
-            let inverse = PoseConstraint.childOfInverse(childWorld: worldBefore, parentWorld: parentWorld)
-            list[index].inverse = inverse
-            computedInverse = inverse
+            computedInverse = list[index].matchSpace(childWorld: worldBefore, parentWorld: parentWorld)
         }
 
         if keyInfluence {
@@ -288,7 +292,7 @@ extension Game {
         return (stack, at)
     }
 
-    private func capturedWorldTransform(of id: String, joint: String?, clock: PoseClock) throws -> ConstraintTransform {
+    func capturedWorldTransform(of id: String, joint: String?, clock: PoseClock) throws -> ConstraintTransform {
         guard let source = entities[id] else {
             throw SceneError.invalidEntity(id, reason: "does not exist")
         }
