@@ -93,7 +93,7 @@ public final class TimedEdit {
 
     /// A player for the soundtrack. Sound is mixed from each clip's live events on the 60 Hz clock, and every
     /// clip steps from its sequence's start even beside a cache, so its reverb and loops are warm either way.
-    public func soundPlayer() throws -> EditPlayer { try RenderEdit.player(plan, game: scene) }
+    public func soundPlayer() throws -> EditPlayer { try EditPlayer(scene, edit: edit) }
 
     /// True when edit ticks `n` and `n + 1` are two sides of a cut: a change
     /// of clips without a dissolve, or a cut inside a clip that plays through.
@@ -277,11 +277,12 @@ extension RenderEdit {
             if made.samples > 1 { integrated += 1 }
             try store.write(frame) { url in
                 if hasOverlays || transform != plan.transform {
-                    let overlayTick = min(edit.timeline.duration - 1, max(0, Int(plan.sampler.open(frame).rounded(.down))))
+                    let overlayTick = min(edit.timeline.duration - 1, EditFrameGrid(plan.pictureRate).tick(frame))
                     try writeFrame(made.image, passes: made.passes, frame: frame, overlayTick: overlayTick, edit: edit.edit,
                                    game: game, plan: plan, url: url, transform: transform)
                 } else {
-                    try RenderSequence.write(made.image, passes: made.passes, frame: frame, plan: plan, url: url)
+                    let master = Compositor.activeEditGrade(item: plan.item.grade, edit: edit.edit.grade)
+                    try RenderSequence.write(made.image, passes: made.passes, frame: frame, plan: plan, url: url, grade: master)
                 }
             }
             written += 1
@@ -292,7 +293,8 @@ extension RenderEdit {
         let sampler = plan.sampler
         let spp = renderer.traced != nil && sampler.samples > 1 ? renderer.samples.map { max(1, $0 / sampler.samples) * sampler.samples } : renderer.samples
         var report = RenderItemReport(name: plan.name, output: plan.output, renderer: renderer.name, width: settings.width,
-                                      height: settings.height, fps: plan.fps, ticks: edit.timeline.duration, frames: indices.count,
+                                      height: settings.height, fps: plan.fps, fpsDenominator: plan.item.fpsDenominator,
+                                      ticks: edit.timeline.duration, frames: indices.count,
                                       written: written, skipped: indices.count - written, renderedPoses: renders, integratedFrames: integrated,
                                       samples: spp, bounces: renderer.bounces, passes: plan.passes,
                                       secondsPerFrame: written > 0 ? renderSeconds / Double(written) : nil, seconds: (clock.now - began).seconds)

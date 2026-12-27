@@ -359,6 +359,7 @@ extension Editor {
     static func starterRecipe(_ kind: String) -> ShapeRecipe? {
         var recipe = ShapeRecipe(kind: kind)
         switch kind {
+        case "sketch": recipe.sketch = .bracket
         case "curve":
             recipe.curve = CurveShape(splines: [Spline(points: [V3(-0.6, 0, 0), V3(-0.2, 0.35, 0), V3(0.25, -0.1, 0), V3(0.6, 0.3, 0)]
                 .map { SplinePoint($0) })], bevel: CurveBevel(radius: 0.04, sides: 12))

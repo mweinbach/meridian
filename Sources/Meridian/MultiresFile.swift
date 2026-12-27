@@ -311,6 +311,12 @@ extension MultiresSculpt {
 
     /// Decode and validate a file written by `fileData()`.
     public init(file data: Data) throws {
+        try self.init(file: data, checkingCounts: nil)
+    }
+
+    /// Recovery can reject the combined working set before building either
+    /// hierarchy or decoding sparse layers. Ordinary file loads are unchanged.
+    init(file data: Data, checkingCounts: (([MultiresCounts]) throws -> Void)?) throws {
         func damaged(_ reason: String) -> ModelingError { ModelingError("The multires sculpt file is damaged: \(reason)") }
         guard data.count >= Self.fileHeader, data.prefix(8).elementsEqual(Self.fileMagic) else {
             throw ModelingError("This is not a multires sculpt file: it does not begin with MRDNMRES")
@@ -461,6 +467,7 @@ extension MultiresSculpt {
             }
 
             let counts = try MultiresHierarchy.predictCounts(cage: cage, upTo: maxLevel)
+            try checkingCounts?(counts)
             let hierarchy = try MultiresHierarchy(cage: cage)
 
             func readSparseIndices(maxPages: Int) throws -> [Int] {

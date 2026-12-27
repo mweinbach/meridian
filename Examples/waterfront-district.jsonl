@@ -1,0 +1,14 @@
+{"op":"reset","seed":73,"terrain":true}
+{"op":"sculpt","mode":"flatten","xz":[224,30],"radius":76,"falloff":0.22,"value":5}
+{"op":"sculpt","mode":"road","xz":[188,30],"radius":5,"falloff":0.4,"value":5,"knots":[[224,5,30],[260,5,30]]}
+{"op":"sculpt","mode":"river","xz":[176,44],"radius":8,"value":1.1,"knots":[[210,1,44],[242,0.8,45],[272,0.75,44]]}
+{"op":"sculpt","mode":"paint","xz":[224,35],"radius":54,"value":1,"biome":{"kind":"meadow","seed":39,"density":0.8,"maxSlope":20}}
+{"op":"sculpt","mode":"paint","xz":[233,1],"radius":21,"value":1,"biome":{"kind":"woodland","seed":234,"moisture":[0.25,1],"altitude":[4,9],"maxSlope":22}}
+{"op":"sculpt","mode":"exclude","xz":[218,18],"radius":6,"value":1,"falloff":0}
+{"op":"placeStreet","name":"Quay","route":1,"side":"left","spacing":12,"setback":2,"seed":11}
+{"op":"put","name":"Cut","position":[224,0,44],"basin":{"columns":160,"rows":48,"cellSize":0.5,"level":2.7}}
+{"op":"bakeBasinBed","name":"Cut","terrain":true}
+{"op":"basinSample","name":"Cut","xz":[224,44]}
+{"op":"terrainHabitat","xz":[224,30]}
+{"op":"camera","position":[224,12,53],"pitch":-0.26}
+{"op":"view","mode":"firstPerson","feet":[218,5,30]}

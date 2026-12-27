@@ -145,6 +145,9 @@ enum SimulationCacheKey {
     /// Plain words for what differs between a cache's start and the scene's.
     static func reasons(cached: SimulationCacheManifest, current: SimulationCacheManifest) -> [String] {
         var out = [String]()
+        if let inputs = cached.continuationKey, inputs != current.continuationKey {
+            out.append("referenced simulation assets or exact starting state changed")
+        }
         if cached.source != current.source { out.append("it plays \(cached.source.label.isEmpty ? "the scene" : cached.source.label), not \(current.source.label.isEmpty ? "the scene" : current.source.label)") }
         if (cached.quality?.isExact == false ? cached.quality : nil) != (current.quality?.isExact == false ? current.quality : nil) {
             out.append("it was baked with different simulation quality")

@@ -7,19 +7,20 @@ import VideoToolbox
 extension AppleMovie {
     /// Colour tags matching the signal `DisplayTransform` has already encoded.
     static func colorProperties(_ transform: DisplayTransform) -> [String: String] {
-        switch transform {
+        switch transform.signal.transfer {
         case .pq, .hlg:
             [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_2020,
              AVVideoTransferFunctionKey: transform == .pq ? AVVideoTransferFunction_SMPTE_ST_2084_PQ : AVVideoTransferFunction_ITU_R_2100_HLG,
              AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_2020]
         default:
             [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
-             AVVideoTransferFunctionKey: transform.isSRGB ? AVVideoTransferFunction_IEC_sRGB : AVVideoTransferFunction_ITU_R_709_2,
+             AVVideoTransferFunctionKey: transform.signal.transfer == .sRGB ? AVVideoTransferFunction_IEC_sRGB : AVVideoTransferFunction_ITU_R_709_2,
              AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2]
         }
     }
 
-    static func videoSettings(_ codec: MovieCodec, _ transform: DisplayTransform, _ w: Int, _ h: Int, _ fps: Int) -> [String: Any] {
+    static func videoSettings(_ codec: MovieCodec, _ transform: DisplayTransform, _ w: Int, _ h: Int, _ rate: PictureRate) -> [String: Any] {
+        let fps = rate.nominal
         var settings: [String: Any] = [AVVideoWidthKey: w, AVVideoHeightKey: h,
                                        AVVideoColorPropertiesKey: colorProperties(transform)]
         switch codec {
@@ -27,7 +28,7 @@ extension AppleMovie {
             settings[AVVideoCodecKey] = AVVideoCodecType.h264
             settings[AVVideoCompressionPropertiesKey] = [
                 AVVideoAverageBitRateKey: max(1_000_000, min(80_000_000, w * h * fps / 3)),
-                AVVideoExpectedSourceFrameRateKey: fps, AVVideoMaxKeyFrameIntervalKey: fps * 2,
+                AVVideoExpectedSourceFrameRateKey: rate.value, AVVideoMaxKeyFrameIntervalKey: fps * 2,
                 AVVideoAllowFrameReorderingKey: false,
                 AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel
             ]
@@ -35,7 +36,7 @@ extension AppleMovie {
             settings[AVVideoCodecKey] = AVVideoCodecType.hevc
             settings[AVVideoCompressionPropertiesKey] = [
                 AVVideoAverageBitRateKey: max(2_000_000, min(160_000_000, w * h * fps / 2)),
-                AVVideoExpectedSourceFrameRateKey: fps, AVVideoMaxKeyFrameIntervalKey: fps * 2,
+                AVVideoExpectedSourceFrameRateKey: rate.value, AVVideoMaxKeyFrameIntervalKey: fps * 2,
                 AVVideoAllowFrameReorderingKey: false,
                 AVVideoProfileLevelKey: kVTProfileLevel_HEVC_Main10_AutoLevel as String
             ]

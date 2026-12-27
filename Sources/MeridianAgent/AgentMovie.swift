@@ -5,8 +5,9 @@ extension Catalog {
     static let movie = Operation("Export the live scene as a native Metal movie with synchronized game audio. macOS 26+, meridian-metal beside the CLI. The project and playhead remain unchanged.", required: ["path"], [
         "path": "project .mp4 or .mov destination", "sequence": "named cutscene to start from the beginning",
         "seconds": "duration from 1/60 to 3600 seconds, omit to capture the remaining sequence or replay",
-        "fps": "24, 25, 30 or 60 fps, default 30", "width": "even output width, default 1920",
-        "shutter": "degrees of motion integration, default 0 (sharp). Use 144...360 at 24 fps, 150...360 at 25, 180...360 at 30 or 360 at 60",
+        "fps": "numerator of \(PictureRate.options), default 30", "width": "even output width, default 1920",
+        "fpsDenominator": "1001 with fps 24000, 30000 or 60000. Omit for whole rates",
+        "shutter": "degrees of motion integration, default 0 (sharp). Use 6 times the picture rate through 360",
         "height": "even output height, default 1080", "exposure": "exposure offset in stops", "scale": "render scale 0.1...4",
         "hud": "include on-screen captions and objective overlay (SDR only)", "mute": "omit all audio",
         "overwrite": "replace an existing movie",
@@ -73,13 +74,14 @@ extension AgentSession {
         if manager.fileExists(atPath: url.path) && !overwrite { throw Fault("Movie already exists", code: "fileExists") }
         let width = try a.integer("width", default: 1920), height = try a.integer("height", default: 1080)
         let fps = try a.integer("fps", default: 30)
+        let rate = PictureRate(fps, denominator: try a.integer("fpsDenominator", default: 1))
         let settings = try RenderSettings(width: width, height: height, scale: a.float("scale", default: 1),
                                           exposure: a.float("exposure", default: 0))
-        guard width.isMultiple(of: 2), height.isMultiple(of: 2), [24,25,30,60].contains(fps) else {
-            throw Fault("Use even dimensions and 24, 25, 30 or 60 fps")
+        guard width.isMultiple(of: 2), height.isMultiple(of: 2), rate.supported else {
+            throw Fault("Use even dimensions and one of \(PictureRate.options) fps")
         }
         let shutter = try a.double("shutter", default: 0, in: 0...360)
-        do { try MovieShutter.validate(shutter, fps: fps) }
+        do { try MovieShutter.validate(shutter, fps: fps, fpsDenominator: rate.denominator) }
         catch { throw Fault(String(describing: error)) }
         let options = try movieOptions(a)
         let sequence = try a.optionalString("sequence")
@@ -112,7 +114,7 @@ extension AgentSession {
         let mute = try a.bool("mute", default: false)
         let hud = try a.bool("hud", default: false)
         process.arguments = ["--scene", video.path, "--movie", url.path, "--size", "\(width)x\(height)",
-                             "--fps", "\(fps)", "--duration", "\(Double(ticks) / 60)",
+                             "--fps", rate.description, "--duration", "\(Double(ticks) / 60)",
                              "--scale", "\(settings.scale)", "--exposure", "\(settings.exposure)"] +
                             (shutter > 0 ? ["--shutter", "\(shutter)"] : []) +
                             (mute ? ["--mute"] : []) + (hud ? ["--hud"] : []) + options
@@ -130,9 +132,11 @@ extension AgentSession {
             throw Fault("Native movie capture failed. \(message)", code: "captureFailed")
         }
         let summary = message.split(whereSeparator: \.isNewline).last { !$0.hasPrefix("{") }.map(String.init) ?? ""
-        return JSON.object(["path": .string(path), "bytes": .integer(size), "ticks": .integer(ticks), "fps": .integer(fps),
+        var result: [String: JSON] = ["path": .string(path), "bytes": .integer(size), "ticks": .integer(ticks), "fps": .integer(fps),
                              "width": .integer(width), "height": .integer(height), "audio": .bool(!mute),
-                             "renderer": .string(summary.components(separatedBy: " · ").prefix(2).joined(separator: " · "))])
+                             "renderer": .string(summary.components(separatedBy: " · ").prefix(2).joined(separator: " · "))]
+        if rate.denominator != 1 { result["fpsDenominator"] = .integer(rate.denominator) }
+        return JSON.object(result)
         #else
         throw Fault("Native movie capture requires macOS 26 or later")
         #endif

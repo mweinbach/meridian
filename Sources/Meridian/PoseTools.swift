@@ -152,12 +152,29 @@ extension Game {
             guard let entity = entities[id] else { throw SceneError.invalidEntity(id, reason: "does not exist, so it cannot be posed") }
             var stack = (sequence == nil ? entity.poseStack : cutscenes[sequence!]?.poses?[id]) ?? PoseStack()
             var tracks = stack.joints ?? []
-            var baked = stack.bake?.joints ?? []
-            for joint in offsets.keys.sorted() {
-                if let i = stack.bake?.index(of: joint, at: tick) {
-                    var track = baked[i]
+            let liveOffsets = offsets.filter { stack.bakeTrack(for: $0.key, at: tick) == nil }
+            var controlled = Set<String>()
+            if !liveOffsets.isEmpty, var rig = stack.controlRig, let scene = assets.models[entity.mesh]?.scene {
+                if delete {
+                    for i in rig.groups.indices {
+                        let group = rig.groups[i]
+                        guard group.sample(at: tick) != nil, group.joints.contains(where: { liveOffsets[$0] != nil }) else { continue }
+                        guard channels == nil || channels == Set(PoseChannel.allCases) else {
+                            throw TrackError("Remove the whole \(group.part.label) control key together")
+                        }
+                        rig.groups[i].keys.removeAll { Double($0.tick) == tick }
+                        controlled.formUnion(group.joints)
+                    }
+                } else {
+                    controlled = try rig.writeControlOffsets(liveOffsets, at: tick, channels: channels, scene: scene)
+                }
+                stack.controlRig = rig
+            }
+            for joint in offsets.keys.sorted() where !controlled.contains(joint) {
+                if let (take, i) = stack.bakeTrack(for: joint, at: tick) {
+                    var track = stack.bakes[take].joints[i]
                     key(&track.rotation, &track.translation, &track.scale, offsets[joint]!)
-                    baked[i] = track
+                    stack.bakes[take].joints[i] = track
                     continue
                 }
                 let i = tracks.firstIndex { $0.joint == joint }
@@ -167,8 +184,7 @@ extension Game {
             }
             tracks.removeAll { $0.rotation == nil && $0.translation == nil && $0.scale == nil }
             stack.joints = tracks.isEmpty ? nil : tracks
-            baked.removeAll { $0.rotation == nil && $0.translation == nil && $0.scale == nil }
-            if baked.isEmpty { stack.bake = nil } else { stack.bake?.joints = baked }
+            if delete { stack.pruneBakeTracks() }
             if let sequence { try setPoseStack(stack, on: id, in: sequence) } else { try setPoseStack(stack, on: id) }
         }
     }

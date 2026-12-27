@@ -25,13 +25,14 @@ struct DeformableRuntime {
     var tubes: [String: Mesh] = [:]
     /// Cached replayed cloth topologies, keyed by split count.
     var topologies: [String: (splits: [DeformableSplit], topology: DeformableTopology)] = [:]
-    /// Scratch grid reused across inter-deformable contact substeps.
-    var pairHash = DeformableHash()
+    /// Transient counters, never part of a saved scene or the sleep digest.
+    var contactWork = [String: DeformableContactWork]()
 
     init(states: [String: DeformableState] = [:]) { self.states = states }
 
     /// Drop everything compiled for an entity but keep its particles.
     mutating func forget(_ id: String) {
+        contactWork[id] = nil
         rigs[id] = nil
         exempt[id] = nil
         drawn[id] = nil

@@ -65,6 +65,7 @@ extension Game {
         var touching = [String: [String]]()
         func owners(_ joint: Joint) -> [String] { [joint.a, joint.b].compactMap { $0.flatMap(dynamicOwner) } }
         for name in mechanisms.joints.keys.sorted() {
+            if mechanisms.joints[name]!.separated { continue }
             for owner in owners(mechanisms.joints[name]!) { touching[owner, default: []].append(name) }
         }
         var frontier = touching[id] ?? [], seen = Set(frontier)

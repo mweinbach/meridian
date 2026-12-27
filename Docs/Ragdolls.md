@@ -103,7 +103,7 @@ try game.updateRagdoll("Courier") { ragdoll in
 | `follow` | Default true. While the weight is 1 the actor entity moves under the root bone, unless that bone is `animated`, so the clip that takes over plays where the body lies. The actor's yaw is not changed. |
 | `keys` | By clock: `""` is the world clock, any other name a sequence. Each holds an optional `weight` and `power` curve in ticks. A keyed value replaces the stored one; a playing sequence's keys replace the world clock's. |
 
-The root bone has no joint, so nothing drives it. A character that should stay on its feet while its upper body reacts keeps the hips and legs `animated`:
+In passive mode the root has no drive. To keep the lower body on the clip while the upper body reacts, set the hips and legs to `animated`:
 
 ```jsonl
 {"op":"ragdoll","entity":"Courier","weight":1,"weightKeys":null,"mode":"powered","modes":{"mixamorig:Hips":"animated","mixamorig:LeftUpLeg":"animated","mixamorig:LeftLeg":"animated","mixamorig:LeftFoot":"animated","mixamorig:RightUpLeg":"animated","mixamorig:RightLeg":"animated","mixamorig:RightFoot":"animated"}}
@@ -112,6 +112,33 @@ The root bone has no joint, so nothing drives it. A character that should stay o
 ```
 
 When a body is released, it starts with the velocity the clip was giving it. When the weight returns to 0 the bodies are put back on the clip in one tick; key the weight down over a few ticks first so that the visible skeleton blends.
+
+## Active balance and recovery
+
+In Studio build the humanoid, turn on **Active balance** and press Play. **Push** and **Hard hit** queue a backward impulse at the hips. **Knock down** releases the drives and holds the fall. **Get up** restores automatic recovery. These are undoable edits. Leave **Simulated** at 1 to see the whole motion on dynamic bodies.
+
+For agents, start with the floor and Courier above, just after the first build. The first hit adds about 0.21 m/s of sideways momentum per kilogram. The second exceeds the default fall threshold of 1.6 m/s.
+
+~~~jsonl
+{"op":"ragdoll","entity":"Courier","weight":1,"power":1,"balance":{}}
+{"op":"step","ticks":30}
+{"op":"ragdoll","entity":"Courier","hit":{"joint":"mixamorig:Hips","impulse":[15,0,0]}}
+{"op":"step","ticks":60}
+{"op":"ragdoll","entity":"Courier","hit":{"joint":"mixamorig:Hips","impulse":[0,0,-125]}}
+{"op":"step","ticks":60}
+{"op":"ragdoll","entity":"Courier"}
+~~~
+
+`balance` edits just the fields given. Use null to remove the controller. `feet` names one to four support joints on a custom build. The default uses the rig's left and right foot aliases. `hit` accepts an existing joint and a world-space impulse in N·s through that body's centre, adding at most 40 m/s to that part. It is spent once on a simulated tick. Use null to cancel it. Ordinary impulses and contact impacts also count.
+
+`ragdoll` reports `state.balance`, including `phase`, `ticks`, mass `center` and `velocity`, `planted` foot joints, the `support` point and `normal`, and the last `impact` in m/s. Read it after stepping. Times below use the 60 Hz clock.
+
+- While standing, the controller steers the projected mass centre towards the loaded feet and tilts the soles to the contact plane. A small strike softens the drives and bends the body along the impulse before restoring the stance. `fallSpeed` (0.2...10) sets the knockdown threshold.
+- A large hit, a tilted pelvis or nine unsupported ticks can release the stance. Support comes from upward solver impulses, including terrain and ramps with normal Y at least 0.6. There is no lift in free fall. A fallen body can rest on the torso or limbs.
+- After `settleTicks` quiet grounded ticks (1...600, default 24), `recovery` selects a get-up. `automatic` uses the pelvis orientation. `faceUp` and `faceDown` direct the path, and `stayDown` releases the drives until changed. The heading is chosen once from the lying pose. With `follow` enabled, the actor turns towards it and follows the loaded plane. The body sits or pushes up, loads its feet, then extends to the clip's pose. The weight stays keyed and the solver keeps ownership throughout. `riseTicks` is a minimum duration (30...600, default 90). A blocked attempt releases after twice that interval.
+- Weight 0, zero drive power, or a root in animated or limp mode disables the controller. Other per-bone modes remain in force. Turn off `follow` to keep an authored actor transform. For a handoff to animation, key weight down after standing. Keyed partial weights blend in joint-local space.
+
+Support, pending strikes, timers, get-up side and heading are saved in the ragdoll. Leaving balance unset keeps the original drive, follow, blend and saved fields.
 
 ## Collision
 
@@ -210,8 +237,6 @@ On the Courier, a limp figure built with the preset lies on the floor with every
 - A capsule has one radius. A limb much wider than it is deep, or the reverse, gets the mean, so it is rounder than its skin: narrower one way and thicker the other.
 - Hips, spine, shoulders, hands and feet are boxes. A box and a capsule of one ragdoll never touch each other, but a heap of figures rests box edges on round limbs, and takes longer to fall asleep than boxes on boxes: tick 255 against 169.
 - A scene saved with box limbs keeps them until the ragdoll is built again.
-- The root bone cannot be powered, and a powered ragdoll does not balance. Keep the hips and legs animated for a standing character.
-- Getting up is a blend back to the clip, not a simulated motion. The bodies stay where they fell, still colliding, until the weight reaches 0, and are then placed on the clip.
-- `follow` moves the actor but does not turn it to face the way the body fell.
+- Passive powered joints have no root drive. Their get-up uses the weight blend, and following leaves the actor's yaw alone. Enable active balance for physical recovery.
 - Nothing releases a ragdoll by itself when it is hit. Game logic sets the weight.
 - The player's avatar cannot have a ragdoll, and the actor cannot be parented.

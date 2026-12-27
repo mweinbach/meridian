@@ -4,6 +4,47 @@ import XCTest
 @testable import MeridianStudio
 
 final class GeometryGraphEditorTests: XCTestCase {
+    @MainActor func testForestStaysEditableAfterBakeRefusal() throws {
+        let editor = try meshEditor(ShapeRecipe(geometry: .evergreenField))
+        let live = try XCTUnwrap(editor.game.geometryStorage("crate"))
+        XCTAssertEqual(live.prototypes, 1)
+        XCTAssertEqual(live.instances, 4096)
+        XCTAssertGreaterThan(live.drawnTriangles, GeometryGraph.maximumTriangles)
+        XCTAssertFalse(editor.bakeGeometry("crate"))
+        XCTAssertEqual(editor.game.geometryStorage("crate"), live)
+        let state = GeometryGraphEditing(editor: editor, key: "crate")
+        state.update("Sites") { $0.values["rows"] = 4 }
+        XCTAssertEqual(editor.game.geometryStorage("crate")?.instances, 256)
+        XCTAssertTrue(editor.bakeGeometry("crate"))
+        XCTAssertNil(editor.game.geometryStorage("crate"))
+        editor.undo()
+        XCTAssertEqual(editor.game.geometryStorage("crate")?.instances, 256)
+        editor.undo()
+        XCTAssertEqual(editor.game.geometryStorage("crate"), live)
+    }
+
+    @MainActor func testUndoRestoresSharedOutputAndPointFields() throws {
+        let graph = GeometryGraph(nodes: [
+            "post": GeometryNode(.box),
+            "curve": GeometryNode(.curvePoints, values: ["count": 5]),
+            "angle": GeometryNode(.ramp),
+            "rail": GeometryNode(.instance, inputs: ["mesh": "post", "points": "curve", "rotation": "angle"])
+        ], output: "rail")
+        let editor = try meshEditor(ShapeRecipe(geometry: graph))
+        let state = GeometryGraphEditing(editor: editor, key: "crate")
+        state.update("curve") { $0.values["count"] = 7 }
+        XCTAssertEqual(editor.game.geometryStorage("crate")?.instances, 7)
+        editor.undo()
+        XCTAssertEqual(editor.game.geometryStorage("crate")?.instances, 5)
+        editor.redo()
+        XCTAssertEqual(editor.game.geometryStorage("crate")?.instances, 7)
+        XCTAssertTrue(editor.bakeGeometry("crate"))
+        XCTAssertNil(editor.game.geometryStorage("crate"))
+        editor.undo()
+        XCTAssertEqual(editor.game.geometryStorage("crate")?.instances, 7)
+        XCTAssertEqual(editor.game.shapes["crate"]?.geometry?.nodes["rail"]?.inputs["rotation"], "angle")
+    }
+
     @MainActor func testEditRebuildUndoRedoAndBakeUseShapeHistory() throws {
         let editor = try meshEditor(ShapeRecipe(geometry: .raisedBlock))
         let state = GeometryGraphEditing(editor: editor, key: "crate")

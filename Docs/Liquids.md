@@ -226,6 +226,32 @@ when comparing capillary motion at fine resolutions.
 
 ## Aeration and surface detail
 
+For a breaking sheet, raise **Foam and spray** in Studio's **Simulation
+quality** and turn on **Refine free surface**. A fresh session can use
+
+```jsonl
+{"op":"reset","terrain":false}
+{"op":"put","name":"Sheet","liquid":{"size":[1.5,1,1.5],"spacing":0.0625,"fillMin":[0.25,0.25,0.25],"fillMax":[0.75,0.3125,0.75],"initialVelocity":[0,-3,0],"spray":0.8,"refineSurface":true,"backend":"metal"}}
+{"op":"step","ticks":6}
+{"op":"liquidReport","name":"Sheet"}
+```
+
+`spray` uses exposed wall and solid impacts plus the net kinetic loss from
+mixing. Physical viscosity heat is excluded. Foam rides the original
+parcels and fades with a 0.55 s half-life. Drops require enough speed to
+overcome gravity, interface creation and viscous damping. They fly under
+local acceleration, stop at swept solids or walls and leave foam on return.
+Each tank admits 128 births per tick and 2,048 simultaneous tracers. They
+sample the existing water optically, adding no independent mass, impulse,
+sound or discharge. Zero clears history on the next step.
+
+`refineSurface` bisects shared long edges where the contour bends or air
+coverage changes sharply. A cubic curve fitted to the endpoint normals
+sets the midpoint. Both incident triangles must stay outward facing. Live,
+detail and bake allow 16,384, 32,768 and 65,536 additional vertices. The
+selected quality still controls the starting grid. Refinement leaves the
+simulation lattice unchanged and cannot recover a sheet that grid missed.
+
 Set `liquid.aeration` from 0 to 1, or adjust **Aeration** in Studio's
 free-surface liquid panel. The default is 0. The renderer measures local
 velocity variance and downward motion to estimate entrained air, with
@@ -245,6 +271,9 @@ the cost of large domains. Static GLB exports retain texture coordinates.
 | `size` | Full local width, height and depth in metres. Positive Y is up. |
 | `spacing` | Rest centre spacing in metres, from 0.002 to 4. A particle centre stays half a spacing from each wall. |
 | `budget` | Per-tank allocation limits, `realTime` (default) or `offline`. The setting alone preserves the current fill. |
+| `backend` | Pressure on `cpu` (default) or `metal`, independent of particle budget and integration quality. |
+| `refineSurface` | Local contour refinement, default false. |
+| `spray` | Impact foam and airborne optical tracer strength from 0 to 1, default 0. |
 | `fillMin`, `fillMax` | Fractions of each axis from the negative corner. Each axis must fit at least one particle. |
 | `initialVelocity`, `gravity` | Local m/s and m/s², each with magnitude at most 100. Gravity follows the world unless a vector is supplied. |
 | `density` | Mass density in kg/m³ from 1 to 20,000. Follows the world by default, initially 1,000. |
@@ -309,6 +338,55 @@ more substeps for a fast jet and more pressure passes for a deep column.
 For stability, travel from velocity is limited to 0.48 spacings per substep,
 up to 100 m/s. The example's velocity ceiling is about 6.91 m/s.
 
+## Metal pressure, fallback and playback
+
+Select **Pressure → Metal** in the tank inspector, or patch a running tank
+with `{"op":"put","name":"Pool","liquid":{"backend":"metal"}}`. Switching
+preserves the live fill, nozzle phase and launch sequence. The portable CPU
+solver remains the default. Both use the same 60 Hz prediction, pumps,
+surface tension, physical diffusion, swept contacts and rigid-body impulses.
+Metal bins the predicted water, sorts occupied cells by parcel ID and
+evaluates density, unilateral pressure and position correction on each
+iteration. Tanks without solid contacts also smooth velocities on Metal
+and wait once per substep. Solids require CPU projection between GPU
+iterations and CPU smoothing after the last contact projection.
+
+Every parcel visits a 27-cell stencil. A cell holds 32 IDs and a parcel
+stores 96 neighbours. Overflow, a failed command or invalid output discards
+the batch. CPU pressure finishes the tick from the last accepted positions.
+The next tick can try Metal again. A missing device or a failed pipeline
+also selects CPU. Pipelines are initialized once per process. One locked
+scratch arena grows to the largest requested buffers. A batch uploads
+canonical input and clears bin counts. Only occupied cells are sorted and
+cleared between iterations.
+
+In `liquidReport`, `backend` is the request. Read `performance.metalPasses`
+and `cpuPasses` for accepted pressure iterations and `fallback` for the
+reason for any retry. `metalBatches`, `metalGrids`, `cpuGrids`, `peakActiveCells`,
+`bufferAllocations` and `metalBufferBytes` measure batches, grid work and
+retained memory. `metalMilliseconds` measures completed device commands
+when the driver supplies timestamps. Use wall time for the whole tick.
+`foamParcels` and `sprayTracers` count live effects. `surfaceVertices` and
+`surfaceTriangles` describe the largest shell already requested this tick.
+A report never forces extraction.
+
+The authored backend participates in the simulation-cache key. Frames
+store the solved arrays, foam, tracer lifetimes and emission sequence.
+They play on CPU-only machines. Device buffers and performance counters
+are absent after load. Resuming uses the available backend. Floating-point
+accumulation order, device differences and fallback can change later motion.
+Use CPU for reproducible continuation and a lossless bake to distribute a
+specific take.
+
+[LiquidScale.jsonl](../Examples/LiquidScale.jsonl) steps increasing fills
+through 98,304 parcels including the triangle grate. To time both backends
+on a Metal device, run the opt-in release fixture. It measures three ticks
+after warmup, excluding meshing and drawing.
+
+```sh
+MERIDIAN_LIQUID_SCALE=1 swift test -c release -j 2 --filter LiquidBackendTests.testIncreasingScale
+```
+
 ## CPU cost
 
 For a short local comparison on macOS, the focused
@@ -344,7 +422,7 @@ before increasing resolution or adding more independent volumes.
 ```swift
 import Meridian
 
-let settings = LiquidSettings()
+    let settings = LiquidSettings()
 var state = LiquidState(settings: settings)
 let paddle = LiquidObstacle(center: V3(0.3, -0.4, 0), size: V3(0.06, 0.5, 0.6), yaw: 0.4)
 for _ in 0..<60 {
@@ -368,17 +446,17 @@ particles into contiguous grid bins, then projects compression constraints
 using a compact Wendland C2 kernel. Equal and opposite velocity corrections
 smooth neighbouring motion. The free surface can split and rejoin because
 pressure acts only under compression. Particle count and order stay fixed.
-The grid caches pairs out to 2.2 spacings for a two-spacing kernel. Stable
+The CPU grid caches pairs out to 2.2 spacings for a two-spacing kernel. Stable
 index order fixes accumulation order across rebuilds. For extreme
 compression, each parcel scans at most 96 earlier entries in each
 neighbouring bin and stores at most 96 pairs with earlier parcels. The cap
-can reduce accuracy in a crushed fill. Solver scratch is local to one tick.
+can reduce accuracy in a crushed fill. CPU scratch is local to one tick.
 
 Save the settings and `LiquidState` together. Validate decoded standalone
 state with `valid(for:)`. Game snapshots do this on load. Positions,
 velocities, the fraction of the next discharge, the particle inside the
-nozzle and the turbulent discharge count determine continuation for
-identical inputs on the same build.
-Neighbour lists, pressure scratch storage and render meshes are rebuilt.
-Run `swift test -j 2 --filter 'Liquid(Solver|Coupling|Outlet|Tension|Viscosity)Tests'`
+nozzle and the turbulent discharge count determine CPU continuation for
+identical inputs on the same build. The optional spray state carries the
+optical history. Neighbours, pressure values and render meshes are rebuilt.
+Run `swift test -j 2 --filter 'Liquid.*Tests'`
 for the numerical and snapshot checks.

@@ -23,9 +23,30 @@ public enum DisplayTransform: String, Codable, CaseIterable, Sendable {
     public var isSDR: Bool { !isHDR && self != .linear }
     public var isSRGB: Bool { self == .filmic || self == .agx || self == .agxPunchy }
 
+    /// One precedence rule for Look & Grade, the viewport and shot delivery.
+    /// A session/job override is independent of the saved grade. A job grade is
+    /// the only grade that supersedes an explicitly authored shot view.
+    public static func selected(override: DisplayTransform? = nil, shot: DisplayTransform? = nil,
+                                grade: CompositeStack?, jobGrade: Bool = false, fallback: DisplayTransform = .filmic) -> DisplayTransform {
+        if let override { return override }
+        let view = grade?.isEnabled == true ? grade?.transform : nil
+        if jobGrade, let view { return view }
+        return shot ?? view ?? fallback
+    }
+
+    /// A disabled edit grade suppresses inheritance, just as a disabled shot grade does.
+    public static func selectedForEdit(master: CompositeStack?, scene: CompositeStack?) -> DisplayTransform {
+        selected(grade: master ?? scene)
+    }
+
+    /// The Studio signal preview displays the same code values as the movie
+    /// encoder. Linear float interchange has no display signal of its own.
+    public var preview: DisplayTransform { self == .linear ? .filmic : self }
+
     /// Peak luminance that PQ highlights roll off toward, in cd/m².
     public static let pqPeak: Float = 1000
     static let referenceWhite: Float = 203
+    static let hlgWhite: Float = 0.26496
 
     /// Encode one exposed scene-linear Rec.709 color to a nonlinear 0...1 signal.
     public func encode(_ color: V3) -> V3 {
@@ -44,7 +65,7 @@ public enum DisplayTransform: String, Codable, CaseIterable, Sendable {
             return V3(channel(nits.x), channel(nits.y), channel(nits.z))
         case .hlg:
             // OETF⁻¹(0.75) = 0.26496: diffuse white lands on the BT.2408 reference level.
-            let e = Self.rec2020(color) * 0.26496
+            let e = Self.rec2020(color) * Self.hlgWhite
             func channel(_ v: Float) -> Float { Self.hlg(Self.shoulder(v, knee: 0.6, limit: 1)) }
             return V3(channel(e.x), channel(e.y), channel(e.z))
         case .linear: return color
@@ -102,7 +123,14 @@ public enum DisplayTransform: String, Codable, CaseIterable, Sendable {
     /// Encode a frame as a lossless PNG using this display transform.
     public func png(_ frame: HDRFrame, settings: RenderSettings, compress: Bool = false) -> Data {
         if self == .filmic { return frame.png(settings: settings, compress: compress) }
-        return HDRFrame.png(width: settings.width, height: settings.height, rgb: rgb8(frame, settings: settings), compress: compress)
+        return png(width: settings.width, height: settings.height, rgb: rgb8(frame, settings: settings), compress: compress)
+    }
+
+    /// Already display-encoded pixels, including edits with post-transform overlays.
+    func png(width: Int, height: Int, rgb: [UInt8], compress: Bool) -> Data {
+        let output = PNGScanlines(width: width, height: height, format: .rgb, compress: compress, view: self)
+        output.append(rgb)
+        return output.finish()
     }
 
     @inline(__always) static func code(_ v: Float) -> UInt16 {

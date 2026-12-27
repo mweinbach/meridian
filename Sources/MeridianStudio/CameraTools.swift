@@ -7,7 +7,10 @@ extension Editor {
     /// The move's tick range: the draft's, else the pinned or active shot's, else the whole sequence.
     var moveRange: Range<Int>? {
         guard let sequence else { return nil }
-        if let from = shots.move.from, let to = shots.move.to, from < to { return max(0, from)..<min(to, sequence.duration) }
+        if let from = shots.move.from, let to = shots.move.to {
+            let start = max(0, from), end = min(to, sequence.duration)
+            return start < end ? start..<end : nil
+        }
         let shot = shots.pinned.flatMap { sequence.shot(named: $0) } ?? sequence.shotIndex(at: sequenceTick).map { sequence.shots![$0] }
         return shot?.range ?? 0..<sequence.duration
     }
@@ -48,7 +51,11 @@ extension Editor {
                 let tick = move.from + span * i / samples
                 guard (try? copy.playCutscene(sequenceName, at: tick)) != nil else { break }
                 copy.pauseCutscene()
-                points.append((move.camera.flatMap { copy.cameraView($0) } ?? copy.viewCamera).position)
+                if let pinned = shots.pinned, (try? copy.pinShot(pinned)) == nil { break }
+                if let id = move.camera, copy.currentShot?.camera != id {
+                    guard let eye = copy.cameraView(id) else { break }
+                    points.append(eye.position)
+                } else { points.append(copy.viewCamera.position) }
             }
         }
         shotCache.path = (key, points)
@@ -63,7 +70,8 @@ extension Editor {
     /// What a camera sees at the playhead and how sharp `subject` is.
     func shotReport(_ id: String, subject: String?) -> ShotReport? {
         let source = stagedGame() ?? game
-        guard let eye = source.cameraView(id) else { return nil }
+        guard let camera = source.cameraView(id) else { return nil }
+        let eye = shots.camera == nil && source.currentShot?.camera == id ? source.viewCamera : camera
         let visible = source.visibleEntities(from: eye, aspect: shots.guides.aspect).filter { $0.id != id }
         let focus = subject.flatMap { try? source.focus(on: $0, from: eye) }
         return ShotReport(visible: Array(visible.prefix(12)), focus: focus)

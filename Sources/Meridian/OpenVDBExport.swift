@@ -39,6 +39,7 @@ enum OpenVDBExport {
 
     struct Encoded {
         let data: Data
+        let affineMatrix: [Double]
         let grids: [String]
         let activeVoxels: Int
         let leafNodes: Int
@@ -379,12 +380,12 @@ enum OpenVDBExport {
             patchInt64(endPos, at: posOffset + 16, in: &out)
         }
 
-        return Encoded(data: Data(out), grids: grids.map(\.name), activeVoxels: totalActive, leafNodes: totalLeaves)
+        return Encoded(data: Data(out), affineMatrix: affineMatrix, grids: grids.map(\.name), activeVoxels: totalActive, leafNodes: totalLeaves)
     }
 }
 
 extension Game {
-    func encodeSmokeVDB(entity id: String, localSpace: Bool) throws -> (encoded: OpenVDBExport.Encoded, resolution: [Int]) {
+    func encodeSmokeVDB(entity id: String, localSpace: Bool, includeFuel: Bool = false) throws -> (encoded: OpenVDBExport.Encoded, resolution: [Int]) {
         guard let raw = entities[id] else {
             throw SceneError.invalidEntity(id, reason: "does not exist")
         }
@@ -432,7 +433,7 @@ extension Game {
             .init(name: "temperature", values: state?.temperature ?? [])
         ]
         let fuel = state?.fuel ?? []
-        if settings.kind != .smoke || fuel.contains(where: { $0.isFinite && $0 != 0 }) {
+        if includeFuel || settings.kind != .smoke || fuel.contains(where: { $0.isFinite && $0 != 0 }) {
             inputs.append(.init(name: "fuel", values: fuel))
         }
         let matrix = localSpace

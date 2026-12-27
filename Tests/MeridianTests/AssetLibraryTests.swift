@@ -1,5 +1,5 @@
 import Foundation
-import Meridian
+@testable import Meridian
 import XCTest
 
 final class AssetLibraryTests: XCTestCase {
@@ -151,12 +151,15 @@ final class AssetLibraryTests: XCTestCase {
         let tile = root.appendingPathComponent("tile.png")
         try HDRFrame.png(width: 1, height: 1, rgb: [255, 0, 0]).write(to: tile)
         try library.register(SceneAsset(kind: "texture", path: "tile.png"), as: "tile", assetRoot: root)
+        try HDRFrame.png(width: 1, height: 1, rgb: [128, 128, 255]).write(to: root.appendingPathComponent("rain.png"))
+        try library.register(SceneAsset(kind: "normal", path: "rain.png"), as: "rain", assetRoot: root)
         var look = VisualMaterial()
         look.shaderGraph = try ShaderGraph(nodes: [
             "coords": TextureNode("uv"),
             "paint": TextureNode("image", ["texture": "tile", "uv": "coords"]),
-            "draft": TextureNode("image", ["texture": "tile"])
-        ], outputs: ["color": "paint"])
+            "draft": TextureNode("image", ["texture": "tile"]),
+            "wet": TextureNode("normalImage", ["texture": "rain", "uv": "coords"])
+        ], outputs: ["color": "paint", "normal": "wet", "emission": "paint"], bakeSize: 64)
         try library.setVisualMaterial(look, named: "Paint")
         var prop = Entity(id: "Box", position: .zero)
         prop.visualMaterial = "Paint"
@@ -167,16 +170,25 @@ final class AssetLibraryTests: XCTestCase {
         try game.register(SceneAsset(kind: "texture", path: "local.png"), as: "tile", assetRoot: root)
         let link = try game.linkAsset(source: source, entity: "Box", as: "Copy", assetRoot: root)
         let key = link.id.uuidString + "/tile"
-        XCTAssertEqual(link.dependencies, ["tile.png"])
+        XCTAssertEqual(Set(link.dependencies), ["tile.png", "rain.png"])
         let name = try XCTUnwrap(game.entities["Copy"]?.visualMaterial)
         let graph = try XCTUnwrap(game.visualMaterials[name]?.shaderGraph)
-        XCTAssertEqual(graph.textureKeys, [key])
+        let normalKey = link.id.uuidString + "/rain"
+        XCTAssertEqual(graph.textureKeys, [key, normalKey])
+        XCTAssertEqual(graph.normalKeys, [normalKey])
+        XCTAssertEqual(graph.nodes["wet"]?.inputs["texture"], .text(normalKey))
+        XCTAssertEqual(graph.bakeSize, 64)
+        let before = try XCTUnwrap(game.draws(for: XCTUnwrap(game.entities["Copy"])).first)
+        XCTAssertEqual(before.material.emitted(at: .zero), V3(1,0,0))
+        XCTAssertNotNil(before.material.normalMap)
         XCTAssertEqual(graph.nodes["draft"]?.inputs["texture"], .text(key))
         XCTAssertEqual(graph.nodes["paint"]?.inputs["uv"], .text("coords"))
         XCTAssertEqual(game.texture(key)?.sample(.zero, lod: 0), V4(1, 0, 0, 1))
         try HDRFrame.png(width: 1, height: 1, rgb: [0, 255, 0]).write(to: tile)
         XCTAssertEqual(try game.assetLinkStatus("Copy", assetRoot: root).state, .changed)
         try game.refreshAsset("Copy", assetRoot: root)
+        let after = try XCTUnwrap(game.draws(for: XCTUnwrap(game.entities["Copy"])).first)
+        XCTAssertEqual(after.material.emitted(at: .zero), V3(0,1,0))
         let reopened = Game(terrain: false)
         try reopened.load(game.save(), assetRoot: root)
         XCTAssertEqual(reopened.texture(key)?.sample(.zero, lod: 0), V4(0, 1, 0, 1))

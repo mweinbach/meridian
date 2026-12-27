@@ -60,6 +60,43 @@ inline float compWeight(texture2d<float> mask, uint2 p, constant CompUniforms &u
     return opacity * mask.read(p).r;
 }
 
+// A socket carries linear RGB. Coverage is a separate grayscale socket, never
+// the unused fourth lane of beauty, a pass upload, or a layer's scratch image.
+fragment float4 compGraphBlend(CompScreen in [[stage_in]],
+                               texture2d<float> base [[texture(0)]],
+                               texture2d<float> foreground [[texture(1)]],
+                               texture2d<float> factor [[texture(2)]],
+                               constant CompUniforms &u [[buffer(0)]]) {
+    uint2 p = uint2(in.clip.xy);
+    float f = u.i0.y == 0u ? 1.0f : saturate(dot(factor.read(p).rgb, float3(0.2126f, 0.7152f, 0.0722f)));
+    return float4(compMixMasked(base.read(p).rgb, foreground.read(p).rgb, u.i0.x, u.u0.x * f), 1.0f);
+}
+
+fragment float4 compGraphGray(CompScreen in [[stage_in]],
+                              texture2d<float> src [[texture(0)]]) {
+    uint2 size = uint2(src.get_width(), src.get_height());
+    uint2 p = min(uint2(in.uv * float2(size)), size - 1u);
+    return float4(float3(src.read(p).r), 1.0f);
+}
+
+inline float3 compGraphRead(texture2d<float> src, int2 p) {
+    if (any(p < 0) || any(p >= int2(src.get_width(), src.get_height()))) return float3(0.0f);
+    return src.read(uint2(p)).rgb;
+}
+
+fragment float4 compGraphTransform(CompScreen in [[stage_in]],
+                                   texture2d<float> src [[texture(0)]],
+                                   constant CompUniforms &u [[buffer(0)]]) {
+    float2 center = (float2(src.get_width(), src.get_height()) - 1.0f) * 0.5f;
+    float2 d = floor(in.clip.xy) - center - u.u0.xy;
+    float2 uv = float2(u.u0.z * d.x + u.u0.w * d.y, -u.u0.w * d.x + u.u0.z * d.y) + center;
+    int2 a = int2(floor(uv));
+    float2 f = uv - float2(a);
+    float3 top = mix(compGraphRead(src, a), compGraphRead(src, a + int2(1, 0)), f.x);
+    float3 bottom = mix(compGraphRead(src, a + int2(0, 1)), compGraphRead(src, a + int2(1, 1)), f.x);
+    return float4(mix(top, bottom, f.y), 1.0f);
+}
+
 inline uint2 compMappedCoord(uint2 p, uint2 dstSize, uint2 srcSize) {
     if (all(dstSize == srcSize)) return p;
     float2 uv = (float2(p) + 0.5f) / float2(max(dstSize, uint2(1u)));
@@ -186,6 +223,13 @@ fragment float compBlurMask(CompScreen in [[stage_in]],
     return vertical ? saturate(outVal) : outVal;
 }
 
+fragment float4 compGamut(CompScreen in [[stage_in]],
+                          texture2d<float> src [[texture(0)]],
+                          constant CompUniforms &u [[buffer(0)]]) {
+    float3 c = src.read(uint2(in.clip.xy)).rgb;
+    return float4(dot(u.u0.rgb, c), dot(u.u1.rgb, c), dot(u.u2.rgb, c), 1.0f);
+}
+
 // MARK: - 1. Exposure
 
 fragment float4 compExposure(CompScreen in [[stage_in]],
@@ -217,7 +261,7 @@ fragment float4 compCDL(CompScreen in [[stage_in]],
     }
     if (u.i0.y != 0u) {
         float sat = u.u0.w;
-        float lum = 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z;
+        float lum = u.u6.x * c.x + u.u6.y * c.y + u.u6.z * c.z;
         c = max(float3(0.0f), lum + sat * (c - lum));
     }
     return float4(compMixMasked(base, c, u.i3.x, w), 1.0f);
@@ -246,7 +290,7 @@ fragment float4 compContrast(CompScreen in [[stage_in]],
         }
     }
     if (u.i0.y != 0u) {
-        float lum = 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z;
+        float lum = u.u6.x * c.x + u.u6.y * c.y + u.u6.z * c.z;
         float t = lum > 0.0f ? saturate((log2(lum * invPivot) + 5.0f) * 0.1f) : 0.0f;
         float wBlack = compSmoothstep(0.35f, 0.0f, t);
         float wShadow = compSmoothstep(0.0f, 0.2f, t) * compSmoothstep(0.55f, 0.25f, t);
@@ -653,7 +697,7 @@ fragment float4 compLensFinish(CompScreen in [[stage_in]],
         } else {
             n = compGrainNoise(long(floor(gxF)), long(floor(gyF)), seed);
         }
-        float lum = max(0.0f, 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z);
+        float lum = max(0.0f, u.u6.x * c.x + u.u6.y * c.y + u.u6.z * c.z);
         float delta = n * grain * (0.04f + 0.22f * sqrt(min(lum, 4.0f)));
         c = max(float3(0.0f), c + delta);
     }

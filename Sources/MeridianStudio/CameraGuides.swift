@@ -13,6 +13,7 @@ struct CameraCompositionGuides: Equatable, Sendable {
     var goldenRatio: Bool = false
     var centerCross: Bool = false
     var diagonal: Bool = false
+    var portraitCrop: Bool = false
     var passepartoutOpacity: Double = defaultPassepartoutOpacity
 
     var clampedPassepartoutOpacity: Double {
@@ -21,13 +22,20 @@ struct CameraCompositionGuides: Equatable, Sendable {
     }
 
     var hasAnyGuide: Bool {
-        actionSafe || titleSafe || thirds || goldenRatio || centerCross || diagonal
+        actionSafe || titleSafe || thirds || goldenRatio || centerCross || diagonal || portraitCrop
     }
 }
 
 /// Camera frames, overlays and gizmos as plain geometry: the viewport draws
 /// them, tests check them. View points have y growing downwards.
 enum CameraGuides {
+    /// The centred 9:16 extraction within the actual delivery frame.
+    static func portraitCrop(_ frame: CGRect) -> CGRect {
+        let w = min(frame.width, frame.height * 9 / 16)
+        let h = w * 16 / 9
+        return CGRect(x: frame.midX - w / 2, y: frame.midY - h / 2, width: w, height: h)
+    }
+
     /// Sensor gates by vertical size in millimetres.
     static let gates: [(name: String, heightMM: Float)] = [
         ("Full frame 36 × 24", 24), ("Super 35 · 24.9 × 18.7", 18.66), ("APS-C 23.6 × 15.6", 15.6),

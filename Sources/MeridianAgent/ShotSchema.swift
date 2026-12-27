@@ -23,6 +23,15 @@ extension MCPServer {
         case "shots" where operation == "timeline":
             return ["type": .string("array"), "items": .object(object(Catalog.shot, "shotEntry")), "maxItems": .integer(1024)]
         case "shot" where operation == "shot": return object(Catalog.shot, "shotEntry", nullable: true)
+        case "world" where operation == "solveCamera", "pixels" where operation == "solveCamera":
+            var element = vector()
+            if name == "pixels" { element["minItems"] = .integer(2); element["maxItems"] = .integer(2) }
+            return ["type": .string("array"), "items": .object(element), "minItems": .integer(6), "maxItems": .integer(4096)]
+        case "width" where operation == "solveCamera", "height" where operation == "solveCamera":
+            return number(1, 65536, integer: true)
+        case "apply" where operation == "solveCamera": return ["type": .string("boolean")]
+        case "maximumError" where operation == "solveCamera": return number(0, 65536)
+        case "tick" where operation == "solveCamera": return number(0, 5_184_000, integer: true)
         case "edit" where operation == "edit": return object(Catalog.sceneEdit, "editEntry", nullable: true)
         case "clips" where operation == "editEntry":
             return ["type": .string("array"), "items": .object(object(Catalog.editClip, "editClip")), "minItems": .integer(1),
@@ -81,8 +90,10 @@ extension MCPServer {
             if case .object(let shape) = filmSchema(Catalog.curve, name: "curve") { return shape }
             return ["type": .string("object")]
         case "loop" where operation == "editAudioClip": return ["type": .string("boolean")]
-        case "fps" where operation == "editEntry" || operation == "exportEdit":
-            return ["type": .string("integer"), "enum": .array([24, 25, 30, 60].map(JSON.integer))]
+        case "fps" where operation == "editEntry" || operation == "exportEdit" || operation == "renderMovie" || item:
+            return ["type": .string("integer"), "enum": .array(PictureRate.choices.map { .integer($0.numerator) })]
+        case "fpsDenominator":
+            return ["type": .string("integer"), "enum": .array([.integer(1), .integer(1001)])]
         case "handles" where operation == "editEntry" || operation == "exportEdit" || item: return number(0, 216_000, integer: true)
         case _ where (operation == "editClip" || operation == "shotEntry")
                 && ["start", "end", "trimStart", "trimEnd", "dissolve", "fadeIn", "fadeOut"].contains(name):
@@ -98,6 +109,9 @@ extension MCPServer {
         case "focusDistance" where operation == "cameraRig": return number(0.01, 1e9)
         case "near" where operation == "cameraRig", "far" where operation == "cameraRig": return number(1e-4, 1e9)
         case "focusOffset" where operation == "cameraRig", "offset" where move, "direction" where operation == "frameShot": return vector()
+        case "pinholeSensorHeightMM" where operation == "cameraKey": return number(1, 70)
+        case "cameraOffset" where operation == "shotEntry": return vector()
+        case "rollOffset" where operation == "shotEntry": return number(-1e6, 1e6)
         case "exposure" where operation == "shotEntry": return number(-24, 24)
         case "transform" where operation == "shotEntry":
             return ["type": .string("string"), "enum": .array(["filmic", "filmicRec709", "agx", "agxPunchy", "pq", "hlg"].map(JSON.string))]
@@ -109,7 +123,9 @@ extension MCPServer {
         case "distance" where move, "height" where move: return number(-1e5, 1e5)
         case "degrees" where move: return number(-3600, 3600)
         case "damping" where move: return number(0, 10)
-        case "amplitude" where move: return number(0, 45)
+        case "rail" where move:
+            return ["type": .string("array"), "items": .object(vector()), "minItems": .integer(3), "maxItems": .integer(3)]
+        case "amplitude" where move, "rollAmplitude" where move: return number(0, 45)
         case "frequency" where move: return number(0.05, 30)
         case "seed" where move: return number(0, 9_007_199_254_740_991, integer: true)
         case "entities" where operation == "frameShot", "subjects" where operation == "shotReport": return strings(1024)
@@ -120,6 +136,7 @@ extension MCPServer {
         case "acceptableMM" where operation == "shotReport": return number(1e-4, 10)
         case "minimum" where operation == "shotReport": return number(0, 1)
         case "firstFrame" where operation == "exportEdit": return number(0, 9_999_999, integer: true)
+        case "replace" where operation == "importEdit": return ["type": .string("boolean")]
         default: return nil
         }
     }

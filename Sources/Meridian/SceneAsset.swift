@@ -10,6 +10,8 @@ public struct SceneAsset: Codable, Sendable, Equatable {
     public let physicalMaterial: String?
     /// How a generated environment was made, so it can be made again at another size.
     public let recipe: EnvironmentRecipe?
+    /// Optional source identity and preview preferences for linked movies.
+    public internal(set) var videoLink: VideoLink?
 
     public init(kind: String, path: String, surface: FootstepSurface? = nil, physicalMaterial: String? = nil,
                 recipe: EnvironmentRecipe? = nil) {
@@ -52,6 +54,7 @@ struct Assets {
     }
     var grooms: [String: BoundGroom] = [:]
     var shapes: [String: ShapeRecipe] = [:]
+    var instanceShapes: [String: GeometrySurface] = [:]
     /// Sculpted surfaces by name; each also has a file and a mesh under the same name.
     var sculpts: [String: Sculpt] = [:]
     /// Multiresolution sculpt hierarchies by name; each active level is also in `sculpts` and `meshes`.
@@ -118,6 +121,7 @@ struct Assets {
     }
 
     mutating func clearShapes() {
+        instanceShapes.removeAll()
         for key in shapes.keys {
             if shapes[key]?.preserveModel == true { models[key] = nil }
             meshes[key] = nil
@@ -134,6 +138,7 @@ struct Assets {
     mutating func register(_ asset: SceneAsset, as key: String, root: URL, preparedModel: Model? = nil,
                            preparedMesh: Mesh? = nil) throws {
         guard !key.isEmpty, Self.primitives[key] == nil, shapes[key] == nil,
+              asset.videoLink == nil || asset.kind == "video",
               asset.surface == nil || asset.kind == "texture",
               asset.physicalMaterial == nil || asset.kind == "texture",
               asset.recipe == nil || (asset.kind == "environment" && (try? asset.recipe?.validate()) != nil),
@@ -154,7 +159,8 @@ struct Assets {
             meshes[key] = groom.full.mesh
         case "video":
             guard meshes[key] == nil, models[key] == nil, textures[key] == nil else { throw SceneError.invalidAsset(key) }
-            videos[key] = try VideoMedia(url, key: key, path: asset.path)
+            videos[key] = try VideoMedia(url, key: key, path: asset.path, link: asset.videoLink, root: root,
+                                         previous: videos[key])
         case "audio":
             guard meshes[key] == nil, models[key] == nil, textures[key] == nil else { throw SceneError.invalidAsset(key) }
             sounds[key] = try AudioClip(wave: Data(contentsOf: url, options: .mappedIfSafe))
@@ -235,7 +241,11 @@ struct Assets {
                 throw fail(id, "wallThickness \(thickness) m must be less than half the smallest scale, \(entity.scale.min() * 0.5) m")
             }
         }
-        guard meshes[entity.mesh] != nil || models[entity.mesh] != nil else { throw SceneError.missingAsset(entity.mesh) }
+        if let surface = instanceShapes[entity.mesh] {
+            try surface.validate(entity)
+        } else if meshes[entity.mesh] == nil && models[entity.mesh] == nil {
+            throw SceneError.missingAsset(entity.mesh)
+        }
         if let emitter = entity.audio {
             if let reason = emitter.fault { throw fail(id, reason) }
             guard sounds[emitter.clip] != nil else { throw SceneError.missingAsset(emitter.clip) }
@@ -299,6 +309,7 @@ struct Assets {
         if let keys = entity.clips { try validateClips(keys, on: entity) }
         if let stack = entity.poseStack { try validatePoseStack(stack, on: entity) }
         if let keys = entity.shapeKeys { try validateShapeKeys(keys, on: entity) }
+        if let map = entity.faceMap { _ = try resolveFace(map, on: entity) }
         let height = entity.visualMaterial.flatMap { VisualMaterial.named($0, library: materials) }?.height
         for (name, kind) in [(entity.texture,"texture"), (entity.normalMap,"normal"), (entity.orm,"orm"), (height,"height"),
                              (entity.emissionMap,"texture")] {

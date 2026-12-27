@@ -232,7 +232,7 @@ public struct VisualMaterial: Codable, Sendable, Equatable {
          (emissionMap, "texture"), (clearcoatMap, "texture"), (sheenMap, "texture"),
          (transmissionMap, "texture"), (opacityMap, "texture")].compactMap { key, kind in
             key.map { ($0, kind) }
-        } + (shaderGraph?.textureKeys.map { ($0, "texture") } ?? [])
+        } + (shaderGraph?.textureKeys.map { ($0, shaderGraph?.normalKeys.contains($0) == true ? "normal" : "texture") } ?? [])
     }
 
     /// Strength is a finite, non-negative multiplier small enough that the
@@ -307,7 +307,9 @@ public struct VisualMaterial: Codable, Sendable, Equatable {
                                    textures: [String: Texture2D] = [:], to material: inout Material) {
         guard let key = entity.visualMaterial, let m = named(key, library: library) else { return }
         material.applyLayers(from: m, textures: textures)
-        material.shader = m.shader(textures: textures, entity: entity)
+        if let shader = m.shader(textures: textures, entity: entity) {
+            shader.resolve(into: &material, emissionStrength: entity.emissionStrength ?? m.emissionStrength ?? 1)
+        } else { material.shader = nil }
     }
 
     /// Copy the optional principled BSDF layer fields from `other`.

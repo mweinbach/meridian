@@ -22,17 +22,25 @@ extension RenderJob {
     /// Clips that use a tick range render their whole sequence, named by it.
     public func expandingShots(_ scene: (RenderJobItem) throws -> Game) throws -> RenderJob {
         var items = [RenderJobItem]()
-        for (i, item) in self.items.enumerated() {
+        for (i, original) in self.items.enumerated() {
+            var item = original
+            var loaded: Game?
+            if let name = item.edit, item.fps == nil, item.fpsDenominator == nil, item.contactSheet != true {
+                let game = try scene(item)
+                loaded = game
+                if let edit = game.edits[name], edit.fps != nil { item.pictureRate = edit.pictureRate }
+            }
             guard item.shot == "*" else {
                 items.append(item.naming(sequence: item.sequence, shot: item.shot, edit: item.edit))
                 continue
             }
-            let game = try scene(item)
+            let game = try loaded ?? scene(item)
             var targets = [(sequence: String, shot: String?)](), handles = item.handles
             if let name = item.edit {
                 guard let edit = game.edits[name] else { throw RenderJobError("items[\(i)]: no edit named \(name)") }
                 handles = handles ?? edit.handles
-                for clip in edit.pictureClips
+                let expanded = try edit.resolved(game.cutscenes, videos: game.videos, edits: game.edits).edit
+                for clip in expanded.pictureClips
                     where clip.video == nil && !targets.contains(where: { $0.sequence == clip.sequence && $0.shot == clip.shot }) {
                     targets.append((clip.sequence, clip.shot))
                 }
@@ -63,7 +71,7 @@ public enum RenderEdit {
     public static func edit(for plan: RenderJobPlan, in game: Game) throws -> Edit {
         if let name = plan.item.edit {
             guard let edit = game.edits[name] else { throw RenderJobError("\(plan.name): no edit named \(name)") }
-            return edit
+            return try edit.resolved(game.cutscenes, videos: game.videos, edits: game.edits).edit
         }
         guard let name = plan.item.sequence, let sequence = game.cutscenes[name] else {
             throw RenderJobError("\(plan.name): no sequence named \(plan.item.sequence ?? "")")
@@ -86,7 +94,10 @@ public enum RenderEdit {
     }
 
     public static func player(_ plan: RenderJobPlan, game: Game) throws -> EditPlayer {
-        do { return try EditPlayer(game, edit: edit(for: plan, in: game)) }
+        do {
+            if let name = plan.item.edit { return try EditPlayer(game, edit: name) }
+            return try EditPlayer(game, edit: edit(for: plan, in: game))
+        }
         catch let error as TrackError { throw RenderJobError("\(plan.name): \(error.message)") }
     }
 
@@ -103,7 +114,7 @@ public enum RenderEdit {
         let tracer = PassTracer()
         let source = EditPassSource(settings, master: master, tracer: tracer)
         var anyGraded = false
-        let raw: [(picture: EditPicture, graded: Bool)] = try player.timeline.allSpans.map { span in
+        let raw: [(picture: EditPicture, graded: Bool)] = try player.timeline.allSpans.prefix(player.edit.pictureClips.count).map { span in
             let tick = span.source.lowerBound + span.source.count / 2
             if span.clip.video != nil {
                 let look = Compositor.activeClipGrade(item: grade, clip: span.clip.grade, shot: nil, environment: nil)
@@ -165,7 +176,8 @@ public enum RenderEdit {
             if edit.overlays?.isEmpty == false {
                 out = EditOverlayRenderer.apply(edit.overlays, at: overlayTick, to: out, texture: game.texture)
             }
-            try RenderSequence.write(out, passes: passes, frame: frame, plan: plan, url: url)
+            let master = Compositor.activeEditGrade(item: plan.item.grade, edit: edit.grade)
+            try RenderSequence.write(out, passes: passes, frame: frame, plan: plan, url: url, grade: master)
         case .png:
             var rgb = transform.rgb8(image, settings: settings)
             if edit.overlays?.isEmpty == false {
@@ -173,7 +185,7 @@ public enum RenderEdit {
                                           width: settings.width, height: settings.height,
                                           transform: transform, texture: game.texture)
             }
-            let data = HDRFrame.png(width: settings.width, height: settings.height, rgb: rgb, compress: true)
+            let data = transform.png(width: settings.width, height: settings.height, rgb: rgb, compress: true)
             try data.write(to: url(plan.path(frame: frame)), options: .atomic)
             try RenderSequence.writePassFiles(passes, frame: frame, plan: plan, url: url)
         case .movie: throw RenderJobError("movies are not frame sequences")
@@ -191,8 +203,8 @@ public enum RenderEdit {
         let masterGrade = Compositor.activeEditGrade(item: plan.item.grade, edit: player.edit.grade)
         let uniformOutput = settings.scale != 1 && player.hasAnyGrade(jobGrade: plan.item.grade)
         let transform = plan.transform(forEdit: player.edit, environment: game.currentEnvironment)
-        let schedule = MovieShutter(ticks: player.duration, fps: plan.fps, degrees: plan.animatic ? 0 : plan.shutter, frameAligned: true)
-        let indices = try plan.editFrameRange(totalFrames: schedule.frames)
+        let schedule = plan.schedule(ticks: player.duration)
+        let indices = try renderer.assignment?.frames ?? plan.editFrameRange(totalFrames: schedule.frames)
         let store = try RenderFrameStore(plan, game: game, base: base, renderer: renderer, ticks: player.duration, edit: player.edit, frames: indices)
         let stills: [EditPicture]?
         if plan.animatic && store.skipped.count < indices.count {
@@ -225,7 +237,7 @@ public enum RenderEdit {
                             if let stills { mixed = held(stills, player.layers, timeline: player.timeline, settings: settings) }
                             else {
                                 do {
-                                    mixed = try player.sample(renderer, settings: settings, display: display,
+                                    mixed = try player.sample(renderer, settings: settings, display: display, forRender: true,
                                                                grade: plan.item.grade, frameIndex: plan.firstFrame + frame,
                                                                assetRoot: lutRoot, passes: source)
                                 } catch let error as CompositeError { throw RenderJobError("grade: \(error.message)") }
@@ -253,7 +265,7 @@ public enum RenderEdit {
                             try writeFrame(graded, passes: data, frame: frame, overlayTick: window.first, edit: player.edit,
                                            game: game, plan: plan, url: url, transform: transform)
                         } else {
-                            try RenderSequence.write(graded, passes: data, frame: frame, plan: plan, url: url)
+                            try RenderSequence.write(graded, passes: data, frame: frame, plan: plan, url: url, grade: masterGrade)
                         }
                     }
                     written += 1
@@ -277,7 +289,8 @@ public enum RenderEdit {
         }
         guard frame == indices.upperBound else { throw RenderJobError("\(plan.name): incomplete edit") }
         return RenderItemReport(name: plan.name, output: plan.output, renderer: renderer.name, width: settings.width,
-                                height: settings.height, fps: plan.fps, ticks: player.duration, frames: indices.count, written: written,
+                                height: settings.height, fps: plan.fps, fpsDenominator: plan.item.fpsDenominator,
+                                ticks: player.duration, frames: indices.count, written: written,
                                 skipped: indices.count - written, renderedPoses: renders, integratedFrames: integrated,
                                 samples: renderer.samples, bounces: renderer.bounces, passes: plan.passes,
                                 secondsPerFrame: written > 0 ? renderSeconds / Double(written) : nil, seconds: (clock.now - began).seconds)
@@ -288,11 +301,7 @@ extension RenderJobPlan {
     /// Display transform for an edit: explicit job transform > job/edit master grade transform > scene grade transform > default.
     public func transform(forEdit edit: Edit?, environment: SceneEnvironment? = nil) -> DisplayTransform {
         guard defaultTransform, format != .exr else { return transform }
-        let master = Compositor.activeEditGrade(item: item.grade, edit: edit?.grade)
-        let preferred = master?.transform ?? (item.grade == nil && edit?.grade == nil ? environment?.grade?.transform : nil)
-        guard let preferred else { return transform }
-        if format == .png { return preferred.isSDR ? preferred : .filmic }
-        return !preferred.isHDR || codec.supportsHDR ? preferred : transform
+        return deliveryView(.selectedForEdit(master: item.grade ?? edit?.grade, scene: environment?.grade))
     }
 }
 
@@ -326,14 +335,16 @@ public enum RenderContactSheet {
         if FileManager.default.fileExists(atPath: target.path) && !plan.overwrite {
             throw RenderJobError("\(target.path) exists; set overwrite to replace it")
         }
-        let stills = try RenderEdit.stills(player, base: game, renderer: renderer, settings: plan.settings, display: true)
+        let stills = try RenderEdit.stills(player, base: game, renderer: renderer, settings: plan.settings, display: true,
+                                           assetRoot: Compositor.jobAssetRoot(scene: plan.item.scene, base: base))
         let cell = (plan.settings.width, plan.settings.height)
         let columns = Int(Double(stills.count).squareRoot().rounded(.up)), rows = (stills.count + columns - 1) / columns
         let width = columns * cell.0 + (columns + 1) * gap, height = rows * cell.1 + (rows + 1) * gap
         guard RenderSettings.validSize(width, height) else { throw RenderJobError("\(plan.name): the sheet would be \(width)×\(height); use a smaller width and height") }
         var sheet = [UInt8](repeating: 24, count: width * height * 3)
+        let view = plan.transform(forEdit: player.edit, environment: game.currentEnvironment)
         for (i, still) in stills.enumerated() {
-            let rgb = plan.transform.rgb8(still, settings: plan.settings)
+            let rgb = view.rgb8(still, settings: plan.settings)
             let x0 = gap + (i % columns) * (cell.0 + gap), y0 = gap + (i / columns) * (cell.1 + gap)
             for y in 0..<cell.1 {
                 let row = ((y0 + y) * width + x0) * 3
@@ -341,9 +352,10 @@ public enum RenderContactSheet {
             }
         }
         try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try HDRFrame.png(width: width, height: height, rgb: sheet, compress: true).write(to: target, options: .atomic)
+        try view.png(width: width, height: height, rgb: sheet, compress: true).write(to: target, options: .atomic)
         return RenderItemReport(name: plan.name, output: plan.output, renderer: renderer.name, width: width, height: height,
-                                fps: plan.fps, ticks: player.duration, frames: 1, written: 1, skipped: 0, renderedPoses: stills.count,
+                                fps: plan.fps, fpsDenominator: plan.item.fpsDenominator,
+                                ticks: player.duration, frames: 1, written: 1, skipped: 0, renderedPoses: stills.count,
                                 integratedFrames: 0, samples: renderer.samples, bounces: renderer.bounces, passes: [],
                                 secondsPerFrame: nil, seconds: (clock.now - began).seconds)
     }

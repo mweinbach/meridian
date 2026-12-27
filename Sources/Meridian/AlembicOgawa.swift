@@ -47,11 +47,22 @@ struct ABCProperty {
         return a
     }
 
+    private func physicalIndex(_ sample: Int) -> Int {
+        sample < first ? 0 : 1 + min(sample, last) - first
+    }
+
+    func bytes(at time: Double) -> Int { samples[physicalIndex(index(at: time))].count }
+
+    func changed(from earlier: Double, to time: Double) -> Bool {
+        let a = physicalIndex(index(at: earlier)), b = physicalIndex(index(at: time))
+        return a != b && samples[a] != samples[b]
+    }
+
     func values<T: BitwiseCopyable>(_ type: T.Type, pod: Int, extent: Int? = nil, sample: Int = 0) throws -> [T] {
-        let physical = sample < first ? 0 : 1 + min(sample, last) - first
+        let physical = physicalIndex(sample)
         guard self.type == pod, extent == nil || self.extent == extent,
               samples.indices.contains(physical), samples[physical].count.isMultiple(of: MemoryLayout<T>.stride) else {
-            throw ModelingError("Unexpected Alembic sample type, extent or width")
+            throw ModelingError("Alembic sample \(sample) expected POD \(pod), extent \(extent.map(String.init) ?? "any"), stride \(MemoryLayout<T>.stride). Got POD \(self.type), extent \(self.extent), index \(physical) of \(samples.count), bytes \(samples.indices.contains(physical) ? samples[physical].count : 0)")
         }
         return samples[physical].withUnsafeBytes { raw in
             let width = MemoryLayout<T>.stride

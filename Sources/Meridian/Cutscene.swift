@@ -5,31 +5,36 @@ import Foundation
 public struct CameraKey: Codable, Equatable, Sendable, TimelineKey {
     public var tick: Int
     public var position: D3
-    public var yaw, pitch, fovY: Float?
+    public var yaw, pitch, roll, fovY: Float?
     public var orthographicHeight: Float?
     public var anchor, target: String?
     public var aimOffset: D3?
     public var lens: CameraLens?
+    public var pinholeSensorHeightMM: Float?
     public var interpolation: Interpolation?
 
     public init(tick: Int, position: D3, yaw: Float = 0, pitch: Float = 0, fovY: Float = 1.05,
-                anchor: String? = nil, target: String? = nil, aimOffset: D3? = nil,
-                interpolation: Interpolation = .linear, lens: CameraLens? = nil, orthographicHeight: Float? = nil) {
+                roll: Float? = nil, anchor: String? = nil, target: String? = nil, aimOffset: D3? = nil,
+                interpolation: Interpolation = .linear, lens: CameraLens? = nil, orthographicHeight: Float? = nil,
+                pinholeSensorHeightMM: Float? = nil) {
         self.tick = tick
         self.position = position
         self.yaw = yaw
         self.pitch = pitch
+        self.roll = roll
         self.fovY = fovY
         self.orthographicHeight = orthographicHeight
         self.anchor = anchor
         self.target = target
         self.aimOffset = aimOffset
         self.lens = lens
+        self.pinholeSensorHeightMM = pinholeSensorHeightMM
         self.interpolation = interpolation
     }
 
     var isValid: Bool {
         Camera(position: position, yaw: yaw ?? 0, pitch: pitch ?? 0, fovY: fovY ?? 1.05, orthographicHeight: orthographicHeight).isValid
+            && (1...70).contains(pinholeSensorHeightMM ?? 24) && roll?.isFinite != false
             && aimOffset?.inWorld != false && (target != nil || aimOffset == nil) && lens?.isValid != false
     }
 
@@ -41,7 +46,8 @@ public struct CameraKey: Codable, Equatable, Sendable, TimelineKey {
         result.fovY = fovY ?? game.camera.fovY
         result.orthographicHeight = orthographicHeight
         result.lens = lens
-        result.roll = nil
+        result.pinholeSensorHeightMM = pinholeSensorHeightMM
+        result.roll = roll
         if let anchor, let parent = game.presentedEntity(anchor) {
             let p = parent.position + Basis(parent).rotate(position)
             result.position = p.inWorld ? p : parent.position
@@ -139,6 +145,8 @@ public struct Cutscene: Codable, Equatable, Sendable {
     public var tracks: [PropertyTrack]?
     /// Actor IDs mapped to layers, joint keys and constraints on this clock.
     public var poses: [String: PoseStack]?
+    /// Editable source for hand contacts compiled to poses and collider tracks, by prop.
+    public var handoffs: [String: PropHandoff]?
     /// Ordered, non-overlapping shots, each with its own camera and look.
     public var shots: [Shot]?
 
@@ -175,6 +183,7 @@ public struct Cutscene: Codable, Equatable, Sendable {
         }
         shot.tracks = tracks?.renamingEntity(old, to: name)
         shot.poses = renamingPoses(old, to: name)
+        shot.renameHandoffs(old, to: name)
         shot.shots = shots?.map { $0.renaming(old, to: name) }
         return shot
     }
@@ -189,6 +198,7 @@ public struct Cutscene: Codable, Equatable, Sendable {
             || cues?.contains { $0.source.map(ids.contains) == true } == true
             || tracks?.references(anyOf: ids) == true
             || posesReference(ids)
+            || handoffs?.contains { ids.contains($0.key) || ids.contains($0.value.giver.actor) || ids.contains($0.value.receiver.actor) } == true
             || shots?.contains { $0.references(ids) } == true
     }
 
@@ -276,6 +286,7 @@ public struct Cutscene: Codable, Equatable, Sendable {
             lastTick = cue.tick
         }
         try validatePoses(entities: entities, assets: assets)
+        try validateHandoffs(entities: entities)
         if let tracks {
             do {
                 try tracks.validate(entities: entities, lights: lights, span: 0...Double(duration), allowsCamera: true,

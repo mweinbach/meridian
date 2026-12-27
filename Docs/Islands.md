@@ -39,7 +39,18 @@ meridian call physicsThreads '{"threads":8}'
 meridian call physicsThreads '{}'            # reads it, with the processor count
 ```
 
-With more than one thread, a slice whose rows outside its largest island number at least 1,500 hands its islands to that many workers through `DispatchQueue.concurrentPerform`; each takes the next island from a shared counter. Any smaller slice is solved in order on the calling thread, because waking the workers costs more than they save. The bytes of every body are the same for any number of threads; tests step the same scenes on one, two, three and five and compare them. The number describes the machine and is not saved with a scene. The default is one: see Measured for why.
+The limit applies to two successive stages. It defaults to one and is never saved with a scene.
+
+- **Finding contacts.** After each advance, the narrow phase can intersect collider pairs concurrently, including inside a fast TOI group and in the calm pass. Below 128 admitted pairs it stays on the caller. Larger lists get one worker per 64 pairs up to the thread limit. Each worker intersects a contiguous range of at most 512 pairs with its own scratch and the same read-only poses and manifold loads. The caller reads the ranges back in order, then starts the next batch. The order of the two colliders and of every hit in a patch stays intact. Only the caller wakes sleepers, records triggers and impulses, and builds rows. Admission, turning sweeps and terrain stay serial.
+- **Solving islands.** Once all contacts are registered, a slice with at least 1,500 rows outside its largest island can use the workers again. Each takes the next island from a shared counter. Smaller solves stay on the caller.
+
+To compare one, two and four threads on a small stack, a dense mound, a mostly sleeping field and disconnected piles, run the opt-in release test.
+
+```sh
+MERIDIAN_CONTACT_BENCHMARK=1 swift test -c release --filter PhysicsPairContactTests/testContactBenchmark
+```
+
+The test compares saved bytes and prints wall milliseconds per tick for the whole step and for pair intersection through registration. It counts nonempty pair lists, admitted candidates, touching pairs, hit points, constraint rows, parallel batches, pairs sent to them and the largest worker count requested. Counters include retries. The pair timer excludes terrain, sweeps and island solving. The sizes above are scheduling choices. Measure on the target machine before selecting a thread count.
 
 ## Per-island TOI sub-stepping
 
@@ -256,7 +267,7 @@ What changed in the figures:
 
 **Since then** nine corrections have moved ten of the fourteen scenes again: friction against spin and rolling, the latter by the load, a bound on what a motor or a spring pushes, a bound on contact depth that keeps the position pass from parting a pair that touches, a joint's locks answering its other rows at once, and a rule that keeps two turning bodies from stopping the clock. [Settling.md](Settling.md) has the present figures for every scene, and `"without":"all"` gives the tables of this page as printed.
 
-**Thread sanitizer.** `swift test --sanitize=thread --filter "PhysicsIslandTests|IslandCrossLaneTests|PhysicsIslandCommandTests|TurningSweepTests"` runs every test that sets more than one thread: 19 tests, no failures, and no report from the sanitizer. `testAnyNumberOfThreadsGivesTheSameBytes` is the one that puts islands on worker threads, with `piles` and `crowd` on two and five.
+**Thread sanitizer.** The island solver's original 19 tests passed without a sanitizer report. To include the contact scheduler, run `swift test --sanitize=thread --filter "PhysicsPairContactTests|PhysicsIslandTests|IslandCrossLaneTests|PhysicsIslandCommandTests|TurningSweepTests"`.
 
 **A box on a slope**, held by friction, awake, over ten seconds:
 
@@ -270,7 +281,7 @@ The figures before are g·dt²·sin(slope) per substep to within 5%, which `Phys
 
 **Fewer iterations.** The stack at 20 velocity and 8 position iterations rests at tick 38, 0.85 mm from ideal. At 16 and 8 it still does not rest, and at 12 and 6 it leans by 19 mm where it leant by 42.
 
-**Threads.** 120 ticks, milliseconds per solved tick. The checksum is the same in every column.
+**Threads before parallel pair intersection.** 120 ticks, milliseconds per solved tick. The checksum is the same in every column.
 
 | Scene | Islands per slice | 1 | 2 | 4 | 8 |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -280,7 +291,7 @@ The figures before are g·dt²·sin(slope) per substep to within 5%, which `Phys
 | field | 66 | 4.3 | 4.1 | 4.1 | 4.6 |
 | mound | 17 | 7.4 | 7.4 | 7.4 | 7.4 |
 
-Threads help where there are many islands with real work in each: 1.7 times on a hundred walls and on thirty-two figures, and no more past four threads, because finding contacts is not threaded and becomes the larger part. They do nothing for one large island, for thousands of single bodies, or for a scene that is mostly asleep. The default therefore stays at one thread. A game with many separate mechanisms or piles awake at once should set four.
+These figures measured island solving with serial contact finding. They predate the contact scheduler. Use the comparison above to measure both stages together.
 
 ## Limits
 
@@ -292,7 +303,7 @@ Threads help where there are many islands with real work in each: 1.7 times on a
 - **A ball spinning in place now stops.** Friction about the contact normal resists it, where nothing did. The mound ended with two such balls, at 0.40 and 0.13 rad/s, and 389 of its 392 bodies asleep at 3,000 ticks; it now sleeps whole at tick 525.
 - **A graze is not a touch.** A waking body may overlap a sleeping one by up to the fall of one substep, 0.17 mm, for part of a slice without waking it.
 - **Most edits wake everything.** Only an impulse, a velocity, a joint's values, a coupling, a ragdoll bone and a trigger's slide wake one island. Putting, moving or removing an entity wakes the scene.
-- **Finding contacts is not threaded**, so threads gain at most what the solve costs, and nothing below 1,500 rows outside the largest island.
+- **Contact registration stays serial.** The solver resumes loads and records the first touch of a pair in admission order, independent of worker count.
 - **The benchmark's figures cannot be saved.** `PhysicsBenchmark.figures` sets the group that stops a figure's limbs colliding with each other directly, and a save does not carry it; a fork of such a scene lets them collide. Ragdolls made with `buildRagdoll` save their group and are not affected.
 - **Fast groups with active 6-axis mechanisms or couplings use the global TOI loop.** When a splitting group contains an active 6-axis mechanism (such as a spinning motorized blade or a fast-turning ragdoll limb), or when `calmRootCount == 0`, that substep falls back cleanly to the global TOI loop so inertia stiffening and pinned solver baselines remain exact. Calm mechanisms alongside a fast free or distance-jointed body still take a single step.
 - **Rotation is swept only when it is fast** against the thinnest thing in the pair, and the benchmark's figures have box limbs unless `limbs` asks for capsules. [Colliders.md](Colliders.md) and [Ragdolls.md](Ragdolls.md) say what is left.
@@ -302,6 +313,7 @@ Threads help where there are many islands with real work in each: 1.7 times on a
 | File | Holds |
 | --- | --- |
 | `PhysicsIslandTOI.swift` | Per-island TOI partitioning, isolated fast-group sub-stepping, lazy rebound escape detection and rollback |
+| `PhysicsPairContacts.swift` | Collider-pair intersections, ordered registration and opt-in stage counters |
 | `PhysicsIslands.swift` | `IslandList`, `SolverIslands`: the partition of one slice |
 | `PhysicsIslandSolve.swift` | `IslandSolver`: resume, velocity and position iterations of one island; the worker threads |
 | `PhysicsIslandHold.swift` | The hold, and the contact reports of one island |

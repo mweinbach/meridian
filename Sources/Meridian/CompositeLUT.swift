@@ -123,7 +123,21 @@ public struct CubeLUT: Equatable, Sendable {
                 else { domainMax = V3(r, g, b); hasDomainMax = true }
                 continue
             }
-            if first == "LUT_1D_INPUT_RANGE" || first == "LUT_3D_INPUT_RANGE" || first.first?.isLetter == true {
+            // Resolve-style OCIO bakes can give a common range instead of
+            // per-channel DOMAIN_MIN/MAX. A shaper plus a cube is a different processor.
+            if first == "LUT_3D_INPUT_RANGE" {
+                guard !seenData, !hasDomainMin, !hasDomainMax,
+                      parts.count == 3, let low = Float(parts[1]), let high = Float(parts[2]),
+                      low.isFinite, high.isFinite, low < high else {
+                    throw CompositeError("line \(lineNumber): LUT_3D_INPUT_RANGE needs one finite low/high pair before the data, without DOMAIN_MIN/MAX")
+                }
+                domainMin = V3(repeating: low)
+                domainMax = V3(repeating: high)
+                hasDomainMin = true
+                hasDomainMax = true
+                continue
+            }
+            if first == "LUT_1D_INPUT_RANGE" || first.first?.isLetter == true {
                 throw CompositeError("line \(lineNumber): unsupported or unknown keyword \"\(first)\"")
             }
 

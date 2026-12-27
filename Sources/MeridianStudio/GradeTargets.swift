@@ -49,26 +49,24 @@ extension GradeScope {
 
 extension CompositorOperations {
     nonisolated static func editTransform(master: CompositeStack?, scene: CompositeStack?) -> DisplayTransform {
-        let display = master ?? scene
-        guard display?.isEnabled == true, let transform = display?.transform, transform.isSDR else { return .filmic }
-        return transform
+        DisplayTransform.selectedForEdit(master: master, scene: scene).preview
     }
 
     /// Render the actual timeline twice, bypassing only the selected grade for
     /// "before". EditPlayer also handles inherited grades, retiming and dissolves.
     nonisolated static func renderEditPreview(_ game: Game, edit: Edit, tick: Int, clip: Int?,
                                               exposure: Float, assetRoot: URL,
-                                              width: Int = 256, height: Int = 144) throws -> PreviewImages {
+                                              width: Int = 256, height: Int = 144, frameIndex: Int? = nil) throws -> PreviewImages {
         let settings = try RenderSettings(width: width, height: height, exposure: exposure)
         let renderer = try FrameRenderer.portable(.software, samples: 1, bounces: 1)
+        let transform = editTransform(master: edit.grade, scene: game.environment.grade)
         func picture(_ cut: Edit) throws -> CGImage {
             let player = try EditPlayer(game, edit: cut)
             for _ in 0..<tick {
                 try Task.checkCancellation()
                 player.skip()
             }
-            let frame = try player.picture(renderer, settings: settings, display: true, assetRoot: assetRoot)
-            let transform = editTransform(master: cut.grade, scene: game.environment.grade)
+            let frame = try player.picture(renderer, settings: settings, display: true, frameIndex: frameIndex, assetRoot: assetRoot)
             let rgb = transform.rgb8(frame, settings: settings)
             return cgImage(rgb: rgb, width: width, height: height)
         }

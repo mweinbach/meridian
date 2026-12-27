@@ -15,9 +15,10 @@ import Foundation
 enum ConvexDecomposition {
     static let triangleLimit = 100_000
 
-    private struct Piece {
+    struct Piece {
         var corners: [D3]
         var hull: ConvexHull
+        var error = 0.0
         /// The cuts that bound it, infinite where it still ends at the surface.
         var low = D3(repeating: -.infinity), high = D3(repeating: .infinity)
     }
@@ -84,7 +85,7 @@ enum ConvexDecomposition {
         return best
     }
 
-    private static func halves(_ piece: Piece, axis: Int, at plane: Double, solid: [D3], vertices: Int) -> (Piece, Piece)? {
+    static func halves(_ piece: Piece, axis: Int, at plane: Double, solid: [D3], vertices: Int) -> (Piece, Piece)? {
         var (left, right) = split(piece.corners, axis: axis, at: plane)
         // Where the plane meets two earlier cuts inside the solid, a half
         // has a corner that lies on no triangle of the surface. The test is
@@ -104,10 +105,10 @@ enum ConvexDecomposition {
                 if inside(corner + inward, solid) { left += [corner, corner, corner] }
             }
         }
-        guard !left.isEmpty, !right.isEmpty, let a = ConvexHull.build(left, budget: vertices)?.hull,
-              let b = ConvexHull.build(right, budget: vertices)?.hull else { return nil }
-        var first = Piece(corners: left, hull: a, low: piece.low, high: piece.high)
-        var second = Piece(corners: right, hull: b, low: piece.low, high: piece.high)
+        guard !left.isEmpty, !right.isEmpty, let a = ConvexHull.build(left, budget: vertices),
+              let b = ConvexHull.build(right, budget: vertices) else { return nil }
+        var first = Piece(corners: left, hull: a.hull, error: a.error, low: piece.low, high: piece.high)
+        var second = Piece(corners: right, hull: b.hull, error: b.error, low: piece.low, high: piece.high)
         first.high[axis] = plane
         second.low[axis] = plane
         return (first, second)
@@ -134,7 +135,7 @@ enum ConvexDecomposition {
     /// Where a piece may be cut across an axis: five even steps, and up to
     /// eight of the places its own corners sit, which is where a notch or a
     /// step in the surface begins and a cut squares it off exactly.
-    private static func planes(_ corners: [D3], axis: Int, low: Double, size: Double) -> [Double] {
+    static func planes(_ corners: [D3], axis: Int, low: Double, size: Double) -> [Double] {
         let margin = size * 1e-6
         var levels = corners.map { $0[axis] }.filter { $0 > low + margin && $0 < low + size - margin }.sorted()
         var distinct = [Double]()

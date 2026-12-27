@@ -115,6 +115,11 @@ import Meridian
                 stroke(recip, NSColor(srgbRed: 0.62, green: 0.82, blue: 1.0, alpha: 0.28), 0.65)
             }
         }
+        if comp.portraitCrop {
+            let path = NSBezierPath(rect: CameraGuides.portraitCrop(frame))
+            path.setLineDash([6, 3], count: 2, phase: 0)
+            stroke(path, .systemOrange, 1)
+        }
         if comp.centerCross {
             let path = NSBezierPath()
             for (a, b) in CameraGuides.centerCross(frame) { path.move(to: a); path.line(to: b) }
@@ -129,19 +134,26 @@ import Meridian
         let source = editor.stagedGame() ?? editor.game
         var parts: [String] = []
         if let edit = editor.previewedEdit, let timeline = editor.openEditTimeline {
-            let fps = edit.edit.fps ?? 24
+            let fps = edit.edit.pictureRate
             parts.append(edit.name)
             if let span = timeline.span(at: editor.shots.editTick) { parts.append(span.clip.label) }
-            parts.append(EditExport.record(editor.shots.editTick, fps: fps))
-        } else if let id = editor.steeredCamera, let rig = source.entities[id]?.camera ?? editor.game.entities[id]?.camera {
+            parts.append(EditExport.record(editor.shots.editTick, rate: fps))
+        } else if let id = editor.steeredCamera, let rig = source.presentedEntity(id)?.camera {
             parts.append(id + (editor.shots.lockToView ? "  ·  locked" : ""))
-            parts.append(String(format: "%.0f mm", CameraRig.focalLength(fovY: rig.verticalFieldOfView, sensorHeightMM: rig.gate)))
-            if let stop = rig.fStop { parts.append(String(format: "f/%.1f", stop)) }
-            if let focus = source.cameraView(id)?.lens?.focusDistance { parts.append(String(format: "focus %.2f m", focus)) }
             if let target = rig.focusTarget { parts.append("on \(target)") }
         } else {
             parts.append("Sequence camera" + (editor.shots.lockToView ? "  ·  locked" : ""))
         }
+        let eye = editor.shots.camera.flatMap { source.cameraView($0) } ?? source.viewCamera
+        let optics = eye.metadata(aspect: guides.aspect)
+        if let span = optics.orthographicHeight {
+            parts.append(String(format: "parallel · %.3g m", span))
+        } else if let focal = optics.focalLengthMM, let gate = optics.sensorHeightMM {
+            parts.append(String(format: "%.1f mm · %.1f mm gate", focal, gate))
+            if let stop = optics.fStop { parts.append(String(format: "f/%.1f", stop)) }
+            if let focus = optics.focusDistance { parts.append(String(format: "focus %.2f m", focus)) }
+        }
+        parts.append(String(format: "roll %+.1f°", optics.roll * 180 / .pi))
         label(parts.joined(separator: "   "), at: CGPoint(x: frame.minX + 6, y: frame.maxY + 6), tint: .white)
     }
 

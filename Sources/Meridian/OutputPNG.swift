@@ -35,6 +35,7 @@ final class PNGScanlines {
     enum Format: Int { case gray8 = 1, gray16 = 2, rgb = 3, rgba = 4, rgb16 = 6 }
 
     private let row, height: Int
+    private var idatOffset = 0
     private var data = Data([137, 80, 78, 71, 13, 10, 26, 10])
     private var y = 0
     private var a: UInt64 = 1, b: UInt64 = 0
@@ -42,7 +43,7 @@ final class PNGScanlines {
     private let compressor: TextureDeflate?
     #endif
 
-    init(width: Int, height: Int, format: Format, compress: Bool = false) {
+    init(width: Int, height: Int, format: Format, compress: Bool = false, view: DisplayTransform? = nil) {
         self.height = height
         row = format.rawValue * width
         #if canImport(zlib)
@@ -56,6 +57,29 @@ final class PNGScanlines {
         let type: UInt8 = format == .gray16 || format == .gray8 ? 0 : (format == .rgba ? 6 : 2)
         data.append(contentsOf: [format == .gray16 || format == .rgb16 ? 16 : 8, type, 0, 0, 0])
         checksum(from: 12)
+        // Leave historical Filmic, untagged textures and data maps byte-identical.
+        if let view, view != .filmic, view.isSDR {
+            if view.signal.transfer == .sRGB {
+                word(1)
+                let start = data.count
+                data.append(contentsOf: "sRGB".utf8)
+                data.append(0)
+                checksum(from: start)
+            } else {
+                word(4)
+                let gamma = data.count
+                data.append(contentsOf: "gAMA".utf8)
+                word(41667) // 1 / 2.4
+                checksum(from: gamma)
+                word(32)
+                let chroma = data.count
+                data.append(contentsOf: "cHRM".utf8)
+                let xy = view.signal.primaries.chromaticities
+                for i in [6, 7, 0, 1, 2, 3, 4, 5] { word(UInt32((xy[i] * 100000).rounded())) }
+                checksum(from: chroma)
+            }
+        }
+        idatOffset = data.count
         word(0) // IDAT length is known when the last scanline arrives.
         data.append(contentsOf: "IDAT".utf8)
         #if canImport(zlib)
@@ -114,8 +138,10 @@ final class PNGScanlines {
         #else
         word(UInt32(b << 16 | a))
         #endif
-        withUnsafeBytes(of: UInt32(data.count - 41).bigEndian) { data.replaceSubrange(33..<37, with: $0) }
-        checksum(from: 37)
+        withUnsafeBytes(of: UInt32(data.count - idatOffset - 8).bigEndian) {
+            data.replaceSubrange(idatOffset..<(idatOffset + 4), with: $0)
+        }
+        checksum(from: idatOffset + 4)
         word(0)
         data.append(contentsOf: "IEND".utf8)
         checksum(from: data.count - 4)

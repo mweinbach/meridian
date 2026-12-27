@@ -20,17 +20,29 @@ struct CameraMovePanel: View {
                 switch draft.kind {
                 case .dolly: number("Distance · m", draft.distance) { editor.shots.move.distance = $0 }
                 case .crane: number("Rise · m", draft.height) { editor.shots.move.height = $0 }
-                case .orbit: number("Angle · °", draft.degrees) { editor.shots.move.degrees = $0 }
+                case .rail:
+                    ForEach(0..<3, id: \.self) { i in
+                        vector(["First handle · m", "Second handle · m", "End · m"][i], draft.rail[i]) { axis, v in
+                            editor.shots.move.rail[i][axis] = v
+                        }
+                    }
+                case .bank, .orbit: number("Angle · °", draft.degrees) { editor.shots.move.degrees = $0 }
                 case .lookAt, .follow: number("Damping · s", draft.damping) { editor.shots.move.damping = max(0, $0) }
                 case .shake:
                     number("Amplitude · °", draft.amplitude) { editor.shots.move.amplitude = $0 }
                     number("Frequency · Hz", draft.frequency) { editor.shots.move.frequency = $0 }
-                    number("Seed", Double(draft.seed)) { editor.shots.move.seed = UInt64(max(0, $0)) }
+                    number("Bank · °", draft.rollAmplitude) { editor.shots.move.rollAmplitude = $0 }
+                    number("Seed", Double(draft.seed)) { editor.shots.move.seed = UInt64(min(9_007_199_254_740_991, max(0, $0))) }
                 case .focusPull: EmptyView()
                 }
-                if draft.needsTarget || draft.kind == .crane {
+                if draft.needsTarget || draft.kind == .crane || draft.kind == .rail {
                     choice("Target", value: draft.target, options: editor.game.entities.keys.filter { $0 != camera }.sorted()) {
                         editor.shots.move.target = $0
+                    }
+                    if draft.target != nil {
+                        vector(draft.kind == .follow ? "Follow offset · m" : "Target offset · m", draft.offset) { i, v in
+                            editor.shots.move.offset[i] = v
+                        }
                     }
                 }
                 if let range = editor.moveRange {
@@ -38,7 +50,26 @@ struct CameraMovePanel: View {
                     Text("Ticks \(range.lowerBound)–\(range.upperBound - 1)  ·  \(fps.timecode(range.lowerBound)) – \(fps.timecode(range.upperBound))")
                         .font(.system(size: 10, design: .monospaced)).foregroundStyle(Ink.muted)
                 }
-                Toggle("Linear easing", isOn: $editor.shots.move.linear)
+                HStack(spacing: 6) {
+                    Button("Start here") {
+                        guard let range = editor.moveRange, editor.sequenceTick + 1 < range.upperBound else { return }
+                        editor.shots.move.from = editor.sequenceTick
+                        editor.shots.move.to = range.upperBound
+                    }
+                    Button("End here") {
+                        guard let range = editor.moveRange, editor.sequenceTick > range.lowerBound else { return }
+                        editor.shots.move.from = range.lowerBound
+                        editor.shots.move.to = editor.sequenceTick + 1
+                    }
+                    Button("Shot range") {
+                        editor.shots.move.from = nil
+                        editor.shots.move.to = nil
+                    }
+                }.controlSize(.small)
+                number("Key spacing · ticks (0 auto)", Double(draft.step ?? 0)) { v in
+                    editor.shots.move.step = v > 0 ? Int(min(60, max(1, v.rounded()))) : nil
+                }
+                if draft.kind != .shake { Toggle("Linear easing", isOn: $editor.shots.move.linear) }
                 HStack {
                     Toggle("Preview path", isOn: $editor.shots.previewMove)
                     Spacer()

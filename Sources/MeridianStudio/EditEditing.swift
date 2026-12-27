@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 /// `Game.edits` edited from the edit panel: one undo step per change, and one
 /// per drag. Drags apply each change to the edit as it was when the drag began.
 extension Editor {
-    var editOperations: EditOperations { EditOperations(sequences: game.cutscenes, videos: game.videos) }
+    var editOperations: EditOperations { EditOperations(sequences: game.cutscenes, videos: game.videos, edits: game.edits) }
     var openEdit: Edit? { shots.edit.flatMap { game.edits[$0] } }
 
     func openEditNamed(_ name: String?) {
@@ -26,18 +26,17 @@ extension Editor {
         let cut = sequence.shots?.isEmpty == false ? Edit.shots(of: sequenceName, in: sequence)
             : Edit(clips: [EditClip(sequence: sequenceName, start: 0, end: sequence.duration)])
         var fresh = cut
-        fresh.fps = timeline.rate.fps
+        fresh.pictureRate = timeline.rate.pictureRate
         edit("New edit \(name)") { try $0.setEdit(fresh, named: name) }
         if game.edits[name] != nil { openEditNamed(name) }
     }
 
     func renameEdit(_ old: String, to proposed: String) {
         let new = proposed.trimmingCharacters(in: .whitespaces)
-        guard new != old, let cut = game.edits[old] else { return }
+        guard new != old, game.edits[old] != nil else { return }
         guard !new.isEmpty, game.edits[new] == nil else { message = "Choose an unused, nonblank edit name."; return }
         edit("Rename edit \(old)") { game in
-            try game.setEdit(nil, named: old)
-            try game.setEdit(cut, named: new)
+            try game.renameEdit(old, to: new)
         }
         if game.edits[new] != nil { shots.edit = new }
     }
@@ -81,14 +80,17 @@ extension Editor {
         guard shots.edit != nil, openEdit != nil else {
             var n = game.edits.count + 1
             while game.edits["Edit \(n)"] != nil { n += 1 }
-            let name = "Edit \(n)", fresh = Edit(clips: [clip], fps: timeline.rate.fps)
+            let name = "Edit \(n)"
+            var fresh = Edit(clips: [clip])
+            fresh.pictureRate = timeline.rate.pictureRate
             edit("New edit \(name)") { try $0.setEdit(fresh, named: name) }
             if game.edits[name] != nil { openEditNamed(name) }
             return
         }
-        let at = index ?? shots.clip.map { $0 + 1 }
+        let count = openEdit?.clips.count ?? 0
+        let at = max(0, min(count, index ?? shots.clip.map { $0 + 1 } ?? count))
         updateEdit("Add \(clip.label) to edit") { try editOperations.inserting(clip, into: $0, at: at) }
-        shots.clip = at ?? (openEdit.map { $0.clips.count - 1 })
+        if openEdit?.clips.count == count + 1 { shots.clip = at }
     }
 
     func removeClip(_ index: Int) {
@@ -116,7 +118,10 @@ extension Editor {
 
     func endEditDrag(_ label: String) { finishGesture(label: label) }
 
-    func setEditFPS(_ fps: Int) { updateEdit("Edit rate \(fps)") { var e = $0; e.fps = fps; return e } }
+    func setEditFPS(_ fps: Int) { setEditRate(PictureRate(fps)) }
+    func setEditRate(_ rate: PictureRate) {
+        updateEdit("Edit rate \(rate)") { var e = $0; e.pictureRate = rate; return e }
+    }
     func setEditHandles(_ ticks: Int) { updateEdit("Edit handles") { var e = $0; e.handles = ticks <= 0 ? nil : ticks; return e } }
 
     func setClipSpeed(_ speed: Double, on index: Int) {
@@ -423,18 +428,49 @@ extension Editor {
         }
     }
 
+    /// Keep the original cut open until the conform and its asset checks pass.
+    func importOpenTimelineIO() {
+        let panel = NSOpenPanel()
+        panel.title = "Import OpenTimelineIO"
+        panel.allowedContentTypes = [UTType(filenameExtension: "otio") ?? .data]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try importOTIO(Data(contentsOf: url)) }
+        catch { report(error) }
+    }
+
+    func importOTIO(_ data: Data) throws {
+        let result = try EditImport.otio(data, game: game, assetRoot: root)
+        let title = result.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = String((title.isEmpty ? "Imported Edit" : title).prefix(150))
+        var name = base, suffix = 2
+        while game.edits[name] != nil { name = "\(base) \(suffix)"; suffix += 1 }
+        edit("Import edit \(name)") { try $0.setEdit(result.edit, named: name) }
+        guard game.edits[name] != nil else { return }
+        openEditNamed(name)
+        if !result.warnings.isEmpty { message = result.warnings.joined(separator: "\n") }
+    }
+
     /// Write the open edit as a CMX 3600 EDL or an OpenTimelineIO file.
-    func exportEdit(otio: Bool) {
+    func exportEdit(otio: Bool, reference: Bool = false) {
         guard let name = shots.edit, let cut = openEdit else { return }
+        var format: EditExchangeFormat = otio ? .otio : .edl
+        if reference {
+            let choose = NSOpenPanel()
+            choose.title = "Choose a Full-Length Render at Source Timecode Zero"
+            choose.allowedContentTypes = [.movie]
+            guard choose.runModal() == .OK, let movie = choose.url else { return }
+            format = .referenceEDL(movie)
+        }
         let panel = NSSavePanel()
         panel.title = otio ? "Export OpenTimelineIO" : "Export EDL"
         panel.allowedContentTypes = [UTType(filenameExtension: otio ? "otio" : "edl") ?? .data]
         panel.nameFieldStringValue = name.replacingOccurrences(of: "/", with: "-") + (otio ? ".otio" : ".edl")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            let conform = EditConform(title: name, fps: cut.fps ?? 24, handles: cut.handles ?? 0)
-            if otio { try EditExport.otio(cut, game: game, assetRoot: root, conform: conform).write(to: url) }
-            else { try EditExport.edl(cut, sequences: game.cutscenes, conform: conform).write(to: url, atomically: true, encoding: .utf8) }
+            let conform = EditConform(title: name, edit: cut)
+            let file = try EditExport.exchange(cut, game: game, assetRoot: root, conform: conform, format: format)
+            try file.data.write(to: url, options: .atomic)
+            if !file.warnings.isEmpty { message = file.warnings.joined(separator: "\n") }
         } catch { report(error) }
     }
 }

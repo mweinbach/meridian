@@ -374,12 +374,13 @@ public final class MetalRenderer {
     /// Draws the whole mesh, or the runs of a live mesh the view can see.
     /// `each` is told the first triangle of a run before it is drawn.
     private static func submit(_ draw: Draw, _ mesh: MetalMesh, to encoder: any MTLRenderCommandEncoder,
-                               each: (Int) -> Void = { _ in }) {
+                               instances: Int = 1, each: (Int) -> Void = { _ in }) {
         for span in draw.spans ?? [0..<draw.mesh.indexCount] {
             each(span.lowerBound / 3)
             encoder.drawIndexedPrimitives(type: .triangle, indexCount: span.count, indexType: .uint32,
                                           indexBuffer: mesh.indices,
-                                          indexBufferOffset: span.lowerBound * MemoryLayout<UInt32>.stride)
+                                          indexBufferOffset: span.lowerBound * MemoryLayout<UInt32>.stride,
+                                          instanceCount: instances)
         }
     }
 
@@ -414,7 +415,12 @@ public final class MetalRenderer {
             for i in 0..<ShaderGraph.maxTextures { encoder.setFragmentTexture(white, index: 27 + i) }
         }
         if shadowsOnly { encoder.setFragmentTexture(white, index: 0) }
-        for draw in draws where draw.mesh.indexCount > 0 {
+        var index = 0
+        while index < draws.count {
+            let run = Draw.geometryRun(in: draws, from: index)
+            let draw = draws[index]
+            index = run.upperBound
+            guard draw.mesh.indexCount > 0 else { continue }
             if !shadowsOnly && !exitsOnly && layer != draw.metalLayer {
                 layer = draw.metalLayer
                 variant = 0
@@ -461,7 +467,12 @@ public final class MetalRenderer {
             var object = ObjectUniforms(draw, strandGrade: strandGrade, behindGlass: paneGuide != nil,
                                         own: shadowsOnly ? 0 : lit?.set.own(draw) ?? 0)
             encoder.setVertexBuffer(mesh.vertices, offset: 0, index: 0)
-            encoder.setVertexBytes(&object, length: MemoryLayout<ObjectUniforms>.stride, index: 2)
+            if run.count == 1 {
+                encoder.setVertexBytes(&object, length: MemoryLayout<ObjectUniforms>.stride, index: 2)
+            } else {
+                let objects = draws[run].map { ObjectUniforms($0) }
+                objects.withUnsafeBytes { encoder.setVertexBytes($0.baseAddress!, length: $0.count, index: 2) }
+            }
             encoder.setFragmentBytes(&object, length: MemoryLayout<ObjectUniforms>.stride, index: 2)
             if shadowsOnly {
                 if material.alphaCutoff > 0, let albedo = material.albedo {
@@ -492,7 +503,7 @@ public final class MetalRenderer {
                     encoder.setFragmentTexture(try texture(material.opacityMap), index: 18)
                 }
             }
-            Self.submit(draw, mesh, to: encoder)
+            Self.submit(draw, mesh, to: encoder, instances: run.count)
         }
     }
 
@@ -877,7 +888,7 @@ public final class MetalRenderer {
         return (color, frame.main.inverseDepth, oid)
     }
 
-    private func runComposite(_ pass: MetalComposite.Pass, into command: any MTLCommandBuffer) throws {
+    func runComposite(_ pass: MetalComposite.Pass, into command: any MTLCommandBuffer) throws {
         let descriptor = MTLRenderPassDescriptor()
         descriptor.colorAttachments[0].texture = pass.target
         descriptor.colorAttachments[0].loadAction = .dontCare
@@ -969,6 +980,7 @@ public final class MetalRenderer {
                          exposure: settings.exposure, headroom: headroom,
                          transform: transform, grade: grade, depth: depthInput, objectID: reference?.objects ?? encoded.objectID,
                          maskGrid: reference == nil ? metalMaskGrid(settings.renderWidth, settings.renderHeight) : 0,
+                         passes: reference?.passes ?? [:],
                          frameIndex: frameIndex, assetRoot: assetRoot,
                          draw: { try fullscreen($0, into: command) },
                          drawComposite: { try self.runComposite($0, into: command) })

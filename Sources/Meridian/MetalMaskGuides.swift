@@ -13,15 +13,17 @@ func metalMaskGrid(_ width: Int, _ height: Int) -> Int {
 struct MetalMaskGuides {
     let objects: (any MTLTexture)?
     let depth: MetalCompositeDepth?
+    let passes: [RenderPass: any MTLTexture]
 }
 
 extension CompositeStack {
-    /// The opt-in lens/transmission preview uses the same ranked samples as a
-    /// single-shot export. No CPU trace or upload on the native grid path.
+    /// Auxiliary sockets and opt-in lens/transmission guides share one trace
+    /// and one upload per channel. Native depth and object-only graphs stay on GPU.
     func referenceGuides(_ scene: RenderScene, width: Int, height: Int, device: any MTLDevice) throws -> MetalMaskGuides? {
-        guard hasActiveLiveGrade, isValid, passPolicy == .visible || passSamples != nil else { return nil }
-        let needed = requiredPasses.intersection([.object, .depth])
-        guard !needed.isEmpty else { return nil }
+        guard hasActiveLiveGrade, isValid else { return nil }
+        let needed = requiredPasses
+        let extra = needed.subtracting([.object, .depth])
+        guard !needed.isEmpty, !extra.isEmpty || passPolicy == .visible || passSamples != nil else { return nil }
         let data = PassTracer().render(scene, previous: nil, width: width, height: height, passes: needed,
                                        policy: passPolicy ?? .surface, samples: passSamples)
         func upload<T>(_ values: [T], format: MTLPixelFormat, scale: Int) throws -> any MTLTexture {
@@ -45,7 +47,16 @@ extension CompositeStack {
         // Four contiguous (ID bits, Float) ranks per pixel, two rows per scanline.
         let objects: (any MTLTexture)? = data.matte.isEmpty ? nil : try upload(data.matte, format: .rg32Uint, scale: 2)
         let depth: MetalCompositeDepth? = data.depth.isEmpty ? nil : .linear(try upload(data.depth, format: .r32Float, scale: 1))
-        return MetalMaskGuides(objects: objects, depth: depth)
+        // Trace all requested auxiliary inputs together at the beauty resolution.
+        // Keep scalar and vector channel expansion identical to the portable evaluator.
+        var passes = [RenderPass: any MTLTexture]()
+        for pass in extra {
+            guard let pixels = data.compositePixels(pass) else {
+                throw CompositeError("Missing \(pass.rawValue) graph input")
+            }
+            passes[pass] = try metalGraphUpload(pixels, width: width, height: height, device: device)
+        }
+        return MetalMaskGuides(objects: objects, depth: depth, passes: passes)
     }
 }
 #endif

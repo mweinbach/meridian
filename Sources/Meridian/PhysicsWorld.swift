@@ -104,6 +104,8 @@ struct PhysicsWorld {
     var toi = TOIScratch()
     var lastTOISubsteps: Int { work.maxTOISubsteps }
     var patch = ContactPatch()
+    var contactBatches = [ContactBatch]()
+    var contactProbe: ContactProbe?
     var constraints = [PhysicsConstraint]()
     var shifts = [RigidMotion]()
     /// The bodies of the slice being solved, grouped by what ties them,
@@ -111,8 +113,8 @@ struct PhysicsWorld {
     var islands = SolverIslands()
     var velocities = [RigidMotion]()
     var spent = [IslandWork]()
-    /// Threads that may solve islands at once. One solves them in order on
-    /// the calling thread. The result is the same for any number.
+    /// Threads available to contact finding and then to island solving.
+    /// One runs both stages on the caller. The result is the same for any number.
     var threads = 1
     /// Measurement only. True iterates every island until the last has
     /// settled, as the whole scene was solved before it was divided.
@@ -136,11 +138,7 @@ struct PhysicsWorld {
     var answered = Set<UInt64>()
     /// Measurement only. The corrections in force. See `PhysicsChange`.
     var changes = PhysicsChanges() {
-        didSet {
-            patch.convex.bounded = changes.depths
-            patch.convex.exact = changes.parted
-            patch.claims = changes.claimed
-        }
+        didSet { patch.configure(changes) }
     }
     var calms: Bool { holds }
     var links: [JointLink] = []
@@ -304,29 +302,11 @@ struct PhysicsWorld {
         if let ground {
             for i in 1..<bodies.count where bodies[i].respondsToTerrain && !bodies[i].sleeping {
                 patch.terrain(bodies[i], ground)
-                if !patch.hits.isEmpty { register(i, 0, duration: duration) }
+                if !patch.hits.isEmpty { register(i, 0, duration: duration, hits: patch.hits[...]) }
             }
         }
-        for (i, j) in pairs {
-            let isBoxBox = bodies[i].shape == nil && bodies[j].shape == nil && bodies[i].radius == 0 && bodies[j].radius == 0
-            let canPair = changes.paired && !bodies[i].sleeping && !bodies[j].sleeping
-                && bodies[slot(i)].inverseMass > 0 && bodies[slot(j)].inverseMass > 0
-                && (isBoxBox || ((bodies[i].shape != nil || bodies[j].shape != nil) && bodies[i].mesh == nil && bodies[j].mesh == nil))
-            let canKeepFace = changes.stacked && isBoxBox
-            let lookedUp = (canPair || canKeepFace) && !manifolds.isEmpty
-            let prior: ArraySlice<ContactLoad> = lookedUp ? manifolds.loads(ManifoldCache.key(i, j)) : []
-            let wasPaired = canPair && !prior.isEmpty
-            let previousFace = canKeepFace ? prior.first.flatMap { ContactPatch.boxReferenceFace(of: $0.feature) } : nil
-            patch.intersect(bodies[i], bodies[j], paired: wasPaired, previousFace: previousFace)
-            guard !patch.hits.isEmpty else { continue }
-            if (bodies[i].sleeping || bodies[j].sleeping) &&
-                bodies[i].material.kind != .trigger && bodies[j].material.kind != .trigger {
-                if holds, grazes(i, j, duration) { continue }
-                wake = bodies[slot(bodies[i].sleeping ? i : j)].id
-                return
-            }
-            register(i, j, duration: duration, kept: lookedUp ? prior : nil)
-        }
+        findPairContacts(duration: duration)
+        if wake != nil { return }
         if !links.isEmpty {
             joints.removeAll(keepingCapacity: true)
             for link in links where !linkStill[link.row] && !broken.contains(link.name) {
@@ -505,7 +485,8 @@ struct PhysicsWorld {
         return !mechanism.isEmpty && (mechanism.binds(left) || mechanism.binds(right)) ? 1 : sweep
     }
 
-    mutating func register(_ i: Int, _ j: Int, duration: Double, kept preloaded: ArraySlice<ContactLoad>? = nil) {
+    mutating func register(_ i: Int, _ j: Int, duration: Double, hits: ArraySlice<PhysicsHit>,
+                           kept preloaded: ArraySlice<ContactLoad>? = nil) {
         let a = bodies[i], b = bodies[j]
         let key = pairKey(i, j)
         let trigger = a.material.kind == .trigger || b.material.kind == .trigger
@@ -515,8 +496,8 @@ struct PhysicsWorld {
         } else {
             report = contacts.count
             reports[key] = report
-            let center = patch.hits.reduce(D3.zero) { $0 + $1.arm } / Double(patch.hits.count)
-            contacts.append(Contact(a: a.id, b: b.id, normal: V3(patch.hits[0].normal),
+            let center = hits.reduce(D3.zero) { $0 + $1.arm } / Double(hits.count)
+            contacts.append(Contact(a: a.id, b: b.id, normal: V3(hits[hits.startIndex].normal),
                                     trigger: trigger, impulse: 0, point: a.position + center))
             thrusts.append(.zero)
             touching.append((slot(i), slot(j)))
@@ -524,7 +505,7 @@ struct PhysicsWorld {
             if let owner = b.owner { contacts[report].ownerB = bodies[owner].id }
         }
         if trigger { return }
-        if let probe { probe.touch(a, b, depth: patch.hits.reduce(0) { max($0, $1.depth) }) }
+        if let probe { probe.touch(a, b, depth: hits.reduce(0) { max($0, $1.depth) }) }
         let left = slot(i), right = slot(j)
         let origin = a.position - bodies[left].position
         // A manifold stores the midpoint of the overlapping faces. Probe
@@ -536,15 +517,15 @@ struct PhysicsWorld {
         let start = constraints.count
         let shapes = ManifoldCache.key(i, j), kept = preloaded ?? manifolds.loads(shapes), cached = warmStarts ? kept : []
         let borne = kept.reduce(0) { $0 + $1.normal }
-        let face = patch.hits.contains(where: \.meanSupport)
+        let face = hits.contains(where: \.meanSupport)
         var mean: ContactSurface?
         var mixed = false
-        for hit in patch.hits {
+        for hit in hits {
             // A face can straddle the edge of a pool or sheltered ground.
             // Each constraint gets the material and film under its own arm.
             let probe = a.position + (hit.arm + hit.normal * (correction * hit.depth))
             let surface = surfaces.contact(a: a, b: b, at: probe, basins: basins, normal: hit.normal, load: borne,
-                                           rows: patch.hits.count)
+                                           rows: hits.count)
             if hit.meanSupport {
                 mean = surface
             } else if let mean, mean.wetness != surface.wetness || (mean.water == nil) != (surface.water == nil) {

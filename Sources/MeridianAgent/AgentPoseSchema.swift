@@ -25,8 +25,64 @@ extension MCPServer {
         let curve = filmSchema(Catalog.curve, name: "curve")
         let boolean: [String: JSON] = ["type": .string("boolean")]
         switch (operation, name) {
+        case ("importBVH", "bones"):
+            return ["type": .string("object"), "additionalProperties": .object(["type": .string("string")])]
+        case ("importBVH", "preview"), ("importBVH", "detectContacts"): return boolean
+        case ("importBVH", "ignore"): return strings
+        case ("importBVH", "metersPerUnit"): return number(1e-8, 1e4)
+        case ("importBVH", "smoothing"): return number(0, 1)
+        case ("importBVH", "up"): return choices(BVHOptions.Up.allCases.map(\.rawValue))
+        case ("importBVH", "handedness"): return choices(BVHOptions.Handedness.allCases.map(\.rawValue))
+        case ("importBVH", "rest"): return choices(BVHOptions.Rest.allCases.map(\.rawValue))
+        case ("importBVH", "root"): return choices(BVHOptions.Root.allCases.map(\.rawValue))
+        case ("importBVH", "locks"): return list("bvhLock", max: 256)
+        case ("bvhLock", "from"), ("bvhLock", "through"): return number(0, PoseClip.maximumTicks, integer: true)
+        case ("importBVH", "bvh"), ("bvhLock", "foot"): return ["type": .string("string")]
+        case ("faceMap", "bindings"): return list("faceBinding", max: 256)
+        case ("faceTake", "take"): return object("faceTake")
+        case ("faceTake", "cues"): return list("faceCue", max: 36_000)
+        case ("faceTake", "samples"): return list("faceSample", max: 216_001)
+        case ("faceTake", "offset"): return number(-216000, 216000, integer: true)
+        case ("faceTake", "blend"): return number(0, 30, integer: true)
+        case ("faceTake", "smoothing"): return number(0, 12, integer: true)
+        case ("faceTake", "strength"): return number(0, 2)
+        case ("faceTake", "preview"): return boolean
+        case ("faceTake", "envelope"), (_, "control"), ("faceBinding", "shape"): return ["type": .string("string")]
+        case ("faceBinding", "target"): return number(0, 255, integer: true)
+        case ("faceBinding", "gain"): return number(-10, 10)
+        case ("faceBinding", "axis"): return choices(FaceBinding.Axis.allCases.map(\.rawValue))
+        case ("faceCue", "start"), ("faceCue", "end"), ("faceSample", "time"): return number(0, PoseClip.maximumTicks / 60)
+        case ("faceCue", "strength"): return number(0, 1)
+        case ("faceSample", "weights"): return ["type": .string("object"), "additionalProperties": .object(number(-1, 1))]
+        case ("propHandoff", "giver"), ("propHandoff", "receiver"): return object("handGrip")
+        case ("propHandoff", "pickUp"), ("propHandoff", "handOff"), ("propHandoff", "letGo"): return object("contactWindow")
+        case ("propHandoff", "meeting"), ("handGrip", "offset"): return vector()
+        case ("propHandoff", "recapture"), ("removePropHandoff", "keepKeys"): return boolean
+        case ("propHandoff", "prop"), ("removePropHandoff", "prop"), ("handGrip", "actor"), ("handGrip", "root"):
+            return ["type": .string("string")]
+        case ("contactWindow", "lead"), ("contactWindow", "trail"): return number(1, 216000, integer: true)
         case ("poseClip", "clip"): return object("poseClip", nullable: true)
         case ("poseStack", "stack"): return object("poseStack", nullable: true)
+        case ("poseStack", "controlRig"): return object("actorControls")
+        case ("actorControls", "groups"): return list("controlGroup", max: CharacterPart.allCases.count)
+        case ("controlRig", "action"): return choices(["inspect", "suggest", "setup", "remove"])
+        case ("controlRig", "groups"): return list("controlMap", max: CharacterPart.allCases.count)
+        case ("controlMap", "joints"), ("controlGroup", "joints"): return strings
+        case ("controlMap", "visible"), ("controlMap", "selectable"), ("controlGroup", "visible"), ("controlGroup", "selectable"):
+            return boolean
+        case (_, "part"): return choices(CharacterPart.allCases.map(\.rawValue))
+        case ("controlKey", "mode"): return choices(["ik", "fk"])
+        case ("controlKey", "target"), ("controlKey", "pole"), ("controlGoal", "target"), ("controlGoal", "pole"),
+             ("controlLocal", _): return vector()
+        case ("controlKey", "rotation"): return vector(-PoseClip.rotationLimit, PoseClip.rotationLimit)
+        case ("controlKey", "translation"): return vector(-PoseClip.translationLimit, PoseClip.translationLimit)
+        case ("controlGroup", "keys"): return list("controlFrame", max: Int(PoseClip.maximumTicks) + 1)
+        case ("controlFrame", "local"): return list("controlLocal", max: 3)
+        case ("controlFrame", "goal"): return object("controlGoal")
+        case ("controlKey", "tick"), ("removeControlKey", "tick"), ("controlRig", "tick"), ("controlFrame", "tick"):
+            return number(0, Curve.tickLimit, integer: true)
+        case ("controlGoal", "rotation"):
+            return ["type": .string("array"), "items": .object(number(-1, 1)), "minItems": .integer(4), "maxItems": .integer(4)]
         case (_, "tolerance"): return object("poseTolerance")
         case ("poseClip", "duration"): return number(1, PoseClip.maximumTicks)
         case ("poseClip", "joints"): return list("jointCurves", max: PoseClip.maximumJoints)
@@ -34,6 +90,15 @@ extension MCPServer {
         case ("poseClip", "rootMotion"): return object("rootMotion")
         case ("poseStack", "layers"): return list("poseLayer", max: PoseStack.maximumLayers)
         case ("poseStack", "bake"): return object("poseBake")
+        case ("poseStack", "bakes"): return list("poseBake", max: PoseStack.maximumBakes)
+        case ("bakePose", "joints"): return strings
+        case ("bakePose", "replace"), ("poseBake", "muted"), ("poseTake", "muted"), ("poseLayer", "endExclusive"): return boolean
+        case ("jointKey", "take"): return ["type": .string("string")]
+        case ("editPoseStrip", "action"): return choices(PoseStripAction.allCases.map(\.rawValue))
+        case ("editPoseStrip", "index"), ("editPoseStrip", "lane"): return number(0, Double(PoseStack.maximumLayers - 1), integer: true)
+        case ("editPoseStrip", "ticks"): return number(1, 2e9, integer: true)
+        case ("editPoseStrip", "tick"), ("editPoseStrip", "through"),
+             ("poseLayer", "fadeFrom"), ("poseLayer", "fadeTo"): return number(-1e9, 1e9, integer: true)
         case ("poseStack", "joints"), ("poseBake", "joints"): return list("jointTrack", max: PoseStack.maximumJointTracks)
         case ("poseStack", "constraints"): return list("poseConstraint", max: PoseStack.maximumConstraints)
         case ("poseConstraint", "limits"): return list("jointLimit", max: PoseClip.maximumJoints)

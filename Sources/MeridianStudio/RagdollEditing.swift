@@ -55,6 +55,15 @@ enum RagdollAuthoring {
         case .limp: "Limp"
         }
     }
+
+    static func recoveryTitle(_ recovery: Ragdoll.Balance.Recovery) -> String {
+        switch recovery {
+        case .automatic: "Automatic"
+        case .stayDown: "Stay down"
+        case .faceUp: "From back"
+        case .faceDown: "From front"
+        }
+    }
 }
 
 extension Editor {
@@ -73,6 +82,34 @@ extension Editor {
         change(&ragdoll)
         guard ragdoll != before else { return }
         edit("Edit ragdoll", coalesce: "ragdoll:\(id)") { game in try game.updateRagdoll(id) { $0 = ragdoll } }
+    }
+
+    func setRagdollBalance(_ id: String, enabled: Bool, feet: [String]? = nil) {
+        edit("Active balance") { game in
+            try game.updateRagdoll(id) { ragdoll in
+                ragdoll.balance = enabled ? Ragdoll.Balance(feet: feet) : nil
+                if enabled { ragdoll.weight = 1 }
+            }
+        }
+    }
+
+    func directRagdoll(_ id: String, down: Bool) {
+        edit(down ? "Knock down" : "Get up") { game in
+            try game.updateRagdoll(id) { ragdoll in
+                if ragdoll.balance != nil {
+                    ragdoll.weight = 1
+                    ragdoll.balance?.recovery = down ? .stayDown : .automatic
+                } else { ragdoll.weight = down ? 1 : 0 }
+            }
+        }
+    }
+
+    /// A reproducible, mass-scaled push, queued in the scene for Play.
+    func pushRagdoll(_ id: String, speed: Double) {
+        guard let own = game.entities[id], let root = game.ragdolls[id]?.bones.first,
+              let mass = game.ragdollState(id)?.mass else { return }
+        let impact = Ragdoll.Hit(root.joint, impulse: own.rotation.rotate(D3(0, 0, -mass * speed)))
+        edit("Push ragdoll") { game in try game.updateRagdoll(id) { $0.hit = impact } }
     }
 
     func removeRagdoll(_ id: String) { edit("Remove ragdoll") { $0.removeRagdoll(id) } }

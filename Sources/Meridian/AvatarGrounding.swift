@@ -237,6 +237,15 @@ extension Game {
                 }
             }
             let stance = 1 - softwareSmooth(0.025, 0.13, lift)
+            if sample.locomotion != nil, let clock = locomotionPlayer?.cursor, let plant = clock.plant,
+               plant.left == (side == "l") {
+                var drift = plant.point - point
+                drift.y = 0
+                let phase = clock.phase - (plant.left ? 0.5 : 0)
+                let release = 1 - softwareSmooth(0.22, 0.34, phase)
+                let lock = stance * release * (1 - softwareSmooth(0.12, 0.28, Float(drift.norm)))
+                adjustment += V3(basis.inverse(drift)) / actor.scale * lock
+            }
             // The animated ankle already includes swing lift. Only the sole's
             // inclination should fade out as it leaves the ground.
             let offset = abs(height) < 0.0001 ? Float.zero : height

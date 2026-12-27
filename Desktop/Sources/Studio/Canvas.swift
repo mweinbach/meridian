@@ -4,13 +4,14 @@ import Foundation
 /// One layout for drawing and hit testing. Pointer positions and panel geometry
 /// use logical units, while GL always gets the framebuffer's pixel dimensions.
 struct StudioCanvas {
+    static let properties = ["position", "rotation", "scale", "color", "emission", "metallic", "roughness"]
     static let panel = V4(0.065, 0.085, 0.11, 1), control = V4(0.14, 0.18, 0.23, 1)
     static let active = V4(0.10, 0.34, 0.38, 1), accent = V4(0.43, 0.94, 0.84, 1)
     static let ink = V4(0.90, 0.94, 0.98, 1), muted = V4(0.64, 0.73, 0.80, 1)
     static let gold = V4(1, 0.73, 0.27, 1), danger = V4(1, 0.49, 0.43, 1)
     let width, height, scale: Float
     let view, ruler: Viewport
-    private(set) var hud: PortableHUD
+    var hud: PortableHUD
     var hits = [(Viewport, Command)]()
     var handles = [(axis: Int, end: V2, unitsPerPixel: V2)]()
 
@@ -70,7 +71,17 @@ struct StudioCanvas {
         hierarchy(editor)
         inspector(editor)
         timeline(editor)
-        marker(doc)
+        if doc.members.count == 1 && editor.tools.panel == .object { marker(doc) }
+        else if doc.members.count > 1 && !doc.previewing && !editor.reviewing {
+            for id in doc.members {
+                guard let pose = doc.displayed.presentedEntity(id), pose.hidden != true,
+                      let p = doc.eye.project(pose.position, aspect: view.aspect) else { continue }
+                let center = view.origin + p.uv * view.size
+                if view.contains(center) {
+                    box(center.x - 4, center.y - 4, 8, 8, id == doc.selection ? Self.gold : Self.accent, radius: 4)
+                }
+            }
+        }
         if let prompt = editor.prompt {
             let w = min(width - 80, 880), x = (width - w) / 2, y = height / 2 - 76
             box(0, 0, width, height, V4(0, 0, 0, 0.6))
@@ -84,19 +95,21 @@ struct StudioCanvas {
             label("Ctrl A select all   Ctrl V paste", x + 18, y + 111, w - 315, Self.muted)
         }
         box(0, height - 27, width, 27, Self.control)
-        label(editor.status, 12, height - 19, width - 22, editor.failure ? Self.danger : Self.ink, size: 9)
+        let progress = editor.export?.progress.read().message
+        label(editor.failure ? editor.status : progress ?? editor.status, 12, height - 19, width - 22,
+              editor.failure ? Self.danger : Self.ink, size: 9)
     }
 
     private mutating func hierarchy(_ editor: Workspace) {
         let doc = editor.doc, bottom = height - 132
-        label("Hierarchy  /  \(editor.tree.count)", 14, 65, 201, Self.accent)
+        label("Shift click to group", 14, 65, 201, Self.accent, size: 9)
         let end = min(editor.tree.count, editor.scroll + editor.rows)
         for i in editor.scroll..<end {
             let row = editor.tree[i], y = 87 + 25 * Float(i - editor.scroll)
             let inset = min(83, Float(row.depth * 12)) + 13
             let color = doc.game.isLockedByCollection(row.id) ? Self.gold : Self.ink
             let hidden = doc.game.entities[row.id]?.hidden == true
-            if doc.selection == row.id { box(7, y, 207, 24, Self.active, radius: 3) }
+            if doc.members.contains(row.id) { box(7, y, 207, 24, Self.active, radius: 3) }
             if inset > 14 { hud.line(V2(inset - 8, y + 4), V2(inset - 8, y + 19), 1, Self.muted) }
             label(row.id, inset, y + 7, 211 - inset, hidden ? Self.muted : color)
             hits.append((Viewport(x: 6, y: y, width: 209, height: 25), .select(row.id)))
@@ -113,11 +126,21 @@ struct StudioCanvas {
 
     private mutating func inspector(_ editor: Workspace) {
         let doc = editor.doc, x = width - 311
-        label("Inspector", x, 65, 185, Self.accent)
-        button("Store view", x + 180, 57, 117, .camera)
+        editor.tools.refresh(doc)
+        for (i, panel) in Panel.allCases.enumerated() {
+            button(panel.rawValue, x + Float(i * 60), 57, 57, .panel(panel), on: panel == editor.tools.panel, size: 8)
+        }
+        if editor.tools.panel == .film { filmPanel(editor, x); return }
+        if doc.members.count > 1 && editor.tools.panel != .curve { groupPanel(editor, x); return }
         guard let e = doc.shown else {
             label("Select in scene or list", x, 108, 290, Self.muted)
             return
+        }
+        switch editor.tools.panel {
+        case .mesh: meshPanel(editor, x); return
+        case .pose: posePanel(editor, x); return
+        case .curve: curvePanel(editor, x); return
+        case .object, .film: break
         }
         label(e.id, x, 101, 290, Self.ink, size: 12)
         label(e.mesh + (e.parent.map { "  /  " + $0 } ?? ""), x, 127, 290, Self.muted)
@@ -125,7 +148,7 @@ struct StudioCanvas {
         button("Parent", x + 90, 150, 99, .parent)
         button(e.hidden == true ? "Show" : "Hide", x + 195, 150, 102, .visibility)
         label("Local transform   /   radians", x, 199, 298, Self.accent, size: 9)
-        for (row, path) in ["position", "rotation", "scale", "color", "emission", "metallic", "roughness"].enumerated() {
+        for (row, path) in Self.properties.enumerated() {
             let y = 221 + Float(row * 32) + (row >= 3 ? 30 : 0)
             if row == 3 { label("Inline material   /   linear RGB", x, y - 22, 298, Self.accent, size: 9) }
             guard let values = AnimationRegistry.value(path, of: e) else { continue }
@@ -159,8 +182,9 @@ struct StudioCanvas {
         button("T " + String(doc.tick), 337, top + 9, 98, .seek, enabled: doc.shot != nil)
         button("/ " + String(doc.shot?.duration ?? 0), 442, top + 9, 99, .duration, enabled: doc.shot != nil)
         button("Key  I", 553, top + 9, 90, .key(editor.property), enabled: doc.shot != nil)
-        button("Remove key", 650, top + 9, 122, .unkey, enabled: doc.shot != nil)
-        label(doc.shot == nil ? "Choose take or + to create" : "60 Hz   /   drag to scrub", 792, top + 18, width - 800, Self.muted)
+        button("Remove key", 650, top + 9, 122, .unkey, enabled: doc.shot != nil && doc.members.count == 1)
+        button("Store view", 792, top + 9, 115, .camera)
+        button("Film", 915, top + 9, 83, .panel(.film), on: editor.tools.panel == .film)
         label(editor.property, 15, top + 64, 200, Self.gold)
         guard let shot = doc.shot else {
             label("Base values   /   select a take to edit animation", ruler.x, ruler.y + 12, ruler.width, Self.muted)

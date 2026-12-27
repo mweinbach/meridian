@@ -31,6 +31,15 @@ struct EvaluatedSmokeDragVolume: Sendable {
         var dens: Float = 0
         var vel = D3.zero
         if let state {
+            // Ambient fog still couples to the local MAC velocity everywhere.
+            // Otherwise an empty trilinear donor neighborhood has zero drag.
+            if ambientDensity == 0, let map = state.scalarBricks {
+                let i = max(0, min(state.nx - 2, Int(uf * Float(state.nx) - 0.5)))
+                let j = max(0, min(state.ny - 2, Int(vf * Float(state.ny) - 0.5)))
+                let k = max(0, min(state.nz - 2, Int(wf * Float(state.nz) - 0.5)))
+                let first = map.index(i, j, k)
+                if first == map.index(i + 1, j + 1, k + 1), !map.occupied[first] { return nil }
+            }
             let s = state.sampleLocal(uvw: V3(uf, vf, wf), openBounds: openBounds, closedFloor: closedFloor)
             if s.density.isFinite && s.density > 0 { dens = s.density }
             let lv = s.velocity

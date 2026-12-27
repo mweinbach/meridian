@@ -12,6 +12,10 @@ extension Editor {
 
     func addObjective(_ target: String) {
         focusViewport()
+        guard game.mission?.quest == nil else {
+            message = "Use Edit quest to add a named state and link it to an existing state."
+            return
+        }
         let count = game.mission?.steps.count ?? 0
         guard count < Mission.maximumSteps else {
             message = "A mission can have up to \(Mission.maximumSteps) steps."
@@ -35,7 +39,7 @@ extension Editor {
             return
         }
         edit { game in
-            try game.setMission(title: title, steps: steps)
+            try game.setMission(title: title, steps: steps, quest: steps.isEmpty ? nil : current?.quest)
             if let index {
                 missionStep = index
                 showMission()
@@ -63,19 +67,30 @@ extension Editor {
 
 struct MissionPanel: View {
     @ObservedObject var editor: Editor
+    @State private var editingHUD = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                Button {
+                    editor.focusViewport()
+                    editingHUD = true
+                } label: {
+                    Label("Edit game HUD…", systemImage: "rectangle.inset.filled.and.person.filled")
+                        .frame(maxWidth: .infinity)
+                }
+                .disabled(editor.playing)
+                .sheet(isPresented: $editingHUD) { HUDPanel(editor: editor) }
                 if let mission = editor.game.mission {
                     let index = editor.missionStep
                     titleField("Mission title", mission.title, symbol: "flag.fill") { title in
                         editor.changeMission(title: title) { _ in }
                     }
-                    Text("Sequence").panelHeading()
+                    QuestAuthoring(editor: editor, mission: mission)
+                    Text(mission.quest == nil ? "Sequence" : "States").panelHeading()
                     MissionList(editor: editor, mission: mission, index: index)
                         .frame(height: CGFloat(min(mission.steps.count, 4)) * 46)
-                    addStep
+                    if mission.quest == nil { addStep }
                     details(mission.steps[index], index: index, count: mission.steps.count)
                 } else {
                     VStack(spacing: 10) {
@@ -133,6 +148,15 @@ struct MissionPanel: View {
             }
             titleField("Objective", step.title, symbol: "text.alignleft") { text in
                 editor.changeMission { $0[index].title = text }
+            }
+            if let state = step.state {
+                QuestStateFields(state: state) { change in
+                    editor.changeMission { steps in
+                        guard var current = steps[index].state else { return }
+                        change(&current)
+                        steps[index].state = current
+                    }
+                }
             }
             HStack(spacing: 4) {
                 choice("Target", value: step.target, options: entities, optional: false) { target in
@@ -201,7 +225,7 @@ private struct MissionList: View {
                     ForEach(mission.steps.indices, id: \.self) { i in
                         let step = mission.steps[i]
                         let selected = i == index
-                        let done = editor.playing && i < mission.completedCount
+                        let done = editor.playing && mission.completed(i)
                         Button {
                             editor.focusViewport()
                             editor.missionStep = i
@@ -216,7 +240,8 @@ private struct MissionList: View {
                                     .background(selected ? Ink.mint : Ink.mint.opacity(0.1), in: Circle())
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(step.title).fontWeight(.medium).foregroundStyle(selected ? Ink.mint : Ink.text)
-                                    Text(step.target).font(.system(size: 10)).foregroundStyle(Ink.muted)
+                                    Text(step.state.map { "\($0.id) · \(step.target)" } ?? step.target)
+                                        .font(.system(size: 10)).foregroundStyle(Ink.muted)
                                 }.lineLimit(1)
                                 Spacer(minLength: 0)
                                 if step.checkpoint { Image(systemName: "flag.fill").foregroundStyle(Ink.gold) }
@@ -242,11 +267,16 @@ struct MissionRun: View {
             HStack {
                 Label(mission.finished ? "Complete" : "In play", systemImage: "flag.fill").panelHeading()
                 Spacer()
-                Text("\(mission.completedCount) / \(mission.steps.count)").monospacedDigit().foregroundStyle(Ink.gold)
+                Text(mission.quest == nil ? "\(mission.completedCount) / \(mission.steps.count)" : "\(mission.completedCount) done")
+                    .monospacedDigit().foregroundStyle(Ink.gold)
             }
             Text(mission.title).font(.system(size: 17, weight: .semibold, design: .rounded))
-            ProgressView(value: Double(mission.completedCount), total: Double(mission.steps.count)).controlSize(.small)
-            MissionList(editor: editor, mission: mission, index: min(mission.completedCount, mission.steps.count - 1))
+            if mission.quest != nil {
+                QuestRun(editor: editor)
+            } else {
+                ProgressView(value: Double(mission.completedCount), total: Double(mission.steps.count)).controlSize(.small)
+            }
+            MissionList(editor: editor, mission: mission, index: mission.displayIndex)
             Text("1 Fly   ·   2 First person   ·   3 Third person").font(.system(size: 11)).foregroundStyle(Ink.muted)
             HStack {
                 Button("Respawn", action: editor.respawn)

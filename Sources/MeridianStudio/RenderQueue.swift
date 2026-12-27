@@ -10,6 +10,7 @@ import Meridian
     let id: UUID
     let plan: RenderJobPlan
     let base: URL
+    fileprivate var assetRoot: URL?
     fileprivate var scene: Game?
     fileprivate(set) var snapshot: RenderQueueStorage.Snapshot?
     @Published fileprivate(set) var status = Status.queued
@@ -18,6 +19,7 @@ import Meridian
     @Published fileprivate(set) var written = 0
     @Published fileprivate(set) var skipped = 0
     @Published fileprivate(set) var renderSeconds = 0.0
+    @Published fileprivate(set) var temporal: TemporalDenoiseReport?
     /// Why the item's cache would fail, found when it was queued.
     @Published var cacheWarning: String?
 
@@ -58,6 +60,8 @@ import Meridian
 /// stays responsive. Cancel stops after the current frame and leaves no
 /// partial movie. Resume verifies sequence frames against their render inputs.
 @MainActor final class RenderQueue: ObservableObject {
+    /// Session-only. Shared jobs own their progress on the mounted volume.
+    @Published var sharedRender: URL?
     @Published private(set) var entries = [RenderEntry]()
     @Published private(set) var storageWarning: String?
     private var storage: RenderQueueStorage?
@@ -122,9 +126,17 @@ import Meridian
         if let name = item.sequence, game.cutscenes[name] == nil { throw RenderJobError("No sequence named \(name)") }
         let copy = try game.fork()
         copy.stopCutscene()
-        let entry = RenderEntry(plan: plan, base: base, scene: copy, frames: plan.contactSheet ? 1 : plan.frames(ticks: length))
+        let origin = item.sequence.flatMap { game.cutscenes[$0] }.flatMap { sequence in
+            item.shot.flatMap { sequence.shot(named: $0) }.map { plan.range(of: $0, in: sequence).lowerBound }
+        }
+        let entry = RenderEntry(plan: plan, base: base, scene: copy,
+                                frames: plan.contactSheet ? 1 : plan.frames(ticks: length, origin: origin ?? 0))
+        let root = assetRoot ?? Compositor.jobAssetRoot(scene: item.scene, base: entry.base)
+        entry.assetRoot = root
         if let storage {
-            entry.snapshot = try storage.capture(entry, game: copy, root: assetRoot ?? base, copyAssets: copyAssets)
+            entry.snapshot = try storage.capture(entry, game: copy, root: root, copyAssets: copyAssets)
+            // The staging project can disappear before the very first frame.
+            if copyAssets { entry.scene = nil }
             do { try storage.write(entries + [entry]) }
             catch {
                 try? storage.remove(entry.id)
@@ -195,7 +207,9 @@ import Meridian
             let status: RenderEntry.Status
             do {
                 guard let self else { return }
-                try await self.render(next)
+                try await Compositor.$queuedAssetRoot.withValue(next.snapshot?.assetRoot ?? next.assetRoot) {
+                    try await self.render(next)
+                }
                 status = .done
             } catch is CancellationError {
                 status = .cancelled
@@ -218,7 +232,7 @@ import Meridian
         if let copy = entry.scene {
             scene = try copy.fork()
         } else if let storage, let snapshot = entry.snapshot {
-            scene = try await storage.restore(snapshot, id: entry.id, plan: plan, base: base)
+            scene = try await storage.restore(snapshot, id: entry.id, plan: plan)
         } else {
             throw RenderJobError("Missing scene snapshot for \(plan.name)")
         }
@@ -242,6 +256,7 @@ import Meridian
             entry.frames = result.frames
             entry.written = result.written
             entry.skipped = result.skipped
+            entry.temporal = result.temporal
             return
         }
         let target = entry.outputURL, files = FileManager.default
@@ -250,7 +265,7 @@ import Meridian
         }
         try files.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         if RenderEdit.handles(plan) { try await Self.editMovie(plan, scene: scene, base: base, to: target, raster: raster, progress: report) }
-        else { try await Self.movie(plan, scene: scene, base: base, to: target, raster: raster, progress: report) }
+        else { entry.temporal = try await Self.movie(plan, scene: scene, base: base, to: target, raster: raster, progress: report) }
     }
 
     /// Frames for a job on a worker thread. The raster renderer lives on the
@@ -272,6 +287,7 @@ import Meridian
                                   denoise: plan.denoise, seed: seed, noiseThreshold: plan.noiseThreshold,
                                   minSamples: plan.minSamples)
             }
+            inner.sampleSource = tracer
             inner.traced = { scene, settings, seed, count in
                 try tracer.render(scene, settings: settings, samples: count, bounces: plan.bounces,
                                   denoise: plan.denoise, seed: seed, noiseThreshold: plan.noiseThreshold,
@@ -292,6 +308,7 @@ import Meridian
             try Task.checkCancellation()
             return try render($0, $1, $2)
         }
+        frames.sampleSource = inner.sampleSource
         if let traced = inner.traced {
             frames.traced = {
                 try Task.checkCancellation()
@@ -339,22 +356,24 @@ import Meridian
     /// Simulate, render and encode a movie on a worker thread. The movie
     /// appears only once complete; a cancel or failure leaves nothing behind.
     @concurrent private static func movie(_ plan: RenderJobPlan, scene: sending Game, base: URL, to target: URL, raster: AppleRenderer?,
-                                          progress: @escaping @Sendable (RenderProgress) -> Void) async throws {
+                                          progress: @escaping @Sendable (RenderProgress) -> Void) async throws -> TemporalDenoiseReport? {
         guard #available(macOS 26, *) else { throw RenderJobError("Movie output needs macOS 26 or later") }
         let (game, ticks) = try RenderSequence.prepare(plan, base: base, game: scene)
         // A cache, sub-tick sampling or a frame range needs frames at exact times, not whole ticks.
         if plan.timed {
-            try await AppleTimedMovie.export(plan, game: game, ticks: ticks, base: base, to: target, frames: frames(plan, raster: raster),
-                                             progress: movieProgress(plan, progress))
-            return
+            let made = try await AppleTimedMovie.export(plan, game: game, ticks: ticks, base: base, to: target,
+                                                        frames: frames(plan, raster: raster), progress: movieProgress(plan, progress))
+            return made.temporal
         }
         let shot = plan.item.shot == nil ? nil : game.currentShot
         let env = game.currentEnvironment
         let lutRoot = Compositor.jobAssetRoot(scene: plan.item.scene, base: base)
         try await AppleMovie.export(game, to: target, frames: frames(plan, raster: raster), settings: plan.settings(for: shot), ticks: ticks,
-                                    fps: plan.fps, shutter: plan.shutter, hud: plan.hud, audio: plan.audio, codec: plan.codec,
+                                    fps: plan.fps, fpsDenominator: plan.pictureRate.denominator, frameAligned: plan.item.shot != nil,
+                                    shutter: plan.shutter, hud: plan.hud, audio: plan.audio, codec: plan.codec,
                                     transform: plan.transform(for: shot, environment: env), hdr: plan.hdr,
                                     grade: plan.item.grade ?? shot?.grade, assetRoot: lutRoot, progress: movieProgress(plan, progress))
+        return nil
     }
 }
 #endif

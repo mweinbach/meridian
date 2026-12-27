@@ -23,13 +23,24 @@ extension ShaderGraph {
         let sample = sources.indices.dropLast().map { "p.x == \($0).0 ? \(read($0)) : " }.joined() + read(sources.count - 1)
         return """
         \(declarations)
+        float sgWrap(float x) { return x - 251.0*floor(x/251.0); }
+        float sgHash(float x, float y) {
+            float n = sgWrap(sgWrap(x)*37.0 + sgWrap(y)*113.0);
+            return sgWrap((n*n+31.0)*157.0+n)/250.0;
+        }
+        float sgNoise(\(v2) q) {
+            \(v2) cell = floor(q), f = q-cell, t = f*f*(3.0-2.0*f);
+            float lo = mix(sgHash(cell.x,cell.y),sgHash(cell.x+1.0,cell.y),t.x);
+            float hi = mix(sgHash(cell.x,cell.y+1.0),sgHash(cell.x+1.0,cell.y+1.0),t.x);
+            return mix(lo,hi,t.y);
+        }
         struct GraphSurface { \(v3) tint; float rough; float metal; };
         \(metal ? "__attribute__((noinline)) " : "")GraphSurface evaluateGraph(\(arguments)\(v2) uv, float facing, float rough, float metal) {
             GraphSurface result;
             result.tint = \(v3)(1.0); result.rough = rough; result.metal = metal;
             \(v4) header = \(word("0"));
             if (header.x == 0.0) return result;
-            \(v3) r[\(1 + maxNodes)];
+            \(v3) r[\(1 + liveNodes)];
             r[0] = \(v3)(0.0);
             for (int i = 1; i <= int(header.x); ++i) {
                 \(v4) op = \(word("2*i-1")), p = \(word("2*i"));
@@ -43,13 +54,33 @@ extension ShaderGraph {
                 case \(Kind.facing.opcode): value = \(v3)(clamp(abs(facing), 0.0, 1.0)); break;
                 case \(Kind.scalar.opcode): value = \(v3)(p.x); break;
                 case \(Kind.color.opcode): value = p.xyz; break;
-                case \(Kind.image.opcode): value = \(sample); break;
+                case \(Kind.image.opcode): case \(Kind.normalImage.opcode): value = \(sample); break;
+                case \(Kind.normalMap.opcode): value = op.y == 0.0 ? \(v3)(0.5,0.5,1.0) : a; break;
+                case \(Kind.rgb.opcode): value = \(v3)(a.x,b.x,c.x); break;
+                case \(Kind.combineUV.opcode): value = \(v3)(a.x,b.x,0.0); break;
+                case \(Kind.rotate.opcode): {
+                    float angle = 6.28318530718*b.x;
+                    \(v2) d = q - \(v2)(0.5);
+                    value = \(v3)(0.5 + d.x*cos(angle) - d.y*sin(angle), 0.5 + d.x*sin(angle) + d.y*cos(angle), 0.0);
+                    break;
+                }
+                case \(Kind.noise.opcode): value = \(v3)(sgNoise(q*p.x)); break;
                 case \(Kind.checker.opcode): {
                     float cell = floor(q.x*p.x) + floor(q.y*p.x);
                     value = \(v3)(cell - 2.0*floor(cell*0.5)); break;
                 }
                 case \(Kind.wave.opcode): value = \(v3)(0.5 + 0.5*sin(6.28318530718*q.x*p.x)); break;
                 case \(Kind.add.opcode): value = a + b; break;
+                case \(Kind.subtract.opcode): value = a - b; break;
+                case \(Kind.divide.opcode): value = abs(b.x) < 0.000001 ? \(v3)(0.0) : a/b.x; break;
+                case \(Kind.minimum.opcode): value = min(a,b); break;
+                case \(Kind.maximum.opcode): value = max(a,b); break;
+                case \(Kind.power.opcode): value = \(v3)(a.x > 0.0 ? pow(a.x,clamp(b.x,-16.0,16.0)) : 0.0); break;
+                case \(Kind.clamp.opcode): value = clamp(a,\(v3)(0.0),\(v3)(1.0)); break;
+                case \(Kind.smoothstep.opcode): {
+                    float t = b.x == a.x ? (c.x < a.x ? 0.0 : 1.0) : clamp((c.x-a.x)/(b.x-a.x),0.0,1.0);
+                    value = \(v3)(t*t*(3.0-2.0*t)); break;
+                }
                 case \(Kind.invert.opcode): value = \(v3)(1.0) - a; break;
                 case \(Kind.luminance.opcode): value = \(v3)(dot(a, \(v3)(0.2126,0.7152,0.0722))); break;
                 case \(Kind.multiply.opcode): case \(Kind.tint.opcode): case \(Kind.scaleColor.opcode):

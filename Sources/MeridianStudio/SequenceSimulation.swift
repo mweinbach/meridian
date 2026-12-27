@@ -72,7 +72,7 @@ actor SequenceSimulation {
         var opened: SimulationCachePlayer?
         if let cache, let start = checkpoints[0],
            let candidate = try? SimulationCachePlayer(url: cache.url, scene: start, source: SimulationCacheSource(sequence: cache.sequence)),
-           candidate.lossless {
+           candidate.lossless, candidate.exact {
             opened = candidate
             let end = candidate.frames - 1
             if end > 0, let seeded = try? candidate.continuation() { checkpoints[end] = seeded }

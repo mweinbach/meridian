@@ -4,7 +4,7 @@ import AppKit
 import Meridian
 import SwiftUI
 
-private let usage = "Usage: meridian-studio [--project FOLDER | --scene PATH.json | --new] [--world | --mission | --director | --sculpt | --select NAME [--pose BONE]] [--smoke PATH.png [--sequence NAME | --physics] [--ticks N] [--probe U,V]] [--raytrace [--samples N]] [--metalfx]"
+private let usage = "Usage: meridian-studio [--version] [--project FOLDER | --scene PATH.json | --new] [--world | --mission | --director | --sculpt | --select NAME [--pose BONE]] [--smoke PATH.png [--sequence NAME | --physics] [--ticks N] [--probe U,V]] [--raytrace [--samples N]] [--metalfx]"
 
 private struct Options {
     var scene: URL?
@@ -65,6 +65,7 @@ private struct Options {
                 }
                 samples = n
             case "--metalfx": metalFX = true
+            case "--version": print("meridian-studio \(MeridianVersion.current)"); exit(EXIT_SUCCESS)
             case "--help", "-h": print(usage); exit(EXIT_SUCCESS)
             default: throw StudioError.message(usage)
             }

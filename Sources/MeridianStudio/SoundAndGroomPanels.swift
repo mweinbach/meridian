@@ -172,6 +172,9 @@ extension Inspector {
             Toggle("Garments and sheets", isOn: Binding(get: { settings.clothCollisions }, set: { on in
                 update { $0.clothCollisions = on }
             }))
+            wearableResponse(settings.contactResponse, solids: settings.collisions) { response in
+                update { $0.contactResponse = response }
+            }
             ForEach(settings.capsules.indices, id: \.self) { i in
                 let cap = settings.capsules[i]
                 HStack {

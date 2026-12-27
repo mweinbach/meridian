@@ -635,9 +635,12 @@ public struct CompositeStack: Codable, Equatable, Sendable {
     public var passSamples: Int?
     public var layers: [CompositeLayer]
     public var graph: CompositeGraph?
+    /// Gamut for linear grading and graph operations. Omitted in legacy documents.
+    public var workingSpace: SceneColorSpace?
 
     public init(enabled: Bool? = nil, transform: DisplayTransform? = nil, exposure: Float? = nil,
-                passPolicy: PassPolicy? = nil, passSamples: Int? = nil, layers: [CompositeLayer] = [], graph: CompositeGraph? = nil) {
+                passPolicy: PassPolicy? = nil, passSamples: Int? = nil, layers: [CompositeLayer] = [], graph: CompositeGraph? = nil,
+                workingSpace: SceneColorSpace? = nil) {
         self.enabled = enabled
         self.transform = transform
         self.exposure = exposure
@@ -645,6 +648,7 @@ public struct CompositeStack: Codable, Equatable, Sendable {
         self.passSamples = passSamples
         self.layers = layers
         self.graph = graph
+        self.workingSpace = workingSpace
     }
 
     public var isEnabled: Bool { enabled != false }
@@ -663,7 +667,7 @@ public struct CompositeStack: Codable, Equatable, Sendable {
         return passes
     }
 
-    /// Every unique `.cube` LUT path referenced by enabled layers, in first-seen order.
+    /// Unique layer and baked image input LUTs, including render dependencies.
     public func lutPaths(includeDisabled: Bool = false) -> [String] {
         var seen = Set<String>()
         var result = [String]()
@@ -675,12 +679,16 @@ public struct CompositeStack: Codable, Equatable, Sendable {
                 result.append(lut.path)
             }
         }
+        for node in nodes where includeDisabled || isEnabled {
+            if let bake = node.ocio, seen.insert(bake.path).inserted { result.append(bake.path) }
+        }
         return result
     }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: AnyCodingKey.self)
-        try container.rejectUnknown(["enabled", "transform", "exposure", "passPolicy", "passSamples", "layers", "graph"], context: "grade")
+        try container.rejectUnknown(["enabled", "transform", "exposure", "passPolicy", "passSamples", "layers", "graph", "workingSpace"], context: "grade")
+        workingSpace = try container.decodeIfPresent(SceneColorSpace.self, forKey: AnyCodingKey("workingSpace"))
         enabled = try container.decodeIfPresent(Bool.self, forKey: AnyCodingKey("enabled"))
         if let rawTransform = try container.decodeIfPresent(String.self, forKey: AnyCodingKey("transform")) {
             guard let parsed = DisplayTransform(rawValue: rawTransform) else {
@@ -705,6 +713,7 @@ public struct CompositeStack: Codable, Equatable, Sendable {
         try container.encodeIfPresent(passSamples, forKey: AnyCodingKey("passSamples"))
         try container.encode(layers, forKey: AnyCodingKey("layers"))
         try container.encodeIfPresent(graph, forKey: AnyCodingKey("graph"))
+        try container.encodeIfPresent(workingSpace, forKey: AnyCodingKey("workingSpace"))
     }
 
     public func validate() throws {

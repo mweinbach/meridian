@@ -19,10 +19,11 @@ extension Catalog {
     ])
     static let poseStack = Operation("Layers, joint keys and constraints, applied in that order after the clip.", [
         "layers": "array of poseLayer", "joints": "array of jointTrack", "constraints": "array of poseConstraint",
-        "bake": "optional editable poseBake"
+        "bake": "legacy single poseBake", "bakes": "array of named poseBake takes, mutually exclusive with bake", "controlRig": "optional character rig with its keyed controls"
     ])
     static let poseBake = Operation("Solved keys that take over from the joint constraints in a closed range.", required: ["from", "to", "joints"], [
-        "from": "first owner tick", "to": "last owner tick", "joints": "unweighted override joint tracks"
+        "from": "first owner tick", "to": "last owner tick", "joints": "unweighted override joint tracks",
+        "name": "unique take name", "muted": "skip the take while retaining its keys"
     ])
     static let poseLayer = Operation("A clip blended over the motion below.", required: ["clip"], [
         "clip": "clip name on the actor's model", "blend": "override (default) | additive", "mask": "optional poseMask",
@@ -32,7 +33,8 @@ extension Catalog {
         "outTick": "last active owner tick, greater than inTick",
         "trimFrom": "first source tick, default 0", "trimTo": "last source tick, default clip duration",
         "blendIn": "fade up from zero over this many owner ticks", "blendOut": "fade down to zero over this many owner ticks",
-        "muted": "skip this layer without removing it"
+        "muted": "skip this layer without removing it", "endExclusive": "right half owns the exact split tick",
+        "fadeFrom": "original fade start after splitting", "fadeTo": "original fade end after splitting"
     ])
     static let poseMask = Operation("Joints a layer affects.", [
         "include": "subtree root joints, default every joint", "exclude": "subtree root joints to leave out",
@@ -99,10 +101,69 @@ extension Catalog {
         "rotation": "radians, default 0.002", "translation": "meters, default 0.0005", "scale": "ratio, default 0.001",
         "weight": "morph weight, default 0.001"
     ])
+    private static let controlFields = [
+        "part": "hips, spine, chest, head, leftArm, rightArm, leftLeg or rightLeg",
+        "joints": "one torso joint or three limb joints from top to tip",
+        "visible": "show the group", "selectable": "allow selection"
+    ]
     private static let owner: [String: String] = [
         "entity": "actor entity ID", "sequence": "cutscene whose clock to use; default the world clock"
     ]
     static let poseCommands: [String: Operation] = [
+        "importBVH": Operation("Preview BVH bone matches or bake body motion into a new editable pose clip. Give path or bvh.",
+                               required: ["model"], [
+            "model": "target skinned model asset key", "path": "project or workspace .bvh path", "bvh": "inline BVH text",
+            "name": "new authored clip name, required to bake", "preview": "true to report the mapping without changing the scene",
+            "bones": "BVH name to target joint overrides", "ignore": "source names to skip during matching",
+            "metersPerUnit": "meters per BVH unit, default 0.01", "handedness": "right (default) | left (reflect Z)",
+            "up": "y (default) | z", "rest": "offsets (default) | firstFrame",
+            "root": "travel (default) | inPlace | accumulate", "smoothing": "bounded jitter filter, 0 (default) to 1",
+            "detectContacts": "find low, slow left and right foot intervals, default false",
+            "locks": "array of {foot,from,through} in target names and inclusive 60 Hz ticks; replaces detection on that foot"
+        ]),
+        "faceMap": Operation("Inspect a character's face targets or replace its reusable control bindings.",
+                             required: ["entity"], [
+            "entity": "skinned actor ID", "bindings": "array of faceBinding, [] clears, omit to inspect"
+        ]),
+        "faceTake": Operation("Bake timed face cues and capture samples into editable curves of an existing poseClip.",
+                              required: ["entity", "clip"], [
+            "entity": "actor with a faceMap", "clip": "authored clip on the actor's model",
+            "take": "inline faceTake document", "path": "or a project-relative .json faceTake file",
+            "envelope": "or a dialogue audio key for a jawOpen level preview (no phoneme recognition)",
+            "offset": "override offset in signed 60 Hz ticks", "strength": "override take gain, 0...2",
+            "blend": "override crossfade half-width, 0...30 ticks", "smoothing": "override smoothing radius, 0...12 ticks",
+            "preview": "true returns the proposed editable clip and diagnostics without storing it"
+        ]),
+        "propHandoff": Operation("Compile or retime table → giver → receiver → dynamics at 60 Hz. Retiming keeps captured wrists. Use joints to list targets.",
+                                 required: ["sequence", "prop", "giver", "receiver", "pickUp", "handOff", "letGo"], [
+            "sequence": "existing sequence", "prop": "unparented dynamic rigid body",
+            "giver": "handGrip for the first character", "receiver": "handGrip for the second character",
+            "pickUp": "contactWindow for the giver's pickup", "handOff": "contactWindow for the transfer between hands",
+            "letGo": "contactWindow ending keyed ownership at its central tick",
+            "meeting": "optional world position [x,y,z] of the prop at transfer, default follow the giver",
+            "recapture": "true to replace remembered contact poses with current animation, default false"
+        ]),
+        "removePropHandoff": Operation("Remove a handoff and its generated keys or keep the keys as independent animation.",
+                                       required: ["sequence", "prop"], [
+            "sequence": "existing sequence", "prop": "prop entity", "keepKeys": "detach the source and keep curves and constraints, default false"
+        ]),
+        "controlRig": Operation("Inspect, suggest, configure or remove character controls. Setup without groups maps complete suggestions.",
+                                required: ["entity"], owner.merging([
+            "action": "inspect (default) | suggest | setup | remove", "groups": "explicit control maps for setup",
+            "tick": "sample inspect on this owner tick, default 0"
+        ]) { a, _ in a }),
+        "controlKey": Operation("Match this limb to IK or FK at a tick. Optional edits move the matched control.",
+                                required: ["entity", "part", "mode", "tick"], owner.merging([
+            "part": "mapped character group", "mode": "ik | fk", "tick": "whole owner tick",
+            "target": "model-space wrist or foot [x,y,z]", "pole": "model-space elbow or knee hint [x,y,z]",
+            "joint": "FK joint in the group, optional for torso controls",
+            "rotation": "[yaw,pitch,roll] radians, IK tip in model space or FK offset from rest",
+            "translation": "FK [x,y,z] from rest, parent frame"
+        ]) { a, _ in a }),
+        "removeControlKey": Operation("Delete a control key, revealing the previous mode or source pose.",
+                                      required: ["entity", "part", "tick"], owner.merging([
+            "part": "mapped character group", "tick": "whole owner tick"
+        ]) { a, _ in a }),
         "poseClip": Operation("Get, set or remove (clip: null) an authored clip. It plays anywhere a model clip name does.",
                               required: ["name"], ["name": "clip name, unique among the model's clips", "clip": "poseClip or null"]),
         "poseStack": Operation("Get, set or clear (stack: null) an actor's layers, joint keys and constraints.",
@@ -110,6 +171,7 @@ extension Catalog {
         "jointKey": Operation("Key or delete one joint's offsets at a tick in a clip, or in an actor's joint tracks.",
                               required: ["joint", "tick"], owner.merging([
             "clip": "authored clip to key instead of an actor", "joint": "rig joint name", "tick": "clip or owner tick ≥ 0",
+            "take": "require this active take to own the joint and tick",
             "rotation": "[yaw,pitch,roll] radians from rest", "translation": "[x,y,z] meters from rest", "scale": "[x,y,z] factors",
             "interpolation": "constant | linear | bezier (default)", "delete": "remove keys at this tick from the given channels or all"
         ]) { a, _ in a }),
@@ -126,9 +188,20 @@ extension Catalog {
             "model": "skinned model asset key", "clip": "clip to convert", "name": "new authored clip name", "tolerance": "poseTolerance"
         ]),
         "bakePose": Operation("Bake joint constraints to editable keys in an inclusive range. Keeps all original tracks and constraints.", required: ["entity"], owner.merging([
-            "from": "first tick, default 0", "to": "last tick, default the sequence end or the current world tick", "tolerance": "poseTolerance"
+            "from": "first tick, default 0", "to": "last tick, default the sequence end or the current world tick", "tolerance": "poseTolerance",
+            "name": "unique take name", "joints": "exact joints to own, default all constrained joints",
+            "replace": "re-solve one named take from live motion, reusing omitted range and joint selection"
         ]) { a, _ in a }),
-        "removePoseBake": Operation("Remove the baked keys and resume live constraints throughout the stack.", required: ["entity"], owner),
+        "poseTake": Operation("Select a take by name and return its keys. Optionally mute or unmute it.", required: ["entity", "name"], owner.merging([
+            "name": "take name", "muted": "true to resume live motion, false to play the take"
+        ]) { a, _ in a }),
+        "removePoseBake": Operation("Remove one take and resume its original motion.", required: ["entity"],
+                                    owner.merging(["name": "required when the stack has several takes"]) { a, _ in a }),
+        "editPoseStrip": Operation("Edit one action lane without changing its source clip. Returns the updated layers.", required: ["entity", "index", "action"], owner.merging([
+            "index": "zero-based source layer", "action": "split | trim | reuse | move | blend | remove",
+            "tick": "cut, new in tick, or placement tick", "through": "last owner tick for trim",
+            "lane": "zero-based destination lane, or later override lane for blend", "ticks": "positive blend duration"
+        ]) { a, _ in a }),
         "setConstraintInverse": Operation("Compute and store the exact inverse transform on a childOf constraint at a tick so enabling it causes zero pop.",
                                           required: ["entity", "index"], owner.merging([
             "index": "0-based constraint index in the pose stack",
@@ -158,6 +231,32 @@ extension Catalog {
 
     /// Nested object schemas, for MCP and for checking unknown fields.
     static let poseSchemas: [String: Operation] = [
+        "bvhLock": Operation("Plant an ankle in model space.", required: ["foot", "from", "through"], [
+            "foot": "target foot joint", "from": "landing tick", "through": "last planted tick"
+        ]),
+        "faceBinding": faceBinding, "faceTake": faceDocument, "faceCue": faceCue, "faceSample": faceSample,
+        "handGrip": Operation("Wrist goal on the prop.", required: ["actor", "joint"], [
+            "actor": "skinned actor ID", "joint": "wrist or control joint",
+            "root": "optional ancestor for chain IK, omit for a translatable control",
+            "offset": "wrist pivot [x,y,z] in meters along the prop's axes, default zero"
+        ]),
+        "contactWindow": Operation("Non-overlapping approach, contact and withdrawal in ticks.",
+                                   required: ["tick", "lead", "trail"], [
+            "tick": "contact tick", "lead": "positive approach ticks", "trail": "positive withdrawal ticks"
+        ]),
+        "actorControls": Operation("Character control rig.", required: ["groups"], ["groups": "array of controlGroup"]),
+        "controlMap": Operation("Controller mapping.", required: ["part", "joints"], controlFields),
+        "controlGroup": Operation("A saved control group.", required: ["part", "joints", "visible", "selectable", "keys"],
+                                  controlFields.merging(["keys": "array of controlFrame"]) { a, _ in a }),
+        "controlFrame": Operation("Matched key.", required: ["tick", "local"], [
+            "tick": "owner tick", "local": "local bases in joint order", "goal": "IK control, absent for FK"
+        ]),
+        "controlLocal": Operation("Local affine basis.", required: ["x", "y", "z", "t"], [
+            "x": "first column", "y": "second column", "z": "third column", "t": "translation"
+        ]),
+        "controlGoal": Operation("IK goal.", required: ["target", "pole", "rotation"], [
+            "target": "model point", "pole": "model point", "rotation": "model quaternion [x,y,z,w]"
+        ]),
         "poseClip": poseClip, "jointCurves": jointCurves, "morphCurve": morphCurve, "rootMotion": rootMotion,
         "poseStack": poseStack, "poseBake": poseBake, "poseLayer": poseLayer, "poseMask": poseMask, "jointTrack": jointTrack,
         "poseConstraint": poseConstraint, "constraintTransform": constraintTransform, "poseTarget": poseTarget,
@@ -174,11 +273,20 @@ extension Catalog {
                     for (i, entry) in try args.array(name).enumerated() { try checkPose(entry, child, at: "\(nested)[\(i)]") }
                 }
                 switch (schema, name) {
+                case ("faceTake", "cues"): try each("faceCue")
+                case ("faceTake", "samples"): try each("faceSample")
                 case ("poseClip", "joints"): try each("jointCurves")
                 case ("poseClip", "morphs"): try each("morphCurve")
                 case ("poseClip", "rootMotion"): try checkPose(item, "rootMotion", at: nested)
                 case ("poseStack", "layers"): try each("poseLayer")
                 case ("poseStack", "bake"): try checkPose(item, "poseBake", at: nested)
+                case ("poseStack", "bakes"): try each("poseBake")
+                case ("poseStack", "controlRig"): try checkPose(item, "actorControls", at: nested)
+                case ("actorControls", "groups"): try each("controlGroup")
+                case ("controlGroup", "keys"): try each("controlFrame")
+                case ("controlFrame", "local"): try each("controlLocal")
+                case ("controlFrame", "goal"): try checkPose(item, "controlGoal", at: nested)
+                case ("controlGoal", "rotation"): break
                 case ("poseStack", "joints"), ("poseBake", "joints"): try each("jointTrack")
                 case ("poseStack", "constraints"): try each("poseConstraint")
                 case ("poseLayer", "mask"): try checkPose(item, "poseMask", at: nested)

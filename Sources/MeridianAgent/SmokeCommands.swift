@@ -34,6 +34,7 @@ extension Catalog {
                 "noiseAmount": "optional 3D fBM breakup fraction for ambientDensity (0...1); null clears to 0",
                 "noiseScale": "optional spatial frequency of ambientDensity noise in cycles per domain (0.05...64); null clears to 3.0",
                 "dragStrength": "optional aerodynamic drag pushing dynamic rigid bodies and deformables toward local smoke velocity (0...100); null clears to 0 (off)",
+                "fireLighting": "surface lighting from hot voxels: off (default), live (1 point), offline (up to 4 points)",
                 "enabled": "enable simulation and rendering, default true"
             ]
         ),
@@ -63,7 +64,7 @@ extension Catalog {
             ["name": "entity ID"]
         ),
         "smokeReport": Operation(
-            "Report smokeVolume resolution, density/mass/fuel, peaks, cell counts, divergence and step tick. Large domains also report estimatedSolverBytes and maximumPressureIterations. Omit ticks to inspect the budget without simulating.",
+            "Report smokeVolume resolution, density/mass/fuel, peaks, cell counts, divergence and step tick. scalarWork includes occupied and transport bricks, cells and scratch bytes after advection. Large domains also report estimatedSolverBytes and maximumPressureIterations. Omit ticks to inspect the budget without simulating.",
             required: ["name"],
             [
                 "name": "entity ID with a smokeVolume",
@@ -77,6 +78,19 @@ extension Catalog {
                 "points": "1...1024 world-space points [[x,y,z], ...]",
                 "name": "optional single smokeVolume entity ID; omit to sum all active smoke domains",
                 "ticks": "optional preview ticks (0...216000). Large domains share \(SmokeVolume.maximumPressureUpdates) pressure updates per fork. Omit for live samples."
+            ]
+        ),
+        "exportSmokeVDBSequence": Operation(
+            "Export an inclusive tick range of a smoke domain as numbered world-space .vdb files and manifest.json. Supply a checked .mcache bake or a sequence to simulate on a fork. The live game is unchanged.",
+            required: ["name", "path", "firstTick", "lastTick"],
+            [
+                "name": "entity ID with a smokeVolume",
+                "path": "new workspace-relative or @folder output directory",
+                "cache": "workspace-relative or @folder .mcache path; stale or short bakes fail",
+                "sequence": "authored sequence name; required without cache, checked against the source if both are given",
+                "firstTick": "first source frame, 0...216000 at 60 Hz",
+                "lastTick": "last source tick (inclusive), firstTick...216000",
+                "every": "positive interval between exports in ticks, default 1"
             ]
         ),
         "exportSmokeVDB": Operation(
@@ -128,8 +142,10 @@ extension Catalog {
 
         var shape: [String: JSON]
         switch name {
-        case "name", "path":
+        case "name", "path", "cache", "sequence":
             shape = ["type": .string("string")]
+        case "firstTick", "lastTick": shape = num(0, 216_000, integer: true)
+        case "every": shape = num(1, 216_000, integer: true)
         case "resolution":
             shape = [
                 "type": .string("array"),
@@ -139,6 +155,7 @@ extension Catalog {
                 "maxItems": .integer(3)
             ]
         case "kind": shape = choices(SmokeVolumeKind.allCases.map(\.rawValue))
+        case "fireLighting": shape = choices(SmokeFireLighting.allCases.map(\.rawValue))
         case "shape": shape = choices(SmokeEmitterShape.allCases.map(\.rawValue))
         case "buoyancy", "smokeWeight": shape = num(-50, 50)
         case "vorticity", "dissolve", "cooling", "burnRate", "heatRelease": shape = num(0, 20)
@@ -221,6 +238,18 @@ extension AgentSession {
             let name = try a.optionalString("name")
             let target = try smokePreview(a)
             return try points.map { try target.smokeSample(at: $0, entity: name) }
+        case "exportSmokeVDBSequence":
+            let id = try a.string("name")
+            let path = try a.string("path")
+            let output = try workspaceURL(expanded(path))
+            let cache = try a.optionalString("cache").map { try file($0, suffix: ".mcache") }
+            let manifest = try game.exportSmokeVDBSequence(
+                entity: id, to: output, firstTick: a.integer("firstTick", default: -1),
+                lastTick: a.integer("lastTick", default: -1), every: a.integer("every", default: 1),
+                cache: cache, sequence: a.optionalString("sequence")
+            )
+            return SmokeSequenceResult(path: path, manifest: path + "/manifest.json",
+                                       frames: manifest.frames.count, bytes: manifest.frames.reduce(0) { $0 + $1.bytes })
         case "exportSmokeVDB":
             let name = try a.string("name")
             let path = try a.string("path")
@@ -308,6 +337,12 @@ extension AgentSession {
         if a.fields["densityScale"] != nil { vol.densityScale = try a.float("densityScale", default: vol.densityScale) }
         if a.fields["anisotropy"] != nil { vol.anisotropy = try a.float("anisotropy", default: vol.anisotropy) }
         if a.fields["emissionStrength"] != nil { vol.emissionStrength = try a.float("emissionStrength", default: vol.emissionStrength) }
+        if a.fields["fireLighting"] != nil {
+            guard let mode = SmokeFireLighting(rawValue: try a.string("fireLighting")) else {
+                throw Fault("fireLighting must be off, live or offline")
+            }
+            vol.fireLighting = mode == .off ? nil : mode
+        }
         if let val = a.fields["blackbodyTint"] {
             vol.blackbodyTint = val == .null ? nil : try a.vector("blackbodyTint", default: V3(repeating: 1))
         }
@@ -376,4 +411,9 @@ extension AgentSession {
         try game.upsert(entity)
         return changed(game.entities[name])
     }
+}
+
+private struct SmokeSequenceResult: Encodable {
+    let path, manifest: String
+    let frames, bytes: Int
 }

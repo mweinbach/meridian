@@ -43,7 +43,8 @@ extension Editor {
         showGroom(in: source)
         showSculptMode(in: source)
         showWeightPaint(in: source)
-        return source.scene(from: camera, aspect: aspect, soloCollection: playing ? nil : soloCollection)
+        return source.scene(from: camera, aspect: aspect, soloCollection: playing ? nil : soloCollection,
+                            pinned: Set(selectedIDs))
     }
 
     func stagedGame() -> Game? {

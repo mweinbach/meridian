@@ -85,7 +85,8 @@ public final class BakedPlayback {
             // clock. Compare every solver input, and keep the host clock.
             let first = try cache.columns(at: 0)
             let clock = try first.decode(Game.Snapshot.self).remainder
-            guard start == game.gameplayStart(), try first == game.simulationColumns(hostRemainder: clock) else {
+            guard start == game.gameplayStart(), try cache.manifest.inputsMatch(game),
+                  try first == game.simulationColumns(hostRemainder: clock) else {
                 fallback = "\(url.lastPathComponent) was baked from a different start"
                 return
             }

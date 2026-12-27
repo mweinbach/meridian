@@ -15,15 +15,20 @@ import Meridian
     private(set) var player: EditPlayer
     /// A player waiting at the start with its first clip prepared, so a loop wraps without stalling.
     private var wrap: EditPlayer?
+    // Carry sample phase across loops, even for a one-frame preview. Seek
+    // discards the carry because it establishes a new absolute mix origin.
+    private var loopFrame = 0
+    private var leadSamples = 0
     /// A clip's source is ready this many ticks before the clip starts.
     static let lead = 6
 
     init(_ base: Game, name: String, edit: Edit, token: UUID, at tick: Int) throws {
         self.base = base
         self.edit = name
-        cut = edit
         self.token = token
-        player = try EditPlayer(base, edit: edit)
+        let start = try EditPlayer(base, edit: edit)
+        player = start
+        cut = start.edit
         player.keepsSeekCheckpoints = true
         try player.seek(to: tick)
     }
@@ -34,7 +39,7 @@ import Meridian
     /// True when the current tick has an active grade or overlay that must be
     /// composited through `EditMixView` rather than drawn as a raw single clip.
     var needsComposite: Bool {
-        player.layers.contains { player.timeline.allSpans[$0.clip].clip.video != nil || $0.clip >= cut.clips.count }
+        player.layers.contains { player.timeline.allSpans[$0.clip].clip.video != nil || $0.clip >= player.timeline.spans.count }
             || player.hasActiveGrade() || !EditOverlayRenderer.active(cut.overlays, at: tick).isEmpty
     }
 
@@ -52,21 +57,37 @@ import Meridian
         let target = max(0, min(target, duration))
         guard target != tick else { return }
         wrap = nil
+        loopFrame = 0
+        leadSamples = 0
         try player.seek(to: target)
     }
 
     /// One tick of playback: its sound, then the step. Looping wraps to a
     /// player prepared during the last clip.
     func advance(looping: Bool) throws -> [Float] {
-        let samples = try player.sound()
-        try player.step()
-        if player.finished && looping {
-            player = try wrap ?? EditPlayer(base, edit: cut)
-            player.keepsSeekCheckpoints = true
-            wrap = nil
+        let frames = EditAudioMixer.framesPerTick
+        var samples = [Float]()
+        while leadSamples < frames && !player.finished {
+            var chunk = try player.withVideoPreviews { try player.sound() }
+            try player.step()
+            if player.finished, let pictures = EditFrameGrid(cut.pictureRate).boundary(duration) {
+                let next = loopFrame + pictures, rate = cut.pictureRate
+                let delta = rate.sample(next) - rate.sample(loopFrame) - duration * frames
+                if delta > 0 { chunk += player.soundtrackTail().prefix(delta * 2) }
+                if delta < 0 { chunk.removeLast(-delta * 2) }
+                loopFrame = next
+            }
+            samples += chunk
+            leadSamples += chunk.count / 2
+            if player.finished && looping {
+                player = try wrap ?? EditPlayer(base, edit: cut)
+                player.keepsSeekCheckpoints = true
+                wrap = nil
+            }
+            if !looping { wrap = nil }
+            try prepareAhead(looping: looping)
         }
-        if !looping { wrap = nil }
-        try prepareAhead(looping: looping)
+        leadSamples = max(0, leadSamples - frames)
         return samples
     }
 
@@ -91,8 +112,10 @@ import Meridian
     /// and active grades, as an edit render mixes it. `view` frames each clip's camera.
     func picture(_ renderer: FrameRenderer, settings: RenderSettings, assetRoot: URL? = nil,
                  view: (Camera) -> Camera = { $0 }) throws -> HDRFrame {
-        try player.picture(renderer, settings: settings, display: true, fresh: false,
-                           frameIndex: tick, assetRoot: assetRoot, view: view)
+        try player.withVideoPreviews {
+            try player.picture(renderer, settings: settings, display: true, fresh: false,
+                               frameIndex: tick, assetRoot: assetRoot, view: view)
+        }
     }
 }
 #endif

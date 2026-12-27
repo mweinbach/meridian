@@ -66,7 +66,11 @@ To increase detail on an existing rig, [refineModel](GeometryDetail.md#animated-
 
 To use Meridian from any folder in Claude Code, Codex or OpenCode, run `meridian agents install`. [Installation](Installation.md) explains what it sets up. The rest of this section is for working on the engine inside this repository.
 
-Open the repository as a [trusted Codex project](https://developers.openai.com/codex/mcp/). Its [local configuration](../.codex/config.toml) starts the `meridian` server through [the launcher](../script/meridian-mcp.sh). The launcher uses the repository as its workspace and rebuilds missing executables or ones older than their Swift sources or package manifest. Existing connections retain the version they started with. Reconnect after changing the engine. Ask Codex to call `projectOverview` first. Check `projectPath`, `activeScene` and `unsavedChanges`. A disconnected session lists nearby projects in `availableProjects`.
+Open the repository as a [trusted Codex project](https://developers.openai.com/codex/mcp/). Its [local configuration](../.codex/config.toml) starts the `meridian` server through [the launcher](../script/meridian-mcp.sh). The launcher uses the repository as its workspace. In a standalone checkout it rebuilds missing executables or ones older than their Swift sources or package manifest.
+
+While Git has linked worktrees, the launcher skips automatic builds in both the main checkout and the linked worktrees. Other checkouts with a `.git` file also skip automatic builds. This keeps parallel editing sessions from starting duplicate builds. To use MCP there, explicitly run `swift build -c release --product meridian` and `swift build -c release --product meridian-metal` in the desired checkout before reconnecting. Current executables still start immediately.
+
+Existing connections retain the version they started with. Reconnect after changing the engine. Ask Codex to call `projectOverview` first. Check `projectPath`, `activeScene` and `unsavedChanges`. A disconnected session lists nearby projects in `availableProjects`.
 
 For a separate workshop inside that workspace, try this prompt.
 

@@ -120,6 +120,18 @@ extension Game {
         var added = [track("position", eyes.map { $0.position.channels }),
                      track("yaw", unwrappedAngles(eyes.map { Double($0.yaw) }).map { [$0] }),
                      track("pitch", eyes.map { [Double($0.pitch)] }), track("fovY", eyes.map { [Double($0.fovY)] })]
+        if eyes.contains(where: { $0.roll != nil }) {
+            added.append(track("roll", unwrappedAngles(eyes.map { Double($0.roll ?? 0) }).map { [$0] }))
+        }
+        if eyes.contains(where: \.isOrthographic) {
+            guard eyes.allSatisfy(\.isOrthographic) else {
+                throw TrackError("Director keys switch projection. Split the sequence at the cut before converting.")
+            }
+            added.append(track("orthographicHeight", eyes.map { [Double($0.orthographicHeight!)] }))
+        }
+        if eyes.contains(where: { $0.pinholeSensorHeightMM != eyes[0].pinholeSensorHeightMM }) {
+            added.append(track("pinholeSensorHeightMM", eyes.map { [Double($0.gateHeightMM)] }))
+        }
         if lensed > 0 {
             added += [track("lens.fStop", eyes.map { [Double($0.lens?.fStop ?? 64)] }),
                       track("lens.focusDistance", eyes.map { [Double($0.lens?.focusDistance ?? 5)] }),
@@ -131,7 +143,8 @@ extension Game {
         var converted = shot
         let first = eyes[0]
         converted.cameras = [CameraKey(tick: 0, position: first.position, yaw: first.yaw, pitch: first.pitch,
-                                       fovY: first.fovY, lens: first.lens)]
+                                       fovY: first.fovY, roll: first.roll, lens: first.lens, orthographicHeight: first.orthographicHeight,
+                                       pinholeSensorHeightMM: first.pinholeSensorHeightMM)]
         converted.tracks = (shot.tracks ?? []) + added
         try setCutscene(converted, named: sequence)
         return converted

@@ -154,6 +154,10 @@ struct SmokeVolumePanel: View {
                         Text("Large grid. Bake offline for smooth playback.")
                             .font(.caption).foregroundStyle(.orange)
                     }
+                    if let work = editor.game.smokeBrickReport(item.id) {
+                        Text("8³ bricks · \(work.occupiedBricks) occupied · \(work.transportBricks)/\(work.totalBricks) advected · \((work.scalarScratchBytes + 1023) / 1024) KiB correction")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
 
                     sectionLabel("Simulation")
                     number("Buoyancy", Double(vol.buoyancy)) { v in updateVolume("buoyancy") { $0.buoyancy = Float(v) } }
@@ -192,6 +196,14 @@ struct SmokeVolumePanel: View {
                     number("Density scale", Double(vol.densityScale)) { v in updateVolume("densityScale") { $0.densityScale = Float(v) } }
                     number("Anisotropy · g", Double(vol.anisotropy)) { v in updateVolume("anisotropy") { $0.anisotropy = Float(v) } }
                     number("Emission", Double(vol.emissionStrength)) { v in updateVolume("emissionStrength") { $0.emissionStrength = Float(v) } }
+                    Picker("Fire lighting", selection: Binding(
+                        get: { vol.fireLighting ?? .off },
+                        set: { mode in updateVolume("fireLighting") { $0.fireLighting = mode == .off ? nil : mode } }
+                    )) {
+                        Text("Off").tag(SmokeFireLighting.off)
+                        Text("Live · 1 light").tag(SmokeFireLighting.live)
+                        Text("Offline · up to 4 lights").tag(SmokeFireLighting.offline)
+                    }
                     linearColorPicker("Blackbody tint", value: vol.resolvedBlackbodyTint.clamped(lowerBound: .zero, upperBound: V3(repeating: 1))) { c in
                         updateVolume("blackbodyTint") { $0.blackbodyTint = c }
                     }
@@ -232,6 +244,7 @@ struct SmokeVolumePanel: View {
                     } label: {
                         Text("Export .vdb...").frame(maxWidth: .infinity)
                     }.disabled(editor.playing)
+                    SmokeSequenceExport(editor: editor, domain: item.id).id(item.id)
                     Button(role: .destructive) {
                         volumeRefused = editor.setSmokeVolume(nil)
                     } label: {

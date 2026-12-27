@@ -27,7 +27,8 @@ struct BodyJointFields: View {
             }
             Text("\(JointAuthoring.title(joint.kind)) · \(joint.a) to \(joint.b ?? "the world")")
                 .font(.system(size: 11)).foregroundStyle(Ink.muted).lineLimit(2)
-            if editor.playing { JointLive(editor: editor, name: name) }
+            if editor.playing && joint.bondDamage?.failed != true { JointLive(editor: editor, name: name) }
+            if joint.bond != nil { BondInspector(editor: editor, name: name) }
             DisclosureGroup("Settings", isExpanded: $open) { settings.padding(.top, 5) }
         }.controlSize(.small)
     }
@@ -56,6 +57,11 @@ struct BodyJointFields: View {
             number("Breaks above · N·m", joint.breakTorque ?? 0) { value in
                 editor.changeBodyJoint(name) { $0.breakTorque = value <= 0 ? nil : value }
             }.help("The joint comes apart when the torque it carries passes this. Zero never breaks.")
+            if joint.kind == .fixed && (joint.bond != nil || joint.breakForce != nil || joint.breakTorque != nil) {
+                BondMaterialFields(material: joint.bond) { next in
+                    editor.changeBodyJoint(name) { $0.bond = next }
+                }
+            }
             if joint.b != nil {
                 Toggle("Joined objects collide", isOn: Binding(get: { joint.collideConnected }, set: { on in
                     editor.changeBodyJoint(name) { $0.collideConnected = on }

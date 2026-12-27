@@ -247,6 +247,7 @@ final class MetalPost {
                  grade: CompositeStack? = nil,
                  depth: MetalCompositeDepth? = nil,
                  objectID: (any MTLTexture)? = nil, maskGrid: Int = 1,
+                 passes: [RenderPass: any MTLTexture] = [:],
                  frameIndex: Int = 0,
                  assetRoot: URL? = nil,
                  draw: (Pass) throws -> Void,
@@ -288,7 +289,9 @@ final class MetalPost {
         if let drawComposite, let makeComposite {
             if compositeEngine == nil { compositeEngine = try makeComposite() }
             input = try compositeEngine!.apply(activeGrade, to: input, depth: depth, objectID: objectID, maskGrid: maskGrid,
-                                               frameIndex: frameIndex, assetRoot: assetRoot, draw: drawComposite)
+                                               frameIndex: frameIndex, assetRoot: assetRoot, passes: passes, draw: drawComposite)
+        } else if activeGrade.graph != nil {
+            throw MetalFailure("Metal graph encoder unavailable")
         }
         let pipeline = try displayPipeline(format, transform: transform)
         let params = V4(Float(input.width) / Float(target.width), Float(input.height) / Float(target.height),

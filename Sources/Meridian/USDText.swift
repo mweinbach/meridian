@@ -4,6 +4,23 @@ import Foundation
 struct USDText {
     var text = ""
     var indent = 0
+    private var meshPaths: [USDMeshSample: String] = [:]
+
+    /// Only share topology and vertex data. A separate binding on each
+    /// reference keeps the resolved look local to that occurrence.
+    mutating func staticMesh(_ part: [(Int, USDMeshSample)], name: String, parent: String) {
+        var geometry = part[0].1
+        let material = geometry.material
+        geometry.material = ""
+        guard let path = meshPaths[geometry] else {
+            meshPaths[geometry] = parent + "/" + name
+            USDMeshText.write(part, name: name, out: &self)
+            return
+        }
+        open("def Mesh \(USDNumber.quoted(name)) (\n    prepend references = <\(path)>\n)")
+        if !material.isEmpty { line("rel material:binding = </World/Materials/\(material)>") }
+        close()
+    }
 
     mutating func line(_ s: String) {
         if !s.isEmpty { text += String(repeating: "    ", count: indent) }

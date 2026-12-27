@@ -12,16 +12,19 @@ extension SimulationCachePlayer {
     /// Independent live checkpoint for stepping past a partial cache. An old
     /// or torn file can still be scrubbed even when it has no exact handoff.
     public func continuation() throws -> Game? {
-        guard lossless, exact else { return nil }
+        guard lossless, exact, finished, manifest.continuationKey != nil,
+              game.particleSystemCount == 0 else { return nil }
         let copy = try game.fork()
-        guard try restoreFrame(frames - 1, into: copy) else { return nil }
+        guard try restoreFrame(frames - 1, into: copy, continuing: true) else { return nil }
+        guard copy.particleSystemCount == 0 else { return nil }
+        copy.lastFootfall = reader.stats.lastFootfall
         return copy
     }
 
     /// Scrubbing is silent. Only a matching checkpoint can promote the
     /// compact picture grids to simulation state without stepping from zero.
-    @discardableResult private func restoreFrame(_ n: Int, into game: Game) throws -> Bool {
-        let active = try game.restoreSimulation(columns(at: n))
+    @discardableResult private func restoreFrame(_ n: Int, into game: Game, continuing: Bool = false) throws -> Bool {
+        let active = try game.restoreSimulation(columns(at: n), resumingBake: continuing)
         game.presentationFraction = 0
         guard !active.isEmpty else { return true }
         guard lossless, exact, n == frames - 1,

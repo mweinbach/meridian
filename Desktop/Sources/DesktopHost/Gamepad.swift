@@ -40,6 +40,9 @@ package final class SDLGamepadInput {
         var sample = GamepadState(movement: V2(axis(SDL_GAMEPAD_AXIS_LEFTX), -axis(SDL_GAMEPAD_AXIS_LEFTY)),
                                   aim: V2(axis(SDL_GAMEPAD_AXIS_RIGHTX), -axis(SDL_GAMEPAD_AXIS_RIGHTY)))
         if SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_SOUTH) { sample.buttons.insert(.jump) }
+        if SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_UP) { sample.buttons.insert(.previous) }
+        if SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_DOWN) { sample.buttons.insert(.next) }
+        if SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_START) { sample.buttons.insert(.menu) }
         if SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_WEST) { sample.buttons.insert(.interact) }
         if SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_EAST) { sample.buttons.insert(.respawn) }
         if SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_NORTH) { sample.buttons.insert(.view) }

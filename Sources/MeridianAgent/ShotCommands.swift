@@ -14,6 +14,7 @@ extension Catalog {
                                 required: ["name", "start", "end"], [
         "name": "unique shot name without /", "start": "first tick", "end": "tick after the last, at most the duration",
         "camera": "camera entity to look through; omit for the sequence's camera keys and tracks",
+        "cameraOffset": "[right,up,back] meters in the animated camera's frame", "rollOffset": "additional bank in radians for this shot",
         "environment": "environment preset applied during the shot", "exposure": "display exposure in stops, -24...24",
         "transform": "display transform for the shot's renders: filmic, filmicRec709, agx, agxPunchy, pq or hlg",
         "lens": "lens override", "shadowRadius": "sun shadow half width in meters 0.1...1000",
@@ -67,19 +68,22 @@ extension Catalog {
     ])
     static let sceneEdit = Operation("An ordered cut of sequence shots and registered movies, stored with the scene.", required: ["clips"], [
         "videoTracks": "independent editVideoClip objects. Each has at (record tick), track (1...63), clip, optional position [x,y], opacity and scale. Each can extend edit duration",
-        "clips": "1...1024 editClip objects in record order", "fps": "conform rate 24 (default), 25, 30 or 60",
+        "clips": "1...1024 editClip objects in record order", "fps": "conform numerator, default 24. Rates: \(PictureRate.options)",
+        "fpsDenominator": "1001 with fps 24000, 30000 or 60000. Omit for whole rates",
         "handles": "handle duration in 60 Hz ticks for shot renders and conform, 0...216000. Round frames × 60 / fps once (one frame is 3 at 24 fps, 2 at 25).",
         "grade": "optional master compositeStack object applied once after clip blending and before overlays",
         "overlays": "optional array of up to \(EditOverlay.maximumCount) editOverlay objects",
         "audioTracks": "optional array of up to \(EditAudioClip.maximumCount) editAudioClip objects"
     ])
     private static let move: [String: String] = [
-        "sequence": "sequence to key", "kind": "dolly | crane | orbit | lookAt | follow | shake | focusPull",
+        "sequence": "sequence to key", "kind": "dolly | crane | rail | orbit | lookAt | follow | shake | focusPull | bank",
         "from": "first keyed tick", "to": "last keyed tick, at most the duration",
-        "camera": "root camera entity; default the shot's camera at from, else the sequence camera",
+        "camera": "camera entity, including animated joint mounts; default the shot's camera at from, else the sequence camera",
+        "rail": "three [x,y,z] world points in meters: two handles and the end of a cubic starting at the eye",
+        "rollAmplitude": "optional peak bank for shake, 0...45 degrees",
         "target": "entity to orbit, aim at, follow or focus on", "offset": "[x,y,z] meters added to the target",
         "distance": "dolly meters along the view; negative pulls back", "height": "crane meters up",
-        "degrees": "orbit angle, counter-clockwise from above", "damping": "follow or aim lag in seconds, 0...10",
+        "degrees": "bank around the optical axis or orbit counter-clockwise from above", "damping": "follow or aim lag in seconds, 0...10",
         "amplitude": "shake peak degrees 0...45", "frequency": "shake roughness 0.05...30 Hz, default 2",
         "seed": "shake seed, default 1", "step": "ticks between keys 1...60", "easing": "smooth (default) | linear"
     ]
@@ -89,13 +93,22 @@ extension Catalog {
         ]),
         "cameraMove": Operation("Key a camera move into the sequence's property tracks, replacing keys of the same paths between from and to.",
                                 required: ["sequence", "kind", "from", "to"], move),
+        "solveCamera": Operation("Fit a centred perspective camera to an undistorted plate. Returns optics and per-match, RMS and maximum errors in pixels.",
+                                 required: ["width", "height", "world", "pixels"], [
+            "width": "plate width in square pixels", "height": "plate height in square pixels",
+            "world": "6...4096 world [x,y,z] landmarks in metres, not coplanar",
+            "pixels": "corresponding [x,y] pixels from the upper left in the same order",
+            "sequence": "active camera at this sequence tick, required to apply", "tick": "60 Hz sequence tick, default 0",
+            "apply": "key the solve on the active rig or director camera, default false",
+            "maximumError": "worst acceptable reprojection error when applying, in pixels, default 2"
+        ]),
         "frameShot": Operation("Place a camera so entities fill a fraction of the frame from a direction, aimed and focused on them.",
                                required: ["entities"], [
             "entities": "entity IDs to frame", "fill": "fraction of the narrower frame axis, 0.01...1, default 0.6",
             "direction": "[x,y,z] from the subject toward the camera; default the current direction",
             "sequence": "pose the scene at a sequence tick", "tick": "sequence tick, default 0", "shot": "shot whose camera to start from",
             "camera": "camera entity to move; with apply", "aspect": "frame width over height, default 16/9",
-            "apply": "write the pose: a root camera entity's transform, or a sequence camera key at tick; default false"
+            "apply": "write a camera entity's local pose, or a sequence camera key at tick; default false"
         ]),
         "shotReport": Operation("What a shot sees: entities in frame by coverage, and whether subjects are in focus.", [
             "sequence": "cutscene name; omit for the live view", "shot": "shot name; default the shot at tick",
@@ -107,11 +120,17 @@ extension Catalog {
         "sampleEdit": Operation("An edit's clips on the record timeline and, at a tick, the pictures and sound mixed there.", [
             "name": "edit name", "sequence": "use the sequence's shots in order instead", "tick": "record tick to inspect"
         ]),
-        "exportEdit": Operation("Write an edit as a CMX 3600 EDL or OpenTimelineIO JSON for conforming shot renders.", required: ["path"], [
+        "importEdit": Operation("Conform an OpenTimelineIO cut against registered footage, sounds and sequences. Validates every track before changing the scene.", required: ["name", "path"], [
+            "name": "destination edit name", "path": "project-relative .otio file", "replace": "replace an existing edit, default false"
+        ]),
+        "exportEdit": Operation("Write multitrack OpenTimelineIO or a CMX 3600 picture EDL. Returns timing, event count and interchange warnings.", required: ["path"], [
             "name": "edit name", "sequence": "use the sequence's shots in order instead", "path": "project-relative .edl or .otio file",
             "media": "render pattern with {sequence}, {shot} and {edit}, default renders/{sequence}/{shot}.mov",
-            "fps": "24, 25, 30 or 60; default the edit's", "handles": "ticks the renders include around each shot; default the edit's",
-            "firstFrame": "number of the first file of an image sequence, default 1"
+            "fps": "numerator of \(PictureRate.options), default the edit's rate",
+            "fpsDenominator": "1001 for fractional fps overrides, omit for whole rates",
+            "handles": "ticks the renders include around each shot; default the edit's",
+            "firstFrame": "number of the first file of an image sequence, default 1",
+            "reference": "for .edl only, link an existing full-length project movie as one flattened picture event, source timecode zero"
         ])
     ]
 }
@@ -144,6 +163,7 @@ struct ShotReport: Encodable {
     let camera: Camera
     let visible: [ShotVisibility]
     let focus: [FocusReport]
+    var optics: CameraMetadata? = nil
     var warnings: [String]? = nil
 }
 
@@ -167,6 +187,8 @@ extension AgentSession {
             move.camera = try a.optionalString("camera")
             move.target = try a.optionalString("target")
             if a.fields["offset"] != nil { move.offset = try a.vector("offset", default: .zero) }
+            if a.fields["rail"] != nil { move.rail = try a.vectors("rail") }
+            if a.fields["rollAmplitude"] != nil { move.rollAmplitude = try a.double("rollAmplitude", default: 0, in: 0...45) }
             for (key, path) in [("distance", \CameraMove.distance), ("height", \.height), ("degrees", \.degrees), ("damping", \.damping),
                                 ("amplitude", \.amplitude), ("frequency", \.frequency)] where a.fields[key] != nil {
                 move[keyPath: path] = try a.double(key, default: 0, in: -1e9...1e9)
@@ -178,6 +200,18 @@ extension AgentSession {
                 move.easing = value
             }
             return changed(try game.applyCameraMove(move, in: a.string("sequence")))
+        case "solveCamera":
+            let plate = try CameraPlate(width: a.integer("width", default: 0), height: a.integer("height", default: 0),
+                                        world: a.vectors("world"), pixels: a.vectors("pixels"))
+            let apply = try a.bool("apply", default: false)
+            guard let name = try a.optionalString("sequence") else {
+                guard !apply && a.fields["tick"] == nil else { throw Fault("apply or tick needs a sequence") }
+                return try plate.solve(from: game.viewCamera)
+            }
+            let solution = try game.solveCamera(plate, in: name, at: a.integer("tick", default: 0), apply: apply,
+                                                maximumError: a.double("maximumError", default: 2, in: 0...65536))
+            if apply { return changed(solution) }
+            return solution
         case "frameShot": return try frameShot(a)
         case "shotReport":
             let (view, sequence, shot, tick) = try posed(a)
@@ -190,7 +224,8 @@ extension AgentSession {
             let minimum = try a.double("minimum", default: 1e-4, in: 0...1)
             return ShotReport(sequence: sequence, shot: shot, tick: tick, camera: view.viewCamera,
                               visible: view.visibleEntities(aspect: aspect, minimum: minimum),
-                              focus: try subjects.map { try view.focus(on: $0, acceptableMM: limit) })
+                              focus: try subjects.map { try view.focus(on: $0, acceptableMM: limit) },
+                              optics: view.viewCamera.metadata(aspect: aspect))
         case "edit":
             let name = try a.string("name")
             var edit: Edit? = try a.patch("edit", nil, schema: Catalog.sceneEdit)
@@ -211,14 +246,14 @@ extension AgentSession {
             }
             try game.setEdit(edit, named: name)
             guard let edit else { return changed(edit) }
-            let warnings = try edit.timeline(game.cutscenes, videos: game.videos).handleWarnings(edit.handles ?? 0)
+            let warnings = try edit.timeline(game.cutscenes, videos: game.videos, edits: game.edits).handleWarnings(edit.handles ?? 0)
             guard !warnings.isEmpty, case .object(var reply) = try JSONDecoder().decode(JSON.self, from: JSONEncoder().encode(edit))
             else { return changed(edit) }
             reply["warnings"] = .array(warnings.map(JSON.string))
             return changed(JSON.object(reply))
         case "sampleEdit":
             let chosen = try chosenEdit(a)
-            let timeline = try chosen.timeline(game.cutscenes, videos: game.videos)
+            let timeline = try chosen.timeline(game.cutscenes, videos: game.videos, edits: game.edits)
             let tick = a.fields["tick"] == nil ? nil : try a.integer("tick", default: 0)
             if let tick, !(0..<timeline.duration).contains(tick) { throw Fault("tick must be 0..<\(timeline.duration)") }
             let activeOverlays = tick.map { t in
@@ -239,21 +274,36 @@ extension AgentSession {
             }, tick: tick, pictures: tick.map { timeline.layers(at: $0).map { EditSample.Layer(clip: $0.clip, tick: $0.tick, sourceTick: $0.sourceTick, weight: $0.weight) } },
                sound: tick.map { timeline.audio(at: $0).map { EditSample.Voice(clip: $0.clip, tick: $0.tick, gain: [$0.gain.0, $0.gain.1]) } },
                overlays: activeOverlays, audioTracks: activeAudio)
+        case "importEdit":
+            let name = try a.string("name"), path = try a.string("path")
+            let replace = try a.bool("replace", default: false)
+            guard replace || game.edits[name] == nil else { throw Fault("Edit '\(name)' already exists. Choose another name or set replace to true.") }
+            let data = try Data(contentsOf: file(path, suffix: ".otio"))
+            let imported = try EditImport.otio(data, game: game, assetRoot: root)
+            try game.setEdit(imported.edit, named: name)
+            return changed(JSON.object(["name": .string(name), "events": .integer(imported.edit.pictureClips.count),
+                                        "warnings": .array(imported.warnings.map(JSON.string))]))
         case "exportEdit":
             let edit = try chosenEdit(a), path = try a.string("path")
             let title = try a.optionalString("name") ?? a.string("sequence")
             var conform = EditConform(title: title, fps: try a.integer("fps", default: edit.fps ?? 24),
+                                      fpsDenominator: try a.integer("fpsDenominator", default: a.fields["fps"] == nil ? edit.pictureRate.denominator : 1),
                                       handles: try a.integer("handles", default: edit.handles ?? 0))
             conform.media = try a.string("media", default: conform.media)
             conform.firstFrame = try a.integer("firstFrame", default: 1)
             let otio = path.lowercased().hasSuffix(".otio")
             let url = try file(path, suffix: otio ? ".otio" : ".edl")
-            let data = otio ? try EditExport.otio(edit, game: game, assetRoot: root, conform: conform)
-                : Data(try EditExport.edl(edit, sequences: game.cutscenes, conform: conform).utf8)
-            try data.write(to: url, options: .atomic)
-            let events = try EditExport.events(edit, sequences: game.cutscenes, conform: conform)
-            return JSON.object(["path": .string(path), "bytes": .integer(data.count), "events": .integer(events.count),
-                                "frames": .integer(events.last?.recordOut ?? 0)])
+            var format: EditExchangeFormat = otio ? .otio : .edl
+            if let reference = try a.optionalString("reference") {
+                guard !otio, ["mov", "mp4", "m4v"].contains((reference as NSString).pathExtension.lowercased()) else {
+                    throw Fault("reference requires an .edl destination and a .mov, .mp4 or .m4v render")
+                }
+                format = .referenceEDL(try file(reference, suffix: "." + (reference as NSString).pathExtension.lowercased()))
+            }
+            let result = try EditExport.exchange(edit, game: game, assetRoot: root, conform: conform, format: format)
+            try result.data.write(to: url, options: .atomic)
+            return JSON.object(["path": .string(path), "bytes": .integer(result.data.count), "events": .integer(result.events),
+                                "frames": .integer(result.frames), "warnings": .array(result.warnings.map(JSON.string))])
         default: throw Fault("Unknown shot operation \(op)")
         }
     }
@@ -314,18 +364,17 @@ extension AgentSession {
         }
         if try a.bool("apply", default: false) {
             if let subject {
-                guard var entity = game.entities[subject], entity.parent == nil else { throw Fault("\(subject) must be a root camera entity") }
-                entity.position = eye.position
+                var entity = try view.placingCamera(subject, at: eye)
                 if let height = eye.orthographicHeight { entity.camera?.orthographicHeight = height }
-                entity.yaw = eye.yaw
-                entity.pitch = eye.pitch == 0 ? nil : eye.pitch
                 if entity.camera?.focusTarget == nil, eye.lens != nil { entity.camera?.focusDistance = eye.lens?.focusDistance }
                 try game.upsert(entity)
             } else {
                 guard let sequence, let tick, var timeline = game.cutscenes[sequence] else {
                     throw Fault("apply needs a camera entity, or a sequence and tick for a camera key")
                 }
-                var key = CameraKey(tick: tick, position: eye.position, yaw: eye.yaw, pitch: eye.pitch, fovY: eye.fovY, lens: eye.lens, orthographicHeight: eye.orthographicHeight)
+                var key = CameraKey(tick: tick, position: eye.position, yaw: eye.yaw, pitch: eye.pitch, fovY: eye.fovY,
+                                    roll: eye.roll, lens: eye.lens, orthographicHeight: eye.orthographicHeight,
+                                    pinholeSensorHeightMM: eye.pinholeSensorHeightMM)
                 if let old = timeline.cameras.first(where: { $0.tick == tick }) { key.interpolation = old.interpolation }
                 timeline.cameras.removeAll { $0.tick == tick }
                 timeline.cameras.append(key)

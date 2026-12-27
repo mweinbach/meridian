@@ -43,7 +43,10 @@ extension RenderJobPlan {
 
     /// Rendered at exact frame times: from a cache, between ticks or as a frame range.
     /// An edit is timed only when it samples between ticks; its caches alone just start each clip.
-    public var timed: Bool { (item.cache != nil && item.edit == nil) || Self.samplesTime(item) || (item.frameRange != nil && item.edit == nil) }
+    public var timed: Bool {
+        (item.cache != nil && item.edit == nil) || Self.samplesTime(item) || (item.frameRange != nil && item.edit == nil)
+            || (item.temporalDenoise ?? 0) > 0
+    }
 
     /// Resolve `frameRange` to 0-based frame indices within `0..<count` for an edit render,
     /// validating that the range is non-empty and lies completely inside the edit's total frames.
@@ -68,7 +71,8 @@ extension RenderJobPlan {
     public var subTick: SubTickMode { item.subTick ?? ((item.shutterSamples ?? 1) > 1 ? .blend : .nearest) }
 
     public var sampler: ShutterSampler {
-        ShutterSampler(fps: fps, degrees: shutter, samples: item.shutterSamples ?? 1, curve: item.shutterCurve ?? .box)
+        ShutterSampler(fps: fps, fpsDenominator: pictureRate.denominator, degrees: shutter,
+                       samples: item.shutterSamples ?? 1, curve: item.shutterCurve ?? .box)
     }
 
     /// The cache file for `sequence`, relative to the job.
@@ -186,6 +190,12 @@ public enum RenderTimed {
         let start: Int
 
         init(_ plan: RenderJobPlan, game: Game) {
+            if (plan.item.temporalDenoise ?? 0) > 0, plan.item.sequence == nil, let live = game.playback {
+                sequence = game.cutscenes[live.name]
+                pinned = live.shot
+                start = live.tick
+                return
+            }
             sequence = plan.item.sequence.flatMap { game.cutscenes[$0] }
             pinned = plan.item.shot
             start = RenderTimed.clipStart(plan, game: game)
@@ -222,23 +232,10 @@ public enum RenderTimed {
                              renderer: FrameRenderer, settings: RenderSettings,
                              tracedPasses: Set<RenderPass> = [], record: ((PassFrame) -> Void)? = nil,
                              each: ((RenderScene, Double, UInt32, Int) -> Void)? = nil) throws -> (image: HDRFrame, renders: Int) {
-        let times = self.times(plan, game: game, ticks: source.ticks, frame: frame)
-        let split = times.count > 1 ? renderer.traced : nil
-        let spp = max(1, (renderer.samples ?? 1) / times.count)
-        var exposure = MovieExposure()
-        for (i, time) in times.enumerated() {
-            let scene = try source.present(at: time).frameScene(indirect: renderer.indirect, aspect: settings.renderAspect)
-            let seed = seed(frame: frame, sample: i, count: times.count, time: time)
-            each?(scene, time, seed, times.count)
-            if !tracedPasses.isEmpty, let trace = renderer.tracedWithPasses {
-                let (image, data) = try trace(scene, settings, seed, spp, tracedPasses)
-                exposure.add(image, weight: 1)
-                record?(data)
-            } else {
-                exposure.add(try split.map { try $0(scene, settings, seed, spp) } ?? renderer.render(scene, settings, seed), weight: 1)
-            }
-        }
-        return (exposure.image, times.count)
+        let pictures = try TimedBeauty(plan, source: source, game: game, renderer: renderer, settings: settings)
+        let extra = try pictures.prepare(frame, tracedPasses: tracedPasses)
+        let made = try pictures.frame(frame, tracedPasses: tracedPasses, record: record, each: each)
+        return (made.image, made.renders + extra)
     }
 
     /// Render an EXR or PNG sequence at exact frame times.
@@ -255,7 +252,7 @@ public enum RenderTimed {
         let look = (transform: plan.transform(for: shot, environment: env), settings: try plan.settings(for: shot))
         let source = try self.source(plan, game: game, ticks: ticks, base: base)
         let sampler = plan.sampler
-        let count = plan.frames(ticks: ticks)
+        let count = plan.frames(ticks: ticks, origin: clipStart(plan, game: game))
         var indices = 0..<count
         if let range = plan.item.frameRange {
             let first = range[0] - plan.firstFrame, last = range[1] - plan.firstFrame
@@ -269,6 +266,7 @@ public enum RenderTimed {
         let traced = plan.tracedPasses(required, renderer: renderer, sampled: sampling.samples != nil)
         let passes = required.subtracting(traced), tracer = passes.isEmpty ? nil : PassTracer()
         let names = game.entities.keys.sorted(), cuts = Cuts(plan, game: game)
+        let pictures = try TimedBeauty(plan, source: source, game: game, renderer: renderer, settings: settings)
         var written = 0, renders = 0, integrated = 0, renderSeconds = 0.0
         for frame in indices {
             let started = clock.now
@@ -276,6 +274,7 @@ public enum RenderTimed {
                 progress(RenderProgress(item: item, name: plan.name, frame: frame, frames: count, written: false, seconds: 0))
                 continue
             }
+            renders += try pictures.prepare(frame, tracedPasses: traced)
             var data: PassFrame?, sampled: PassSamples?, each: ((RenderScene, Double, UInt32, Int) -> Void)?
             if let tracer {
                 // Motion covers one exact frame interval, unless a cut lies inside it.
@@ -300,9 +299,8 @@ public enum RenderTimed {
                 }
             }
             var lighting = PassAOVExposure(width: settings.width, height: settings.height)
-            let (image, samples) = try self.frame(plan, source: source, game: game, frame: frame, renderer: renderer,
-                                                   settings: settings, tracedPasses: traced,
-                                                   record: { lighting.add($0, weight: 1) }, each: each)
+            let (image, samples) = try pictures.frame(frame, tracedPasses: traced,
+                                                     record: { lighting.add($0, weight: 1) }, each: each)
             data = lighting.merge(into: sampled?.frame(names: names) ?? data, names: names)
             data?.describe(plan: plan, traced: traced, poses: samples)
             renders += samples
@@ -311,7 +309,7 @@ public enum RenderTimed {
                                                     passes: data, frameIndex: plan.firstFrame + frame, assetRoot: lutRoot)
             let savedPasses = activeGrade == nil ? data : data?.keeping(plan.passes)
             try store.write(frame) { url in
-                try RenderSequence.write(graded, passes: savedPasses, frame: frame, plan: plan, url: url, look: look)
+                try RenderSequence.write(graded, passes: savedPasses, frame: frame, plan: plan, url: url, look: look, grade: activeGrade)
             }
             written += 1
             let seconds = (clock.now - started).seconds
@@ -320,7 +318,8 @@ public enum RenderTimed {
         }
         let spp = renderer.traced != nil && sampler.samples > 1 ? renderer.samples.map { max(1, $0 / sampler.samples) * sampler.samples } : renderer.samples
         var report = RenderItemReport(name: plan.name, output: plan.output, renderer: renderer.name,
-                                      width: settings.width, height: settings.height, fps: plan.fps, ticks: ticks,
+                                      width: settings.width, height: settings.height, fps: plan.fps,
+                                      fpsDenominator: plan.item.fpsDenominator, ticks: ticks,
                                       frames: indices.count, written: written, skipped: indices.count - written, renderedPoses: renders,
                                       integratedFrames: integrated, samples: spp, bounces: renderer.bounces,
                                       passes: plan.passes, secondsPerFrame: written > 0 ? renderSeconds / Double(written) : nil,
@@ -330,6 +329,7 @@ public enum RenderTimed {
             report.startTick = clipStart(plan, game: game)
         }
         report.timeSamples = sampler.samples
+        report.temporal = pictures.temporal?.report
         if !plan.passes.isEmpty {
             report.passPolicy = sampling.policy
             report.passSamples = sampling.samples

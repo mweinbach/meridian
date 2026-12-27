@@ -225,6 +225,9 @@ final class LiveAgXCompositeGTAOTests: XCTestCase {
 
         // Compare individual ops (no depth/object needed) against CPU Compositor.apply.
         let stacks: [(String, CompositeStack, Int)] = [
+            ("ACEScg", CompositeStack(layers: [
+                CompositeLayer(kind: .cdl(CDLGrade(slope: V3(1.2, 0.92, 0.81), saturation: 0.45)))
+            ], workingSpace: .acescg), 4),
             ("exposure", CompositeStack(exposure: 0.25, layers: [
                 CompositeLayer(kind: .exposure(ExposureGrade(stops: 0.5, temperature: 0.3, tint: -0.2)))
             ]), 2),

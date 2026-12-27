@@ -1,4 +1,7 @@
 import Foundation
+#if os(Windows)
+import CWindowsFiles
+#endif
 
 /// What a cache holds and how it was made. Written once, before any frame.
 public struct SimulationCacheManifest: Codable, Equatable, Sendable {
@@ -16,6 +19,9 @@ public struct SimulationCacheManifest: Codable, Equatable, Sendable {
     public var sections: [String: String]
     /// Absent on presentation-only and pre-event caches.
     var gameplayStart: String?
+    /// Content of referenced geometry and exact starting grids, independent of sequence keys.
+    /// Legacy files can still be presented, but cannot seed an edited sequence.
+    var continuationKey: String? = nil
 }
 
 /// The file. A 24-byte header and the manifest come first; then one chunk
@@ -98,6 +104,9 @@ enum SimulationCacheFile {
 
 /// Time spent baking, kept across resumed sessions.
 public struct SimulationBakeStats: Codable, Equatable, Sendable {
+    /// The next footstep avoids repeating the previous choice. The live mixer
+    /// and event history remain host-owned. Missing on old and torn indexes.
+    var lastFootfall: Footfall?
     public var seconds: Double = 0
     public var sessions: Int = 0
     public init() {}
@@ -124,9 +133,15 @@ final class SimulationCacheReader {
     init(url: URL, limits: SimulationCacheLimits = SimulationCacheLimits()) throws {
         self.url = url
         self.limits = limits
+        #if os(Windows)
+        let fd = meridian_open_cache_reader(Array(url.path.utf16) + [0])
+        guard fd >= 0 else { throw SimulationCacheError.invalid("No simulation cache at \(url.path)") }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        #else
         guard let handle = try? FileHandle(forReadingFrom: url) else {
             throw SimulationCacheError.invalid("No simulation cache at \(url.path)")
         }
+        #endif
         self.handle = handle
         let size = try handle.seekToEnd()
         fileSize = size

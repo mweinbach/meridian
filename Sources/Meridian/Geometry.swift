@@ -33,6 +33,8 @@ public struct Camera: Codable, Sendable, Equatable {
     /// Vertical span in world metres. Nil keeps the perspective projection.
     public var orthographicHeight: Float?
     public var lens: CameraLens?
+    /// Physical gate for a pinhole view. Does not enable aperture blur.
+    public var pinholeSensorHeightMM: Float?
     /// Turn about the view axis in radians, counter-clockwise as seen by the
     /// camera. Nil is level; camera entities and imported views set it.
     public var roll: Float?
@@ -53,6 +55,7 @@ public struct Camera: Codable, Sendable, Equatable {
     public var isValid: Bool {
         position.inWorld && yaw.isFinite && abs(pitch) <= .pi / 2 && (0.01...3.13).contains(fovY)
             && Self.heightRange.contains(orthographicHeight ?? 1)
+            && (1...70).contains(pinholeSensorHeightMM ?? 24)
             && near >= 0.0001 && near < far && far <= 1e9 && lens?.isValid != false && (roll ?? 0).isFinite
     }
 
@@ -263,6 +266,7 @@ public enum ShadingModel: String, Codable, Sendable, CaseIterable {
 
 public struct Material: Sendable {
     public var shader: ShaderProgram?
+    var shaderRelief: ShaderRelief?
     public var color: V3
     public var metallic, roughness: Float
     public var emission: V3
@@ -494,6 +498,7 @@ public struct Material: Sendable {
 }
 
 public struct Draw: Sendable {
+    var geometryGroup: GeometryDrawGroup?
     public let mesh: Mesh
     public let material: Material
     /// Translation relative to the camera, never a global float coordinate.
@@ -514,8 +519,15 @@ public struct Draw: Sendable {
 
     public init(mesh: Mesh, material: Material, offset: V3, scale: V3 = V3(repeating: 1), yaw: Float = 0,
                 lightMask: UInt32 = .max) {
-        self.mesh = mesh
-        self.material = material
+        if let relief = material.shaderRelief {
+            self.mesh = relief.displaced(mesh)
+            var resolved = material
+            resolved.shaderRelief = nil // Replacing or exporting this draw must not displace twice.
+            self.material = resolved
+        } else {
+            self.mesh = mesh
+            self.material = material
+        }
         self.offset = offset
         self.scale = scale
         self.yaw = yaw
@@ -530,6 +542,7 @@ public struct Draw: Sendable {
         draw.irradiance = irradiance
         draw.object = object
         draw.display = display
+        draw.geometryGroup = geometryGroup
         return draw
     }
 
@@ -547,6 +560,7 @@ public struct Draw: Sendable {
 }
 
 public struct RenderScene: Sendable {
+    public internal(set) var worldFrame: WorldFrame?
     public let camera: Camera
     public let draws: [Draw]
     public var sunDirection, sunColor: V3

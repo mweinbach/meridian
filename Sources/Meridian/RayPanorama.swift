@@ -19,7 +19,8 @@ extension RayRenderer {
         }
         let height = width / 2
         let world = cache.world(scene.allDraws)
-        let pass = RayPass(scene, world: world, width: width, height: height, samples: samples, bounces: bounces, seed: seed)
+        let pass = RayPass(scene, world: world, width: width, height: height, samples: samples, bounces: bounces,
+                           seed: seed, transport: transport)
         let side = 16, columns = (width + side - 1) / side
         let tiles = columns * ((height + side - 1) / side)
         let pixels = [V3](unsafeUninitializedCapacity: width * height) { buffer, count in

@@ -57,6 +57,15 @@ extension TerrainField {
         }
         if lod < 3 { talus(around: origin, lod: lod, to: &granite) }
         if lod < 2 { understory(around: origin, lod: lod, to: &leaves) }
+        for plant in plants(around: origin, lod: lod) {
+            let base = V3(plant.point - origin)
+            if plant.species == .fir || plant.species == .spruce {
+                leaves.conifer(base: base, height: plant.size, angle: plant.angle, fir: plant.species == .fir,
+                               lod: lod, seed: plant.seed, bark: &bark, crowns: &crowns)
+            } else {
+                leaves.tuft(plant.species, base: base, size: plant.size, angle: plant.angle, blades: lod == 0 ? 3 : 2)
+            }
+        }
         var parts = [TerrainPart]()
         parts.reserveCapacity(4)
         granite.append(to: &parts, center: origin, material: ScenerySurfaces.granite)
@@ -66,12 +75,13 @@ extension TerrainField {
         return parts
     }
 
-    func cleared(_ x: Double, _ z: Double) -> Bool {
+    func cleared(_ x: Double, _ z: Double, natural: Bool = true) -> Bool {
+        if natural && paintedBiome(x, z) != nil { return true }
         let removal = sculpt.thinning(x, z)
         return removal > 0 && (removal == 1 || random(x, z, channel: 30) < removal)
     }
 
-    private func clearing(_ x: Double, _ z: Double) -> Bool {
+    func clearing(_ x: Double, _ z: Double) -> Bool {
         // The island has its own smaller, wind-shaped trees and fractured shore.
         if abs(x - 45) < 48 && abs(z + 170) < 42 { return true }
         // Keep the headland, pier and glade down from the trailhead open.
@@ -135,6 +145,8 @@ extension TerrainField {
                 let ay = j == 0 ? y : height(ax, az)
                 let scale = j == 0 ? radius : radius * (0.11 + 0.54 * rng.unit())
                 if j > 0 && clearing(ax, az) { continue }
+                let mask = sculpt.thinning(ax, az, vegetation: false, margin: Double(scale) * 1.3)
+                if mask > 0 && mask > random(ax, az, channel: 106) { continue }
                 let base = V3(D3(ax, ay, az) - origin)
                 batch.boulder(base, scale, angle + 0.44 * rng.signed(), seed: seed &+ UInt32(j), lod: lod)
             }

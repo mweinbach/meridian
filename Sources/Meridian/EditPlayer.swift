@@ -45,7 +45,10 @@ public final class EditPlayer {
     private let base: Game
     let media: EditMedia
     private var sources: [Int: Source] = [:]
-    private var checkpoints: [(tick: Int, sources: [Int: Source])] = []
+    private let mixer: EditBusMixer?
+    private var renderedSound: [Float]?
+    private var previewSound = false
+    private var checkpoints: [(tick: Int, sources: [Int: Source], audio: EditAudioHistory?)] = []
     /// Offline renderers never retain extra game forks. Studio opts in on open.
     public var keepsSeekCheckpoints = false {
         didSet { if !keepsSeekCheckpoints { checkpoints.removeAll() } }
@@ -61,8 +64,15 @@ public final class EditPlayer {
     private let passTracer = PassTracer()
 
     public init(_ base: Game, edit: Edit, warmup: Int = 30) throws {
-        self.edit = edit
-        timeline = try edit.timeline(base.cutscenes, videos: base.videos)
+        let cut = try edit.resolved(base.cutscenes, videos: base.videos, edits: base.edits)
+        self.edit = cut.edit
+        timeline = cut.timeline
+        if cut.edit.audioMix != nil {
+            for track in cut.edit.audioTracks ?? [] where base.sound(track.audio) == nil {
+                throw TrackError("Missing mixer input \(track.audio)")
+            }
+        }
+        mixer = cut.edit.audioMix.map(EditBusMixer.init)
         media = EditMedia(base)
         self.base = base
         self.warmup = warmup
@@ -230,8 +240,8 @@ public final class EditPlayer {
                         view: (Camera) -> Camera = { $0 }) throws -> HDRFrame {
         let master = applyMasterGrade ? Compositor.activeEditGrade(item: grade, edit: edit.grade) : nil
         let source = EditPassSource(settings, master: master, tracer: passTracer)
-        let sample = try self.sample(renderer, settings: settings, display: display, fresh: fresh, grade: grade,
-                                frameIndex: frameIndex ?? tick, assetRoot: assetRoot, passes: source, view: view)
+        let sample = try self.sample(renderer, settings: settings, display: display, forRender: false, fresh: fresh,
+                                     grade: grade, frameIndex: frameIndex ?? tick, assetRoot: assetRoot, passes: source, view: view)
         var data = EditPassExposure(master: master)
         data.add(sample.layers, weight: 1)
         _ = data.finish()
@@ -239,7 +249,7 @@ public final class EditPlayer {
     }
 
     /// Keep each layer's data with the picture until all shutters using this tick have sampled it.
-    func sample(_ renderer: FrameRenderer, settings: RenderSettings, display: Bool, fresh: Bool = true,
+    func sample(_ renderer: FrameRenderer, settings: RenderSettings, display: Bool, forRender: Bool, fresh: Bool = true,
                 grade: CompositeStack?, frameIndex frameIdx: Int, assetRoot: URL?, passes: EditPassSource,
                 view: (Camera) -> Camera = { $0 }) throws -> EditPicture {
         let activeLayers = layers.filter { $0.weight > 0 }
@@ -277,7 +287,8 @@ public final class EditPlayer {
                 continue
             }
             if fresh { game.forgetLighting() }
-            let renderScene = game.scene(indirect: renderer.indirect, from: view(game.viewCamera), aspect: settings.renderAspect)
+            let renderScene = game.scene(indirect: renderer.indirect, from: view(game.viewCamera),
+                                         aspect: settings.renderAspect, forRender: forRender)
             var (image, data) = try passes.render(renderScene, game: game, renderer: renderer,
                                                   seed: FrameRenderer.seed(tick: layer.tick), clip: layer.clip,
                                                   grade: entry.clipGrade)
@@ -342,9 +353,36 @@ public final class EditPlayer {
         return scenes
     }
 
-    /// 800 stereo frames at 48 kHz for the current tick. Call once per tick.
+    /// Peaks of the most recently rendered block, reset on a seek.
+    public var masterMeter: EditAudioMeter? { mixer?.masterMeter }
+    public func busMeter(_ name: String) -> EditAudioMeter? { mixer?.meter(name) }
+
+    /// Post-insert, post-fader and post-mute/solo, before the master.
+    /// Read after sound() or soundtrackTail() and before advancing the player.
+    public func stem(_ name: String) -> [Float]? {
+        guard renderedSound != nil else { return nil }
+        return mixer?.stem(name)
+    }
+
+    /// 800 stereo frames at 48 kHz. Repeated reads of a tick reuse its mix
+    /// so reading a stem or repainting a meter cannot advance DSP twice.
     public func sound() throws -> [Float] {
-        try sound(scrubbing: false)
+        if previewSound != media.preview && !media.videos.isEmpty {
+            // A proxy mix and its filter history cannot be reused for final output.
+            previewSound = media.preview
+            renderedSound = nil
+            checkpoints.removeAll()
+            mixer?.restore(nil, at: 0)
+        }
+        if finished { return [Float](repeating: 0, count: EditAudioMixer.framesPerTick * 2) }
+        if let renderedSound { return renderedSound }
+        if let mixer, mixer.needsHistory, mixer.nextTick != tick {
+            // A picture-only step or skip did not consume the preceding audio.
+            try position(to: tick)
+        }
+        let block = try sound(scrubbing: false)
+        renderedSound = block
+        return block
     }
 
     private func sound(scrubbing: Bool) throws -> [Float] {
@@ -373,8 +411,28 @@ public final class EditPlayer {
                 mix[frame * 2 + 1] += samples[frame * 2 + 1] * gain
             }
         }
-        if !scrubbing { EditAudioMixer.mix(edit.audioTracks, at: tick, editDuration: duration, into: &mix, sound: base.sound) }
+        if !scrubbing { mixTracks(into: &mix) }
         return mix
+    }
+
+    private func mixTracks(into buffer: inout [Float]) {
+        if let mixer {
+            mixer.render(edit.audioTracks, at: tick, duration: duration, rate: edit.pictureRate, into: &buffer, sound: base.sound)
+        } else {
+            EditAudioMixer.mix(edit.audioTracks, at: tick, editDuration: duration, rate: edit.pictureRate,
+                               into: &buffer, sound: base.sound)
+        }
+    }
+
+    /// A projected edit out can precede the exact picture out by up to 400
+    /// samples. Continue the authored bed for that slice without simulating
+    /// another pose or starting any new game voices.
+    package func soundtrackTail() -> [Float] {
+        if let renderedSound { return renderedSound }
+        var buffer = Array(repeating: Float.zero, count: 1600)
+        mixTracks(into: &buffer)
+        renderedSound = buffer
+        return buffer
     }
 
     private func renderRampedAudio(source: Source, span: EditTimeline.Span, ramp: EditSpeedRamp,
@@ -462,35 +520,51 @@ public final class EditPlayer {
         let target = max(0, min(requested, duration))
         lastSeekSteps = 0
         guard target != tick else { return }
+        try position(to: target)
+    }
+
+    /// With EQ, delay or compression a preceding clip can still affect the target
+    /// even across a hard cut. Replay all audio (including footage) from the
+    /// closest valid simulation + filter snapshot. Dry edits keep fast seeks.
+    private func position(to target: Int) throws {
+        let history = mixer?.needsHistory == true
         let active = Set(timeline.layers(at: target).map(\.clip) + timeline.audio(at: target).map(\.clip))
-        let cold = active.map { timeline.allSpans[$0] }.filter { $0.clip.video == nil }
+        let cold = history ? 0 : active.map { timeline.allSpans[$0] }.filter { $0.clip.video == nil }
             .map(\.record.lowerBound).min() ?? target
         let best = checkpoints.filter { $0.tick >= cold && $0.tick <= target }.max { $0.tick < $1.tick }
-        if tick > target || tick < max(cold, best?.tick ?? 0) {
+        let cursor = tick + (renderedSound == nil ? 0 : 1)
+        if tick > target || tick < max(cold, best?.tick ?? 0) || (history && mixer?.nextTick != cursor) {
             ahead.removeAll()
             sources = try best?.sources.mapValues { try $0.snapshot() } ?? [:]
             tick = best?.tick ?? cold
+            mixer?.restore(best?.audio, at: tick)
+            renderedSound = nil
         }
         media.release(except: active)
         while tick < target {
-            _ = try sound(scrubbing: true)
+            if renderedSound == nil { _ = try sound(scrubbing: !history) }
             try step()
             lastSeekSteps += 1
         }
+        if history { mixer?.clearMeters() }
+        else { mixer?.restore(nil, at: target) }
     }
 
     /// Limit retained simulations even when many lanes overlap. Capture after
     /// stepping, before sound for the new tick has updated any emitter.
     private func checkpoint() throws {
-        guard keepsSeekCheckpoints, !sources.isEmpty, sources.count <= 4,
+        let history = mixer?.needsHistory == true
+        guard keepsSeekCheckpoints, !sources.isEmpty || history, sources.count <= 4,
+              !history || mixer?.nextTick == tick,
               tick.isMultiple(of: 120) || sources.keys.contains(where: { timeline.allSpans[$0].record.lowerBound + 1 == tick }),
               !checkpoints.contains(where: { $0.tick == tick }) else { return }
         if checkpoints.count == 6 { checkpoints.removeFirst() }
-        checkpoints.append((tick, try sources.mapValues { try $0.snapshot() }))
+        checkpoints.append((tick, try sources.mapValues { try $0.snapshot() }, history ? mixer?.history : nil))
     }
 
     /// Advance without running any clip, for held stills.
     public func skip() {
+        renderedSound = nil
         tick += 1
         sources.removeAll()
         media.release(except: [])
@@ -501,6 +575,7 @@ public final class EditPlayer {
     /// own sources to their next source tick (handling retimed speed); finished
     /// clips are released.
     public func step() throws {
+        renderedSound = nil
         let live = Set(timeline.layers(at: tick).map(\.clip) + timeline.audio(at: tick).map(\.clip))
         tick += 1
         var nextTicks = [Int: Int]()

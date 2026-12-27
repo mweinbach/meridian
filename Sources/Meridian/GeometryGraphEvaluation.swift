@@ -4,13 +4,19 @@ extension GeometryGraph {
     /// Resolve a snapshot of this graph to ordinary editable polygons. No random
     /// stream or evaluation cache survives a call, a scene save or an undo.
     public func evaluate() throws -> PolyMesh {
+        try evaluateOutput().realized()
+    }
+
+    /// Scene builds retain prototypes and transforms. Polygon callers opt into
+    /// the bounded snapshot above, or author a realize node at a topology boundary.
+    public func evaluateOutput() throws -> GeometryOutput {
         try validate()
         var budget = GeometryBudget()
         return try evaluate(library: groups ?? [:], input: nil, parameter: 1, budget: &budget)
     }
 
-    fileprivate func evaluate(library: [String: GeometryGraph], input: PolyMesh?, parameter: Float,
-                              budget: inout GeometryBudget) throws -> PolyMesh {
+    fileprivate func evaluate(library: [String: GeometryGraph], input: GeometryOutput?, parameter: Float,
+                              budget: inout GeometryBudget) throws -> GeometryOutput {
         var cache = [String: GeometryValue]()
         func read(_ name: String) throws -> GeometryValue {
             if let hit = cache[name] { return hit }
@@ -22,12 +28,16 @@ extension GeometryGraph {
                 for port in node.kind.ports {
                     if let source = node.inputs[port.name] {
                         switch try read(source) {
-                        case .mesh(let mesh): inputs.meshes[port.name] = mesh
+                        case .mesh(let mesh): inputs.outputs[port.name] = mesh
                         case .number(let number):
                             try port.check(number)
                             inputs.numbers[port.name] = number
                         case .selection(let selection): inputs.selection = selection
                         case .points(let points): inputs.points = points
+                        case .field(let field): inputs.fields[port.name] = field
+                        case .color(let tint): inputs.tint = tint
+                        case .mask(let mask): inputs.mask = mask
+                        case .motion(let wave, let cycles): inputs.motion = (wave, cycles)
                         }
                     } else if let value = node.values[port.name] ?? port.defaultValue {
                         inputs.numbers[port.name] = value
@@ -37,21 +47,30 @@ extension GeometryGraph {
                 switch node.kind {
                 case .group:
                     let definition = library[node.group!]!
-                    result = .mesh(try definition.evaluate(library: library, input: inputs.meshes["mesh"],
+                    result = .mesh(try definition.evaluate(library: library, input: inputs.outputs["mesh"],
                                                            parameter: inputs.number("value"), budget: &budget))
                 case .input: result = .mesh(input!)
                 case .parameter: result = .number(parameter)
-                default: result = try inputs.run(node, budget: budget)
+                default: result = try inputs.run(node, budget: &budget)
                 }
                 switch result {
-                case .mesh(let mesh):
+                case .mesh(.mesh(let mesh)):
                     try budget.check(mesh.triangleCount)
                     budget.triangles -= mesh.triangleCount
+                case .mesh(.instances(let batches)):
+                    let placements = batches.reduce(0) { $0 + $1.placements.count }
+                    guard placements <= Self.maximumPoints, placements <= budget.instances else {
+                        throw ModelingError("Geometry exceeds instance budget (\(Self.maximumPoints) per node)")
+                    }
+                    guard batches.reduce(0, { $0 + $1.triangles }) <= Self.maximumDrawnTriangles else {
+                        throw ModelingError("Geometry exceeds instanced triangle budget (\(Self.maximumDrawnTriangles))")
+                    }
+                    budget.instances -= placements
                 case .number(let value): guard value.isFinite else { throw ModelingError("Non-finite number") }
                 case .points(let points):
                     guard points.count <= budget.points else { throw ModelingError("Geometry exceeds total point budget") }
                     budget.points -= points.count
-                case .selection: break
+                case .selection, .field, .color, .mask, .motion: break
                 }
                 cache[name] = result
                 return result
@@ -59,18 +78,21 @@ extension GeometryGraph {
                 throw ModelingError("Geometry node '\(name)' (\(node.kind.rawValue)): \(error)")
             }
         }
-        guard case .mesh(let mesh) = try read(output), mesh.faceCount > 0 else { throw ModelingError("Geometry output is empty") }
+        guard case .mesh(let mesh) = try read(output) else { throw ModelingError("Geometry needs a mesh output") }
+        if case .mesh(let polygons) = mesh, polygons.faceCount == 0 { throw ModelingError("Geometry output is empty") }
         return mesh
     }
 }
 
 private enum GeometryValue {
-    case mesh(PolyMesh), number(Float), points([V3]), selection(PolySelector)
+    case mesh(GeometryOutput), number(Float), points([V3]), selection(PolySelector)
+    case field(GeometryField), color(GeometryTint), mask(GeometryMask), motion(GeometryWave, Float)
 }
 
 private struct GeometryBudget {
     var triangles = 4 * GeometryGraph.maximumTriangles
     var points = 4 * GeometryGraph.maximumPoints
+    var instances = 4 * GeometryGraph.maximumPoints
     var steps = 512
 
     func check(_ count: Int) throws {
@@ -81,24 +103,43 @@ private struct GeometryBudget {
 }
 
 private struct GeometryInputs {
-    var meshes = [String: PolyMesh]()
+    var outputs = [String: GeometryOutput]()
+    var fields = [String: GeometryField]()
+    var tint: GeometryTint?
+    var mask: GeometryMask?
+    var motion: (wave: GeometryWave, cycles: Float)?
     var numbers = [String: Float]()
     var selection: PolySelector?
     var points = [V3]()
+
+    // Old documents wired instance directly to polygon tools. Preserve that
+    // bounded conversion only for the original, unadorned instance node.
+    func polygons(_ name: String, budget: inout GeometryBudget) throws -> PolyMesh {
+        let product = outputs[name]!
+        if case .instances(let batches) = product {
+            guard !batches.contains(where: \.requiresRealize) else {
+                throw ModelingError("Connect a realize node before a topology operation on point attributes")
+            }
+            let total = batches.reduce(0) { $0 + $1.triangles }
+            try budget.check(total)
+            budget.triangles -= total
+        }
+        return try product.realized()
+    }
 
     // Every number port is populated from its wire, literal or schema default.
     func number(_ name: String) -> Float { numbers[name]! }
     func count(_ name: String) -> Int { Int(number(name)) }
     func vector(_ prefix: String) -> V3 { V3(number(prefix + "x"), number(prefix + "y"), number(prefix + "z")) }
 
-    func run(_ node: GeometryNode, budget: GeometryBudget) throws -> GeometryValue {
+    func run(_ node: GeometryNode, budget: inout GeometryBudget) throws -> GeometryValue {
         switch node.kind {
         case .box, .plane, .cylinder, .cone, .sphere, .torus:
             let recipe = ShapeRecipe(kind: node.kind.rawValue, radius: number("radius"), height: numbers["height"] ?? 1,
                                      thickness: numbers["thickness"] ?? 0.1, segments: Int(numbers["segments"] ?? 12))
             let primitive = try recipe.build()
             try budget.check(primitive.indices.count / 3)
-            return .mesh(try PolyMesh(primitive))
+            return .mesh(.mesh(try PolyMesh(primitive)))
         case .number: return .number(number("value"))
         case .add: return .number(number("a") + number("b"))
         case .multiply: return .number(number("a") * number("b"))
@@ -118,30 +159,73 @@ private struct GeometryInputs {
                 return V3(x * spacing, 0, z * spacing)
             })
         case .join:
-            let a = meshes["a"]!, b = meshes["b"]!
+            guard case .mesh(let a) = outputs["a"]!, case .mesh(let b) = outputs["b"]! else {
+                return .mesh(.instances(outputs["a"]!.batches + outputs["b"]!.batches))
+            }
             try budget.check(a.triangleCount + b.triangleCount)
             var builder = PolyBuilder(positions: [])
             builder.appendGeometry(a) { $0 }
             builder.appendGeometry(b) { $0 }
-            return .mesh(try builder.build())
+            return .mesh(.mesh(try builder.build()))
+        case .realize:
+            let product = outputs["mesh"]!
+            if case .instances(let batches) = product { try budget.check(batches.reduce(0) { $0 + $1.triangles }) }
+            return .mesh(.mesh(try product.realized(atTick: count("tick"))))
         case .instance:
-            let mesh = meshes["mesh"]!
-            try budget.check(mesh.triangleCount * points.count)
-            var builder = PolyBuilder(positions: []), random = SceneryRandom(UInt32(count("seed")))
-            for point in points {
-                let scale = number("scale") * (1 + random.signed() * number("variation"))
-                let yaw = random.signed() * number("yaw")
-                builder.appendGeometry(mesh) { point + rotate($0 * scale, by: V3(0, yaw, 0)) }
-            }
-            return .mesh(try builder.build())
+            let mesh = try polygons("mesh", budget: &budget)
+            guard mesh.faceCount > 0 else { throw ModelingError("Instance source is empty") }
+            let copies = try placements()
+            let attributes = !fields.isEmpty || mask != nil || tint != nil || motion != nil
+            return .mesh(.instances([GeometryBatch(source: mesh, placements: copies, requiresRealize: attributes)]))
         case .scatter:
-            let mesh = meshes["mesh"]!
+            let mesh = try polygons("mesh", budget: &budget)
             let faces = try selection.map { mesh.converting(try mesh.select($0), to: .face).mask }
             return .points(try mesh.geometrySamples(faces: faces, count: count("count"), seed: UInt32(count("seed"))))
         case .transform, .extrude, .inset, .delete, .setPart, .subdivide, .solidify:
-            return .mesh(try edit(node.kind, meshes["mesh"]!, budget: budget))
+            let mesh = try polygons("mesh", budget: &budget)
+            return .mesh(.mesh(try edit(node.kind, mesh, budget: budget)))
+        case .curvePoints:
+            let a = vector("a"), d = vector("d")
+            let spline = Spline(points: [SplinePoint(a, out: vector("b") - a), SplinePoint(d, in: vector("c") - d)])
+            if let problem = spline.problem { throw ModelingError("Curve \(problem)") }
+            guard spline.arcLength > 0 else { throw ModelingError("Curve needs positive length") }
+            return .points(try spline.resampled(count: count("count")))
+        case .ramp: return .field(.ramp(number("start"), number("end")))
+        case .randomField: return .field(.random(number("low"), number("high"), UInt32(count("seed"))))
+        case .tint:
+            let a = V3(number("r"), number("g"), number("b"))
+            let b = V3(number("endR"), number("endG"), number("endB"))
+            return .color(GeometryTint(a: a, b: b, factor: fields["factor"]))
+        case .interval:
+            guard number("low") <= number("high") else { throw ModelingError("Interval needs low ≤ high") }
+            return .mask(GeometryMask(interval: number("low")...number("high"), factor: fields["factor"]))
+        case .wave:
+            return .motion(GeometryWave(amplitude: number("amplitude"), hz: number("hz"), phase: number("phase")), number("cycles"))
         case .group, .input, .parameter: throw ModelingError("Group call needs an evaluation scope")
         }
+    }
+
+    private func placements() throws -> [GeometryPlacement] {
+        var random = SceneryRandom(UInt32(count("seed")))
+        var result = [GeometryPlacement]()
+        result.reserveCapacity(points.count)
+        for (index, point) in points.enumerated() {
+            let t = Float(index) / Float(max(1, points.count - 1))
+            let base = number("scale") * (1 + random.signed() * number("variation"))
+            let yaw = random.signed() * number("yaw")
+            if let mask, !mask.interval.contains(mask.factor?.sample(index, t) ?? t) { continue }
+            let scale = base * (fields["size"]?.sample(index, t) ?? 1)
+            let rotation = yaw + (fields["rotation"]?.sample(index, t) ?? 0)
+            guard scale > 0, scale <= 2e6 else { throw ModelingError("Point \(index) needs positive scale ≤ 2000000") }
+            let wave = motion.map {
+                GeometryWave(amplitude: $0.wave.amplitude, hz: $0.wave.hz,
+                             phase: $0.wave.phase + (2 * Float.pi) * $0.cycles * t)
+            }
+            let color = tint?.sample(index, t) ?? V3(repeating: 1)
+            result.append(GeometryPlacement(position: point, scale: scale, rotation: rotation, color: color, wave: wave))
+        }
+        guard !result.isEmpty else { throw ModelingError("No points selected for instancing") }
+        return result
     }
 
     private func edit(_ kind: GeometryKind, _ mesh: PolyMesh, budget: GeometryBudget) throws -> PolyMesh {

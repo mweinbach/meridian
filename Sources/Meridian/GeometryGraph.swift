@@ -23,6 +23,7 @@ public struct GeometryGraph: Codable, Equatable, Sendable {
 
     public static let maximumNodes = 128
     public static let maximumTriangles = 65_536
+    public static let maximumDrawnTriangles = 4_194_304
     public static let maximumPoints = 4096
 }
 
@@ -59,7 +60,7 @@ public struct GeometryNode: Codable, Equatable, Sendable {
 }
 
 public enum GeometrySocket: String, Sendable {
-    case mesh, points, selection, number
+    case mesh, points, selection, number, field, color, mask, motion
 }
 
 /// Shared by the evaluator, Studio's connection menus and agent help.
@@ -100,13 +101,18 @@ public enum GeometryKind: String, CaseIterable, Codable, Sendable {
     case box, plane, sphere, cylinder, cone, torus
     case number, add, multiply, selection, normal, partSelection
     case transform, extrude, inset, delete, setPart, subdivide, solidify, join
-    case grid, scatter, instance
+    case grid, scatter, curvePoints, instance, realize
+    case ramp, randomField, tint, interval, wave
     case group, input, parameter
 
     public var output: GeometrySocket {
         switch self {
         case .number, .add, .multiply, .parameter: .number
-        case .grid, .scatter: .points
+        case .grid, .scatter, .curvePoints: .points
+        case .ramp, .randomField: .field
+        case .tint: .color
+        case .interval: .mask
+        case .wave: .motion
         case .selection, .normal, .partSelection: .selection
         default: .mesh
         }
@@ -144,9 +150,30 @@ public enum GeometryKind: String, CaseIterable, Codable, Sendable {
             return [GeometryPort("columns", 3, 1...4096, integer: true), GeometryPort("rows", 2, 1...4096, integer: true),
                     GeometryPort("spacing", 1.5, 0.0001...1e6)]
         case .scatter: return [mesh, selection, GeometryPort("count", 16, 1...4096, integer: true), seed]
+        case .curvePoints:
+            return [GeometryPort("count", 12, 2...4096, integer: true),
+                    GeometryPort("ax", -3), GeometryPort("ay", 0), GeometryPort("az", 0),
+                    GeometryPort("bx", -1), GeometryPort("by", 0), GeometryPort("bz", 2),
+                    GeometryPort("cx", 1), GeometryPort("cy", 0), GeometryPort("cz", 2),
+                    GeometryPort("dx", 3), GeometryPort("dy", 0), GeometryPort("dz", 0)]
+        case .ramp: return [GeometryPort("start", 0), GeometryPort("end", 1)]
+        case .randomField: return [GeometryPort("low", 0), GeometryPort("high", 1), seed]
+        case .tint:
+            return [GeometryPort("factor", .field, optional: true),
+                    GeometryPort("r", 1, 0...1), GeometryPort("g", 1, 0...1), GeometryPort("b", 1, 0...1),
+                    GeometryPort("endR", 1, 0...1), GeometryPort("endG", 1, 0...1), GeometryPort("endB", 1, 0...1)]
+        case .interval:
+            return [GeometryPort("factor", .field, optional: true), GeometryPort("low", 0), GeometryPort("high", 1)]
+        case .wave:
+            return [GeometryPort("amplitude", 0.25, -1000...1000), GeometryPort("hz", 1, 0...30),
+                    GeometryPort("cycles", 1, -4096...4096), GeometryPort("phase", 0, turn)]
         case .instance:
             return [mesh, GeometryPort("points", .points), GeometryPort("scale", 1, 0.0001...1e6),
-                    GeometryPort("variation", 0, 0...0.99), GeometryPort("yaw", 0, 0...Float.pi), seed]
+                    GeometryPort("variation", 0, 0...0.99), GeometryPort("yaw", 0, 0...Float.pi), seed,
+                    GeometryPort("size", .field, optional: true), GeometryPort("rotation", .field, optional: true),
+                    GeometryPort("color", .color, optional: true), GeometryPort("mask", .mask, optional: true),
+                    GeometryPort("motion", .motion, optional: true)]
+        case .realize: return [mesh, GeometryPort("tick", 0, 0...16_777_215, integer: true)]
         case .group: return [GeometryPort("mesh", .mesh, optional: true), GeometryPort("value", 1)]
         case .input, .parameter, .selection: return []
         }

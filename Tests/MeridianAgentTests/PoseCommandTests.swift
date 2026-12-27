@@ -28,6 +28,33 @@ final class PoseCommandTests: XCTestCase {
         try send(#"{"op":"cutscene","name":"shot","timeline":{"duration":60,"cameras":[{"tick":0,"position":[0,1.5,4]}]}}"#)
     }
 
+    func testCharacterControlsValidateMatchAndRoundTripThroughPoseStack() throws {
+        try scene()
+        let actor = #""entity":"hero","sequence":"shot""#
+        let arm = #"["mixamorig:RightArm","mixamorig:RightForeArm","mixamorig:RightHand"]"#
+        try send(#"{"op":"controlRig",\#(actor),"action":"setup","groups":[{"part":"rightArm","joints":["noJoint"]}]}"#, ok: false)
+        try send(#"{"op":"controlRig",\#(actor),"action":"setup","groups":[{"part":"rightArm","joints":\#(arm),"visble":true}]}"#, ok: false)
+        try send(#"{"op":"controlRig",\#(actor),"action":"setup","groups":[{"part":"rightArm","joints":\#(arm)}]}"#)
+        let ik = try send(#"{"op":"controlKey",\#(actor),"part":"rightArm","mode":"ik","tick":12}"#)
+        XCTAssertNotNil(try ik.at("/result/goal/pole"))
+        try send(#"{"op":"controlKey",\#(actor),"part":"rightArm","mode":"ik","tick":18,"pole":[1,0,1],"target":[0.4,1.2,0.15]}"#)
+        let state = try send(#"{"op":"controlRig",\#(actor),"tick":18}"#)
+        XCTAssertEqual(try state.at("/result/groups/0/mode"), .string("ik"))
+        let stack = try send(#"{"op":"poseStack",\#(actor)}"#)
+        let payload = try XCTUnwrap(stack.at("/result"))
+        let encoded = String(decoding: try JSONEncoder().encode(payload), as: UTF8.self)
+        try send(#"{"op":"poseStack",\#(actor),"stack":\#(encoded)}"#)
+        try send(#"{"op":"controlKey",\#(actor),"part":"rightArm","mode":"fk","tick":19}"#)
+        try send(#"{"op":"controlKey",\#(actor),"part":"rightArm","mode":"fk","tick":20,"joint":"mixamorig:RightForeArm","rotation":[0,0.5,0]}"#)
+        try send(#"{"op":"controlKey",\#(actor),"part":"rightArm","mode":"ik","tick":61}"#, ok: false)
+        try send(#"{"op":"removeControlKey",\#(actor),"part":"rightArm","tick":20}"#)
+        try send(#"{"op":"removeControlKey",\#(actor),"part":"rightArm","tick":19}"#)
+        XCTAssertEqual(try send(#"{"op":"poseStack",\#(actor)}"#).at("/result"), payload)
+        try send(#"{"op":"controlRig",\#(actor),"action":"remove"}"#)
+        let cleared = try send(#"{"op":"poseStack",\#(actor)}"#)
+        XCTAssertNil(try? cleared.at("/result/controlRig"))
+    }
+
     private let bend = #"{"model":"courier","duration":60,"joints":[{"joint":"mixamorig:RightForeArm","rotation":[{"keys":[{"tick":0,"value":0,"interpolation":"linear"},{"tick":60,"value":0,"interpolation":"linear"}]},{"keys":[{"tick":0,"value":0,"interpolation":"linear"},{"tick":60,"value":1.2,"interpolation":"linear"}]},{"keys":[{"tick":0,"value":0,"interpolation":"linear"},{"tick":60,"value":0,"interpolation":"linear"}]}]}]}"#
 
     func testClipKeysQueriesAndTools() throws {
@@ -102,6 +129,36 @@ final class PoseCommandTests: XCTestCase {
         try send(#"{"op":"poseStack","entity":"Arm","sequence":"Flex","stack":{"layers":[{"clip":"Curl","start":20}]}}"#)
         try send(first, ok: false)
         try send(last, ok: false)
+    }
+
+    func testTakeAndStripCommandsAreScopedToOneShot() throws {
+        try scene()
+        try send(#"{"op":"poseStack","entity":"hero","sequence":"shot","stack":{"layers":[{"clip":"Wave","inTick":2,"outTick":22}]}}"#)
+        try send(#"{"op":"bakePose","entity":"hero","sequence":"shot","name":"Grip","from":3,"to":15,"joints":["mixamorig:RightHand"]}"#)
+        try send(#"{"op":"bakePose","entity":"hero","sequence":"shot","name":"Lift","from":9,"to":20,"joints":["mixamorig:LeftHand"]}"#)
+        try send(#"{"op":"bakePose","entity":"hero","sequence":"shot","name":"Overlap","from":15,"to":20,"joints":["mixamorig:RightHand"]}"#, ok: false)
+        try send(#"{"op":"jointKey","entity":"hero","sequence":"shot","take":"Grip","joint":"mixamorig:LeftHand","tick":10,"rotation":[0.4,0,0]}"#, ok: false)
+        try send(#"{"op":"jointKey","entity":"hero","sequence":"shot","take":"Grip","joint":"mixamorig:RightHand","tick":10.5,"rotation":[0.4,0,0]}"#)
+        let grip = try send(#"{"op":"poseTake","entity":"hero","sequence":"shot","name":"Grip"}"#)
+        XCTAssertEqual(try grip.at("/result/joints/0/joint"), .string("mixamorig:RightHand"))
+        try send(#"{"op":"poseTake","entity":"hero","sequence":"shot","name":"Lift","muted":true}"#)
+        try send(#"{"op":"bakePose","entity":"hero","sequence":"shot","name":"Grip","replace":true}"#)
+        try send(#"{"op":"removePoseBake","entity":"hero","sequence":"shot"}"#, ok: false)
+        try send(#"{"op":"removePoseBake","entity":"hero","sequence":"shot","name":"Grip"}"#)
+        let split = try send(#"{"op":"editPoseStrip","entity":"hero","sequence":"shot","index":0,"action":"split","tick":12}"#)
+        XCTAssertEqual(try split.at("/result/1/start")?.number, 2)
+        try send(#"{"op":"editPoseStrip","entity":"hero","sequence":"shot","index":0,"action":"blend","lane":1,"ticks":6}"#)
+        try send(#"{"op":"editPoseStrip","entity":"hero","sequence":"shot","index":1,"action":"reuse","lane":0,"tick":32}"#)
+        try send(#"{"op":"editPoseStrip","entity":"hero","sequence":"shot","index":0,"action":"trim","tick":33,"through":41}"#)
+        let query = #"{"op":"poseStack","entity":"hero","sequence":"shot"}"#
+        let saved = try send(query)
+        XCTAssertEqual(try saved.at("/result/layers/0/inTick")?.number, 33)
+        XCTAssertEqual(try saved.at("/result/layers/2/blendIn")?.number, 6)
+        XCTAssertEqual(try saved.at("/result/bakes/0/name"), .string("Lift"))
+        XCTAssertEqual(try saved.at("/result/bakes/0/muted"), .bool(true))
+        try send(#"{"op":"editPoseStrip","entity":"hero","sequence":"shot","index":2,"action":"reuse","tick":59}"#, ok: false)
+        XCTAssertEqual(try send(query).at("/result"), try saved.at("/result"))
+        try send(#"{"op":"poseStack","entity":"hero","stack":{"bakes":[{"name":"X","from":1,"to":3,"joints":[],"mutedd":true}]}}"#, ok: false)
     }
 
     func testPoseStripRoundTripAndValidation() throws {

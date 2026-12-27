@@ -47,6 +47,23 @@ final class ShotCommandTests: XCTestCase {
         try send(#"{"op":"cutscene","name":"scene","timeline":{"duration":120,"cameras":[{"tick":0,"position":[0,2,6]}],"shots":[{"name":"wide","start":0,"end":60},{"name":"close","start":60,"end":120,"camera":"cam A","exposure":0.5}]}}"#)
     }
 
+    func testPlateDiagnosticsKeysAndRigCommands() throws {
+        try send(#"{"op":"reset","terrain":false}"#)
+        try stage()
+        let points = #""width":800,"height":600,"world":[[-1,-1,-4],[1,-1,-4],[-1,1,-4],[1,1,-4],[-1,-1,-8],[1,-1,-8],[-1,1,-8],[1,1,-8]],"pixels":[[300,400],[500,400],[300,200],[500,200],[350,350],[450,350],[350,250],[450,250]]"#
+        let preview = try send(#"{"op":"solveCamera",\#(points)}"#)
+        XCTAssertLessThan(try XCTUnwrap(preview.at("/maxPixels")?.number), 0.01)
+        XCTAssertEqual(try XCTUnwrap(preview.at("/optics/focalLengthMM")?.number), 16, accuracy: 0.001)
+        try send(#"{"op":"solveCamera","sequence":"scene","tick":15,"apply":true,\#(points)}"#)
+        try send(#"{"op":"solveCamera","apply":true,\#(points)}"#, ok: false)
+        try send(#"{"op":"solveCamera","width":640,"height":360,"world":[[0,0,0]],"pixels":[[10,10]]}"#, ok: false)
+        try send(#"{"op":"cameraMove","sequence":"scene","kind":"rail","from":60,"to":90,"rail":[[1,1,1],[2,1,1],[3,1,2]]}"#)
+        try send(#"{"op":"cameraMove","sequence":"scene","kind":"bank","from":60,"to":90,"degrees":25}"#)
+        try send(#"{"op":"cameraMove","sequence":"scene","kind":"shake","from":60,"to":90,"amplitude":1,"frequency":10,"rollAmplitude":0.2,"seed":4}"#)
+        let report = try send(#"{"op":"shotReport","sequence":"scene","tick":75}"#)
+        XCTAssertNotNil(try report.at("/optics/focalLengthMM"))
+    }
+
     func testCamerasShotsAndMovesAreAuthoredThroughCommands() throws {
         try send(#"{"op":"reset","terrain":false}"#)
         try stage()
@@ -83,6 +100,32 @@ final class ShotCommandTests: XCTestCase {
         XCTAssertTrue(visible.contains { (try? $0.at("/id")) == .string("prop") })
         XCTAssertEqual(try report.at("/focus/0/subject"), .string("hero"))
         try send(#"{"op":"shotReport","sequence":"scene","shot":"nope"}"#, ok: false)
+    }
+
+    func testMultitrackEditExchangeReportsUpperOutAndImportsAtomically() throws {
+        try send(#"{"op":"createProject","path":"Film"}"#)
+        try stage()
+        try send(#"{"op":"edit","name":"split","edit":{"fps":30,"handles":0,"clips":[{"sequence":"scene","shot":"wide"}],"videoTracks":[{"at":90,"track":3,"opacity":0.5,"clip":{"sequence":"scene","shot":"close"}}]}}"#)
+        let result = try send(#"{"op":"exportEdit","name":"split","path":"split.otio"}"#)
+        XCTAssertEqual(try result.at("/events"), .integer(2))
+        XCTAssertEqual(try result.at("/frames"), .integer(75))
+        XCTAssertNotNil(try result.at("/warnings/0"))
+        let project = root.appendingPathComponent("Film")
+        try send(#"{"op":"exportEdit","name":"split","path":"split.edl"}"#, ok: false)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: project.appendingPathComponent("split.edl").path))
+        try send(#"{"op":"importEdit","name":"copy","path":"split.otio"}"#)
+        let original = try XCTUnwrap(session.game.edits["split"])
+        XCTAssertEqual(session.game.edits["copy"], original)
+        try send(#"{"op":"importEdit","name":"copy","path":"split.otio"}"#, ok: false)
+        try send(#"{"op":"importEdit","name":"copy","path":"../split.otio","replace":true}"#, ok: false)
+        let url = project.appendingPathComponent("split.otio")
+        let data = try Data(contentsOf: url)
+        try Data(#"{"OTIO_SCHEMA":"Timeline.1","tracks":null}"#.utf8).write(to: url)
+        try send(#"{"op":"importEdit","name":"copy","path":"split.otio","replace":true}"#, ok: false)
+        XCTAssertEqual(session.game.edits["copy"], original)
+        try data.write(to: url)
+        try send(#"{"op":"importEdit","name":"copy","path":"split.otio","replace":true}"#)
+        XCTAssertEqual(session.game.edits["copy"], original)
     }
 
     /// Exercise the agent's asset registration, edit decoding and file output.
@@ -247,7 +290,7 @@ final class ShotCommandTests: XCTestCase {
         XCTAssertNil(try send(#"{"op":"frameShot","entities":["prop"],"camera":"cam A","direction":[0.4,0.05,1]}"#).at("/warnings"))
 
         let rate = try send(#"{"op":"renderJob","job":{"items":[{"sequence":"scene","output":"a.mov","fps":23.976}]}}"#, ok: false)
-        XCTAssertTrue(try text(rate, "/message").hasPrefix("items[0].fps: expected 24, 25, 30 or 60, found 23.976."))
+        XCTAssertTrue(try text(rate, "/message").hasPrefix("items[0].fps: expected an integer numerator, found 23.976."))
         let width = try send(#"{"op":"renderJob","job":{"items":[{"sequence":"scene","output":"a.mov","width":"wide"}]}}"#, ok: false)
         XCTAssertEqual(try width.at("/message"), .string("items[0].width: expected a whole number, found a string"))
     }
@@ -267,8 +310,11 @@ final class ShotCommandTests: XCTestCase {
                        .array(["name", "start", "end"].map(JSON.string)))
         XCTAssertEqual(try fields("shot").at("/shot/properties/hide/type"), .string("array"))
         XCTAssertEqual(try fields("edit").at("/edit/properties/clips/items/properties/dissolve/type"), .string("integer"))
+        XCTAssertEqual(try fields("edit").at("/edit/properties/fpsDenominator/enum"), .array([.integer(1), .integer(1001)]))
+        XCTAssertEqual(try fields("exportEdit").at("/fpsDenominator/type"), .string("integer"))
         XCTAssertEqual(try fields("cameraMove").at("/kind/enum"), .array(CameraMove.Kind.allCases.map { .string($0.rawValue) }))
         let item = try XCTUnwrap(fields("renderJob").at("/job/properties/items/items/properties"))
+        XCTAssertEqual(try item.at("/fpsDenominator/type"), .string("integer"))
         XCTAssertEqual(try item.at("/contactSheet/type"), .string("boolean"))
         XCTAssertEqual(try item.at("/handles/maximum"), .integer(216_000))
     }

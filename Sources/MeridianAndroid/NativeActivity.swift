@@ -33,6 +33,7 @@ private final class AndroidHost {
     private var controls = TouchNavigation()
     private var pad = GamepadController()
     private var hud = PortableHUD()
+    private var content = ARect()
     private var feedback: (message: String, until: UInt64)?
     private var layout: SurfaceLayout?
     private var focused = false
@@ -80,6 +81,7 @@ private final class AndroidHost {
             let now = DispatchTime.now().uptimeNanoseconds
             let elapsed = lastFrame.map { Double(now - $0) / 1_000_000_000 }
             if active, let elapsed {
+                if game.hudCapturesInput { controls = TouchNavigation() }
                 var input = controls.input
                 if game.viewMode != .fly { input.move *= 6.0 / 36.0 }
                 game.advance(pad.input(for: game, merging: input), seconds: elapsed)
@@ -92,7 +94,10 @@ private final class AndroidHost {
     }
 
     func handle(_ command: Int32, app: UnsafeMutablePointer<android_app>) {
+        content = app.pointee.contentRect
         switch command {
+        case Int32(APP_CMD_CONTENT_RECT_CHANGED):
+            redraw = true
         case Int32(APP_CMD_INIT_WINDOW), Int32(APP_CMD_WINDOW_RESIZED):
             controls = TouchNavigation()
             hud = PortableHUD()
@@ -158,11 +163,23 @@ private final class AndroidHost {
         return layout
     }
 
+    private func viewport(_ layout: SurfaceLayout) -> HUDViewport {
+        let size = V2(Float(layout.settings.width), Float(layout.settings.height))
+        guard content.right > content.left, content.bottom > content.top else { return HUDViewport(size: size) }
+        let factor = size / layout.windowSize
+        let origin = V2(Float(content.left), Float(content.top)) * factor
+        let end = V2(Float(content.right), Float(content.bottom)) * factor
+        return HUDViewport(size: size, topLeft: V2(max(0, origin.x), max(0, origin.y)),
+                           bottomRight: V2(max(0, size.x - end.x), max(0, size.y - end.y)))
+    }
+
     private func draw(_ window: OpaquePointer, layout: SurfaceLayout, frameStart: UInt64?) {
         let settings = layout.settings
         if let expiry = feedback?.until, DispatchTime.now().uptimeNanoseconds >= expiry { feedback = nil }
+        let viewport = viewport(layout)
         hud.layout(game, width: settings.width, height: settings.height, touch: true,
-                   gamepad: pad.showsPrompts, feedback: feedback?.message)
+                   gamepad: pad.showsPrompts, feedback: feedback?.message,
+                   topLeft: viewport.leading, bottomRight: viewport.trailing)
         let scene = game.scene(aspect: settings.renderAspect)
         if graphics != nil {
             do {
@@ -191,6 +208,21 @@ private final class AndroidHost {
     }
 
     func handleTouch(_ event: OpaquePointer) -> Bool {
+        if AInputEvent_getType(event) == Int32(AINPUT_EVENT_TYPE_KEY), game.hudCapturesInput {
+            let input: HUDInput?
+            switch AKeyEvent_getKeyCode(event) {
+            case Int32(AKEYCODE_ENTER), Int32(AKEYCODE_SPACE), Int32(AKEYCODE_DPAD_CENTER): input = .accept
+            case Int32(AKEYCODE_ESCAPE), Int32(AKEYCODE_BACK): input = .cancel
+            default: input = nil
+            }
+            if let input {
+                if AKeyEvent_getAction(event) == Int32(AKEY_EVENT_ACTION_DOWN), AKeyEvent_getRepeatCount(event) == 0 {
+                    controls = TouchNavigation()
+                    game.handleHUD(input)
+                }
+                return true
+            }
+        }
         if pad.handleAndroid(event) { return true }
         guard AInputEvent_getType(event) == Int32(AINPUT_EVENT_TYPE_MOTION), let layout else { return false }
         if game.replay != nil { controls = TouchNavigation(); return true }
@@ -212,12 +244,18 @@ private final class AndroidHost {
                 if uv.x >= 0.6 && uv.y >= 0.75 { game.skipCutscene() }
                 return true
             }
+            let display = viewport(layout)
+            if game.handleHUDPointer(at: uv * display.size, in: display) {
+                controls = TouchNavigation()
+                lastCornerTap = nil
+                return true
+            }
             let id = AMotionEvent_getPointerId(event, index)
             if let action = hud.touchAction(at: uv) {
                 controls.press(id: id, at: start, in: layout.windowSize, action: action)
                 return true
             }
-            if let mission = game.mission, game.player != nil {
+            if game.hud == nil, let mission = game.mission, game.player != nil {
                 if uv.y > 0.7 && (0.22...0.78).contains(uv.x) {
                     if mission.finished { game.playAgain(); return true }
                     if game.interact() { return true }

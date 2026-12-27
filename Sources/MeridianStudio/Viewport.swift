@@ -28,6 +28,7 @@ private final class Guides: NSView {
     private let mix = EditMixView(frame: .zero)
     private let quadOverlay = QuadViewOverlay(frame: .zero)
     private let objectives = MissionOverlay(frame: .zero)
+    private var hudDrag = false
     private var sound: AppleSound?
     private var completed: Int?
     private var held = Set<UInt16>()
@@ -95,11 +96,12 @@ private final class Guides: NSView {
         }
     }
     func setPlaying(_ active: Bool) {
+        hudDrag = false
         feedback = nil
         clearWaterReading()
         aim = active && editor.game.entities.values.contains { $0.fracture != nil }
         refreshGuides()
-        objectives.isHidden = !active
+        objectives.isHidden = !active || editor.testingPhysics
         if active {
             quadOverlay.clear()
             completed = editor.game.mission?.completedCount
@@ -213,9 +215,11 @@ private final class Guides: NSView {
             }
         } else { guides.needsDisplay = true }
         do {
-            let settings = try settings()
+            var settings = try settings()
             if editor.quadView && !editor.playing {
                 mix.show(nil)
+                if rayRenderer != nil { releasePathTracer() }
+                editor.pathTraceStatus.clear()
                 let rendered = try renderQuadImages(settings: settings)
                 quadOverlay.update(rendered)
                 let scene = editor.presentedScene(aspect: settings.renderAspect)
@@ -225,10 +229,16 @@ private final class Guides: NSView {
                 return
             }
             quadOverlay.clear()
-            let scene = editor.presentedScene(aspect: settings.renderAspect)
             let look = editor.viewportRender.resolvedPresentation(shot: editor.activeShot, environment: editor.game.environment)
-            let mixed = try editor.editMix(renderer, settings: settings)
-                ?? editor.graphPreview(renderer, scene: scene, settings: settings, stack: look.grade)
+            var mixed = try editor.editMix(renderer, settings: settings)
+            let graph = try GraphViewport(stack: mixed == nil ? look.grade : nil,
+                                          settings: settings, device: renderer.device)
+            if let graph { settings = graph.settings }
+            let scene = editor.presentedScene(aspect: settings.renderAspect)
+            if let frame = scene.worldFrame, frame.pending > 0 || frame.stalls > 0 { needsFrame = true }
+            if let graph, graph.fallback != nil {
+                mixed = (try editor.portableGraph(renderer, scene: scene, preview: graph), settings)
+            }
             let mixedLook = editor.previewedEdit == nil ? look.transform
                 : CompositorOperations.editTransform(master: editor.openEdit?.grade, scene: editor.game.environment.grade)
             mix.show(mixed, transform: mixedLook)
@@ -238,7 +248,7 @@ private final class Guides: NSView {
             )
             let frameIndex = editor.game.tick
             let assetRoot = editor.root
-            var compositeError: String? = nil
+            var compositeError = graph?.fallback
             switch decision.action {
             case .raster:
                 if decision.shouldReleaseRenderer { releasePathTracer() }
@@ -294,14 +304,7 @@ private final class Guides: NSView {
                     compositeError = renderer.lastCompositeError
                 }
             }
-            if compositeError != lastCompositeError {
-                if let compositeError {
-                    editor.message = compositeError
-                } else if editor.message == lastCompositeError {
-                    editor.message = nil
-                }
-                lastCompositeError = compositeError
-            }
+            reportCompositeError(compositeError)
             editor.updatePictureInPicture(renderer: renderer)
             lastError = nil
             frames += 1
@@ -318,7 +321,15 @@ private final class Guides: NSView {
         }
     }
 
+    private func reportCompositeError(_ error: String?) {
+        guard error != lastCompositeError else { return }
+        if let error { editor.message = error }
+        else if editor.message == lastCompositeError { editor.message = nil }
+        lastCompositeError = error
+    }
+
     private func describe(_ scene: RenderScene, settings: RenderSettings, fps: Int? = nil) {
+        if editor.worldFrame != scene.worldFrame { editor.worldFrame = scene.worldFrame }
         let count = scene.visibleDraws(aspect:settings.renderAspect, height:settings.renderHeight).reduce(0) { $0 + $1.mesh.indexCount/3 }
         let rate = fps.map { "   ·   \($0) FPS" } ?? ""
         let stats = "\(count.formatted()) tris   ·   \(settings.renderWidth) × \(settings.renderHeight)\(rate)"
@@ -364,6 +375,14 @@ private final class Guides: NSView {
     func renderCapture() throws -> (HDRFrame, RenderSettings) {
         let (scene, settings) = try prepareCapture()
         if let mixed = try editor.editMix(renderer, settings: settings) { return mixed }
+        let look = editor.viewportRender.resolvedPresentation(shot: editor.activeShot, environment: editor.game.environment)
+        func captured(_ beauty: HDRFrame, from camera: RenderScene) throws -> (HDRFrame, RenderSettings) {
+            guard let stack = look.grade, stack.graph != nil else { return (beauty, settings) }
+            let graded = try CompositeGraphPreview.portableFrame(stack: stack, beauty: beauty, scene: camera,
+                                                                  settings: settings, frameIndex: editor.game.tick,
+                                                                  assetRoot: editor.root)
+            return (graded, settings)
+        }
         if editor.viewportRender.mode == .pathTrace && !editor.playing {
             let tracer = try pathTracer()
             let config = editor.viewportRender.clamped()
@@ -372,11 +391,11 @@ private final class Guides: NSView {
             let frame = try tracer.render(traceScene, settings: settings, samples: config.samples,
                                           bounces: config.bounces, denoise: config.denoise)
             editor.pathTraceStatus.update(completed: config.samples, target: config.samples)
-            return (frame, settings)
+            return try captured(frame, from: traceScene)
         }
         let frame = try renderer.render(scene, settings: settings)
         publishTextureUsage()
-        return (frame, settings)
+        return try captured(frame, from: scene)
     }
 
     /// Render each of the four Quad-View panes via the shared `AppleRenderer`.
@@ -390,20 +409,37 @@ private final class Guides: NSView {
         editor.showGroom(in: source)
         editor.showSculptMode(in: source)
         editor.showWeightPaint(in: source)
+        let look = editor.viewportRender.resolvedPresentation(shot: editor.activeShot, environment: editor.game.environment)
+        let view = look.transform.isSDR ? look.transform : .filmic
+        var compositeError: String?
         var rendered = [QuadViewPane: CGImage]()
         for pane in QuadViewPane.allCases {
             guard let rect = rects[pane], rect.width >= 2, rect.height >= 2 else { continue }
             let pw = max(2, Int((rect.width * scale).rounded()))
             let ph = max(2, Int((rect.height * scale).rounded()))
-            let paneSettings = try RenderSettings(width: pw, height: ph,
-                                                  scale: settings.scale, exposure: settings.exposure)
+            let request = try RenderSettings(width: pw, height: ph, scale: settings.scale, exposure: settings.exposure)
+            let graph = try GraphViewport(stack: look.grade, settings: request, device: renderer.device, quad: true)
+            let paneSettings = graph?.settings ?? request
             let cam = editor.quadViewCamera(for: pane, aspect: paneSettings.renderAspect)
-            let scene = source.scene(from: cam, aspect: paneSettings.renderAspect, soloCollection: editor.soloCollection)
-            let frame = try renderer.render(scene, settings: paneSettings)
-            if let image = Editor.image(frame.rgba8(settings: paneSettings), width: pw, height: ph) {
-                rendered[pane] = image
+            let scene = source.scene(from: cam, aspect: paneSettings.renderAspect, soloCollection: editor.soloCollection,
+                                     pinned: Set(editor.selectedIDs))
+            if let frame = scene.worldFrame, frame.pending > 0 || frame.stalls > 0 { needsFrame = true }
+            if let graph, let reason = graph.fallback {
+                let frame = try editor.portableGraph(renderer, scene: scene, preview: graph)
+                let rgb = view.rgb8(frame, settings: paneSettings)
+                rendered[pane] = CompositorOperations.cgImage(rgb: rgb, width: paneSettings.width, height: paneSettings.height)
+                compositeError = reason
+            } else if let graph {
+                let rgba = try renderer.graphPane(scene, settings: paneSettings, transform: view, grade: graph.stack,
+                                                  frameIndex: editor.game.tick, assetRoot: editor.root)
+                rendered[pane] = Editor.image(rgba, width: paneSettings.width, height: paneSettings.height)
+                compositeError = compositeError ?? renderer.lastCompositeError
+            } else {
+                let frame = try renderer.render(scene, settings: paneSettings)
+                rendered[pane] = Editor.image(frame.rgba8(settings: paneSettings), width: pw, height: ph)
             }
         }
+        reportCompositeError(compositeError)
         return rendered
     }
 
@@ -421,14 +457,11 @@ private final class Guides: NSView {
         } else {
             quadImages = nil
         }
-        let rgba = frame.rgba8(settings: settings)
-        guard let provider = CGDataProvider(data: Data(rgba) as CFData),
-              let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let image = CGImage(width: settings.width, height: settings.height, bitsPerComponent: 8,
-                                  bitsPerPixel: 32, bytesPerRow: settings.width * 4, space: space,
-                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue), provider: provider,
-                                  decode: nil, shouldInterpolate: true, intent: .defaultIntent),
-              let context = NSGraphicsContext(bitmapImageRep: bitmap) else {
+        let look = editor.viewportRender.resolvedPresentation(shot: editor.activeShot, environment: editor.game.environment)
+        let transform = look.grade?.graph == nil || !look.transform.isSDR ? DisplayTransform.filmic : look.transform
+        let image = CompositorOperations.cgImage(rgb: transform.rgb8(frame, settings: settings),
+                                                 width: settings.width, height: settings.height)
+        guard let context = NSGraphicsContext(bitmapImageRep: bitmap) else {
             throw StudioError.message("Could not read back the Metal viewport.")
         }
         var rect = convert(bounds, to: content)
@@ -470,6 +503,11 @@ private final class Guides: NSView {
         pad.showsPrompts = false
         let key = event.keyCode
         let flags = event.modifierFlags
+        if editor.playing, !editor.testingPhysics, objectives.handleHUDKey(event, game: editor.game) {
+            held.removeAll(keepingCapacity: true)
+            look = .zero
+            return
+        }
         if !editor.playing, editor.boneEditKey(code: key, text: event.charactersIgnoringModifiers ?? "", shift: flags.contains(.shift),
                                                command: flags.contains(.command), option: flags.contains(.option),
                                                control: flags.contains(.control), repeating: event.isARepeat,
@@ -606,6 +644,7 @@ private final class Guides: NSView {
     @objc func paste(_ sender: Any?) { editor.pastePose() }
 
     override func keyUp(with event: NSEvent) {
+        _ = objectives.handleHUDKey(event, game: editor.game)
         if editor.paintKeyUp(code: event.keyCode) { return }
         if editor.groomKeyUp(code: event.keyCode) { return }
         held.remove(event.keyCode)
@@ -629,9 +668,14 @@ private final class Guides: NSView {
             // on displays that deliver several frames per simulation tick.
             let tick = editor.game.tick
             var input = Input(move: movement, look: turning + look / Float(max(Game.timeStep, dt)))
+            if !editor.testingPhysics && editor.game.hudCapturesInput {
+                held.removeAll(keepingCapacity: true)
+                look = .zero
+                input = Input()
+            }
             if window?.isKeyWindow == true && window?.firstResponder === self {
                 pad.pollApple()
-                input = pad.input(for: editor.game, merging: input)
+                input = pad.input(for: editor.game, merging: input, hudEnabled: !editor.testingPhysics)
                 if editor.mode != editor.game.viewMode { editor.mode = editor.game.viewMode }
             }
             editor.game.advance(input, seconds: dt)
@@ -692,6 +736,10 @@ private final class Guides: NSView {
     override func mouseEntered(with event: NSEvent) { track(pixel(event)) }
     override func mouseMoved(with event: NSEvent) {
         let p = pixel(event)
+        if editor.playing, !editor.testingPhysics, editor.game.hudCapturesInput {
+            editor.game.handleHUDPointer(at: p, in: objectives.hudViewport, press: false)
+            return
+        }
         track(p)
         if editor.boneEditPointerMoved(p, view: rays) { refreshGuides() }
         if editor.posePointerMoved(p, view: rays) { refreshGuides() }
@@ -795,6 +843,10 @@ private final class Guides: NSView {
             else { self.feedback = nil }
         }
         physicsInput.draw(view: ViewRays(camera: editor.playing ? editor.game.viewCamera : editor.game.camera, size: size))
+        if editor.playing && editor.agentGuides, let id = editor.entity?.id,
+           let actor = editor.game.entities[id], let route = editor.game.routes[id], route.agent != nil {
+            AgentOverlay.draw(actor, route: route, camera: editor.game.viewCamera, size: size)
+        }
         if editor.testingPhysics, let probe = editor.basinProbePosition, let p = project(probe) {
             ring(p, 6, .systemTeal, 2)
         }
@@ -839,18 +891,28 @@ private final class Guides: NSView {
         DetailBakeOverlay.draw(editor, view: ViewRays(camera: editor.game.camera, size: size))
         if editor.pickingDestination { badge("Click a walkable surface  ·  Esc to cancel", tint: .white) }
         if let id = editor.entity?.id, let route = editor.game.routes[id] {
-            let path = NSBezierPath()
-            var connected = false
-            for node in route.path.points {
-                guard let p = project(node + D3(0, 0.04, 0)) else { connected = false; continue }
-                if connected { path.line(to: point(p)) } else { path.move(to: point(p)) }
-                ring(p, 3, .systemTeal, 1.5)
-                connected = true
+            if let actor = editor.game.entities[id] {
+                AgentOverlay.draw(actor, route: route, camera: editor.game.camera, size: size)
             }
-            stroke(path, .systemTeal, 2)
         }
         if let goal = editor.destination, let p = project(goal) { ring(p, 7, .systemOrange, 2) }
         if editor.tool == .sculpt {
+            if editor.brush.action == .path {
+                let draft = editor.gradeDraft
+                var connected = false
+                let path = NSBezierPath()
+                for sample in draft.preview {
+                    guard let p = project(sample) else { connected = false; continue }
+                    if connected { path.line(to: point(p)) } else { path.move(to: point(p)) }
+                    connected = true
+                }
+                stroke(path, draft.mode == .road ? .systemYellow : .systemBlue, 2)
+                for (i, knot) in draft.points.enumerated() {
+                    if let p = project(knot) { ring(p, 5, i == draft.selected ? .systemOrange : .white, 2) }
+                }
+                if let cursor { ring(cursor, 5, .systemTeal, 1.5) }
+                return
+            }
             guard let cursor else { return }
             guard let hit = brushHit else {
                 ring(cursor, 6, .systemOrange, 1.5)
@@ -880,7 +942,11 @@ private final class Guides: NSView {
             ring(cursor, 3, .white, 1.5)
             if feedback == nil {
                 let values = String(format: "  ·  R %.2f m  ·  Y %.2f m", brush.radius, hit.y)
-                badge(action.rawValue + values, tint: color)
+                if action == .paint, let site = editor.game.terrainHabitat(x: hit.x, z: hit.z) {
+                    let preset = editor.brush.biome.kind
+                    let report = String(format: " %.0f%%  ·  Wet %.2f  ·  %.1f°", 100 * site[preset], site.moisture, site.slope)
+                    badge(preset.rawValue.capitalized + report, tint: color)
+                } else { badge(action.rawValue + values, tint: color) }
             }
             return
         }
@@ -1069,6 +1135,8 @@ private final class Guides: NSView {
         pad.showsPrompts = false
         window?.makeFirstResponder(self)
         let p = pixel(event)
+        hudDrag = editor.playing && !editor.testingPhysics && editor.game.handleHUDPointer(at: p, in: objectives.hudViewport)
+        if hudDrag { return }
         if editor.playing { inspectWater(at:p); return }
         track(p)
         if editor.quadView {
@@ -1135,6 +1203,10 @@ private final class Guides: NSView {
         if editor.shots.pickingFocus != nil { editor.pickFocusTarget(uv: p / size, aspect: aspect); refreshGuides(); return }
         if event.modifierFlags.contains(.option) { start(.orbit, at: p); return }
         if editor.tool == .sculpt {
+            if editor.brush.action == .path {
+                if let hit = brushHit { editor.gradeDraft.add(hit, moving: event.modifierFlags.contains(.shift)) }
+                return
+            }
             start(.sculpt, at: p)
             editor.beginStroke()
             editor.paint(at: brushHit, shift: event.modifierFlags.contains(.shift))
@@ -1220,7 +1292,10 @@ private final class Guides: NSView {
     }
     override func rightMouseDragged(with event: NSEvent) {
         let delta = V2(Float(event.deltaX), -Float(event.deltaY)) * 0.004
-        if editor.playing { look += delta; return }
+        if editor.playing {
+            if editor.testingPhysics || !editor.game.hudCapturesInput { look += delta }
+            return
+        }
         if editor.quadView, let qd = quadDrag, qd.pane.isOrthographic {
             mouseDragged(with: event)
             return
@@ -1264,6 +1339,7 @@ private final class Guides: NSView {
     }
     override func mouseUp(with event: NSEvent) {
         defer { resumePathTraceIfNeeded() }
+        if hudDrag && event.type == .leftMouseUp { hudDrag = false; return }
         if let gizmo = quadGizmo {
             quadGizmo = nil
             if distance(gizmo.start, pixel(event)) >= 3 { editor.confirmTransform() } else { editor.cancelTransform() }
@@ -1328,6 +1404,7 @@ private final class Guides: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if hudDrag { return }
         if editor.playing { rightMouseDragged(with: event); return }
         if let gizmo = quadGizmo {
             guard editor.transform != nil else { quadGizmo = nil; return }

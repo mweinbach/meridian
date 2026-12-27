@@ -69,8 +69,8 @@ struct RenderForm: View {
                 row("Width") { NumberField(value: Double(draft.width), fieldLabel: "Width") { draft.width = Int($0) }.frame(width: 110) }
                 row("Height") { NumberField(value: Double(draft.height), fieldLabel: "Height") { draft.height = Int($0) }.frame(width: 110) }
                 row("Frame rate") {
-                    Picker("", selection: $draft.fps) { ForEach(FrameRate.choices, id: \.self) { Text("\($0) fps").tag($0) } }
-                        .labelsHidden().frame(width: 100)
+                    Picker("", selection: $draft.pictureRate) { ForEach(FrameRate.choices, id: \.self) { Text("\($0.description) fps").tag($0) } }
+                        .labelsHidden().frame(width: 144)
                 }
                 row("Shutter") {
                     Picker("", selection: $draft.shutter) {
@@ -107,6 +107,18 @@ struct RenderForm: View {
                         }
                     }
                     if draft.renderer == .metalPath { Toggle("Denoise", isOn: $draft.denoise) }
+                    row("Temporal denoise") {
+                        Picker("", selection: $draft.temporalDenoise) {
+                            Text("Off").tag(Float(0))
+                            Text("Half").tag(Float(0.5))
+                            Text("Full").tag(Float(1))
+                        }.labelsHidden().frame(width: 110)
+                            .help("Reuse the previous pose on matching surfaces. PNG sequences and movies only.")
+                    }
+                    if draft.temporalDenoise > 0 {
+                        Text("Seeks trace one earlier frame. Cuts start fresh. Pass files stay unfiltered.")
+                            .font(.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
             GroupPanel("Output", "square.and.arrow.down") {
@@ -117,8 +129,15 @@ struct RenderForm: View {
                 if draft.output != .exr {
                     row("Colour") {
                         Picker("", selection: $draft.transform) {
-                            ForEach(DisplayTransform.allCases, id: \.self) { Text($0.title).tag($0) }
+                            Text("Follow grade").tag(DisplayTransform?.none)
+                            ForEach(DisplayTransform.allCases.filter { $0 != .linear }, id: \.self) {
+                                Text($0.title).tag(DisplayTransform?.some($0))
+                            }
                         }.labelsHidden().frame(width: 150)
+                    }
+                    if draft.transform == nil {
+                        Text("Inherits the saved view. PNG and SDR-only movies use Filmic for HDR or linear views.")
+                            .font(.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 if draft.movie {

@@ -197,7 +197,7 @@ enum AssetBrowserIndex {
         // 2. Shapes.
         for key in game.shapes.keys.sorted() {
             guard let recipe = game.shapes[key] else { continue }
-            let tris = (game.mesh(key)?.indices.count ?? 0) / 3
+            let tris = game.geometryStorage(key)?.drawnTriangles ?? (game.mesh(key)?.indices.count ?? 0) / 3
             let usage = (meshUsage[key] ?? 0) + (shapeRefUsage[key] ?? 0)
             result.append(AssetBrowserItem(
                 id: "shape:\(key)", name: key, category: .shapes,

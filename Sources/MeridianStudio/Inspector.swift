@@ -271,6 +271,10 @@ struct Inspector: View {
             Entry(value: item.id, numeric: false) { editor.rename(item.id, to: $0) }
         }.padding(.horizontal, 10).frame(height: 30).well().padding(.horizontal, 14).padding(.bottom, 12)
         VStack(spacing: 7) {
+            Toggle("Stream static scenery", isOn: Binding(get: { item.streamed == true }, set: { enabled in
+                editor.modify { $0.streamed = enabled ? true : nil }
+            })).controlSize(.small)
+                .help("Enable streaming in World. Selected, animated and simulated objects stay at full detail.")
             choice("Mesh", value: item.mesh, options: editor.game.meshNames, optional: false) { key in
                 if let key { editor.replaceMesh(with: key) }
             }.disabled(item.fracture != nil)
@@ -430,7 +434,13 @@ struct Inspector: View {
     }
 
     @ViewBuilder private func geometryPanel(_ item: Entity) -> some View {
-        if !item.isFluid, let mesh = editor.game.mesh(item.mesh) {
+        if let storage = editor.game.geometryStorage(item.mesh), let recipe = editor.game.shapes[item.mesh] {
+            GroupPanel("Geometry", "square.3.layers.3d") {
+                Text("\(storage.instances.formatted()) instances · \(storage.prototypes) shared sources").foregroundStyle(Ink.muted)
+                ShapeFields(editor: editor, key: item.mesh, recipe: recipe)
+                Text("Use Realize before polygon edits or mesh export.").font(.caption).foregroundStyle(.secondary)
+            }
+        } else if !item.isFluid, let mesh = editor.game.mesh(item.mesh) {
             GroupPanel("Geometry", "square.3.layers.3d") {
                 HStack {
                     Text("\((mesh.indexCount / 3).formatted()) triangles").foregroundStyle(Ink.muted)
@@ -464,10 +474,12 @@ struct Inspector: View {
         roomPanel(item)
         if !item.isFluid, item.parent == nil, item.body == nil, item.solid != true, item.velocity == .zero, item.spin == 0 {
             NavigationPanel(editor: editor, actor: item)
+                .id(item.id)
         }
         MappingPanel(editor: editor, mapping: item.uv ?? UVMapping())
         if item.fracture == nil && item.cloth == nil && item.deformable == nil && !item.isFluid { physics(item) }
         if item.body?.kind == .trigger { TriggerPanel(editor: editor, volume: item.id) }
+        LogicPanel(editor: editor, owner: item.id)
         if JointPanel.shows(item, in: editor.game) {
             JointPanel(editor: editor, item: item)
         }
@@ -636,6 +648,7 @@ struct Inspector: View {
         let env = editor.shownEnvironment
         EnvironmentPresetPanel(editor: editor)
         WorldPhysicsPanel(editor: editor)
+        WorldStreamingPanel(editor: editor)
         PhysicalMaterialPanel(editor: editor, item: nil)
         GroupPanel("Environment", "sun.max") {
             Text(game.terrainEnabled ? "Terrain · Seed \(game.seed)" : "Empty stage").foregroundStyle(Ink.muted)
@@ -850,6 +863,7 @@ private struct ShapeFields: View {
             Text("\(graph.nodes.count) nodes · \(graph.groups?.count ?? 0) groups · \(graph.output)")
                 .font(.caption).foregroundStyle(.secondary)
         }
+        else if let sketch = recipe.sketch { SketchFields(editor: editor, key: key, sketch: sketch) }
         else if recipe.isGenerated { GeneratedShapeFields(editor: editor, key: key, recipe: recipe) }
         else if recipe.base == nil { primitiveFields }
         if recipe.kind != "hair" { SmoothingField(editor: editor, key: key, recipe: recipe) }

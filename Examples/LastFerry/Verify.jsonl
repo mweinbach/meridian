@@ -1,0 +1,31 @@
+# Follow the centre line. The two interactions are exact button edges.
+{"op":"load","path":"@scenes/NightShift.scene.json","details":false}
+{"op":"assert","path":"/viewMode","equals":"firstPerson"}
+{"op":"assert","path":"/missionStatus/canInteract","equals":false}
+{"op":"replay","path":"@scripts/Walkthrough.json"}
+{"op":"step","ticks":63}
+{"op":"assert","path":"/missionStatus/canInteract","equals":true}
+{"op":"step","ticks":1}
+{"op":"assert","path":"/missionStatus/completedCount","equals":1}
+{"op":"assert","path":"/entities/Lantern/hidden","equals":true}
+{"op":"assert","path":"/entities/Seated/hidden","equals":false}
+{"op":"step","ticks":31}
+{"op":"assert","path":"/player/feet/2","min":0.12,"max":0.18}
+{"op":"step","ticks":1}
+{"op":"assert","path":"/player/feet/2","min":1.14,"max":1.16}
+{"op":"assert","path":"/missionStatus/target","equals":"Relay"}
+{"op":"step","ticks":78}
+{"op":"assert","path":"/missionStatus/canInteract","equals":true}
+{"op":"step","ticks":1}
+{"op":"assert","path":"/cutsceneStatus/name","equals":"Alongside"}
+{"op":"assert","path":"/missionStatus/finished","equals":true}
+{"op":"assert","path":"/entities/Guide circuit/hidden","equals":false}
+{"op":"step","ticks":311}
+{"op":"assert","path":"/cutsceneStatus","exists":false}
+{"op":"assert","path":"/replay","exists":false}
+{"op":"restartMission"}
+{"op":"assert","path":"/missionStatus/completedCount","equals":0}
+{"op":"assert","path":"/player/feet/2","min":5.34,"max":5.36}
+{"op":"assert","path":"/entities/Guide circuit/hidden","equals":true}
+{"op":"assert","path":"/entities/Lantern/hidden","exists":false}
+{"op":"assert","path":"/entities/Seated/hidden","equals":true}

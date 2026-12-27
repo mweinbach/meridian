@@ -3,7 +3,7 @@ import Foundation
 /// A camera move baked into ordinary property-track keys on a sequence: the
 /// result plays, retimes and edits like any hand-keyed animation.
 public struct CameraMove: Codable, Equatable, Sendable {
-    public enum Kind: String, Codable, Sendable, CaseIterable { case dolly, crane, orbit, lookAt, follow, shake, focusPull }
+    public enum Kind: String, Codable, Sendable, CaseIterable { case dolly, crane, rail, orbit, lookAt, follow, shake, focusPull, bank }
     public enum Easing: String, Codable, Sendable { case linear, smooth }
 
     public var kind: Kind
@@ -17,14 +17,18 @@ public struct CameraMove: Codable, Equatable, Sendable {
     public var offset: D3?
     /// Dolly meters along the view (negative pulls back); crane meters up.
     public var distance, height: Double?
+    /// Two world-space handles and the end of a cubic rail starting at the current eye.
+    public var rail: [D3]?
     /// Orbit angle about the target, counter-clockwise seen from above.
     public var degrees: Double?
     /// Seconds for a follow or aim to close 63% of the gap; 0 is rigid.
     public var damping: Double?
     /// Shake: peak rotation in degrees and roughness in hertz, from a seed.
     public var amplitude, frequency: Double?
+    /// Optional peak bank in degrees, independent of yaw and pitch shake.
+    public var rollAmplitude: Double?
     public var seed: UInt64?
-    /// Ticks between keys. Default 4; shake keys every 2.
+    /// Ticks between keys. Default 4, shake keys every 1–2 ticks.
     public var step: Int?
     public var easing: Easing?
 
@@ -41,12 +45,22 @@ public struct CameraMove: Codable, Equatable, Sendable {
         if !finite(distance, -1e5...1e5) || !finite(height, -1e5...1e5) { return "distance and height must be within 100 km" }
         if !finite(degrees, -3600...3600) { return "degrees must be -3600...3600" }
         if !finite(damping, 0...10) { return "damping must be 0...10 seconds" }
-        if !finite(amplitude, 0...45) || amplitude == 0 { return "amplitude must be 0...45 degrees" }
+        if !finite(amplitude, 0...45) || amplitude == 0 { return "amplitude must be positive and at most 45 degrees" }
         if !finite(frequency, 0.05...30) { return "frequency must be 0.05...30 Hz" }
+        if !finite(rollAmplitude, 0...45) { return "rollAmplitude must be 0...45 degrees" }
         if let step, !(1...60).contains(step) { return "step must be 1...60 ticks" }
+        if kind == .shake, Double(step ?? 1) * (frequency ?? 2) > 30 {
+            return "Use a smaller step to sample this shake frequency at least twice per cycle"
+        }
         switch kind {
         case .dolly where distance == nil: return "dolly needs distance"
         case .crane where height == nil: return "crane needs height"
+        case .rail:
+            guard let rail, rail.count == 3, rail.allSatisfy(\.inWorld) else {
+                return "rail needs two control points and an end point in world metres"
+            }
+            return nil
+        case .bank where degrees == nil: return "bank needs degrees"
         case .orbit where degrees == nil || target == nil: return "orbit needs target and degrees"
         case .lookAt where target == nil, .follow where target == nil, .focusPull where target == nil:
             return "\(kind.rawValue) needs target"
@@ -97,117 +111,158 @@ extension Game {
         var focusPath = "lens.focusDistance"
         if let subject {
             guard let entity = entities[subject], let rig = entity.camera else { throw TrackError("\(subject) is not a camera entity") }
-            if sequence.tracks?.contains(where: { $0.target == target && $0.path == "rotation" }) == true, move.kind != .focusPull {
-                throw TrackError("\(subject) has a rotation track; key yaw and pitch instead")
+            if move.kind == .focusPull, let fixed = rig.focusTarget { throw TrackError("\(subject) already focuses on \(fixed)") }
+            if move.kind == .focusPull && rig.fStop == nil {
+                throw TrackError("Set an f-stop on \(subject) before pulling focus")
             }
-            if move.kind == .focusPull && rig.focusTarget != nil { throw TrackError("\(subject) already focuses on \(rig.focusTarget!)") }
             focusPath = "camera.focusDistance"
         }
         if let id = move.target, entities[id] == nil { throw TrackError("No entity named \(id)") }
+        let shakeSpacing = (move.frequency ?? 2) > 7.5 ? 1 : 2
+        let step = move.step ?? (move.kind == .shake ? shakeSpacing : 4)
+        if let degrees = move.degrees, move.kind == .bank || move.kind == .orbit {
+            let delta = abs(degrees) * Double(min(step, move.to - move.from)) / Double(move.to - move.from)
+            guard delta * (move.easing == .linear ? 1 : 1.5) < 180 else {
+                throw TrackError("Decrease step or extend the turn to keep the bank or orbit below 180 degrees per key")
+            }
+        }
+        if move.kind == .focusPull {
+            for shot in sequence.shots ?? [] where shot.camera == subject && shot.start <= move.to && shot.end > move.from {
+                if shot.lens?.focusDistance != nil {
+                    throw TrackError("Clear the fixed lens focus on shot \(shot.name) before pulling focus")
+                }
+            }
+        }
 
-        // Play a fork through the range, recording the base pose and subject.
+        var ticks = Array(stride(from: 0, to: move.to - move.from, by: step))
+        ticks.append(move.to - move.from)
+        guard ticks.count <= Curve.maximumKeys else { throw TrackError("Increase step or shorten the move to fit \(Curve.maximumKeys) keys") }
+        // Convert back to mount space before advancing the pose clock, including
+        // the joint animation and constraints sampled by the presented view.
         let game = try fork()
         try game.playCutscene(name)
         game.step(ticks: move.from)
         let last = min(move.to, sequence.duration - 1)
-        var eyes = [Camera](), subjects = [D3](), parents = [Entity?]()
+        let span = Double(move.to - move.from), dt = 1.0 / 60
+        let alpha = (move.damping ?? 0) > 0 ? 1 - exp(-dt / move.damping!) : 1
         let parent = subject.flatMap { entities[$0]?.parent }
+        var initial: Camera?
+        var centre = D3.zero, smoothed = D3.zero
+        var position = [D3](), yaw = [Double](), pitch = [Double](), roll = [Double](), focus = [Double]()
         for tick in move.from...move.to {
             if tick > move.from && tick <= last { game.step(Input()) }
             guard let shot = game.cutscenes[name] else { throw TrackError("Sequence \(name) changed while sampling") }
-            var eye = subject.flatMap { game.cameraView($0) } ?? game.keyedCamera(shot, at: min(tick, last))
-            if subject == nil, let tracks = shot.tracks { tracks.apply(to: &eye, at: Double(min(tick, last))) }
-            eyes.append(eye)
-            parents.append(parent.flatMap { game.presentedEntity($0) })
-            subjects.append(move.target.flatMap { game.presentedEntity($0)?.position }.map { $0 + (move.offset ?? .zero) } ?? .zero)
-        }
-
-        let span = Double(move.to - move.from), dt = 1.0 / 60
-        let alpha = (move.damping ?? 0) > 0 ? 1 - exp(-dt / move.damping!) : 1
-        let start = eyes[0]
-        var position = [D3](), aim = [D3?](), yaw = [Float](), pitch = [Float](), roll = [Float](), focus = [Double]()
-        var smoothed = subjects[0]
-        let followOffset = start.position - subjects[0]
-        for (i, eye) in eyes.enumerated() {
+            var eye: Camera
+            if let subject {
+                guard let view = game.cameraView(subject) else { throw TrackError("Cannot pose \(subject) at tick \(tick)") }
+                eye = view
+            } else {
+                eye = game.keyedCamera(shot, at: min(tick, last))
+                shot.tracks?.apply(to: &eye, at: Double(min(tick, last)))
+            }
+            var point = D3.zero
+            if let id = move.target {
+                guard let actor = game.presentedEntity(id) else { throw TrackError("Cannot pose \(id) at tick \(tick)") }
+                point = actor.position + (move.kind == .follow ? .zero : move.offset ?? .zero)
+            }
+            let start = initial ?? eye, i = tick - move.from
+            if i == 0 {
+                initial = start
+                centre = point
+                smoothed = point
+            }
             let t = move.ease(Double(i) / span)
             var p = eye.position, look: D3?
             switch move.kind {
             case .dolly: p = start.position + D3(start.forward) * (move.distance! * t)
             case .crane:
                 p = start.position + D3(0, move.height! * t, 0)
-                look = move.target == nil ? nil : subjects[i]
+                look = move.target == nil ? nil : point
+            case .rail:
+                let path = move.rail!, u = 1 - t
+                let a = start.position * (u * u * u) + path[0] * (3 * u * u * t)
+                let b = path[1] * (3 * u * t * t) + path[2] * (t * t * t)
+                p = a + b
+                look = move.target == nil ? nil : point
             case .orbit:
-                let centre = subjects[0], angle = move.degrees! * .pi / 180 * t
+                let angle = move.degrees! * .pi / 180 * t
                 let r = start.position - centre, c = cos(angle), s = sin(angle)
                 p = centre + D3(r.x * c + r.z * s, r.y, -r.x * s + r.z * c)
-                look = subjects[i]
+                look = point
             case .follow:
-                let goal = subjects[i] + (move.offset == nil ? followOffset : .zero)
+                let goal = point + (move.offset ?? (start.position - centre))
                 smoothed = i == 0 ? goal : smoothed + (goal - smoothed) * alpha
                 p = smoothed
-                look = subjects[i]
+                look = point
             case .lookAt:
-                smoothed = i == 0 ? subjects[0] : smoothed + (subjects[i] - smoothed) * alpha
+                smoothed += (point - smoothed) * alpha
                 look = smoothed
-            case .shake, .focusPull: break
+            case .bank, .shake, .focusPull: break
             }
             var pose = eye
             pose.position = p
             if move.kind == .dolly || move.kind == .crane && look == nil { pose.yaw = start.yaw; pose.pitch = start.pitch }
             if let look { pose.aim(at: look) }
+            if move.kind == .bank { pose.roll = (eye.roll ?? 0) + Float(move.degrees! * .pi / 180 * t) }
             if move.kind == .shake {
                 let x = Double(move.from + i) / 60 * (move.frequency ?? 2), seed = move.seed ?? 1
                 let peak = Float(move.amplitude! * .pi / 180)
                 pose.yaw += peak * Float(CameraMove.noise(seed, axis: 0, at: x))
                 pose.pitch = min(.pi / 2, max(-.pi / 2, pose.pitch + peak * 0.7 * Float(CameraMove.noise(seed, axis: 1, at: x))))
+                if let bank = move.rollAmplitude, bank > 0 {
+                    pose.roll = (eye.roll ?? 0) + Float(bank * .pi / 180 * CameraMove.noise(seed, axis: 2, at: x))
+                }
             }
-            aim.append(look)
-            if let subject, parent != nil {
+            if let subject, parent != nil, move.kind != .focusPull {
                 // A parented camera keys its local transform under the rig as posed at that tick.
-                pose.position = p
-                let local = try placingCamera(subject, at: pose, parent: parents[i])
+                let local = try game.placingCamera(subject, at: pose)
                 position.append(local.position)
-                yaw.append(local.yaw)
-                pitch.append(local.pitch ?? 0)
-                roll.append(local.roll ?? 0)
+                yaw.append(Double(local.yaw))
+                pitch.append(Double(local.pitch ?? 0))
+                roll.append(Double(local.roll ?? 0))
             } else {
                 position.append(p)
-                yaw.append(pose.yaw)
-                pitch.append(pose.pitch)
+                yaw.append(Double(pose.yaw))
+                pitch.append(Double(pose.pitch))
+                roll.append(Double(pose.roll ?? 0))
             }
+            guard move.kind == .focusPull else { continue }
+            guard !eye.isOrthographic else { throw TrackError("A focus pull needs a perspective camera") }
             let ramp = move.ease(min(1, Double(i) / max(1, min(span, 12))))
-            let current = Double(eye.lens?.focusDistance ?? 5), tracked = max(0.01, (subjects[i] - eye.position).norm)
+            let current = Double(eye.lens?.focusDistance ?? 5), tracked = Double(Self.focusDistance(from: eye, to: point))
             // Rack in diopters, as camera keys do, then hold the subject.
             focus.append(min(1e9, 1 / (1 / current * (1 - ramp) + 1 / tracked * ramp)))
         }
-        // Keep yaw continuous so curves never spin the long way round.
-        for i in yaw.indices.dropFirst() {
-            var y = yaw[i]
-            while y - yaw[i - 1] > .pi { y -= 2 * .pi }
-            while y - yaw[i - 1] < -.pi { y += 2 * .pi }
-            yaw[i] = y
-        }
+        yaw = unwrappedAngles(yaw)
+        roll = unwrappedAngles(roll)
 
-        let step = move.step ?? (move.kind == .shake ? 2 : 4)
-        var ticks = Array(stride(from: 0, to: move.to - move.from, by: step))
-        ticks.append(move.to - move.from)
         var values = [String: [[Double]]]()
         switch move.kind {
-        case .dolly, .crane, .orbit, .follow:
+        case .dolly, .crane, .rail, .orbit, .follow:
             values["position"] = ticks.map { position[$0].channels }
-            if move.kind != .dolly { values["yaw"] = ticks.map { [Double(yaw[$0])] }; values["pitch"] = ticks.map { [Double(pitch[$0])] } }
+            if move.kind != .dolly { values["yaw"] = ticks.map { [yaw[$0]] }; values["pitch"] = ticks.map { [pitch[$0]] } }
         case .lookAt, .shake:
-            values["yaw"] = ticks.map { [Double(yaw[$0])] }
-            values["pitch"] = ticks.map { [Double(pitch[$0])] }
+            values["yaw"] = ticks.map { [yaw[$0]] }
+            values["pitch"] = ticks.map { [pitch[$0]] }
+        case .bank: values["roll"] = ticks.map { [roll[$0]] }
         case .focusPull: values[focusPath] = ticks.map { [focus[$0]] }
         }
-        if move.kind == .crane && move.target == nil { values["yaw"] = nil; values["pitch"] = nil }
+        if (move.kind == .crane || move.kind == .rail) && move.target == nil { values["yaw"] = nil; values["pitch"] = nil }
         let rest = subject.flatMap { entities[$0]?.roll } ?? 0
-        if values["yaw"] != nil, roll.contains(where: { abs($0 - rest) > 1e-6 }) {
-            values["roll"] = ticks.map { [Double(roll[$0])] }
+        let shakeBank = move.kind == .shake && (move.rollAmplitude ?? 0) > 0
+        if values["yaw"] != nil, shakeBank || parent != nil && roll.contains(where: { abs($0 - Double(rest)) > 1e-6 }) {
+            values["roll"] = ticks.map { [roll[$0]] }
         }
         var updated = sequence, tracks = sequence.tracks ?? []
-        let interpolation: CurveInterpolation = move.kind == .shake ? .linear : .bezier
+        if values["yaw"] != nil || values["roll"] != nil,
+           tracks.contains(where: { $0.target == target && $0.path == "rotation" }) {
+            // Keep an existing quaternion track as one editable orientation.
+            values["rotation"] = ticks.map { [yaw[$0], pitch[$0], roll[$0]] }
+            values["yaw"] = nil
+            values["pitch"] = nil
+            values["roll"] = nil
+        }
+        let interpolation: CurveInterpolation = move.kind == .shake || move.easing == .linear ? .linear : .bezier
         for path in values.keys.sorted() {
             let keys = zip(ticks, values[path]!).map { (tick: Double(move.from + $0), value: $1) }
             let fresh = PropertyTrack(target: target, path: path, keys: keys, interpolation: interpolation)

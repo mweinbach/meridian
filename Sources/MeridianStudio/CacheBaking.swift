@@ -4,8 +4,8 @@ import Meridian
 
 /// Bake, resume, rebake and delete the open sequence's cache. A bake runs on
 /// a worker thread with a copy of the scene, so the editor stays usable; an
-/// edit made meanwhile only makes the finished cache stale. Cancel stops
-/// between ticks and writes the index, and Resume continues the same file.
+/// edit made meanwhile only makes the finished cache stale. Cancel preserves
+/// the prior generation or leaves the first bake resumable.
 extension CacheSession {
     enum BakeMode { case bake, resume, rebake }
 
@@ -33,7 +33,7 @@ extension CacheSession {
                                                 keyInterval: manifest.keyInterval)
             }
         case .rebake:
-            do { try Self.delete(url) } catch { editor.report(error); return }
+            options.replace = true
         }
         // The copy is taken now, so edits made after Bake only make the result stale.
         let scene: Game
@@ -52,7 +52,8 @@ extension CacheSession {
         bakeTask = Task { [weak self] in
             var failure: Error?
             do {
-                _ = try await Self.run(try scene.fork(), sequence: name, frames: target, url: url, options: options, progress: report)
+                let result = try await Self.run(try scene.fork(), sequence: name, frames: target, url: url, options: options, progress: report)
+                if let note = result.continuation { editor.message = note }
             } catch { failure = error }
             guard let self, self.bake?.id == id else { return }
             self.bake = nil

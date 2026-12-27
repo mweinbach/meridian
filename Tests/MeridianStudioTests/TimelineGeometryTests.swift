@@ -4,6 +4,20 @@ import Meridian
 @testable import MeridianStudio
 
 final class TimelineGeometryTests: XCTestCase {
+    func testFractionalFrameSteppingAndRecordReadout() {
+        for picture in PictureRate.choices {
+            let rate = FrameRate(picture)
+            var position = 0.0
+            for frame in 1...2_000 {
+                position = rate.step(position, by: 1)
+                XCTAssertEqual(Int(position), rate.grid.tick(frame))
+                XCTAssertEqual(rate.timecode(Int(position)), picture.timecode(frame))
+                XCTAssertEqual(EditExport.record(Int(position), rate: picture), picture.timecode(picture.hour + frame))
+            }
+            XCTAssertEqual(rate.step(position, by: -2000), 0)
+        }
+    }
+
     func testFrameSteppingTimecodeAndMinimumShotLengthStayInPhase() {
         for fps in [24, 25, 30, 60] {
             let rate = FrameRate(fps: fps)

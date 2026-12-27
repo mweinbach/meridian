@@ -78,20 +78,28 @@ extension Editor {
     // MARK: Playback
 
     /// Replay a one-shot from the beginning after reaching its last frame.
-    func togglePosePlayback() {
+    func togglePosePlayback() { togglePosePlayback(dialogue: nil) }
+
+    func togglePosePlayback(dialogue: EditAudioClip?) {
         guard var mode = posed else { return }
         if case .clip(let name) = mode.target {
             mode.playing.toggle()
             if mode.playing, let clip = game.poseClips[name], !clip.loops, mode.clipTick >= Int(clip.duration) { mode.clipTick = 0 }
             poseMode = mode
-            if mode.playing { runPosePlayback() }
+            if mode.playing { runPosePlayback(dialogue: dialogue) }
         } else if mode.target == .sequence, sequence != nil {
             playOrPauseSequence()
         }
     }
 
-    private func runPosePlayback() {
+    private func runPosePlayback(dialogue: EditAudioClip?) {
         Task { @MainActor [weak self] in
+            var output: (any EditSoundOutput)?
+            if dialogue != nil, let self, self.audioEnabled {
+                do { output = try self.shotCache.makeSoundOutput() }
+                catch { self.report(error) }
+            }
+            defer { output?.pause() }
             var last = Date()
             while let self, let mode = self.posed, mode.playing, case .clip(let name) = mode.target, let clip = self.game.poseClips[name] {
                 try? await Task.sleep(for: .milliseconds(16))
@@ -99,6 +107,13 @@ extension Editor {
                 guard ticks > 0, var next = self.poseMode, next.playing else { continue }
                 last = last.addingTimeInterval(Double(ticks) / 60)
                 let length = max(1, Int(clip.duration))
+                if let dialogue, let output {
+                    for i in 0..<min(ticks, 6) {
+                        let tick = (next.clipTick + i) % (length + 1)
+                        if !clip.loops && next.clipTick + i >= length { break }
+                        output.play(self.faceDialogue(dialogue, at: tick, length: length + 1))
+                    }
+                }
                 if !clip.loops && next.clipTick + ticks >= length {
                     next.clipTick = length
                     next.playing = false

@@ -89,7 +89,7 @@ final class CameraMoveTests: XCTestCase {
         let result = try game.applyCameraMove(pull, in: "scene")
         XCTAssertEqual(result.paths, ["camera.focusDistance"])
         let eye = try view(game, at: 119)
-        let distance = (game.entities["prop"]!.position - eye.position).norm
+        let distance = ((game.entities["prop"]!.position - eye.position) * D3(eye.forward)).sum()
         XCTAssertEqual(Double(try XCTUnwrap(eye.lens?.focusDistance)), distance, accuracy: 1e-3)
         entity.camera?.focusTarget = "hero"
         try game.upsert(entity)

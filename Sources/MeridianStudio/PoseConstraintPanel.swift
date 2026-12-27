@@ -8,6 +8,9 @@ struct PoseConstraintPanel: View {
     @State private var showBake = false
     @State private var first = 0
     @State private var last = 0
+    @State private var takeName = ""
+    @State private var replacing = false
+    @State private var selectedOnly = false
 
     var body: some View {
         let list = editor.editedStack.constraints ?? []
@@ -17,38 +20,65 @@ struct PoseConstraintPanel: View {
                 ForEach(PoseConstraintKind.allCases, id: \.self) { kind in Button(kind.title) { editor.addPoseConstraint(kind) } }
             }.fixedSize().disabled(editor.editedBones.isEmpty).help("Constrain the active bone; rotation limits take every selected bone")
             Spacer()
-            if let bake = editor.editedStack.bake {
-                Text("Baked \(bake.from)–\(bake.to)").monospacedDigit()
-                Button("Remove bake", action: editor.removePoseBake)
-                    .help("Discard the baked keys and play the original constraints")
-            } else {
-                Button("Bake to keys…") {
-                    first = 0
-                    last = editor.poseBakeEnd
-                    showBake = true
-                }.disabled(list.isEmpty).popover(isPresented: $showBake) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Bake joint constraints").font(.headline)
-                        HStack {
-                            Text("From")
-                            TextField("First tick", value: $first, format: .number.grouping(.never))
-                            Text("Through")
-                            TextField("Last tick", value: $last, format: .number.grouping(.never))
-                        }
-                        Text("Both ticks are included. The original pose stays live outside this range.")
-                            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        HStack {
-                            Spacer()
-                            Button("Cancel") { showBake = false }
-                            Button("Bake") {
-                                showBake = false
-                                editor.bakePoseConstraints(from: first, through: last)
-                            }.disabled(first < 0 || last < first || (editor.poseStackTarget == .sequence && last > editor.poseBakeEnd))
-                        }
-                    }.frame(width: 260).padding()
-                }
-            }
+            Button("Bake to keys…") {
+                first = 0
+                last = editor.poseBakeEnd
+                takeName = ""
+                replacing = false
+                selectedOnly = list.isEmpty
+                showBake = true
+            }.disabled(list.isEmpty && editor.editedBones.isEmpty).popover(isPresented: $showBake) { bakeForm }
         }.controlSize(.small)
+        ForEach(editor.editedStack.bakes, id: \.title) { take in
+            HStack(spacing: 5) {
+                Button(take.title) { editor.selectPoseBake(take) }.lineLimit(1).truncationMode(.tail)
+                    .help("Select this take’s bones and sequence keys")
+                Text("\(take.from)–\(take.to)").monospacedDigit()
+                Spacer()
+                GlyphButton(take.muted == true ? "speaker.slash" : "speaker.wave.2", take.muted == true ? "Unmute" : "Mute") {
+                    editor.mutePoseBake(take.title, muted: take.muted != true)
+                }
+                Menu {
+                    Button("Replace from live pose…") {
+                        takeName = take.title
+                        first = take.from
+                        last = take.to
+                        selectedOnly = false
+                        replacing = true
+                        showBake = true
+                    }
+                    Button("Remove take") { editor.removePoseBake(named: take.title) }
+                } label: { Image(systemName: "ellipsis.circle") }
+                    .menuStyle(.borderlessButton).fixedSize()
+            }.controlSize(.small).help(take.joints.map(\.joint).joined(separator: ", "))
+        }
+    }
+
+    private var bakeForm: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(replacing ? "Replace \(takeName)" : "Bake pose take").font(.headline)
+            if !replacing { TextField("Take name (optional)", text: $takeName) }
+            HStack {
+                Text("From")
+                TextField("First tick", value: $first, format: .number.grouping(.never))
+                Text("Through")
+                TextField("Last tick", value: $last, format: .number.grouping(.never))
+            }
+            Toggle("Selected bones only (\(editor.editedBones.count))", isOn: $selectedOnly)
+            Text(replacing ? "Record live motion over this take’s keys. Keep its bones or use the current selection."
+                           : "Both ticks are included. Each bone can belong to one take at a time.")
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("Cancel") { showBake = false }
+                Button(replacing ? "Replace" : "Bake") {
+                    showBake = false
+                    editor.bakePoseConstraints(from: first, through: last, name: takeName.isEmpty ? nil : takeName,
+                                               joints: selectedOnly ? editor.editedBones : nil, replace: replacing)
+                }.disabled(first < 0 || last < first || (editor.poseStackTarget == .sequence && last > editor.poseBakeEnd)
+                    || (selectedOnly && editor.editedBones.isEmpty))
+            }
+        }.frame(width: 260).padding()
     }
 
     @ViewBuilder private func constraint(_ i: Int, _ c: PoseConstraint) -> some View {

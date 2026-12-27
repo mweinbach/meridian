@@ -52,6 +52,9 @@ extension Game {
         replacement.poseClips[name] = clip
         replacement.attachPoseClips(forcing: touched)
         try validateClipUsers(replacement)
+        if let graph = avatar?.locomotion, graph.states.contains(where: { $0.motions.contains { $0.clip == name } }) {
+            locomotionPlayer = try updatedLocomotion(using: replacement)
+        }
         installPoseLibrary(replacement)
     }
 

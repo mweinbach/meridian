@@ -68,8 +68,9 @@ extension PoseLayer {
         if let first = inTick, let last = outTick {
             let age = tick - Double(first), remaining = Double(last) - tick
             guard age >= 0, remaining >= 0 else { return nil }
-            if let rise = blendIn, rise > 0 { factor = min(factor, Float(age / Double(rise))) }
-            if let fall = blendOut, fall > 0 { factor = min(factor, Float(remaining / Double(fall))) }
+            if endExclusive == true && remaining == 0 { return nil }
+            if let rise = blendIn, rise > 0 { factor = min(factor, Float((tick - Double(fadeFrom ?? first)) / Double(rise))) }
+            if let fall = blendOut, fall > 0 { factor = min(factor, Float((Double(fadeTo ?? last) - tick) / Double(fall))) }
         }
         factor *= weight?.weight(at: tick) ?? 1
         guard factor > 0 else { return nil }
@@ -117,6 +118,14 @@ extension PoseClock {
         sample.driverJoints = driverJoints
         var changed = !keys.isEmpty || !driverJoints.isEmpty
         for (stack, tick, sequenceName) in stacks {
+            if let rig = stack.controlRig {
+                for group in rig.groups {
+                    if let key = group.sample(at: tick) {
+                        sample.controls.append(CharacterControlSample(part: group.part, joints: group.joints, key: key))
+                        changed = true
+                    }
+                }
+            }
             for layer in stack.layers ?? [] {
                 guard let evaluated = layer.sample(at: tick) else { continue }
                 sample.layers.append(evaluated)
@@ -238,6 +247,12 @@ extension PoseClock {
                     pathPoint: pathPoint, pathRotation: pathRotation, extended: extended))
                 changed = true
             }
+            if sequenceName == nil { sample.worldConstraintCount = sample.constraints.count }
+        }
+        // A planted hand on the world stack also sees torso motion authored by the shot.
+        if sample.controls.count > 1 {
+            let order = CharacterPart.allCases
+            sample.controls.sort { order.firstIndex(of: $0.part)! < order.firstIndex(of: $1.part)! }
         }
         return changed || base != nil ? sample : nil
     }

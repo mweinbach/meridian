@@ -5,6 +5,7 @@ public struct AlembicExport: Sendable {
     public let objects: [String]
     public let samples: Int
     public let seconds: Double
+    public let warnings: [String]
 }
 
 /// A geometry cache is a presentation bake. It intentionally carries no
@@ -37,7 +38,7 @@ public extension Game {
     }
 }
 
-private struct ABCWriter {
+struct ABCWriter {
     // High bit distinguishes a data block from a group. The offset zero
     // with that bit set denotes an empty block (implicit array dimensions).
     static let empty: UInt64 = 1 << 63
@@ -50,8 +51,14 @@ private struct ABCWriter {
 
     struct Surface {
         let name: String
-        let indices: [UInt32]
-        let uv: [Float]
+        var fixedPoints = true, fixedCorners = true
+        var layout: Mesh.Topology?
+        var reversePoints = false
+        var indices: [UInt32] = []
+        var uv: [Float] = []
+        var faces: [UInt64] = []
+        var counts: [UInt64] = []
+        var coordinates: [UInt64] = []
         var positions: [UInt64] = []
         var normals: [UInt64] = []
         var bounds: [UInt64] = []
@@ -81,49 +88,116 @@ private struct ABCWriter {
 
     mutating func capture(_ game: Game, root: String?, time: Double) throws {
         var part = 0
-        for id in game.exportOrder(root: root) {
+        let order = game.exportOrder(root: root)
+        // Rigid debris becomes independent entities. Keep the wall and its
+        // released blocks in one PolyMesh so its path survives the fracture.
+        let walls = Set(order.filter { game.entities[$0]?.fracture != nil })
+        var debris: [String: [String]] = [:]
+        if !walls.isEmpty {
+            for (id, entity) in game.entities where entity.fragment != nil {
+                if let cut = id.range(of: "/rubble:", options: .backwards) {
+                    let owner = String(id[..<cut.lowerBound])
+                    if walls.contains(owner) { debris[owner, default: []].append(id) }
+                }
+            }
+        }
+        let grouped = Set(debris.values.joined())
+        for id in order where !grouped.contains(id) {
             guard let world = game.presentedEntity(id), world.hidden != true, world.camera == nil else { continue }
             let draws = game.draws(for: world, eye: world.position)
-            for (number, draw) in draws.enumerated() where draw.mesh.indexCount > 0 {
-                let name = "\(id)_\(number)"
-                let vertices = draw.mesh.vertices
-                guard !vertices.isEmpty, max(draw.mesh.indexCount, vertices.count) <= remaining else {
-                    throw ModelingError("Alembic exceeds 8M sampled corners. Reduce ticks, select a subtree or increase stride.")
+            if walls.contains(id) {
+                var pieces = draws.map { (V3(world.position), $0) }
+                for fragment in (debris[id] ?? []).sorted() {
+                    guard let body = game.presentedEntity(fragment), body.hidden != true else { continue }
+                    pieces += game.draws(for: body, eye: body.position).map { (V3(body.position), $0) }
                 }
-                remaining -= max(draw.mesh.indexCount, vertices.count)
-                let uv = vertices.flatMap { [$0.uv.x, 1 - $0.uv.y] }
-                if times.isEmpty {
-                    // Compare samples in mesh order. The writer reverses winding once.
-                    surfaces.append(Surface(name: name, indices: draw.mesh.indices, uv: uv))
-                } else {
-                    guard part < surfaces.count, surfaces[part].name == name,
-                          surfaces[part].indices == draw.mesh.indices, surfaces[part].uv == uv else {
-                        throw ModelingError("Alembic \(id) changes topology, UVs or visibility at \(time)s")
-                    }
-                }
-                let origin = V3(world.position)
-                var points: [Float] = [], normals: [Float] = []
-                var low = V3(repeating: Float.infinity), high = -low
-                points.reserveCapacity(vertices.count * 3)
-                normals.reserveCapacity(vertices.count * 3)
-                for vertex in vertices {
-                    let p = origin + draw.transform(vertex.position)
-                    let n = draw.transformNormal(vertex.normal)
-                    guard dot(p, p).isFinite, dot(n, n).isFinite else { throw ModelingError("Invalid Alembic geometry on \(id)") }
-                    points += [p.x, p.y, p.z]
-                    normals += [n.x, n.y, n.z]
-                    for j in 0..<3 { low[j] = min(low[j], p[j]); high[j] = max(high[j], p[j]) }
-                }
-                let p = sample(points), n = sample(normals)
-                let box = sample([low.x, low.y, low.z, high.x, high.y, high.z].map(Double.init))
-                surfaces[part].positions.append(p)
-                surfaces[part].normals.append(n)
-                surfaces[part].bounds.append(box)
+                try append(pieces, name: id + "_0", part: part, time: time)
                 part += 1
+            } else {
+                let imported = game.model(world.mesh)?.alembic != nil
+                for (number, draw) in draws.enumerated() where draw.mesh.indexCount > 0 {
+                    try append([(V3(world.position), draw)], name: "\(id)_\(number)", part: part, time: time,
+                               layout: imported ? draw.mesh.topology : nil)
+                    part += 1
+                }
             }
         }
         guard part > 0, part == surfaces.count else { throw ModelingError("Alembic needs the same visible polygon meshes at every sample") }
         times.append(time)
+    }
+
+    mutating func append(_ pieces: [(V3, Draw)], name: String, part: Int, time: Double, layout: Mesh.Topology? = nil) throws {
+        if times.isEmpty { surfaces.append(Surface(name: name)) }
+        guard part < surfaces.count, surfaces[part].name == name else {
+            throw ModelingError("Alembic \(name) changes the visible object set at \(time)s")
+        }
+        // Imported face-varying data expands to one point per corner. Two
+        // different source layouts can then have identical triangle buffers.
+        // Assign a new point order at the cut, keeping each point's UV and
+        // normal with it, so another reader can see the change of identity.
+        if let layout {
+            if let prior = surfaces[part].layout, prior !== layout {
+                surfaces[part].reversePoints.toggle()
+            }
+            surfaces[part].layout = layout
+        }
+        let reverse = surfaces[part].reversePoints
+        var points: [Float] = [], normals: [Float] = [], uv: [Float] = [], faces: [UInt32] = []
+        var low = V3(repeating: Float.infinity), high = -low
+        for (origin, draw) in pieces where draw.mesh.indexCount > 0 {
+            let vertices = draw.mesh.vertices
+            let cost = max(draw.mesh.indexCount, vertices.count)
+            guard cost <= remaining else {
+                throw ModelingError("Alembic exceeds 8M sampled corners. Reduce ticks, select a subtree or increase stride.")
+            }
+            remaining -= cost
+            let base = UInt32(points.count / 3)
+            for i in Swift.stride(from: 0, to: draw.mesh.indexCount, by: 3) {
+                // Reverse triangle winding for Alembic.
+                for j in [2, 1, 0] {
+                    let point = draw.mesh.indices[i + j]
+                    faces.append(base + (reverse ? UInt32(vertices.count - 1) - point : point))
+                }
+            }
+            for index in vertices.indices {
+                let vertex = vertices[reverse ? vertices.count - 1 - index : index]
+                let p = origin + draw.transform(vertex.position)
+                let n = draw.transformNormal(vertex.normal)
+                guard dot(p, p).isFinite, dot(n, n).isFinite, vertex.uv.x.isFinite, vertex.uv.y.isFinite else {
+                    throw ModelingError("Invalid Alembic geometry on \(name)")
+                }
+                points += [p.x, p.y, p.z]
+                normals += [n.x, n.y, n.z]
+                uv += [vertex.uv.x, 1 - vertex.uv.y]
+                for j in 0..<3 { low[j] = min(low[j], p[j]); high[j] = max(high[j], p[j]) }
+            }
+        }
+        guard !faces.isEmpty else { throw ModelingError("Alembic \(name) has no faces at \(time)s") }
+        var sizes = surfaces[part].counts.last, ids = surfaces[part].faces.last, coords = surfaces[part].coordinates.last
+        if !times.isEmpty {
+            if surfaces[part].indices.count != faces.count { surfaces[part].fixedCorners = false }
+            if surfaces[part].uv.count != uv.count { surfaces[part].fixedPoints = false }
+        }
+        if surfaces[part].indices != faces {
+            if surfaces[part].indices.count != faces.count {
+                sizes = sample([Int32](repeating: 3, count: faces.count / 3))
+            }
+            ids = sample(faces)
+            surfaces[part].indices = faces
+        }
+        if surfaces[part].uv != uv {
+            coords = sample(uv)
+            surfaces[part].uv = uv
+        }
+        guard let sizes, let ids, let coords else { throw ModelingError("Incomplete Alembic surface \(name)") }
+        surfaces[part].counts.append(sizes)
+        surfaces[part].faces.append(ids)
+        surfaces[part].coordinates.append(coords)
+        let p = sample(points), n = sample(normals)
+        let box = sample([low.x, low.y, low.z, high.x, high.y, high.z].map(Double.init))
+        surfaces[part].positions.append(p)
+        surfaces[part].normals.append(n)
+        surfaces[part].bounds.append(box)
     }
 
     // Property headers always use four-byte size fields and inline metadata.
@@ -132,7 +206,8 @@ private struct ABCWriter {
         var bytes = Data()
         var code = flags | 8
         if !metadata.isEmpty { code |= 255 << 20 }
-        if count > 0 { code |= count > 1 ? 0x180 : 0x800 }
+        // Bit 8 selects the clock. Bit 7 is part of the POD tag (e.g. Int32 face indices).
+        if count > 0 { code |= count > 1 ? 0x100 : 0x800 }
         bytes.abcWord(code)
         if count > 0 { bytes.abcWord(UInt32(count)) }
         if count > 1 { bytes.abcWord(UInt32(1)) }
@@ -144,22 +219,23 @@ private struct ABCWriter {
     mutating func mesh(_ surface: Surface, name: String) -> UInt64 {
         var properties: [UInt64] = [], descriptions = Data()
         func add(_ key: String, pod: UInt32, extent: UInt32, refs: [UInt64], metadata: String = "", scalar: Bool = false) {
-            let flags: UInt32 = (pod << 4) | (extent << 12) | 0x400 | (scalar ? 1 : 2)
+            let topology = key == ".faceIndices" || key == ".faceCounts"
+            let uniform = scalar || (topology ? surface.fixedCorners : surface.fixedPoints)
+            let flags: UInt32 = (pod << 4) | (extent << 12) | (uniform ? 0x400 : 0) | (scalar ? 1 : 2)
             descriptions.append(header(key, flags: flags, count: refs.count, metadata: metadata))
             let entries = scalar ? refs : refs.flatMap { [$0, Self.empty] }
             properties.append(group(entries))
         }
-        let counts = [Int32](repeating: 3, count: surface.indices.count / 3)
-        var faces = surface.indices
-        for i in Swift.stride(from: 0, to: faces.count, by: 3) { faces.swapAt(i, i + 2) }
+        func samples(_ refs: [UInt64]) -> [UInt64] {
+            refs.allSatisfy { $0 == refs[0] } ? [refs[0]] : refs
+        }
         add(".selfBnds", pod: 11, extent: 6, refs: surface.bounds, metadata: "interpretation=box", scalar: true)
         add("P", pod: 10, extent: 3, refs: surface.positions, metadata: "geoScope=vtx;interpretation=point")
-        let ids = sample(faces), sizes = sample(counts), uv = sample(surface.uv)
-        add(".faceIndices", pod: 6, extent: 1, refs: [ids])
-        add(".faceCounts", pod: 6, extent: 1, refs: [sizes])
+        add(".faceIndices", pod: 6, extent: 1, refs: samples(surface.faces))
+        add(".faceCounts", pod: 6, extent: 1, refs: samples(surface.counts))
         let param = "arrayExtent=1;geoScope=vtx;isGeomParam=true;podExtent="
         add("N", pod: 10, extent: 3, refs: surface.normals, metadata: param + "3;podName=float32_t;interpretation=normal")
-        add("uv", pod: 10, extent: 2, refs: [uv], metadata: param + "2;podName=float32_t;interpretation=vector;isUV=1")
+        add("uv", pod: 10, extent: 2, refs: samples(surface.coordinates), metadata: param + "2;podName=float32_t;interpretation=vector;isUV=1")
         let propertyHeaders = block(descriptions)
         let geometry = group(properties + [propertyHeaders])
         let schema = "schema=AbcGeom_PolyMesh_v1;schemaBaseType=AbcGeom_GeomBase_v1"
@@ -200,7 +276,8 @@ private struct ABCWriter {
         let sampling = block(clocks)
         let root = group([version, release, scene, info, sampling, Self.empty])
         withUnsafeBytes(of: root.littleEndian) { file.replaceSubrange(8..<16, with: $0) }
-        return AlembicExport(data: file, objects: paths, samples: times.count, seconds: times.last ?? 0)
+        return AlembicExport(data: file, objects: paths, samples: times.count, seconds: times.last ?? 0,
+                             warnings: ["World-space polygon bake. Materials, rigs, cameras, lights and simulation controls are omitted."])
     }
 }
 

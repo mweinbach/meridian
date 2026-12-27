@@ -4,6 +4,48 @@ import Meridian
 @testable import MeridianAgent
 
 final class AssetLibraryAgentTests: XCTestCase {
+    func testCollectionDiscoveryExplicitBindingAndRemovedChildResolution() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var session = try AgentSession(workspace: root)
+        @discardableResult
+        func request(_ line: String, ok: Bool = true, lineNumber: UInt = #line) throws -> JSON {
+            let reply = try session.execute(Data(line.utf8))
+            XCTAssertEqual(reply.ok, ok, String(decoding: reply.response, as: UTF8.self), line: lineNumber)
+            let json = try JSONDecoder().decode(JSON.self, from: reply.response)
+            return try XCTUnwrap(json.at(ok ? "/result" : "/error"), line: lineNumber)
+        }
+        try request(#"{"op":"createProject","path":"Set"}"#)
+        let source = root.appendingPathComponent("Set/Rig.scene.json")
+        let library = Game(terrain: false)
+        try library.upsert(Entity(id: "Focus", position: .zero))
+        var lens = Entity(id: "Lens", position: .zero)
+        lens.camera = CameraRig(focusTarget: "Focus")
+        try library.upsert(lens)
+        try library.upsert(Entity(id: "Flag", position: .zero, parent: "Lens"))
+        try library.setCollection(SceneCollection(name: "Cameras", entities: ["Lens"]))
+        try library.save().write(to: source)
+        try request(#"{"op":"put","name":"Actor","position":[0,0,1]}"#)
+        let result = try request(#"{"op":"libraryEntities","source":"Rig.scene.json","scope":"collection"}"#)
+        XCTAssertEqual(result, .array([.string("Cameras")]))
+        try request(#"{"op":"linkAsset","source":"Rig.scene.json","entity":"Cameras","scope":"collection","name":"Close"}"#, ok: false)
+        try request(#"{"op":"linkAsset","source":"Rig.scene.json","entity":"Cameras","scope":"collection","name":"Close","bindings":{"Focus":"Actor"}}"#)
+        let report = try request(#"{"op":"assetLinks","name":"Close"}"#)
+        XCTAssertEqual(try report.at("/0/bindings/Focus"), .string("Actor"))
+        let flag = try XCTUnwrap(session.game.assetLinks["Close"]?.members["Flag"])
+        XCTAssertEqual(try report.at("/0/members/Flag"), .string(flag))
+        try request(#"{"op":"put","name":"\#(flag)","position":[1,0,0]}"#)
+        XCTAssertTrue(library.remove("Flag"))
+        try library.save().write(to: source, options: .atomic)
+        let conflict = try request(#"{"op":"assetLinks","name":"Close"}"#)
+        XCTAssertEqual(try conflict.at("/0/removedOverrides/0"), .string("Flag"))
+        try request(#"{"op":"refreshAsset","name":"Close"}"#, ok: false)
+        try request(#"{"op":"refreshAsset","name":"Close","discardRemoved":["Flag"]}"#)
+        XCTAssertNil(session.game.entities[flag])
+        XCTAssertEqual(session.game.entities["Close"]?.camera?.focusTarget, "Actor")
+    }
+
     func testSessionUsesActiveSceneAndPersistsOnlyOnSave() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

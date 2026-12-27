@@ -49,10 +49,14 @@ public struct PoseLayer: Codable, Equatable, Sendable {
     public var loop: Bool?
     /// Inclusive owner ticks. Without bounds the layer is always active.
     public var inTick, outTick: Int?
+    /// A split hands the exact cut tick to the strip on the right.
+    public var endExclusive: Bool?
     /// Source interval in clip ticks. Trimming never changes the clip itself.
     public var trimFrom, trimTo: Double?
     /// Linear fades in owner ticks, multiplied by weight.
     public var blendIn, blendOut: Int?
+    /// Original owner-clock fade edges retained when a split cuts a fade.
+    public var fadeFrom, fadeTo: Int?
     public var muted: Bool?
 
     public init(clip: String, blend: PoseBlend? = nil, mask: PoseMask? = nil, weight: Curve? = nil, start: Int? = nil,
@@ -495,28 +499,41 @@ public struct PoseConstraint: Codable, Equatable, Sendable {
 /// Everything layered over an actor's clip, evaluated in a fixed order:
 /// layers, then joint keys, then constraints, each list in authored order.
 public struct PoseStack: Codable, Equatable, Sendable {
-    public static let maximumLayers = 16, maximumJointTracks = 256, maximumConstraints = 32
+    public static let maximumLayers = 16, maximumJointTracks = 256, maximumConstraints = 32, maximumBakes = 64
     public var layers: [PoseLayer]?
     public var joints: [JointTrack]?
     public var constraints: [PoseConstraint]?
-    public var bake: PoseBake?
+    public var controlRig: CharacterRig?
+    public var bakes: [PoseBake]
 
-    public init(layers: [PoseLayer]? = nil, joints: [JointTrack]? = nil, constraints: [PoseConstraint]? = nil, bake: PoseBake? = nil) {
+    /// Source compatibility for the original single-bake API.
+    public var bake: PoseBake? {
+        get { bakes.first }
+        set {
+            if let newValue {
+                if bakes.isEmpty { bakes.append(newValue) } else { bakes[0] = newValue }
+            } else if !bakes.isEmpty { bakes.removeFirst() }
+        }
+    }
+
+    public init(layers: [PoseLayer]? = nil, joints: [JointTrack]? = nil, constraints: [PoseConstraint]? = nil,
+                bake: PoseBake? = nil, bakes: [PoseBake] = [], controlRig: CharacterRig? = nil) {
         self.layers = layers
         self.joints = joints
         self.constraints = constraints
-        self.bake = bake
+        self.controlRig = controlRig
+        self.bakes = (bake.map { [$0] } ?? []) + bakes
     }
 
-    public var isEmpty: Bool { (layers ?? []).isEmpty && (joints ?? []).isEmpty && (constraints ?? []).isEmpty && bake == nil }
+    public var isEmpty: Bool { (layers ?? []).isEmpty && (joints ?? []).isEmpty && (constraints ?? []).isEmpty && bakes.isEmpty && controlRig == nil }
 
     /// Only whole-entity constraints apply to an entity without a skin.
     var posesJoints: Bool {
-        bake != nil || !(layers ?? []).isEmpty || !(joints ?? []).isEmpty
+        controlRig != nil || !bakes.isEmpty || !(layers ?? []).isEmpty || !(joints ?? []).isEmpty
             || (constraints ?? []).contains { $0.joint != nil || $0.kind == .limitRotation || $0.kind == .splineIK }
     }
     var needsScene: Bool {
-        (constraints ?? []).contains {
+        !bakes.isEmpty || (constraints ?? []).contains {
             $0.kind == .followPath || $0.kind == .splineIK || $0.targets.contains { $0.entity != nil || $0.camera == true }
         }
     }

@@ -44,7 +44,11 @@ extension Game {
     /// Scene JSON names files by relative path. Bind the render to their
     /// content, including glTF sidecars, in-memory edits and compositor inputs.
     package func renderAssetKey(_ plan: RenderJobPlan, base: URL) throws -> String {
-        let root = Compositor.jobAssetRoot(scene: plan.item.scene, base: base)
+        try renderAssetKey(plan, root: Compositor.jobAssetRoot(scene: plan.item.scene, base: base))
+    }
+
+    /// The queue knows the document or private snapshot directory directly.
+    package func renderAssetKey(_ plan: RenderJobPlan, root: URL) throws -> String {
         var hash = SHA256Digest()
         for (key, asset) in meridianAssets.sorted(by: { $0.key < $1.key }) {
             try Task.checkCancellation()
@@ -54,7 +58,17 @@ extension Game {
                 continue
             }
             let file = try SceneAsset.resolve(asset.path, root: assets.fileRoots[key] ?? root)
-            hash.update(try RenderDigest.file(file))
+            if let movie = assets.videos[key] {
+                // Reject offline/changed sources even on a resumed job. Frames
+                // from the old 8-bit image generator need a different key.
+                let original = try movie.file(forPreview: false, key: key)
+                let identity = try VideoStamp.digest(original.url)
+                if let link = asset.videoLink, link.sourceSHA256 != identity {
+                    throw TrackError("Movie '\(key)' changed since it was linked. Restore or relink the original before rendering.")
+                }
+                hash.update("scene-linear-movie-v1")
+                hash.update(identity)
+            } else { hash.update(try RenderDigest.file(file)) }
             for path in try SceneAsset.dependencies(of: file) {
                 hash.update(path)
                 hash.update(try RenderDigest.file(SceneAsset.resolve(path, root: file.deletingLastPathComponent())))
@@ -90,39 +104,7 @@ extension Game {
         }
         hash.update(values: [live.a, live.b])
 
-        var grades = [CompositeStack?]()
-        if RenderEdit.handles(plan) {
-            let edit = try RenderEdit.edit(for: plan, in: self)
-            grades.append(Compositor.activeEditGrade(item: plan.item.grade, edit: edit.grade))
-            for clip in edit.pictureClips {
-                let sequence = cutscenes[clip.sequence]
-                let shot = clip.shot.flatMap { sequence?.shot(named: $0) }
-                let env = clip.video == nil ? (shot?.base(environment, presets: environmentPresets) ?? environment) : nil
-                grades.append(Compositor.activeClipGrade(item: plan.item.grade, clip: clip.grade,
-                                                         shot: shot?.grade, environment: env?.grade))
-                if clip.shot == nil, clip.grade == nil, plan.item.grade == nil {
-                    for take in sequence?.shots ?? [] {
-                        grades.append(take.base(environment, presets: environmentPresets)?.grade)
-                    }
-                }
-            }
-        } else {
-            let shot = plan.item.sequence.flatMap { cutscenes[$0] }.flatMap { cut in
-                plan.item.shot.flatMap { cut.shot(named: $0) }
-            }
-            let env = shot?.base(environment, presets: environmentPresets) ?? currentEnvironment
-            grades.append(plan.grade(for: shot, environment: env))
-        }
-        var paths = Set<String>()
-        for case let grade? in grades where grade.isEnabled {
-            paths.formUnion(grade.lutPaths())
-            if let graph = grade.graph {
-                for node in graph.activeNodes where node.kind == .image {
-                    if let path = node.path { paths.insert(path) }
-                }
-            }
-        }
-        for path in paths.sorted() {
+        for path in try compositePaths(for: plan).sorted() {
             hash.update(path)
             let url = try SceneAsset.resolve(path, root: root)
             hash.update(try RenderDigest.file(url))
@@ -159,6 +141,9 @@ extension RenderJobPlan {
         // Older track renders used source-space masks and retained occluded passes.
         hash.update(edit?.videoTracks?.isEmpty == false ? "meridian-frame-v2" : "meridian-frame-v1")
         hash.update(try encoder.encode(input))
+        // Spatial Metal variance now follows each adaptive pixel's actual
+        // sample count. Do not resume older adaptive, spatially filtered jobs.
+        if denoise && noiseThreshold != nil { hash.update("meridian-adaptive-variance-v2") }
         hash.update(RenderDigest.of(try game.renderSnapshot()))
         hash.update(try game.renderAssetKey(self, base: base))
         hash.update(renderer.name)

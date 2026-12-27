@@ -57,7 +57,8 @@ struct GarmentRuntime {
 
 extension Game {
     @discardableResult
-    func updateGarments(water cache: FabricWaterCache = FabricWaterCache()) -> [WearableSurface] {
+    func updateGarments(water cache: FabricWaterCache = FabricWaterCache(),
+                        frame: WearableFrame = WearableFrame()) -> [WearableSurface] {
         if garments.ids == nil { garments.ids = orderedIDs.filter { entities[$0]?.garment != nil } }
         guard let ids = garments.ids, !ids.isEmpty else { return [] }
         let clock = poseClock, outside = currentEnvironment.weather
@@ -78,14 +79,21 @@ extension Game {
             let radius = (model.parts[driver].mesh.radius + settings.maxDisplacement) * entity.scale.max()
             let water = fabricWater(for: entity, radius: radius + 0.025, cache: cache)
             var query: ((Float) -> WearableContacts)?
-            if settings.collisions || settings.contactLayer > 0 {
+            var solver: WearableSolve?
+            if settings.collisions || settings.contactLayer > 0 || settings.contactResponse != nil {
                 let inner = surfaces.filter { $0.layer < settings.contactLayer }
-                query = { WearableContacts(entity, game: self, reach: $0, solids: settings.collisions, surfaces: inner) }
+                query = {
+                    let contacts = WearableContacts(entity, game: self, reach: $0, solids: settings.collisions,
+                                                    surfaces: inner, response: settings.contactResponse, frame: frame)
+                    solver = contacts.solve
+                    return contacts
+                }
             }
             let surface = garments.step(entity, settings: settings, model: model, pose: clock.sample(entity),
                                         source: source, weather: localWeather(outside, at: sample), worldGravity: physics.gravity,
                                         water: water, export: export, contacts: query)
             if let surface { surfaces.append(surface) }
+            frame.reports[id] = solver?.report
         }
         return surfaces
     }

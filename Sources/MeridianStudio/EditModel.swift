@@ -16,17 +16,23 @@ enum EditTransition: String, CaseIterable, Sendable { case cut = "Cut", dissolve
 struct EditOperations {
     let sequences: [String: Cutscene]
     let videos: [String: VideoInfo]
+    let edits: [String: Edit]
 
-    init(sequences: [String: Cutscene], videos: [String: VideoInfo] = [:]) {
+    init(sequences: [String: Cutscene], videos: [String: VideoInfo] = [:], edits: [String: Edit] = [:]) {
         self.sequences = sequences
         self.videos = videos
+        self.edits = edits
     }
 
     func checked(_ edit: Edit) throws -> Edit {
-        do { _ = try edit.timeline(sequences, videos: videos); return edit } catch let error as TrackError { throw StudioError.message(error.message) }
+        do { _ = try edit.timeline(sequences, videos: videos, edits: edits); return edit } catch let error as TrackError { throw StudioError.message(error.message) }
     }
 
-    func spans(_ edit: Edit) throws -> [EditTimeline.Span] { try edit.timeline(sequences, videos: videos).spans }
+    func authored(_ edit: Edit) throws -> EditTimeline {
+        try edit.resolved(sequences, videos: videos, edits: edits).authored
+    }
+
+    func spans(_ edit: Edit) throws -> [EditTimeline.Span] { try authored(edit).spans }
 
     /// A clip of a shot, or of a whole sequence without shots, appended or inserted.
     func inserting(_ clip: EditClip, into edit: Edit?, at index: Int? = nil) throws -> Edit {
@@ -54,11 +60,15 @@ struct EditOperations {
 
     /// Move a clip's head (`tail` false) or tail by `delta` ticks on the record timeline.
     func trimming(_ index: Int, tail: Bool, by delta: Int, mode: EditDragMode, in edit: Edit) throws -> Edit {
-        let spans = try spans(edit), grid = EditFrameGrid(edit.fps ?? 24)
+        let spans = try spans(edit), grid = EditFrameGrid(edit.pictureRate)
         var next = edit
         // Shot clips trim inside their shot; range clips move their own start and end.
         func setHead(_ i: Int, in point: Int) {
             let available = spans[i].available
+            if next.clips[i].exactTicks == true, next.clips[i].shot != nil {
+                next.clips[i].trimStart = max(0, point - available.lowerBound)
+                return
+            }
             if next.clips[i].shot == nil {
                 next.clips[i].start = max(0, point)
                 next.clips[i].trimStart = nil
@@ -69,6 +79,10 @@ struct EditOperations {
         }
         func setTail(_ i: Int, out point: Int) {
             let available = spans[i].available
+            if next.clips[i].exactTicks == true, next.clips[i].shot != nil {
+                next.clips[i].trimEnd = max(0, available.upperBound - point)
+                return
+            }
             if next.clips[i].shot == nil {
                 next.clips[i].end = min(spans[i].sequenceDuration, point)
                 next.clips[i].trimEnd = nil
@@ -82,10 +96,17 @@ struct EditOperations {
         let frames = grid.frame(delta)
         func move(_ i: Int, tail: Bool, by frames: Int) {
             let span = spans[i]
+            if span.clip.isCompound || span.clip.exactTicks == true {
+                let edge = tail ? span.record.upperBound : span.record.lowerBound
+                let shift = grid.shifted(edge, by: tail ? frames : -frames) - edge
+                if tail { setTail(i, out: span.source.upperBound + shift) }
+                else { setHead(i, in: span.source.lowerBound + shift) }
+                return
+            }
             let boundary = tail ? span.source.upperBound : span.source.lowerBound
             let change: Int
             if let ramp = span.speedRamp {
-                let target = max(0, ramp.duration + Double(frames) * 60 / Double(grid.fps))
+                let target = max(0, ramp.duration + Double(frames) * grid.rate.ticksPerFrame)
                 change = grid.frame(Int((ramp.sourceOffset(at: target) - ramp.sourceCount).rounded()))
             } else {
                 change = Int((Double(frames) * span.clip.effectiveSpeed).rounded())
@@ -107,8 +128,24 @@ struct EditOperations {
     /// A slip keeps the source frame count even when the new pair of
     /// boundaries occupies a different number of 60 Hz ticks.
     func slipping(_ index: Int, by delta: Int, in edit: Edit) throws -> Edit {
-        let span = try spans(edit)[index], grid = EditFrameGrid(edit.fps ?? 24)
+        let span = try spans(edit)[index], grid = EditFrameGrid(edit.pictureRate)
         let bounds = span.clip.shot == nil ? 0..<span.sequenceDuration : span.available
+        if span.clip.isCompound || span.clip.exactTicks == true {
+            let point = grid.shifted(span.source.lowerBound, by: grid.frame(delta))
+            let start = max(bounds.lowerBound, min(bounds.upperBound - span.length, point))
+            let end = start + span.length
+            var next = edit
+            if span.clip.shot == nil {
+                next.clips[index].start = start
+                next.clips[index].end = end
+                next.clips[index].trimStart = nil
+                next.clips[index].trimEnd = nil
+            } else {
+                next.clips[index].trimStart = start - bounds.lowerBound
+                next.clips[index].trimEnd = bounds.upperBound - end
+            }
+            return try checked(next)
+        }
         let length = grid.frame(span.source.upperBound) - grid.frame(span.source.lowerBound)
         let first = grid.frame(bounds.lowerBound), last = grid.frame(bounds.upperBound) - length
         let frame = max(first, min(last, grid.frame(span.source.lowerBound) + grid.frame(delta)))
@@ -129,7 +166,7 @@ struct EditOperations {
     /// Set a clip's transition: a dissolve from the previous clip, a fade from or to black, or a cut.
     func setting(_ kind: EditTransition, ticks: Int, on index: Int, in edit: Edit) throws -> Edit {
         var next = edit
-        let grid = EditFrameGrid(edit.fps ?? 24)
+        let grid = EditFrameGrid(edit.pictureRate)
         let length = grid.tick(max(1, grid.frame(ticks)))
         switch kind {
         case .cut: next.clips[index].dissolve = nil; next.clips[index].fadeIn = nil
@@ -210,6 +247,9 @@ extension EditTimeline {
 
 extension EditExport {
     /// Record timecode from 01:00:00:00 at the edit's rate.
-    static func record(_ tick: Int, fps: Int) -> String { timecode(EditFrameGrid(fps).display(tick) + 3600 * fps, fps: fps) }
+    static func record(_ tick: Int, fps: Int) -> String { record(tick, rate: PictureRate(fps)) }
+    static func record(_ tick: Int, rate: PictureRate) -> String {
+        rate.timecode(EditFrameGrid(rate).display(tick) + rate.hour)
+    }
 }
 #endif

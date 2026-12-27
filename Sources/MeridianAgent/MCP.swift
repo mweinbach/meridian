@@ -61,12 +61,36 @@ public final class MCPServer {
             ["type": .string("array"), "items": schema(definition, name: label), "maxItems": .integer(max)]
         }
         let brush = operation == "sculpt" || operation == "terrainEdit"
+        if brush && name == "biome" { return schema(Catalog.biome, name: "terrainBiome", description: description) }
+        if brush && name == "knots" {
+            return .object(["type": .string("array"), "items": .object(vector(3)), "minItems": .integer(1),
+                            "maxItems": .integer(64), "description": .string(description)])
+        }
+        if operation == "terrainBiome" || operation == "placeStreet" {
+            switch name {
+            case "kind": shape = choices(TerrainBiome.Kind.allCases.map(\.rawValue))
+            case "seed": shape = number(0, 2147483647, integer: true)
+            case "altitude", "moisture":
+                shape = vector(2)
+                shape["items"] = .object(name == "moisture" ? number(0, 1) : number(-1024, 1024))
+            case "maxSlope": shape = number(0, 90)
+            case "density": shape = number(0, 1)
+            case "route": shape = number(0, 4095, integer: true)
+            case "side": shape = choices(TerrainStreet.Side.allCases.map(\.rawValue))
+            case "spacing": shape = number(6, 128)
+            case "setback": shape = number(0, 64)
+            default: shape = ["type": .string("string")]
+            }
+            shape["description"] = .string(description)
+            return .object(shape)
+        }
         if let shot = shotParameter(name, operation: operation) {
             shape = shot
             shape["description"] = .string(description)
             return .object(shape)
         }
         if let film = filmParameter(name, operation: operation) ?? poseParameter(name, operation: operation)
+            ?? locomotionParameter(name, operation: operation)
             ?? motionPathParameter(name, operation: operation)
             ?? driverParameter(name, operation: operation)
             ?? collectionParameter(name, operation: operation)
@@ -77,6 +101,23 @@ public final class MCPServer {
             return .object(shape)
         }
         switch name {
+        case "graph" where operation == "logic":
+            return schema(Catalog.logicGraph, name: "logicGraph", nullable: true, description: description)
+        case "nodes" where operation == "logicGraph":
+            shape = track(Catalog.logicNode, "logicNode", max: LogicGraph.maximumNodes)
+            shape["minItems"] = .integer(1)
+        case "parameters" where operation == "logicGraph", "locals" where operation == "logicGraph":
+            shape = ["type": .string("object"), "maxProperties": .integer(32),
+                     "additionalProperties": .object(["type": .array([.string("integer"), .string("boolean"), .string("string")])])]
+        case "kind" where operation == "logicNode": shape = choices(LogicNode.Kind.allCases.map(\.rawValue))
+        case "comparison" where operation == "logicNode": shape = choices(LogicNode.Comparison.allCases.map(\.rawValue))
+        case "value" where operation == "logicNode": shape["type"] = .array([.string("integer"), .string("boolean"), .string("string")])
+        case "position" where operation == "logicNode":
+            shape = vector(2)
+            shape["items"] = .object(number(0, Double(LogicGraph.canvasLimit)))
+        case "action" where operation == "logicNode":
+            return schema(Catalog.triggerAction, name: "triggerAction", description: description)
+        case _ where operation == "logicNode" || operation == "logicGraph": shape["type"] = .string("string")
         case "uv" where operation == "material": return schema(Catalog.mapping, name: "uvMapping", nullable: true, description: description)
         case _ where Self.interchangeOperations.contains(operation): shape = interchangeShape(name, operation: operation)
         case "objects" where operation == "editMeshes":
@@ -239,7 +280,6 @@ public final class MCPServer {
         case "target" where operation == "reach" || operation == "reachTrack", "pole", "lookAt": shape = vector(3)
         case "joint" where operation == "reach" || operation == "reachTrack",
              "end" where operation == "reach" || operation == "reachTrack": shape["type"] = .string("string")
-        case "fps": shape = ["type": .string("integer"), "enum": .array([.integer(24), .integer(25), .integer(30), .integer(60)])]
         case "shutter" where operation == "renderMovie": shape = number(0, 360)
         case "mute": shape["type"] = .string("boolean")
         case "tasks":
@@ -286,6 +326,8 @@ public final class MCPServer {
         case "iterations": shape = number(1, 8, integer: true)
         case "spacing" where operation == "liquid": shape = number(0.002, 4)
         case "budget" where operation == "liquid": shape = choices(LiquidBudget.allCases.map(\.rawValue))
+        case "backend" where operation == "liquid": shape = choices(LiquidBackend.allCases.map(\.rawValue))
+        case "refineSurface" where operation == "liquid": shape["type"] = .string("boolean")
         case "substeps" where operation == "liquid": shape = number(1, 6, integer: true)
         case "radius" where operation == "garment" || operation == "stirLiquid": shape = number(0.0001, 1e6)
         case "initialOil", "oil", "warpCompliance", "weftCompliance", "shearCompliance": shape = number(0, 1)
@@ -296,6 +338,10 @@ public final class MCPServer {
         case "garment": return schema(Catalog.garment, name: name, nullable: true, description: description)
         case "clothCollisions": shape["type"] = .string("boolean")
         case "contactLayer": shape = number(0, 15, integer: true)
+        case "contactResponse": return schema(Catalog.contactResponse, name: name, nullable: true, description: description)
+        case "clearance" where operation == "contactResponse": shape = number(0, 0.02)
+        case "friction" where operation == "contactResponse": shape = number(0, 2)
+        case "impulseLimit" where operation == "contactResponse": shape = number(0, 0.25)
         case "openSeam": shape = number(-Double(Float.pi), Double(Float.pi))
         case "parts", "rigidParts":
             shape = ["type": .string("array"), "minItems": .integer(name == "parts" ? 1 : 0), "uniqueItems": .bool(true),
@@ -533,7 +579,12 @@ public final class MCPServer {
         case "uv" where operation == "put": return schema(Catalog.mapping, name: "uvMapping", nullable: true, description: description)
         case "columns", "rows": shape = number(1, 32, integer: true)
         case "strength", "density": shape = number(0.001, 1e6)
-        case "bones":
+        case "scope" where operation == "linkAsset" || operation == "libraryEntities":
+            shape = choices(LibraryScope.allCases.map(\.rawValue))
+        case "discardRemoved" where operation == "refreshAsset":
+            shape = ["type": .string("array"), "items": .object(["type": .string("string")])]
+        case "bindings" where operation == "linkAsset" || operation == "relinkAsset",
+             "bones":
             shape = ["type": .string("object"), "propertyNames": .object(["pattern": .string(#"\S"#)]),
                      "additionalProperties": .object(["type": .string("string"), "pattern": .string(#"\S"#)])]
         case "source" where operation == "retarget", "clip": shape = ["type": .string("string"), "pattern": .string(#"\S"#)]
@@ -624,6 +675,22 @@ public final class MCPServer {
         case "inner", "outer": shape = number(0, .pi / 2)
         case "scattering": shape = number(0, 8)
         case "castsShadow": shape = ["type": .string("boolean")]
+        case "steps" where operation == "quest":
+            shape = ["type": .string("array"), "items": schema(Catalog.questStep, name: "missionStep"),
+                     "minItems": .integer(1), "maxItems": .integer(Mission.maximumSteps)]
+        case "version" where operation == "quest": shape = ["type": .string("integer"), "minimum": .integer(1)]
+        case "items" where operation == "quest":
+            shape = ["type": .string("array"), "items": .object(["type": .string("string")]), "maxItems": .integer(64)]
+        case "state" where operation == "missionStep": return schema(Catalog.questState, name: "questState")
+        case "choices" where operation == "questState":
+            shape = ["type": .string("array"), "items": schema(Catalog.questChoice, name: "questChoice"),
+                     "minItems": .integer(1), "maxItems": .integer(8)]
+        case "items" where operation == "questState" || operation == "questChoice":
+            return schema(Catalog.questItems, name: "questItems")
+        case _ where operation == "questItems":
+            shape = ["type": .string("object"), "additionalProperties": .object(number(1, 999, integer: true))]
+        case "layout" where operation == "setHUD": shape = hudSchema
+        case "command" where operation == "hudInput": shape = choices(HUDInput.allCases.map(\.rawValue))
         case "steps": shape = ["type": .string("array"), "items": schema(Catalog.step, name: "missionStep"),
                               "maxItems": .integer(Mission.maximumSteps)]
         default: shape["type"] = .string("string")
@@ -667,7 +734,8 @@ public final class MCPServer {
                     "then": .object(["properties": .object(["value": .object(["minimum": .integer(low), "maximum": .integer(high)])])])
                 ])
             }
-            shape["allOf"] = .array([limits("raise", -100, 100), limits("smooth", 0, 1), limits("clear", 0, 1)])
+            shape["allOf"] = .array([limits("raise", -100, 100), limits("smooth", 0, 1), limits("clear", 0, 1),
+                                     limits("paint", 0, 1), limits("exclude", 0, 1)])
         }
         return .object(shape)
     }

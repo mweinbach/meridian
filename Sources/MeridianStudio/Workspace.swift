@@ -145,6 +145,10 @@ struct Workspace: View {
                         } else if let session = editor.detailBake {
                             DetailBakePanel(editor: editor, session: session)
                         } else { Inspector(editor: editor).disabled(editor.playing) }
+                    }.safeAreaInset(edge: .bottom, spacing: 0) {
+                        if editor.playing && !editor.testingPhysics && !editor.game.logic.isEmpty {
+                            LogicPlayTrace(editor: editor)
+                        }
                     }.frame(width: 295)
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -402,6 +406,7 @@ private struct Outliner: View {
                     Menu("Geometry Nodes") {
                         Button("Raised Block") { editor.createGeometry(.raisedBlock, name: "Raised Block") }
                         Button("Scattered Grove") { editor.createGeometry(.orchard, name: "Grove") }
+                        Button("Instanced Forest") { editor.createGeometry(.evergreenField, name: "Forest") }
                     }
                     Divider()
                     Button("Hanging Cloth") { editor.create("cloth") }

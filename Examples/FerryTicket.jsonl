@@ -1,0 +1,14 @@
+{"op":"reset","terrain":false}
+{"op":"put","name":"Landing","position":[0,-0.25,0],"scale":[8,0.5,5],"solid":true,"color":[0.28,0.18,0.11],"roughness":0.8}
+{"op":"put","name":"Ferry","position":[0,-0.38,-5.5],"scale":[5,0.76,6],"solid":true,"color":[0.08,0.25,0.28]}
+{"op":"put","name":"Booth","position":[-1.2,0.55,-1],"scale":[1.4,1.1,0.6],"color":[0.13,0.34,0.31],"solid":true}
+{"op":"put","name":"Ada","position":[-1.2,1.55,-1.5],"scale":[0.52,0.56,0.52],"color":[0.93,0.68,0.44]}
+{"op":"put","name":"Ticket window","position":[-1.2,1.38,-1.08],"scale":[1.46,0.13,0.7],"color":[0.9,0.44,0.11]}
+{"op":"put","name":"Wage","position":[-0.66,1.16,-0.82],"scale":[0.13,0.04,0.13],"metallic":0.82,"color":[1,0.64,0.15]}
+{"op":"put","name":"Parcel","position":[1.25,0.51,-1.12],"scale":[1,1,1],"color":[0.74,0.33,0.11]}
+{"op":"put","name":"Ticket","position":[-0.98,1.17,-0.93],"scale":[0.32,0.02,0.18],"color":[0.78,0.91,0.96],"hidden":true}
+{"op":"put","name":"Chain","position":[0,0.85,-1.95],"scale":[2.4,0.07,0.07],"color":[0.83,0.19,0.13]}
+{"op":"put","name":"Seat","position":[0,0.33,-4],"scale":[2.3,0.66,0.52],"color":[0.82,0.63,0.33]}
+{"op":"view","mode":"firstPerson","feet":[0,0,0]}
+{"op":"quest","title":"Last ferry","project":"meridian_ferry","version":1,"entry":"wages","items":["coin","ticket","stamp"],"steps":[{"target":"Wage","title":"Collect the last coin","hide":true,"state":{"id":"wages","next":"offer","items":{"give":{"coin":1}}}},{"target":"Ada","title":"Ask about the last ferry","radius":2.4,"state":{"id":"offer","speaker":"Ada","line":"One coin for a crossing. Or take that parcel aboard for me?","choices":[{"id":"pay","text":"Here's my last coin.","next":"gate","items":{"take":{"coin":1},"give":{"ticket":1}}},{"id":"work","text":"Keep the change. I'll carry it.","next":"parcel"}]}},{"target":"Parcel","title":"Collect the parcel for Ada","hide":true,"reveal":"Ticket","state":{"id":"parcel","speaker":"Ada","line":"Mind the glass. Here's your ticket.","next":"gate","items":{"give":{"ticket":1}}}},{"target":"Chain","title":"Present your ferry ticket","radius":2.4,"checkpoint":true,"hide":true,"state":{"id":"gate","speaker":"Purser","line":"Ticket, please.","next":"deck","items":{"needs":{"ticket":1},"take":{"ticket":1},"give":{"stamp":1}}}},{"target":"Seat","title":"Take your seat","state":{"id":"deck","speaker":"Purser","line":"We'll reach the island by dawn.","next":"end","items":{"needs":{"stamp":1}}}}]}
+{"op":"save","path":"FerryTicket.scene.json"}

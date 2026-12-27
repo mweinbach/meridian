@@ -465,7 +465,7 @@ enum Shader {
 
     static let material = lighting + ShaderGraph.glsl + """
 
-    uniform sampler2D irradiance;
+    uniform sampler2D irradiance, surfaceEmission;
     vec3 tracedAmbient(vec3 ambient, vec3 normal) {
         float c = object[0].w, s = object[1].w;
         mat3 inverseYaw = mat3(c,0,-s, 0,1,0, s,0,c);
@@ -656,7 +656,8 @@ enum Shader {
             float glow = pow(sat(dot(-V,frame[3].xyz)),5.0);
             lit += base*vec3(.93,1.0,.64)*frame[4].xyz*back*(.09+.23*glow)*shade;
         }
-        outputHDR(lit+object[3].rgb,V,object[4].x == 4.0 && factors.a > 0.0);
+        vec3 emitted = object[3].rgb * max(vec3(0.0),texture(surfaceEmission,uv).rgb);
+        outputHDR(lit+emitted,V,object[4].x == 4.0 && factors.a > 0.0);
         #ifdef FINE_STRAND
         // Integral of the normalized tent between the two physical edges.
         vec2 strip = strandFilter*gl_FragCoord.w;

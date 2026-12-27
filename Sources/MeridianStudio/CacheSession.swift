@@ -27,7 +27,8 @@ struct CacheLaneState: Equatable {
         case .missing: self.init(kind: .missing, needed: needed)
         case .stale(let reasons): self.init(kind: .stale, needed: needed, reasons: reasons)
         case .damaged(let message): self.init(kind: .damaged, needed: needed, reasons: [message])
-        case .ready(let frames, _): self.init(kind: frames >= needed ? .ready : .partial, frames: frames, needed: needed)
+        case .ready(let frames, let finished):
+            self.init(kind: finished && frames >= needed ? .ready : .partial, frames: frames, needed: needed)
         }
     }
 
@@ -70,6 +71,7 @@ struct CacheBakeProgress: Equatable {
     nonisolated static let folderName = "Caches"
 
     @Published private(set) var lanes = [String: CacheLaneState]()
+    @Published private(set) var timelines = [String: SimulationTimeline]()
     /// The editor token and file date each lane was computed for.
     private var checked = [String: (token: UUID, modified: Date?)]()
     @Published var bake: CacheBakeProgress?
@@ -109,27 +111,31 @@ struct CacheBakeProgress: Equatable {
 
     func forget(_ sequence: String) {
         lanes[sequence] = nil
+        timelines[sequence] = nil
         checked[sequence] = nil
     }
 
     /// Recompute the open sequence's status on a copy of the scene, off the
     /// main actor. Skipped while previewing, baking it, or when neither the
     /// scene nor the file changed since the last check.
-    func refresh(_ editor: Editor) async {
+    func refresh(_ editor: Editor, recheck: Bool = false) async {
         guard !editor.playing, let sequence = editor.sequence, bake?.sequence != editor.sequenceName else { return }
         let name = editor.sequenceName, token = editor.token
         let url = Self.url(root: editor.root, sequence: name)
         let modified = Self.modified(url)
-        if let last = checked[name], last.token == token, last.modified == modified, lanes[name] != nil { return }
+        if !recheck, let last = checked[name], last.token == token, last.modified == modified, lanes[name] != nil { return }
         guard let scene = try? editor.game.fork() else { return }
-        let status = await Self.status(url, scene: scene, sequence: name)
+        let plan = await Self.inspect(url, scene: scene, sequence: name, frames: sequence.duration + 1)
         guard !Task.isCancelled, editor.token == token, editor.sequenceName == name, bake?.sequence != name else { return }
-        lanes[name] = CacheLaneState(status, needed: sequence.duration + 1)
+        timelines[name] = plan
+        var lane = CacheLaneState(plan?.status ?? .damaged("Unable to read simulation inputs"), needed: sequence.duration + 1)
+        if let plan, lane.kind == .stale { lane.frames = plan.reusable }
+        lanes[name] = lane
         checked[name] = (token, modified)
     }
 
-    @concurrent static func status(_ url: URL, scene: sending Game, sequence: String) async -> SimulationCache.Status {
-        SimulationCache.status(of: url, scene: scene, source: SimulationCacheSource(sequence: sequence))
+    @concurrent static func inspect(_ url: URL, scene: sending Game, sequence: String, frames: Int) async -> SimulationTimeline? {
+        try? SimulationCache.timeline(of: url, scene: scene, source: SimulationCacheSource(sequence: sequence), frames: frames)
     }
 
     nonisolated static func modified(_ url: URL) -> Date? {

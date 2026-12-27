@@ -213,6 +213,16 @@ extension Inspector {
 
     @ViewBuilder private func liquidDetails(_ tank: LiquidSettings) -> some View {
         DisclosureGroup("Simulation quality") {
+            Picker("Pressure", selection: Binding(get: { tank.backend }, set: { value in
+                editor.updateLiquid { $0.backend = value }
+            })) {
+                Text("CPU").tag(LiquidBackend.cpu)
+                Text("Metal").tag(LiquidBackend.metal)
+            }
+            Toggle("Refine free surface", isOn: Binding(get: { tank.refineSurface == true }, set: { value in
+                editor.updateLiquid { $0.refineSurface = value ? true : nil }
+            }))
+            slider("Foam and spray", tank.spray ?? 0) { v in editor.updateLiquid { $0.spray = v } }
             Picker("Particle budget", selection: Binding(get: { tank.budget }, set: { value in
                 editor.updateLiquid { $0.budget = value }
             })) {
@@ -251,6 +261,16 @@ struct LiquidReadout: View {
             Text("Mass · \(report.mass, specifier: "%.4g") kg    Kinetic energy · \(report.kineticEnergy, specifier: "%.4g") J")
             if let heat = report.viscousHeat {
                 Text("Shear heat · \(heat, specifier: "%.4g") J this tick")
+            }
+            if let work = report.performance {
+                Text("Pressure · \(work.cpuPasses) CPU · \(work.metalPasses) Metal · \(work.peakActiveCells) peak cells")
+                if let ms = work.metalMilliseconds {
+                    Text("Metal · \(ms, specifier: "%.2f") ms on device · \(work.metalBufferBytes / 1_048_576) MiB reserved")
+                }
+                if let reason = work.fallback { Text("CPU fallback · \(reason.rawValue)") }
+            }
+            if report.foamParcels + report.sprayTracers > 0 {
+                Text("Foam · \(report.foamParcels) parcels · \(report.sprayTracers) spray tracers")
             }
         }.font(.caption.monospacedDigit()).foregroundStyle(Ink.muted)
     }

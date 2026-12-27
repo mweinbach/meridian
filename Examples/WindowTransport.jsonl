@@ -1,0 +1,17 @@
+{"op":"reset","terrain":false}
+{"op":"environment","sunColor":[0,0,0],"fogDensity":0}
+{"op":"camera","position":[0,0.61,0],"yaw":0,"pitch":-0.15,"fovY":0.61}
+{"op":"put","name":"Table","mesh":"cube","position":[0,-0.05,-2],"scale":[5,0.1,5],"color":[0.62,0.57,0.48],"roughness":0.84}
+{"op":"put","name":"Wall","mesh":"cube","position":[0,0.84,-2.75],"scale":[5,1.7,0.05],"color":[0.19,0.19,0.20],"roughness":0.86}
+{"op":"put","name":"Window","mesh":"cube","position":[-1.43,0.56,-2.31],"scale":[0.025,0.72,0.43],"color":[0,0,0],"emission":[18,17,15]}
+{"op":"material","action":"set","name":"Crystal","base":"clearGlass","ior":1.52,"roughness":0.04,"thinWalled":false,"attenuationColor":[0.68,0.96,0.98],"attenuationDistance":0.28}
+{"op":"material","action":"set","name":"Drink","base":"clearGlass","ior":1.333,"roughness":0.025,"thinWalled":false,"attenuationColor":[0.32,0.84,0.95],"attenuationDistance":0.6}
+{"op":"material","action":"set","name":"Air","base":"clearGlass","ior":1,"thinWalled":false,"roughness":0.025}
+{"op":"material","action":"set","name":"Beeswax","base":"wax","color":[0.84,0.4,0.2],"subsurface":0.95,"subsurfaceRadius":[1,0.48,0.24],"subsurfaceScale":0.065}
+{"op":"shape","name":"Tumbler","kind":"cylinder","radius":0.25,"height":0.7,"segments":64}
+{"op":"put","name":"Glass","mesh":"Tumbler","position":[-0.34,0.35,-1.82],"visualMaterial":"Crystal"}
+{"op":"put","name":"Liquid","mesh":"Tumbler","position":[-0.34,0.365,-1.82],"scale":[0.92,0.91,0.92],"visualMaterial":"Drink"}
+{"op":"put","name":"Air pocket","mesh":"Tumbler","position":[-0.34,0.595,-1.82],"scale":[0.918,0.24,0.918],"visualMaterial":"Air"}
+{"op":"put","name":"Thick wax","mesh":"sphere","position":[0.18,0.27,-1.78],"scale":[0.16,0.27,0.14],"visualMaterial":"Beeswax"}
+{"op":"put","name":"Thin wax","mesh":"sphere","position":[0.56,0.27,-1.78],"scale":[0.14,0.27,0.022],"visualMaterial":"Beeswax"}
+{"op":"renderJob","job":{"items":[{"renderer":"cpuPath","width":192,"height":120,"ticks":1,"samples":96,"bounces":12,"output":"Renders/window-standard.####.png"},{"renderer":"cpuPath","transport":"offline","width":192,"height":120,"ticks":1,"samples":96,"bounces":12,"output":"Renders/window-offline.####.png"}]}}

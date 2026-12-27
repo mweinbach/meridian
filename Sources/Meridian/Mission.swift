@@ -10,10 +10,11 @@ public struct MissionStep: Codable, Equatable, Sendable {
     public var checkpoint: Bool
     public var cutscene: String?
     public var requiresSight: Bool?
+    public var state: QuestState?
 
     public init(target: String, title: String, radius: Double = 2, automatic: Bool = false,
                 hide: Bool = false, reveal: String? = nil, checkpoint: Bool = false, cutscene: String? = nil,
-                requiresSight: Bool? = nil) {
+                requiresSight: Bool? = nil, state: QuestState? = nil) {
         self.target = target
         self.title = title
         self.radius = radius
@@ -23,6 +24,7 @@ public struct MissionStep: Codable, Equatable, Sendable {
         self.checkpoint = checkpoint
         self.cutscene = cutscene
         self.requiresSight = requiresSight
+        self.state = state
     }
 }
 
@@ -34,6 +36,7 @@ public struct MissionStatus: Codable, Equatable, Sendable {
     public let distance: Double?
     public let elapsedTicks: Int
     public let target: String?
+    public let quest: QuestStatus?
 }
 
 fileprivate struct Spawn: Codable, Equatable, Sendable {
@@ -55,18 +58,22 @@ public struct Mission: Codable, Equatable, Sendable {
     public static let radii = 0.05...1e6
     public let title: String
     public let steps: [MissionStep]
+    public let quest: Quest?
+    public fileprivate(set) var progress: QuestProgress?
     public fileprivate(set) var completedCount = 0
     public fileprivate(set) var elapsedTicks = 0
-    public var finished: Bool { completedCount == steps.count }
-    public var current: MissionStep? { steps.indices.contains(completedCount) ? steps[completedCount] : nil }
+    public var finished: Bool { currentIndex == nil }
+    public var current: MissionStep? { currentIndex.map { steps[$0] } }
     fileprivate var start, checkpoint: Spawn?
     // Keep authored nil distinct from explicit false across undo, save and restart.
     fileprivate enum Visibility: String, Codable { case inherited, hidden, visible }
     fileprivate var originals: [String: Visibility] = [:]
 
-    fileprivate init(title: String, steps: [MissionStep]) {
+    init(title: String, steps: [MissionStep], quest: Quest? = nil) {
         self.title = title
         self.steps = steps
+        self.quest = quest
+        progress = quest.map(QuestProgress.init)
     }
 
     func validate(in entities: [String: Entity], cutscenes: [String: Cutscene] = [:]) throws {
@@ -76,10 +83,11 @@ public struct Mission: Codable, Equatable, Sendable {
         func fail(_ reason: String) -> SceneError { .invalidSnapshot(reason: "Mission: \(reason)") }
         guard validText(title) else { throw fail("title must be nonblank and at most \(Self.maximumTitleLength) characters") }
         guard (1...Self.maximumSteps).contains(steps.count) else { throw fail("needs 1...\(Self.maximumSteps) steps") }
+        try validateQuest()
         guard (0...steps.count).contains(completedCount), (0...Int.max / 2).contains(elapsedTicks),
               start?.isValid != false, checkpoint?.isValid != false,
               start != nil || (completedCount == 0 && elapsedTicks == 0),
-              steps.prefix(completedCount).contains(where: \.checkpoint) == (checkpoint != nil)
+              steps.indices.contains(where: { completed($0) && steps[$0].checkpoint }) == (checkpoint != nil)
         else { throw fail("saved progress does not match its steps, start and checkpoint") }
         var changed: Set<String> = []
         for (i, step) in steps.enumerated() {
@@ -96,7 +104,7 @@ public struct Mission: Codable, Equatable, Sendable {
                 throw SceneError.invalidEntity(reveal, reason: "does not exist, but mission steps[\(i)] reveals it")
             }
             if let shot = step.cutscene, cutscenes[shot] == nil { throw SceneError.missingAsset(shot) }
-            if i < completedCount {
+            if completed(i) {
                 if step.hide { changed.insert(step.target) }
                 if let reveal = step.reveal { changed.insert(reveal) }
             }
@@ -111,12 +119,17 @@ public struct Mission: Codable, Equatable, Sendable {
 
 extension Game {
     /// Replacing a mission is transactional. Clear it with an empty step list.
-    public func setMission(title: String, steps: [MissionStep]) throws {
-        let next = steps.isEmpty ? nil : Mission(title: title, steps: steps)
+    public func setMission(title: String, steps: [MissionStep], quest: Quest? = nil) throws {
+        let next = steps.isEmpty && quest == nil ? nil : Mission(title: title, steps: steps, quest: quest)
         try next?.validate(in: entities, cutscenes: cutscenes)
         restoreVisibility()
         mission = next
+        hudFocus = HUDFocus()
         recordMissionStart()
+    }
+
+    public func setQuest(_ definition: QuestDefinition) throws {
+        try setMission(title: definition.title, steps: definition.steps, quest: definition.quest)
     }
 
     func recordMissionStart() {
@@ -162,15 +175,17 @@ extension Game {
         let step = mission.current
         let position = step.flatMap { worldEntity($0.target)?.position }
         let squared = position.flatMap { p in player.map { distanceSquared(to: p, from: $0) } }
-        let canInteract: Bool
+        let eligible: Bool
         if playback == nil, let step, !step.automatic, let position, let player {
-            canInteract = inReach(step, target: position, player: player)
-        } else { canInteract = false }
+            eligible = inReach(step, target: position, player: player)
+        } else { eligible = false }
+        let dialogue = mission.status(inReach: eligible)
+        let canInteract = eligible && dialogue?.choices.isEmpty != false
         return MissionStatus(title: mission.title, objective: step?.title ?? "Expedition complete",
-                             completedCount: mission.completedCount, total: mission.steps.count,
+                             completedCount: mission.completedCount, total: mission.finished ? mission.completedCount : mission.steps.count,
                              finished: mission.finished, automatic: step?.automatic ?? false, canInteract: canInteract,
                              position: position, distance: squared?.squareRoot(), elapsedTicks: mission.elapsedTicks,
-                             target: step?.target)
+                             target: step?.target, quest: dialogue)
     }
 
     func advanceMission() {
@@ -182,13 +197,39 @@ extension Game {
     /// Consume exactly one interaction. Holding a button never skips a second objective.
     @discardableResult public func interact() -> Bool {
         if playback != nil { return skipCutscene() }
-        return completeObjective(automatic: false)
+        let accepted = acceptLogicInteraction()
+        return completeObjective(automatic: false) || accepted
     }
 
-    private func completeObjective(automatic: Bool) -> Bool {
+    func completeObjective(automatic: Bool, choice: String? = nil) -> Bool {
         guard let step = mission?.current, step.automatic == automatic, let player,
               let target = worldEntity(step.target), inReach(step, target: target.position, player: player)
         else { return false }
+        if let state = step.state {
+            guard var progress = mission?.progress, state.advance(&progress, choice: choice) else { return false }
+            mission?.progress = progress
+        }
+        applyVisibility(step)
+        if step.checkpoint { mission?.checkpoint = Spawn(player, camera) }
+        mission?.completedCount += 1
+        if let name = step.cutscene { beginPlayback(name) }
+        return true
+    }
+
+    /// Travel rebinds mission-owned visibility to the destination in journal
+    /// order, without playing a shot, running an interaction or granting items.
+    func carryQuest(from previous: Mission, progress: QuestProgress) {
+        guard let destination = mission else { return }
+        mission?.progress = progress
+        mission?.completedCount = previous.completedCount
+        mission?.elapsedTicks = previous.elapsedTicks
+        if previous.checkpoint != nil { mission?.checkpoint = destination.start }
+        for visit in progress.history {
+            if let step = destination.steps.first(where: { $0.state?.id == visit.state }) { applyVisibility(step) }
+        }
+    }
+
+    private func applyVisibility(_ step: MissionStep) {
         func change(_ id: String, hidden: Bool) {
             if mission?.originals[id] == nil {
                 mission?.originals[id] = entities[id]?.hidden.map { $0 ? .hidden : .visible } ?? .inherited
@@ -197,10 +238,6 @@ extension Game {
         }
         if step.hide { change(step.target, hidden: true) }
         if let reveal = step.reveal { change(reveal, hidden: false) }
-        if step.checkpoint { mission?.checkpoint = Spawn(player, camera) }
-        mission?.completedCount += 1
-        if let name = step.cutscene { beginPlayback(name) }
-        return true
     }
 
     private func restoreVisibility() {
@@ -223,7 +260,8 @@ extension Game {
     @discardableResult public func restartMission() -> Bool {
         guard playback == nil, let previous = mission else { return false }
         restoreVisibility()
-        mission = Mission(title: previous.title, steps: previous.steps)
+        mission = Mission(title: previous.title, steps: previous.steps, quest: previous.quest)
+        hudFocus = HUDFocus()
         mission?.start = previous.start
         if previous.start != nil { respawn() }
         return true

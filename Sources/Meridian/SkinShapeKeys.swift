@@ -139,7 +139,9 @@ extension Game {
         guard binding.keys?.contains(where: { $0.name == new }) != true else { throw ModelingError("A shape key named '\(new)' already exists") }
         binding.keys![index].name = new
         for i in binding.keys!.indices where binding.keys![i].relativeTo == name { binding.keys![i].relativeTo = new }
-        let users = entities.values.filter { $0.mesh == key && $0.shapeKeys?[name] != nil }.sorted { $0.id < $1.id }
+        let users = entities.values.filter {
+            $0.mesh == key && ($0.shapeKeys?[name] != nil || $0.faceMap?.contains(where: { $0.shape == name }) == true)
+        }.sorted { $0.id < $1.id }
         let allMeshUsers = Set(entities.values.filter { $0.mesh == key }.map(\.id))
         let ids = Set(users.map(\.id)), saved = (assets, cutscenes, animations, drivers)
         let old = AnimationRegistry.shapeKeyPrefix + name, path = AnimationRegistry.shapeKeyPrefix + new
@@ -157,14 +159,18 @@ extension Game {
             both.keys!.append(ShapeKey(name: name))
             try setBinding(both, named: key)
             for var entity in users {
-                entity.shapeKeys![new] = entity.shapeKeys![name]
+                if let value = entity.shapeKeys?[name] { entity.shapeKeys?[new] = value }
                 try upsert(entity)
             }
             for id in cutscenes.keys.sorted() { cutscenes[id]!.tracks = cutscenes[id]!.tracks.map(renamed) }
             for id in animations.keys.sorted() { animations[id]!.tracks = renamed(animations[id]!.tracks) }
             renameDriverShapeKey(name, to: new, onEntities: allMeshUsers)
             for var entity in users {
-                entity.shapeKeys![new] = entity.shapeKeys!.removeValue(forKey: name)
+                if let value = entity.shapeKeys?.removeValue(forKey: name) { entity.shapeKeys?[new] = value }
+                if var map = entity.faceMap {
+                    for i in map.indices where map[i].shape == name { map[i].shape = new }
+                    entity.faceMap = map
+                }
                 try upsert(entity)
             }
             try setBinding(binding, named: key)

@@ -17,6 +17,8 @@ public struct RagdollState: Codable, Equatable, Sendable {
     public var weight, power: Double
     public var mass: Double
     public var bones: [Bone]
+    /// Contact, impact and recovery measurements for active ragdolls.
+    public var balance: Ragdoll.BalanceState?
 }
 
 extension Game {
@@ -30,6 +32,7 @@ extension Game {
                                      simulated: body?.body?.kind == .dynamic, mass: Double(body?.body?.mass ?? 0),
                                      position: body?.position ?? .zero)
         }
-        return RagdollState(weight: weight, power: power, mass: bones.reduce(0) { $0 + $1.mass }, bones: bones)
+        return RagdollState(weight: weight, power: power, mass: bones.reduce(0) { $0 + $1.mass }, bones: bones,
+                            balance: ragdoll.controller)
     }
 }

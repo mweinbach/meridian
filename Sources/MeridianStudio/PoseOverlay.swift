@@ -23,6 +23,7 @@ extension Editor {
         if mode.onion && !motionPath.showOnionSkin { for (ghost, tint) in onionRigs(mode) { drawSticks(ghost, tint, view: view) } }
         let solid = mode.inFront
         for bone in rig.bones {
+            if rig.groups?.group(containing: bone.name)?.visible == false { continue }
             let corners = rig.octahedron(bone).map(view.project)
             guard corners.allSatisfy({ $0 != nil }) else { continue }
             let c = corners.map { point($0!) }
@@ -50,6 +51,21 @@ extension Editor {
                 let dot = NSBezierPath(ovalIn: CGRect(x: c[0].x - r, y: c[0].y - r, width: r * 2, height: r * 2))
                 base.withAlphaComponent(alpha).setFill()
                 dot.fill()
+            }
+        }
+        for handle in characterHandles {
+            guard let screen = view.project(handle.world) else { continue }
+            let p = point(screen), radius: CGFloat = handle.pole ? 5 : 8
+            let box = CGRect(x: p.x - radius, y: p.y - radius, width: radius * 2, height: radius * 2)
+            let mark = handle.pole ? NSBezierPath(rect: box) : NSBezierPath(ovalIn: box)
+            let tint = handle.pole ? gold : mint
+            stroke(mark, tint, 2)
+            if handle.pole, let joint = rig[handle.joint], let other = view.project(joint.head) {
+                let guide = NSBezierPath()
+                guide.move(to: p)
+                guide.line(to: point(other))
+                guide.setLineDash([3, 3], count: 2, phase: 0)
+                stroke(guide, tint, 1)
             }
         }
         if case .marquee(let a, let b) = mode.press {
@@ -122,7 +138,7 @@ extension Editor {
 
     private func drawSticks(_ rig: BoneRig, _ tint: NSColor, view: ViewRays) {
         let path = NSBezierPath()
-        for bone in rig.bones {
+        for bone in rig.bones where rig.groups?.group(containing: bone.name)?.visible != false {
             guard let a = view.project(bone.head), let b = view.project(bone.tail) else { continue }
             path.move(to: CGPoint(x: CGFloat(a.x), y: CGFloat(a.y)))
             path.line(to: CGPoint(x: CGFloat(b.x), y: CGFloat(b.y)))
@@ -150,11 +166,18 @@ extension Editor {
         case .clip(let name): joints = (game.poseClips[name]?.joints ?? []).map { ($0.joint, [$0.rotation, $0.translation, $0.scale]) }
         default:
             let stack = poseStack(mode.target, of: mode.entity)
-            let tracks = (stack?.joints ?? []) + (stack?.bake?.joints ?? [])
+            let baked = (stack?.bakes ?? []).filter { $0.muted != true }.flatMap(\.joints)
+            let tracks = (stack?.joints ?? []) + baked
             joints = tracks.map { ($0.joint, [$0.rotation, $0.translation, $0.scale]) }
         }
         let chosen = joints.filter { mode.bones.isEmpty || mode.bones.contains($0.0) }
-        return Array(Set(chosen.flatMap { $0.1.compactMap { $0?.first?.keys.map(\.tick) }.joined() })).sorted()
+        let curveTicks: [Double] = chosen.flatMap { item in
+            item.1.compactMap { $0?.first }.flatMap { $0.keys.map(\.tick) }
+        }
+        let controls = poseStack(mode.target, of: mode.entity)?.controlRig?.groups ?? []
+        let ticks = controls.filter { mode.bones.isEmpty || !mode.bones.isDisjoint(with: $0.joints) }
+            .flatMap { $0.keys.map { Double($0.tick) } }
+        return Set(curveTicks + ticks).sorted()
     }
 
     private func rigAt(_ tick: Double, _ mode: PoseMode) -> BoneRig? {
@@ -166,7 +189,10 @@ extension Editor {
         case .sequence: joints = try? game.joints(of: mode.entity, sequence: sequenceName, tick: Int(tick.rounded()))
         case .entity: joints = try? game.joints(of: mode.entity, tick: Int(tick.rounded()))
         }
-        return joints.map(BoneRig.init)
+        guard let joints else { return nil }
+        var rig = BoneRig(joints)
+        rig.groups = activeControls
+        return rig
     }
 }
 

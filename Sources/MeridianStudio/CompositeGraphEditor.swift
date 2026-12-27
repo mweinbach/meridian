@@ -16,6 +16,7 @@ struct CompositeGraphEditor: View {
     @ObservedObject var editor: Editor
     let graph: CompositeGraph
     @Binding var selection: String?
+    @Binding var previewFrame: Int?
 
     private var selected: CompositeNode? {
         graph.nodes.first { $0.id == selection } ?? graph.nodes.first { $0.id == graph.output }
@@ -33,6 +34,13 @@ struct CompositeGraphEditor: View {
                 addMenu
             }
             nodeMap
+            if let previewFrame {
+                HStack {
+                    Text("Grade preview · frame \(previewFrame)")
+                    Spacer()
+                    Button("Follow playhead") { self.previewFrame = nil }
+                }.controlSize(.small)
+            }
             if let selected {
                 inspector(selected)
             }
@@ -70,6 +78,25 @@ struct CompositeGraphEditor: View {
         case .image:
             guard let path = chooseImage() else { return }
             node.path = path
+        case .plate:
+            guard let plate = choosePlate() else { return }
+            node.plate = plate
+            previewFrame = plate.firstFrame
+        case .track:
+            node.input = seed
+            let source = selected?.plate ?? graph.nodes.compactMap(\.plate).first
+            let start = previewFrame ?? source?.firstFrame ?? 0
+            previewFrame = start
+            node.track = CompositeTrack(samples: [.init(frame: start, points: [V2(0.5, 0.5)])],
+                                        mode: selected?.plate != nil ? .stabilize : .matchMove)
+        case .roto:
+            let start = previewFrame ?? graph.nodes.compactMap(\.plate).first?.firstFrame ?? 0
+            previewFrame = start
+            node.roto = CompositeRoto(keys: [.init(frame: start, points: CompositeFootageEditor.corners, feather: 0.01)])
+        case .key:
+            node.input = graph.output
+            node.foreground = seed
+            node.key = CompositeKey()
         case .pass: node.pass = .albedo
         case .mask: node.mask = CompositeMask(depth: CompositeDepthMask(near: 1, far: 30))
         case .layer, .transform, .blur: node.input = seed
@@ -166,7 +193,7 @@ struct CompositeGraphEditor: View {
                 selection = nil
             }.disabled(graph.output == node.id || graph.nodes.contains { $0.inputs.contains(node.id) })
         }.controlSize(.small)
-        if node.input != nil { socket(node.kind == .blend ? "Base" : "Input", node, \.input) }
+        if node.input != nil { socket(node.kind == .blend || node.kind == .key ? "Base" : "Input", node, \.input) }
         switch node.kind {
         case .stack:
             Text("Uses exposure and the layers below.").foregroundStyle(Ink.muted)
@@ -176,6 +203,25 @@ struct CompositeGraphEditor: View {
             Button(node.path ?? "Choose EXR…") {
                 if let path = chooseImage() { update(node) { $0.path = path } }
             }.lineLimit(1)
+            PlateColorInspector(editor: editor, node: node) { color, bake in
+                update(node) {
+                    $0.inputColor = color
+                    $0.ocio = bake
+                }
+            }.id(node.id)
+        case .plate, .track, .roto, .key:
+            if node.kind == .key {
+                socket("Foreground", node, \.foreground)
+                socket("Factor", node, \.factor, optional: true)
+            }
+            if node.kind == .plate {
+                Button("Replace EXR sequence…") {
+                    if let plate = choosePlate() { update(node) { $0.plate = plate } }
+                }
+            }
+            CompositeFootageEditor(editor: editor, graph: graph, node: node, previewFrame: $previewFrame) { next in
+                update(node) { $0 = next }
+            }.id(node.id)
         case .pass:
             Picker("Pass", selection: Binding(get: { node.pass ?? .albedo }, set: { p in update(node) { $0.pass = p } })) {
                 ForEach(RenderPass.allCases.filter { $0 != .object }, id: \.self) { p in Text(p.rawValue).tag(p) }
@@ -235,17 +281,36 @@ struct CompositeGraphEditor: View {
     }
 
     private func chooseImage() -> String? {
+        guard let path = chooseEXRs(sequence: false)?.first else { return nil }
+        do {
+            _ = try Compositor.loadImage(path, root: editor.root)
+            return path
+        } catch {
+            editor.report(error)
+            return nil
+        }
+    }
+
+    private func choosePlate() -> CompositePlate? {
+        guard let paths = chooseEXRs(sequence: true) else { return nil }
+        return CompositePlate(paths: paths)
+    }
+
+    private func chooseEXRs(sequence: Bool) -> [String]? {
         let panel = NSOpenPanel()
         panel.directoryURL = editor.root
         panel.allowedContentTypes = [UTType(filenameExtension: "exr") ?? .image]
-        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        panel.allowsMultipleSelection = sequence
+        if sequence { panel.message = "Choose workspace EXRs. Frame order follows sorted paths." }
+        guard panel.runModal() == .OK else { return nil }
         let root = editor.root.standardizedFileURL.resolvingSymlinksInPath().path + "/"
-        let file = url.standardizedFileURL.resolvingSymlinksInPath().path
         do {
-            guard file.hasPrefix(root) else { throw StudioError.message("Choose an EXR within this workspace.") }
-            let path = String(file.dropFirst(root.count))
-            _ = try Compositor.loadImage(path, root: editor.root)
-            return path
+            let paths = try panel.urls.map { url in
+                let file = url.standardizedFileURL.resolvingSymlinksInPath().path
+                guard file.hasPrefix(root) else { throw StudioError.message("Choose EXRs within this workspace.") }
+                return String(file.dropFirst(root.count))
+            }.sorted()
+            return paths
         } catch {
             editor.report(error)
             return nil

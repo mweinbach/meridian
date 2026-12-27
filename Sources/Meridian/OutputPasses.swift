@@ -373,17 +373,23 @@ struct PassTrace: Sendable {
     }
 
     func motion(_ pixel: V2, origin: V3, ray: V3, hit: RayHit?, world: RayWorld) -> V2 {
-        guard let previous else { return .zero }
+        reprojection(pixel, origin: origin, ray: ray, hit: hit, world: world)?.motion ?? .zero
+    }
+
+    /// A motion AOV uses zero for invalid projections. History also needs to
+    /// distinguish those from a stationary point and test its old axial depth.
+    func reprojection(_ pixel: V2, origin: V3, ray: V3, hit: RayHit?, world: RayWorld) -> (motion: V2, depth: Float)? {
+        guard let previous else { return nil }
         let camera = previous.camera
         // A sky ray is a direction at infinity and moves only with camera rotation.
-        if hit == nil && camera.isOrthographic { return .zero }
+        if hit == nil && camera.isOrthographic { return nil }
         let point = hit.map { prior(origin + ray * $0.distance, hit: $0, world: world) } ?? ray, direction = hit == nil
         let z = dot(point, camera.forward)
-        guard z > (direction ? 1e-6 : camera.near * 0.5) else { return .zero }
+        guard z > (direction ? 1e-6 : camera.near * 0.5) else { return nil }
         let x = center.x + dot(point, camera.right) / ((camera.isOrthographic ? 1 : z) * previous.pixelSize)
         let y = center.y - dot(point, camera.up) / ((camera.isOrthographic ? 1 : z) * previous.pixelSize)
         let delta = V2(pixel.x - x, y - pixel.y)
-        return delta.x.isFinite && delta.y.isFinite ? delta : .zero
+        return delta.x.isFinite && delta.y.isFinite ? (delta, z) : nil
     }
 
     private func barycentric(_ p: V3, _ a: V3, _ b: V3, _ c: V3) -> V3 {

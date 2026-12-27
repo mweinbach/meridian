@@ -3,7 +3,7 @@ import Foundation
 /// Equal-mass, position-based fluids. Lengths in the kernels are divided
 /// by the rest spacing, so the constraint conditioning is resolution independent.
 struct LiquidSolver {
-    private struct Sample {
+    struct Sample {
         var previous = V3.zero, gradient = V3.zero, delta = V3.zero, incoming = V3.zero
         var density: Float = 0, squared: Float = 0, pressure: Float = 0
         var cell = 0
@@ -24,12 +24,12 @@ struct LiquidSolver {
     private var diffused = [D3]()
     private(set) var viscousHeat = 0.0
     private let limit: V3
-    private let row, plane: Int
+    private let row, plane, cellCount: Int
     private struct Bin {
         var first = 0, end = 0
     }
-    private var bins: [Bin]
-    private var ordered: [Int]
+    private var bins = [Bin]()
+    private var ordered = [Int]()
     private var samples: [Sample]
     private var pairs = [Pair]()
     private var constraints = [LiquidConstraint]()
@@ -38,6 +38,8 @@ struct LiquidSolver {
     private var boundary = FlowWork(), mixing = FlowWork()
     private var loads = [String: LiquidBoundaryWork.Sum]()
     private var discharges = 0
+    private(set) var performance = LiquidPerformance()
+    var spray: LiquidSpray?
 
     var dissipation: LiquidDissipation? {
         var total = boundary
@@ -85,6 +87,8 @@ struct LiquidSolver {
     // spacing units. The two sides contribute equally. The Taylor expansion
     // of Σ W_ij (v_j - v_i) therefore starts with moment × h² × ∇²v.
     private static let moment = face + 4 * edge + 4 * corner
+    static let pressureConstants = V4(moment, edge + 2 * corner, corner, rest)
+    static var minimumSeparation: Float { closest }
 
     // A flat cut through the rest lattice breaks 1 face, 4 edge and
     // 4 corner bonds per spacing² and creates two surfaces. Normalize
@@ -110,10 +114,11 @@ struct LiquidSolver {
         let grid = settings.size / (spacing * 2.2)
         row = Int(grid.x) + 3
         plane = row * (Int(grid.y) + 3)
-        bins = Array(repeating: Bin(), count: plane * (Int(grid.z) + 3))
-        ordered = Array(repeating: 0, count: settings.particleCount)
+        cellCount = plane * (Int(grid.z) + 3)
         samples = Array(repeating: Sample(), count: settings.particleCount)
-        pairs.reserveCapacity(18 * samples.count)
+        if settings.backend == .cpu || diffusionNumber > 0 || capillaryStep > 0 {
+            pairs.reserveCapacity(18 * samples.count)
+        }
     }
 
     mutating func advance(positions: inout [V3], velocities: inout [V3],
@@ -122,6 +127,7 @@ struct LiquidSolver {
                           bodies: inout [LiquidBody]) {
         let solids = obstacles.filter { $0.intersects(halfSize: settings.size * 0.5, dt: 1 / 60) }
         let force = settings.gravity + acceleration
+        spray?.beginTick(count: positions.count)
         for substep in 0..<settings.substeps {
             projectedBody = false
             let remaining = Float(settings.substeps - 1 - substep) * dt
@@ -129,6 +135,7 @@ struct LiquidSolver {
             if remaining > 0 {
                 for i in contacts.indices { contacts[i].center -= solids[i].velocity * remaining }
             }
+            spray?.fly(force: force, dt: dt, contacts: contacts, halfSize: settings.size * 0.5)
             if diffusionNumber > 0 || capillaryStep > 0 { index(positions) }
             // Viscous heating precedes prediction. Only the remaining motion
             // enters the pressure, impact, spray and acoustic work budgets.
@@ -143,6 +150,7 @@ struct LiquidSolver {
             for i in positions.indices {
                 let p = positions[i]
                 samples[i].previous = p
+                if i == inNozzle { spray?.foam[i] = 0 }
                 var v = velocities[i] + force * dt
                 if let jet = settings.jet, jet.nozzleRadius == nil {
                     let d = (p - jet.center) / jet.radius, falloff = 1 - dot(d, d)
@@ -162,8 +170,10 @@ struct LiquidSolver {
                 if !bodies.isEmpty { velocities[i] = (positions[i] - samples[i].previous) / dt }
             }
 
+            let completed = metalPressure(&positions, contacts: contacts, inNozzle: inNozzle)
+            let smoothed = completed == settings.iterations && contacts.isEmpty && smoothing > 0
             var travel: Float = .infinity
-            for _ in 0..<settings.iterations {
+            for _ in completed..<settings.iterations {
                 // Cache a thin shell beyond support. Rebuild only if a pair
                 // outside it could have travelled into the kernel.
                 if travel >= 0.1 * spacing {
@@ -172,11 +182,44 @@ struct LiquidSolver {
                 }
                 pressure(positions)
                 travel += correct(&positions, contacts: contacts, inNozzle: inNozzle)
+                performance.cpuPasses += 1
             }
-            if smoothing > 0 && travel >= 0.1 * spacing { index(positions) }
+            if !smoothed && smoothing > 0 && travel >= 0.1 * spacing { index(positions) }
             updateVelocities(&velocities, positions: positions, contacts: contacts, bodies: &bodies,
-                             support: force * dt, beforeEnd: remaining)
+                             support: force * dt, beforeEnd: remaining, smoothed: smoothed)
         }
+        if spray?.drops.isEmpty == false { absorbSpray(positions) }
+    }
+
+    /// Solids need the exact CPU projection (including the dynamic body's
+    /// displacement correction) between passes. Tanks without solids batch the
+    /// solve, including XSPH, with a single synchronization per substep.
+    private mutating func metalPressure(_ positions: inout [V3], contacts: [LiquidObstacle], inNozzle: Int?) -> Int {
+        guard settings.backend == .metal, performance.fallback == nil else { return 0 }
+        #if canImport(Metal)
+        let count = contacts.isEmpty ? settings.iterations : 1
+        var completed = 0
+        while completed < settings.iterations {
+            do {
+                try LiquidMetalPressure.solve(&positions, samples: &samples, settings: settings,
+                                              iterations: count, nozzle: inNozzle, dt: dt,
+                                              smoothing: contacts.isEmpty ? smoothing : 0, work: &performance)
+            } catch {
+                performance.fallback = error
+                break
+            }
+            if !contacts.isEmpty {
+                for i in positions.indices where i != inNozzle {
+                    positions[i] = project(positions[i], particle: i, against: contacts)
+                }
+            }
+            completed += count
+        }
+        return completed
+        #else
+        performance.fallback = .unavailable
+        return 0
+        #endif
     }
 
     /// Integrate ν∇²v by solving each equal-mass bond exactly, in forward
@@ -398,25 +441,72 @@ struct LiquidSolver {
         return point
     }
 
-    /// Counting sort into contiguous cell ranges. Fill backwards while
-    /// querying, preserving the original newest-first order inside each
-    /// cell, without chasing pointers through the pressure scratch array.
-    private mutating func index(_ positions: [V3]) {
-        pairs.removeAll(keepingCapacity: true)
-        bins.withUnsafeMutableBufferPointer { $0.update(repeating: Bin()) }
-        let width = spacing * 2.2, start = settings.size * 0.5
+    private func bin(_ point: V3) -> Int {
+        let p = (point + settings.size * 0.5) / (spacing * 2.2)
+        return (Int(p.z) + 1) * plane + (Int(p.y) + 1) * row + Int(p.x) + 1
+    }
+
+    private mutating func countCells(_ positions: [V3]) {
+        performance.cpuGrids += 1
+        if bins.isEmpty {
+            bins = Array(repeating: Bin(), count: cellCount)
+            ordered = Array(repeating: 0, count: positions.count)
+        } else {
+            bins.withUnsafeMutableBufferPointer { $0.update(repeating: Bin()) }
+        }
         for i in positions.indices {
-            let p = (positions[i] + start) / width
-            let cell = (Int(p.z) + 1) * plane + (Int(p.y) + 1) * row + Int(p.x) + 1
+            let cell = bin(positions[i])
             samples[i].cell = cell
             bins[cell].end += 1
         }
         var total = 0
+        var occupied = 0
         for cell in bins.indices {
+            if bins[cell].end > 0 { occupied += 1 }
             total += bins[cell].end
             bins[cell].end = total
             bins[cell].first = total
         }
+        performance.peakActiveCells = max(performance.peakActiveCells, occupied)
+    }
+
+    /// Build only ranges for returning drops. No pair allocation or scan
+    /// through the whole tank per tracer, even with GPU pressure enabled.
+    private mutating func absorbSpray(_ positions: [V3]) {
+        countCells(positions)
+        for i in positions.indices {
+            let cell = samples[i].cell
+            bins[cell].first -= 1
+            ordered[bins[cell].first] = i
+        }
+        let bins = self.bins, ordered = self.ordered
+        let row = self.row, plane = self.plane
+        let radius2 = 0.42 * spacing * spacing
+        guard let drops = spray?.drops else { return }
+        let cells = drops.map { bin($0.position) }
+        spray?.absorb(cells: cells) { p, cell in
+            for z in -1...1 {
+                for y in -1...1 {
+                    let middle = cell + z * plane + y * row
+                    for b in (middle - 1)...(middle + 1) {
+                        let range = bins[b]
+                        for k in range.first..<min(range.end, range.first + 96) {
+                            let j = ordered[k], d = p - positions[j]
+                            if dot(d, d) < radius2 { return j }
+                        }
+                    }
+                }
+            }
+            return nil
+        }
+    }
+
+    /// Counting sort into contiguous cell ranges. Fill backwards while
+    /// querying to preserve the newest-first order inside each cell.
+    private mutating func index(_ positions: [V3]) {
+        pairs.removeAll(keepingCapacity: true)
+        countCells(positions)
+        let width = spacing * 2.2
         // Keep both candidate scans and stored pairs linear even when a
         // moving solid compresses the entire fill into a single cell.
         let maximum = 96
@@ -542,16 +632,16 @@ struct LiquidSolver {
     }
 
     private mutating func updateVelocities(_ velocities: inout [V3], positions: [V3], contacts: [LiquidObstacle],
-                                           bodies: inout [LiquidBody], support: V3, beforeEnd: Float) {
+                                           bodies: inout [LiquidBody], support: V3, beforeEnd: Float, smoothed: Bool) {
         if projectedBody {
             pressureVelocities(&velocities, positions: positions)
         } else {
             for i in positions.indices {
                 velocities[i] = (positions[i] - samples[i].previous) / dt
-                samples[i].delta = .zero
+                if !smoothed { samples[i].delta = .zero }
             }
         }
-        if smoothing > 0 {
+        if smoothing > 0 && !smoothed {
             // XSPH in equal and opposite pairs conserves linear momentum.
             for pair in pairs {
                 let i = Int(pair.a), j = Int(pair.b)
@@ -593,6 +683,8 @@ struct LiquidSolver {
                         let approach = min(0, dot(incoming - surface, hit.normal))
                         let bias = min(0, dot(support, hit.normal))
                         if approach * approach > max(capillary2, 2.25 * bias * bias) {
+                            spray?.impact(i, at: p, axis: hit.normal, speed2: approach * approach,
+                                          exposure: Float(free), settings: settings)
                             recordBoundary(solid, at: p, normal: hit.normal, separation: padding - hit.depth,
                                            energy: 0.5 * mass * Double(approach * approach),
                                            impulse: -mass * Double(approach), volume: volume,
@@ -615,7 +707,11 @@ struct LiquidSolver {
                     let loss = stopped[k] * stopped[k]
                     if loss > max(capillary2, 2.25 * bias * bias) { normal2 += loss }
                 }
-                if normal2 > 0 { boundary.add(0.5 * mass * Double(normal2), volume: volume, at: p, exposure: free) }
+                if normal2 > 0 {
+                    boundary.add(0.5 * mass * Double(normal2), volume: volume, at: p, exposure: free)
+                    spray?.impact(i, at: p, axis: -normalized(stopped), speed2: normal2,
+                                  exposure: Float(free), settings: settings)
+                }
             }
             // Pressure can exchange energy between parcels. Bound the
             // sum of local losses by the net loss across all equal masses.
@@ -623,11 +719,26 @@ struct LiquidSolver {
             let work = 0.5 * mass * Double(old2 - new2)
             net += work
             let change = unblocked - velocities[i]
+            if spray != nil { samples[i].squared = 0 }
             if work > 0, dot(change, change) > max(capillary2, 1.5 * dot(change, support)) {
                 loss.add(work, volume: volume, at: p, exposure: free)
+                if spray != nil {
+                    samples[i].squared = old2 - new2
+                    samples[i].gradient = -change
+                }
             }
         }
-        if net > 0 && loss.energy > 0 { mixing.include(loss, scale: min(1, net / loss.energy)) }
+        if net > 0 && loss.energy > 0 {
+            let share = min(1, net / loss.energy)
+            mixing.include(loss, scale: share)
+            if spray != nil {
+                for i in samples.indices where samples[i].squared > 0 {
+                    let exposure = saturate(2 * (Self.rest - samples[i].density) / (Self.rest - 1))
+                    spray?.impact(i, at: positions[i], axis: normalized(samples[i].gradient),
+                                  speed2: samples[i].squared * Float(share), exposure: exposure, settings: settings)
+                }
+            }
+        }
         // Resolve simultaneous hits together. A single left-to-right pass
         // gives an otherwise symmetric wave an artificial turning moment.
         guard !constraints.isEmpty else { return }
@@ -646,6 +757,8 @@ struct LiquidSolver {
             let bias = min(0, row.localNormal.projected(on: D3(support)))
             guard 2 * row.dissipatedPerMass > max(Double(capillary2), 2.25 * bias * bias) else { continue }
             let free = Double(saturate(2 * (Self.rest - samples[row.particle].density) / (Self.rest - 1)))
+            spray?.impact(row.particle, at: positions[row.particle], axis: V3(row.localNormal),
+                          speed2: Float(2 * row.dissipatedPerMass), exposure: Float(free), settings: settings)
             recordBoundary(contacts[row.obstacle], at: positions[row.particle],
                            normal: V3(row.localNormal), separation: row.separation,
                            energy: mass * row.dissipatedPerMass, impulse: mass * row.accumulated,

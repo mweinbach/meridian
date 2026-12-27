@@ -55,6 +55,8 @@ private struct Snapshot: Encodable {
     let playerTriggers: [String]
     let mission: Mission?
     let missionStatus: MissionStatus?
+    let hud: HUDLayout?
+    let focusedHUDChoice: Int?
     let physics: WorldPhysics
     let physicalMaterials: [String: PhysicalMaterial]
     let visualMaterials: [String: VisualMaterial]
@@ -73,6 +75,8 @@ private struct Snapshot: Encodable {
     let replay: ReplayState?
     let routes: [String: ActorRoute]
     let triggers: [String: TriggerBinding]
+    let logic: [String: LogicComponent]
+    let logicTrace: [LogicVisit]
     let slides: [String: SlidePlayback]
     let sleepingBodyCount: Int
     let joints: [String: DistanceJoint]
@@ -190,15 +194,18 @@ public final class AgentSession {
             try openProject(pendingProject.path)
         }
         if Catalog.projectCommands[op] != nil { return try projectOperation(op, a) }
+        if Catalog.questCommands[op] != nil { return try questOperation(op, a) }
         if Catalog.curveCommands[op] != nil { return try curveOperation(op, a) }
         if Catalog.driverCommands[op] != nil { return try driverOperation(op, a) }
         if Catalog.collectionCommands[op] != nil { return try collectionOperation(op, a) }
+        if Catalog.autonomyCommands[op] != nil { return try autonomyOperation(op, a) }
         if Catalog.splineCommands[op] != nil { return try splineOperation(op, a) }
         if Catalog.colliderCommands[op] != nil { return try colliderOperation(op, a) }
         if Catalog.formCommands[op] != nil { return try formOperation(op, a) }
         if Catalog.remeshCommands[op] != nil { return try remeshOperation(op, a) }
         if Catalog.sculptCommands[op] != nil { return try sculptOperation(op, a, renderer: renderer) }
         if Catalog.poseCommands[op] != nil { return try poseOperation(op, a) }
+        if Catalog.locomotionCommands[op] != nil { return try locomotionOperation(op, a) }
         if Catalog.motionPathCommands[op] != nil { return try motionPathOperation(op, a) }
         if Catalog.rigCommands[op] != nil { return try rigOperation(op, a) }
         if Catalog.shotCommands[op] != nil { return try shotOperation(op, a) }
@@ -408,6 +415,7 @@ public final class AgentSession {
             let xz = try a.vector("xz", default: SIMD2<Double>.zero)
             guard Camera(position: D3(xz.x, 0, xz.y)).isValid else { throw Fault("Coordinates outside world") }
             return ["height": game.groundHeight(x: xz.x, z: xz.y)]
+        case "terrainHabitat", "placeStreet": return try landscapeOperation(op, a)
         case "terrainPoint":
             let (uv, aspect) = try screenPoint(a)
             guard let point = game.terrainPoint(uv: uv, aspect: aspect) else { return JSON.null }
@@ -470,6 +478,7 @@ public final class AgentSession {
         case "shapeEdits": return try shapeEdits(a)
         case "geometryInfo": return try geometryInfo(a)
         case "geometryEdit": return try geometryEdit(a)
+        case "sketchInfo", "sketchEdit", "exportSTL": return try sketchCommand(op, a)
         case "shapeTopology": return try shapeTopology(a)
         case "uvLayout": return try uvLayout(a)
         case "shapeRename", "shapeRemove", "shapeDependencies", "shapeModifiers": return try modifierCommand(op, a)
@@ -515,6 +524,10 @@ public final class AgentSession {
                                          walkClip: a.mapName("walkClip", keeping: nil),
                                          idleClip: a.mapName("idleClip", keeping: nil))
             return changed(path)
+        case "logic":
+            let owner = try a.string("name")
+            try game.setLogic(a.logicGraph(), on: owner)
+            return changed(game.logic[owner])
         case "trigger":
             let id = try a.string("name")
             let binding: TriggerBinding? = try a.patch("binding", nil, schema: Catalog.triggerInput)
@@ -537,6 +550,7 @@ public final class AgentSession {
             if sequence?.tracks == nil { sequence?.tracks = old?.tracks }
             if sequence?.tracks?.isEmpty == true { sequence?.tracks = nil }
             if sequence != nil { sequence?.poses = old?.poses }
+            if sequence != nil { sequence?.handoffs = old?.handoffs }
             do { try game.setCutscene(sequence, named: name) }
             catch let error as TrackError where kept {
                 throw Fault("\(error.message). The tracks were kept from the earlier timeline; send tracks to replace them, or [] to drop them")
@@ -626,12 +640,28 @@ public final class AgentSession {
         case "mission":
             try setMission(a)
             return changed(game.missionStatus)
+        case "setHUD":
+            let layout: HUDLayout? = try a.patch("layout", nil)
+            try game.setHUD(layout)
+            return changed(game.hud)
+        case "hudInput":
+            let command = try a.string("command")
+            guard let input = HUDInput(rawValue: command), game.handleHUD(input) else {
+                throw Fault("No active menu for \(command). Use previous, next, accept, cancel or toggle.")
+            }
+            return changed(game.focusedHUDChoice)
         case "interact":
             guard game.interact() else {
                 if game.playback != nil { throw Fault("This cutscene cannot be skipped") }
-                guard let mission = game.mission else { throw Fault("No mission to interact with") }
+                guard let mission = game.mission else {
+                    throw Fault(game.logic.isEmpty ? "No mission to interact with" :
+                        "Enter an interaction trigger in firstPerson or thirdPerson mode, then interact and step")
+                }
                 guard let step = mission.current else { throw Fault("Mission is finished; use restartMission") }
                 guard game.player != nil else { throw Fault("Interaction requires firstPerson or thirdPerson view") }
+                if let state = step.state, state.choices?.isEmpty == false {
+                    throw Fault("Use choose with state \(state.id) and an enabled choice from questStatus")
+                }
                 guard !step.automatic else { throw Fault("Automatic objective; use step while in range of \(step.target)") }
                 throw Fault("Move within \(step.radius) meters of \(step.target) to interact", code: "outOfRange")
             }
@@ -737,14 +767,16 @@ public final class AgentSession {
 
     private func terrainEdit(_ a: Arguments, center: String) throws -> TerrainEdit {
         guard let mode = try TerrainEdit.Mode(rawValue: a.string("mode")) else { throw Fault("Unknown terrain brush mode") }
-        let edit = try TerrainEdit(center: a.vector(center, default: .zero), radius: a.double("radius", default: 1, in: 0.5...256),
+        var edit = try TerrainEdit(center: a.vector(center, default: .zero), radius: a.double("radius", default: 1, in: 0.5...256),
                                    mode: mode, value: a.double("value", default: 0, in: -1024...1024),
                                    falloff: a.double("falloff", default: 0.5, in: 0...1))
+        if a.fields["knots"] != nil { edit.knots = try a.vectors("knots") }
+        if let input = a.fields["biome"] { edit.biome = try Catalog.biome.decode(input, at: "biome", readBiome) }
         guard edit.isValid else { throw Fault("Invalid terrain coordinates or value for \(mode.rawValue)") }
         return edit
     }
 
-    private func setMission(_ a: Arguments) throws {
+    func setMission(_ a: Arguments, quest: Quest? = nil) throws {
         func title(_ args: Arguments) throws -> String {
             let text = try args.string("title")
             guard text.count <= Mission.maximumTitleLength, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -756,16 +788,18 @@ public final class AgentSession {
         guard values.count <= Mission.maximumSteps else { throw Fault("steps accepts at most \(Mission.maximumSteps) objectives") }
         guard values.isEmpty || a.fields["title"] != nil else { throw Fault("Missing field: title for nonempty steps") }
         let name = try values.isEmpty ? a.string("title", default: "") : title(a)
-        let steps = try Catalog.step.decode(values, at: "steps") { args in
+        let schema = quest == nil ? Catalog.step : Catalog.questStep
+        let steps = try schema.decode(values, at: "steps") { args in
             try MissionStep(target: args.string("target"), title: title(args),
                             radius: args.double("radius", default: 2, in: Mission.radii),
                             automatic: args.bool("automatic", default: false), hide: args.bool("hide", default: false),
                             reveal: args.mapName("reveal", keeping: nil), checkpoint: args.bool("checkpoint", default: false),
                             cutscene: args.mapName("cutscene", keeping: nil),
-                            requiresSight: args.fields["requiresSight"] == nil ? nil : args.bool("requiresSight", default: false))
+                            requiresSight: args.fields["requiresSight"] == nil ? nil : args.bool("requiresSight", default: false),
+                            state: args.fields["state"].map { try Catalog.decodeQuestState($0) })
         }
         do {
-            try game.setMission(title: name, steps: steps)
+            try game.setMission(title: name, steps: steps, quest: quest)
         } catch SceneError.invalidEntity(let id, let reason) {
             if game.entities[id] == nil, let i = steps.firstIndex(where: { $0.target == id || $0.reveal == id }) {
                 let key = steps[i].target == id ? "target" : "reveal"
@@ -854,6 +888,7 @@ public final class AgentSession {
         }
         recipe.skin = try a.patch("skin", nil)
         recipe.geometry = try a.patch("geometry", nil)
+        recipe.sketch = try a.patch("sketch", nil, schema: Catalog.sketchInput)
         recipe.edits = try a.patch("edits", nil)
         let sourceName = try a.optionalString("source")
         let modelName = try a.optionalString("model")
@@ -1127,6 +1162,7 @@ public final class AgentSession {
                         lastDamage: lastDamage, tick: game.tick, camera: game.viewCamera,
                         viewMode: game.viewMode, player: game.player, avatar: game.avatar, contacts: game.contacts,
                         playerTriggers: game.playerTriggers, mission: game.mission, missionStatus: game.missionStatus,
+                        hud: game.hud, focusedHUDChoice: game.focusedHUDChoice,
                         physics: game.physics, physicalMaterials: game.physicalMaterials,
                         visualMaterials: game.visualMaterials, footwear: game.footwear,
                         usesRecordedAudio: game.usesRecordedAudio, environment: game.environment, environmentPresets: game.environmentPresets,
@@ -1135,7 +1171,8 @@ public final class AgentSession {
                         lastFootfall: game.lastFootfall, recentFootfalls: game.recentFootfalls, footstepSounds: game.footstepSounds,
                         replay: game.replay,
                         routes: game.routes,
-                        triggers: game.triggers, slides: game.slides, sleepingBodyCount: game.sleepingBodyCount,
+                        triggers: game.triggers, logic: game.logic, logicTrace: game.logicTrace,
+                        slides: game.slides, sleepingBodyCount: game.sleepingBodyCount,
                         joints: game.joints, bodyJoints: game.bodyJoints,
                         jointStates: game.bodyJoints.keys.reduce(into: [:]) { $0[$1] = game.jointState(named: $1) },
                         couplings: game.couplings, ragdolls: game.ragdolls, brokenJoints: game.brokenJoints,

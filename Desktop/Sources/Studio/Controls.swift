@@ -36,7 +36,7 @@ final class StudioControls {
         try editor.doc.seek(Int((ratio * Float(editor.doc.lastTick)).rounded()))
     }
 
-    func click(_ button: UInt8, at p: V2, count: UInt8) throws {
+    func click(_ button: UInt8, at p: V2, count: UInt8, additive: Bool = false) throws {
         release()
         let doc = editor.doc
         if editor.prompt != nil {
@@ -45,12 +45,15 @@ final class StudioControls {
             return
         }
         if button == SDL_BUTTON_LEFT, let command = canvas.command(at: p) {
-            if command == .timeline {
+            if additive, case .select(let id) = command {
+                try editor.request(.toggle(id))
+            } else if command == .timeline {
                 drag = .scrub
                 try scrub(p.x)
             } else if case let .value(path, channel) = command, let entity = doc.shown,
                       let values = AnimationRegistry.value(path, of: entity) {
                 editor.property = path
+                editor.tools.channel = channel
                 drag = .value(path, channel, p.x, values)
             } else {
                 try editor.request(command)
@@ -58,9 +61,18 @@ final class StudioControls {
             }
         } else if canvas.view.contains(p) {
             if doc.previewing { doc.stop() }
+            if editor.reviewing { return }
             switch Int32(button) {
             case Int32(SDL_BUTTON_LEFT):
-                if let handle = canvas.handles.first(where: {
+                let uv = (p - canvas.view.origin) / canvas.view.size
+                if !additive && editor.tools.panel == .mesh {
+                    editor.tools.refresh(doc)
+                    if let surface = editor.tools.surface, let face = doc.face(at: uv, aspect: canvas.view.aspect, on: surface) {
+                        editor.tools.face = face
+                        return
+                    }
+                }
+                if !additive, let handle = canvas.handles.first(where: {
                     let offset = $0.end - p
                     return offset.x * offset.x + offset.y * offset.y <= 81
                 }),
@@ -69,7 +81,7 @@ final class StudioControls {
                     drag = .translate(handle.axis, p, handle.unitsPerPixel, start)
                     return
                 }
-                doc.pick((p - canvas.view.origin) / canvas.view.size, aspect: canvas.view.aspect)
+                doc.pick(uv, aspect: canvas.view.aspect, additive: additive)
                 editor.reveal()
                 if count == 2 && doc.selection != nil { try editor.focusSelection() }
             case Int32(SDL_BUTTON_RIGHT): drag = .look
@@ -159,6 +171,10 @@ final class StudioControls {
             case SDL_SCANCODE_Z: try editor.request(shift ? .redo : .undo)
             case SDL_SCANCODE_Y: try editor.request(.redo)
             case SDL_SCANCODE_D: try editor.request(.duplicate)
+            case SDL_SCANCODE_A:
+                editor.refreshTree()
+                doc.selectAll(editor.tree.map(\.id))
+                editor.reveal()
             case SDL_SCANCODE_Q: try editor.request(.quit)
             default: break
             }
@@ -181,9 +197,18 @@ final class StudioControls {
             let direction = code == SDL_SCANCODE_UP ? -1 : 1
             let i = editor.tree.firstIndex { $0.id == doc.selection } ?? -1
             let next = max(0, min(editor.tree.count - 1, i + direction))
-            if editor.tree.indices.contains(next) { try editor.request(.select(editor.tree[next].id)) }
+            if editor.tree.indices.contains(next) {
+                let id = editor.tree[next].id
+                try editor.request(shift ? .toggle(id) : .select(id))
+            }
         default: break
         }
+    }
+
+    func loseFocus() {
+        release()
+        mouse = .zero
+        jump = false
     }
 
     func handle(_ event: SDL_Event, window: OpaquePointer, ratio: V2) throws {
@@ -200,9 +225,7 @@ final class StudioControls {
         case SDL_EVENT_GAMEPAD_ADDED.rawValue, SDL_EVENT_GAMEPAD_REMOVED.rawValue:
             refreshPads = true
         case SDL_EVENT_WINDOW_FOCUS_LOST.rawValue:
-            release()
-            mouse = .zero
-            jump = false
+            loseFocus()
         case SDL_EVENT_DROP_FILE.rawValue:
             guard let path = event.drop.data else { break }
             if editor.prompt != nil { editor.prompt?.value = String(cString: path); editor.prompt?.replace = true }
@@ -219,7 +242,7 @@ final class StudioControls {
             keyboard = true
             pointer = V2(event.button.x, event.button.y) * ratio
             if editor.doc.playing { SDL_SetWindowRelativeMouseMode(window, true) }
-            else { try click(event.button.button, at: pointer, count: event.button.clicks) }
+            else { try click(event.button.button, at: pointer, count: event.button.clicks, additive: shift || control) }
         case SDL_EVENT_MOUSE_BUTTON_UP.rawValue: try endClick()
         case SDL_EVENT_MOUSE_MOTION.rawValue:
             let delta = V2(event.motion.xrel, event.motion.yrel)

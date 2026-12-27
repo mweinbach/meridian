@@ -20,9 +20,10 @@ extension ShapeRecipe {
         try polygons(start: .polygons(sourcePolygons), inputs: inputs, upTo: upTo)
     }
 
-    func polygons(start given: ShapeStart?, inputs: PolyModifierInputs, upTo: Int? = nil) throws -> PolyMesh {
+    func validatePolygonStack(upTo: Int? = nil) throws {
         guard kind != "hair" else { throw ModelingError("Hair cannot carry polygon edits") }
         guard (kind == "geometry") == (geometry != nil) else { throw ModelingError("Only a geometry recipe carries a graph, and it needs one") }
+        guard (kind == "sketch") == (sketch != nil) else { throw ModelingError("Only a sketch recipe carries a sketch, and it needs one") }
         guard (kind == "mesh") == (source != nil) else { throw ModelingError("Only a mesh recipe names a source") }
         guard sourcePart == nil || kind == "mesh" else { throw ModelingError("Only a mesh recipe names a source part") }
         guard (kind == "polygons") == (base != nil) else { throw ModelingError("Only a polygons recipe carries base polygons, and it needs them") }
@@ -35,6 +36,11 @@ extension ShapeRecipe {
         guard upTo.map({ (0...stack.count).contains($0) }) != false else {
             throw ModelingError("upTo must be within 0...\(stack.count)")
         }
+    }
+
+    func polygons(start given: ShapeStart?, inputs: PolyModifierInputs, upTo: Int? = nil) throws -> PolyMesh {
+        try validatePolygonStack(upTo: upTo)
+        let stack = edits ?? []
         let start: ShapeStart
         if kind == "mesh" {
             guard let given else { throw ModelingError("Mesh source \(source ?? "") is not loaded") }
@@ -46,7 +52,14 @@ extension ShapeRecipe {
         } else if let skin {
             start = .polygons(try skin.polygons())
         } else if let geometry {
-            start = .polygons(try geometry.evaluate())
+            let product = try geometry.evaluateOutput()
+            if case .instances(let groups) = product,
+               (!stack.isEmpty || retopology != nil), groups.contains(where: \.requiresRealize) {
+                throw ModelingError("Connect a realize node before adding polygon modifiers to point attributes")
+            }
+            start = .polygons(try product.realized())
+        } else if let sketch {
+            start = .polygons(try sketch.polygons())
         } else {
             start = .mesh(try primitive())
         }
@@ -58,7 +71,7 @@ extension ShapeRecipe {
     /// Whether export should write the shape as modelled polygons: it has a
     /// stack, applied base polygons, or another shape as its source.
     func hasPolygons(in shapes: [String: ShapeRecipe]) -> Bool {
-        !(edits ?? []).isEmpty || base != nil || skin != nil || geometry != nil || source.map { shapes[$0] != nil } == true
+        !(edits ?? []).isEmpty || base != nil || skin != nil || geometry != nil || sketch != nil || source.map { shapes[$0] != nil } == true
     }
 
     /// The recipe after its first `count` entries are applied: `polygons`, their

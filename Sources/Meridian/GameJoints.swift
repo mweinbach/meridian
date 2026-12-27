@@ -23,6 +23,7 @@ extension Mechanisms {
     /// Already checked. The bodies of one ragdoll never touch one another.
     init(joints: [String: Joint], couplings: [String: JointCoupling], ragdolls: [String: Ragdoll]) {
         self.joints = joints
+        bondNames = Set(joints.compactMap { $0.value.bond == nil ? nil : $0.key })
         self.couplings = couplings
         for (name, ragdoll) in ragdolls { groups[name] = ragdoll.bones.map(\.body) }
     }
@@ -38,6 +39,7 @@ extension Joint {
     /// then resumes from what the joint already carries.
     func resumes(_ other: Joint) -> Bool {
         a == other.a && b == other.b && frameA == other.frameA && frameB == other.frameB && slots == other.slots
+            && separated == other.separated
     }
 }
 
@@ -60,6 +62,7 @@ extension Game {
                 throw JointError("Joint \(name) belongs to ragdoll \(owner). Remove the ragdoll instead")
             }
             mechanisms.joints[name] = nil
+            mechanisms.bondNames.remove(name)
             physicsWorld.forget(joint: name)
             wakePhysics()
             return
@@ -67,6 +70,9 @@ extension Game {
         guard joints[name] == nil else { throw JointError("Joint \(name): a distance joint already has this name") }
         guard mechanisms.couplings[name] == nil else { throw JointError("Joint \(name): a coupling already has this name") }
         let old = mechanisms.joints[name]
+        if old?.separated == true, joint.bond == nil {
+            throw JointError("Reset failed bond \(name) before disabling progressive damage, or remove the joint")
+        }
         guard old != nil || mechanisms.joints.count < 4096 else { throw JointError("A scene holds at most 4096 joints") }
         try joint.validate(name, in: entities)
         if old != nil {
@@ -77,6 +83,8 @@ extension Game {
             }
         }
         mechanisms.joints[name] = joint
+        if joint.bond == nil { mechanisms.bondNames.remove(name) }
+        else { mechanisms.bondNames.insert(name) }
         // A new motor speed or drive target wakes what the joint holds and
         // leaves the rest of the scene asleep.
         if old?.resumes(joint) == true { for id in joint.endpoints { wakeIsland(of: id) } } else {
@@ -155,6 +163,7 @@ extension Game {
     func retireMechanisms(_ names: [String]) {
         for name in names where mechanisms.joints[name] != nil {
             mechanisms.joints[name] = nil
+            mechanisms.bondNames.remove(name)
             physicsWorld.forget(joint: name)
             for key in mechanisms.couplings.keys where mechanisms.couplings[key]!.a == name || mechanisms.couplings[key]!.b == name {
                 mechanisms.couplings[key] = nil

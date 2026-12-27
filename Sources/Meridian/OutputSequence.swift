@@ -4,10 +4,14 @@ import Foundation
 /// indirect irradiance pass; path tracers integrate light themselves. The seed
 /// is a pure function of the pose's clip tick, so a re-rendered frame matches.
 public struct FrameRenderer {
+    /// Workers keep the original shutter clock and fence publication at the frame store.
+    var assignment: RenderFrameAssignment?
     public let name: String
     public let indirect: Bool
     public let samples, bounces: Int?
     public let render: (RenderScene, RenderSettings, UInt32) throws -> HDRFrame
+    /// The job enables count readback only for adaptive temporal captures.
+    package var sampleSource: (any TemporalSampleSource)?
     /// Path tracers: render with a given sample count, so a motion-blurred
     /// frame spreads its samples across the shutter's time strata.
     public var traced: ((RenderScene, RenderSettings, UInt32, Int) throws -> HDRFrame)? = nil
@@ -28,25 +32,29 @@ public struct FrameRenderer {
     /// The portable renderers. Metal variants are supplied by Apple hosts.
     public static func portable(_ plan: RenderJobPlan) throws -> FrameRenderer {
         try portable(plan.renderer, samples: plan.samples, bounces: plan.bounces, clamp: plan.clamp,
-                     noiseThreshold: plan.noiseThreshold, minSamples: plan.minSamples)
+                     noiseThreshold: plan.noiseThreshold, minSamples: plan.minSamples, transport: plan.item.transport ?? .standard)
     }
 
     public static func portable(_ renderer: RenderJobRenderer, samples: Int, bounces: Int,
                                 clamp: Float? = nil, noiseThreshold: Float? = nil,
-                                minSamples: Int? = nil) throws -> FrameRenderer {
+                                minSamples: Int? = nil, transport: RayTransport = .standard) throws -> FrameRenderer {
+        guard renderer.supports(transport) else { throw RenderJobError("offline transport requires the cpuPath renderer") }
         switch renderer {
         case .software:
             let raster = SoftwareRenderer()
             return FrameRenderer(name: "Software", indirect: true) { scene, settings, _ in raster.render(scene, settings: settings) }
         case .cpuPath:
             let tracer = RayRenderer()
+            tracer.transport = transport
             tracer.clamp = clamp
             tracer.noiseThreshold = noiseThreshold
             tracer.minSamples = minSamples
-            var frames = FrameRenderer(name: "CPU path tracing", indirect: false, samples: samples, bounces: bounces) {
+            let name = transport == .offline ? "CPU path tracing · offline" : "CPU path tracing"
+            var frames = FrameRenderer(name: name, indirect: false, samples: samples, bounces: bounces) {
                 try tracer.render($0, settings: $1, samples: samples, bounces: bounces, seed: $2,
                                   noiseThreshold: noiseThreshold, minSamples: minSamples)
             }
+            frames.sampleSource = tracer
             frames.traced = {
                 try tracer.render($0, settings: $1, samples: $3, bounces: bounces, seed: $2,
                                   noiseThreshold: noiseThreshold,
@@ -86,7 +94,10 @@ public struct RenderProgress: Codable, Sendable {
 
 public struct RenderItemReport: Codable, Sendable {
     public let name, output, renderer: String
-    public let width, height, fps, ticks, frames, written, skipped, renderedPoses, integratedFrames: Int
+    public let width, height, fps: Int
+    public var fpsDenominator: Int? = nil
+    public let ticks, frames, written, skipped, renderedPoses, integratedFrames: Int
+    public var pictureRate: PictureRate { PictureRate(fps, denominator: fpsDenominator ?? 1) }
     public let samples, bounces: Int?
     public let passes: [RenderPass]
     public let secondsPerFrame: Double?
@@ -100,6 +111,7 @@ public struct RenderItemReport: Codable, Sendable {
     public var passPolicy: PassPolicy? = nil
     public var passSamples: Int? = nil
     public var cache: String? = nil
+    public var temporal: TemporalDenoiseReport? = nil
     /// Light levels measured from a movie's frames, in cd/m².
     public var maxCLL: Int? = nil
     public var maxFALL: Int? = nil
@@ -110,7 +122,8 @@ extension RenderItemReport {
     public static func movie(_ plan: RenderJobPlan, renderer: FrameRenderer, ticks: Int, frames: Int,
                              integrated: Int, renders: Int, seconds: Double) -> Self {
         RenderItemReport(name: plan.name, output: plan.output, renderer: renderer.name, width: plan.settings.width,
-                         height: plan.settings.height, fps: plan.fps, ticks: ticks, frames: frames, written: frames,
+                         height: plan.settings.height, fps: plan.fps, fpsDenominator: plan.item.fpsDenominator,
+                         ticks: ticks, frames: frames, written: frames,
                          skipped: 0, renderedPoses: renders, integratedFrames: integrated, samples: renderer.samples,
                          bounces: renderer.bounces, passes: [], secondsPerFrame: frames > 0 ? seconds / Double(frames) : nil,
                          seconds: seconds)
@@ -185,12 +198,13 @@ public enum RenderSequence {
         let lutRoot = Compositor.jobAssetRoot(scene: plan.item.scene, base: base)
         let look = (transform: plan.transform(for: shot, environment: env), settings: try plan.settings(for: shot))
         let startTick = game.playback?.tick
-        let schedule = MovieShutter(ticks: ticks, fps: plan.fps, degrees: plan.shutter, frameAligned: plan.item.shot != nil)
+        let schedule = plan.schedule(ticks: ticks, origin: startTick ?? 0)
         let passes = Set(plan.passes).union(activeGrade?.requiredPasses ?? [])
-        let store = try RenderFrameStore(plan, game: game, base: base, renderer: renderer, ticks: ticks, frames: 0..<schedule.frames)
+        let indices = renderer.assignment?.frames ?? 0..<schedule.frames
+        let store = try RenderFrameStore(plan, game: game, base: base, renderer: renderer, ticks: ticks, frames: indices)
         // Motion needs the pose one tick before each rendered frame opens.
         let motionTicks = passes.contains(.motion)
-            ? Set((0..<schedule.frames).filter { !store.skipped.contains($0) }.map { schedule[$0].first - 1 }.filter { $0 >= 0 }) : []
+            ? Set(indices.filter { !store.skipped.contains($0) }.map { schedule[$0].first - 1 }.filter { $0 >= 0 }) : []
         var priorScenes = [Int: RenderScene]()
         let requestedTraced = plan.tracedPasses(passes, renderer: renderer, sampled: sampling.samples != nil)
         let legacyPasses = passes.subtracting(requestedTraced)
@@ -211,8 +225,8 @@ public enum RenderSequence {
             }
             var rendered: HDRFrame?
             var renderedAOV: PassFrame?
-            while frame < schedule.frames, schedule[frame].first <= tick {
-                let window = schedule[frame], skipping = store.skipped.contains(frame)
+            while frame < indices.upperBound, schedule[frame].first <= tick {
+                let window = schedule[frame], skipping = frame < indices.lowerBound || store.skipped.contains(frame)
                 if previous?.continues(into: game) != false {
                     if !skipping {
                         if exposure.samples == 0 {
@@ -258,13 +272,15 @@ public enum RenderSequence {
                                                             passes: passData, frameIndex: plan.firstFrame + frame, assetRoot: lutRoot)
                     let savedPasses = activeGrade == nil ? passData : passData?.keeping(plan.passes)
                     try store.write(frame) { url in
-                        try write(graded, passes: savedPasses, frame: frame, plan: plan, url: url, look: look)
+                        try write(graded, passes: savedPasses, frame: frame, plan: plan, url: url, look: look, grade: activeGrade)
                     }
                     written += 1
                     renderSeconds += (clock.now - started).seconds
                 }
-                progress(RenderProgress(item: item, name: plan.name, frame: frame, frames: schedule.frames,
-                                        written: !skipping, seconds: skipping ? 0 : (clock.now - started).seconds))
+                if frame >= indices.lowerBound {
+                    progress(RenderProgress(item: item, name: plan.name, frame: frame, frames: schedule.frames,
+                                            written: !skipping, seconds: skipping ? 0 : (clock.now - started).seconds))
+                }
                 exposure = MovieExposure()
                 previous = nil
                 data = nil
@@ -273,12 +289,13 @@ public enum RenderSequence {
                 frame += 1
             }
             if motionTicks.contains(tick) { priorScenes[tick + 1] = current() }
+            if renderer.assignment != nil && frame >= indices.upperBound { break }
             game.step(Input())
         }
-        guard frame == schedule.frames else { throw RenderJobError("\(plan.name): incomplete sequence") }
+        guard frame == indices.upperBound else { throw RenderJobError("\(plan.name): incomplete sequence") }
         var report = RenderItemReport(name: plan.name, output: plan.output, renderer: renderer.name,
-                                width: settings.width, height: settings.height, fps: plan.fps, ticks: ticks,
-                                frames: frame, written: written, skipped: frame - written, renderedPoses: renders,
+                                width: settings.width, height: settings.height, fps: plan.fps, fpsDenominator: plan.item.fpsDenominator, ticks: ticks,
+                                frames: indices.count, written: written, skipped: indices.count - written, renderedPoses: renders,
                                 integratedFrames: integrated, samples: renderer.samples, bounces: renderer.bounces,
                                 passes: plan.passes, secondsPerFrame: written > 0 ? renderSeconds / Double(written) : nil,
                                 seconds: (clock.now - began).seconds)
@@ -294,18 +311,18 @@ public enum RenderSequence {
     }
 
     static func write(_ image: HDRFrame, passes: PassFrame?, frame: Int, plan: RenderJobPlan, url: (String) -> URL,
-                      look: (transform: DisplayTransform, settings: RenderSettings)? = nil) throws {
+                      look: (transform: DisplayTransform, settings: RenderSettings)? = nil, grade: CompositeStack? = nil) throws {
         let settings = plan.settings
         switch plan.format {
         case .exr:
             var layers = ImageLayers(width: settings.width, height: settings.height)
             layers.set(rgb: nil, image.resampled(to: settings).pixels)
+            layers.markLinearBeauty(grade: grade)
             passes?.write(into: &layers)
             layers.store(plan.pixelType)
             try plan.writeEXR(layers, to: url(plan.path(frame: frame)))
         case .png:
-            let rgb = (look?.transform ?? plan.transform).rgb8(image, settings: look?.settings ?? settings)
-            let data = HDRFrame.png(width: settings.width, height: settings.height, rgb: rgb, compress: true)
+            let data = (look?.transform ?? plan.transform).png(image, settings: look?.settings ?? settings, compress: true)
             try data.write(to: url(plan.path(frame: frame)), options: .atomic)
         case .movie: throw RenderJobError("movies are not frame sequences")
         }

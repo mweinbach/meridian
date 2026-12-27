@@ -7,6 +7,7 @@ struct LiquidSurfaceFlow {
     private struct Moment {
         var momentum = V4.zero
         var energy = V2.zero
+        var air: Float = 0
     }
 
     private let origin: V3
@@ -24,6 +25,7 @@ struct LiquidSurfaceFlow {
         plane = row * (2 * Int(origin.y) + 1)
         var moments = [Moment](repeating: Moment(), count: plane * (2 * Int(origin.z) + 1))
         let downDirection = normalized(settings.gravity)
+        let history = (settings.spray ?? 0) > 0 ? state.spray?.foam : nil
         var sum = SIMD4<Double>.zero
         for i in state.positions.indices {
             let p = state.positions[i] * scale + origin, v = state.velocities[i]
@@ -45,6 +47,7 @@ struct LiquidSurfaceFlow {
                         let j = z * plane + y * row + x, w = q * q * q
                         moments[j].momentum += V4(v, 1) * w
                         moments[j].energy += energy * w
+                        if let history { moments[j].air += history[i] * w }
                     }
                 }
             }
@@ -74,7 +77,8 @@ struct LiquidSurfaceFlow {
             let plunge = saturate(2 * energy.y / head)
             let speed = energy.x.squareRoot()
             let shear = saturate(8 * variance / head - 0.08) * saturate((speed - 0.8) / 1.4)
-            return V2(speed, gain * max(mixing * plunge, 0.32 * shear))
+            let entrained = gain * max(mixing * plunge, 0.32 * shear)
+            return V2(speed, max(entrained, sample.air / m.w))
         }
         current = currents
     }

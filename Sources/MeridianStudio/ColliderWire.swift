@@ -60,7 +60,7 @@ struct ColliderWire: Equatable {
                 }
             }
             return wire
-        case .hull, .decomposed, .mesh:
+        case .hull, .decomposed, .concave, .mesh:
             guard let outline = game.colliderOutline(world.id, budget: budget) else { return nil }
             return ColliderWire(shape: shape, edges: outline.edges.map { Edge(a: $0.a, b: $0.b, piece: $0.piece) },
                                 omitted: outline.omitted)
@@ -108,16 +108,22 @@ struct ColliderWireCache {
         let id, mesh: String
         let scale: SIMD3<UInt32>
         let shape: Meridian.Body.Shape?
-        let settings: String
+        let settings: ColliderSettings?
+        let geometry: [ObjectIdentifier]
         let dynamic, solid: Bool
     }
     private var wires: [Key: ColliderWire] = [:]
     private(set) var builds = 0
 
     mutating func wire(for world: Entity, in game: Game, budget: Int) -> ColliderWire? {
-        let settings = world.body?.collider.map { "\($0.axis?.rawValue ?? "")\($0.vertices ?? 0)/\($0.parts ?? 0)\($0.twoSided ?? false)" } ?? ""
+        var geometry = [ObjectIdentifier]()
+        if world.body?.shape?.needsMesh == true {
+            if let mesh = game.mesh(world.mesh) { geometry = [ObjectIdentifier(mesh)] }
+            else if let model = game.model(world.mesh) { geometry = model.parts.map { ObjectIdentifier($0.mesh) } }
+        }
         let key = Key(id: world.id, mesh: world.mesh, scale: SIMD3(world.scale.x.bitPattern, world.scale.y.bitPattern, world.scale.z.bitPattern),
-                      shape: world.body?.shape, settings: settings, dynamic: world.body?.kind == .dynamic, solid: world.solid == true)
+                      shape: world.body?.shape, settings: world.body?.collider, geometry: geometry,
+                      dynamic: world.body?.kind == .dynamic, solid: world.solid == true)
         if let wire = wires[key] { return wire }
         guard let wire = ColliderWire.build(world, in: game, budget: budget) else { return nil }
         if wires.count > 256 { wires.removeAll(keepingCapacity: true) }

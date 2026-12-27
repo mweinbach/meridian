@@ -35,6 +35,8 @@ struct FaceHit {
     let crossed: Bool
     let part: Int
     let feature: Int
+    /// World-space lever at first contact, before the body finished its arc.
+    var impactArm: D3? = nil
 }
 
 extension DeformableSolver {
@@ -55,13 +57,10 @@ extension DeformableSolver {
         var maxVertexMove = 0.0
         for i in 0..<x.count {
             let p = x[i]
-            meshLow = pointwiseMin(meshLow, p)
-            meshHigh = pointwiseMax(meshHigh, p)
-            if i < prior.count {
-                let d = p - prior[i]
-                let d2 = (d * d).sum()
-                if d2 > maxVertexMove { maxVertexMove = d2 }
-            }
+            meshLow = pointwiseMin(meshLow, pointwiseMin(prior[i], p))
+            meshHigh = pointwiseMax(meshHigh, pointwiseMax(prior[i], p))
+            let d = p - prior[i]
+            maxVertexMove = max(maxVertexMove, (d * d).sum())
         }
         maxVertexMove = maxVertexMove.squareRoot()
 
@@ -72,9 +71,9 @@ extension DeformableSolver {
             let collider = frame.colliders[c]
             let body = collider.body
             let ext = body.extent
-            let linMove = (collider.linear * h).absolute
-            let angPad = collider.angular.norm * h * collider.reach
-            let pad = D3(repeating: skin + maxVertexMove + angPad + 0.05) + linMove
+            let linMove = (collider.pathVelocity * h).absolute
+            let angPad = min(2, collider.angular.norm * h) * collider.reach
+            let pad = D3(repeating: skin + angPad + 0.05) + linMove
             let cLow = body.position - ext - pad
             let cHigh = body.position + ext + pad
             guard cLow.x <= meshHigh.x && cHigh.x >= meshLow.x &&
@@ -86,7 +85,7 @@ extension DeformableSolver {
         guard !active.isEmpty else { return }
 
         // Sort once, then refit the nodes to the moving triangles each substep.
-        let useTree = !rope && triCount > 512 && active.count >= 4
+        let useTree = triCount > 512 && (active.count >= 4 || triCount >= 4096)
         var tree: BoundsTree?
         var candidates = [Int]()
         if useTree {
@@ -97,9 +96,13 @@ extension DeformableSolver {
             let t = triangles
             for ti in 0..<triCount {
                 let k = ti * 3
-                let pa = x[Int(t[k])], pb = x[Int(t[k + 1])], pc = x[Int(t[k + 2])]
-                faceLows[ti] = pointwiseMin(pointwiseMin(pa, pb), pc)
-                faceHighs[ti] = pointwiseMax(pointwiseMax(pa, pb), pc)
+                let a = rope ? ti : Int(t[k])
+                let b = rope ? ti + 1 : Int(t[k + 1])
+                let c = rope ? b : Int(t[k + 2])
+                let lo = pointwiseMin(pointwiseMin(prior[a], prior[b]), prior[c])
+                let hi = pointwiseMax(pointwiseMax(prior[a], prior[b]), prior[c])
+                faceLows[ti] = pointwiseMin(lo, pointwiseMin(pointwiseMin(x[a], x[b]), x[c]))
+                faceHighs[ti] = pointwiseMax(hi, pointwiseMax(pointwiseMax(x[a], x[b]), x[c]))
             }
             if faceTree.items.count == triCount {
                 faceTree.refit(low: faceLows, high: faceHighs)
@@ -123,7 +126,7 @@ extension DeformableSolver {
             let cHigh = entry.high
             let maxPen = entry.maxPen
             let exempt = collider.exempt
-            let priorCenter = body.position - collider.linear * h
+            let priorCenter = body.position - collider.pathVelocity * h
             let taker = collider.mass.map { frame.masses[$0] }
             let slot = collider.mass.map(Int32.init) ?? Self.world
             let cStamp = (stampBase &+ UInt32(cIndex) &+ 1) == 0 ? 1 : (stampBase &+ UInt32(cIndex) &+ 1)
@@ -154,17 +157,29 @@ extension DeformableSolver {
                 let pa = x[ia]
                 let pb = x[ib]
                 let pc = x[ic]
-                let tLow = pointwiseMin(pointwiseMin(pa, pb), pc)
+                let lo = pointwiseMin(pointwiseMin(prior[ia], prior[ib]), prior[ic])
+                let tLow = pointwiseMin(lo, pointwiseMin(pointwiseMin(pa, pb), pc))
                 if tLow.x > cHigh.x || tLow.y > cHigh.y || tLow.z > cHigh.z { return }
-                let tHigh = pointwiseMax(pointwiseMax(pa, pb), pc)
+                let hi = pointwiseMax(pointwiseMax(prior[ia], prior[ib]), prior[ic])
+                let tHigh = pointwiseMax(hi, pointwiseMax(pointwiseMax(pa, pb), pc))
                 if tHigh.x < cLow.x || tHigh.y < cLow.y || tHigh.z < cLow.z { return }
 
                 hits.removeAll(keepingCapacity: true)
-                if let mesh = body.triangleSurface {
+                let trajectory = DeformableRigidSweep(collider, h: h, start: (prior[ia], prior[ib], prior[ic]),
+                                                      end: (pa, pb, pc))
+                let mesh = body.triangleSurface
+                let swept = mesh == nil && trajectory.needsSweep(skin: skin)
+                    ? trajectory.convexHit(collider, skin: skin, rope: rope, work: &contactWork) : nil
+                if let mesh {
                     Self.meshHits(mesh, collider: collider, h: h, skin: skin,
-                                  start: (prior[ia], prior[ib], prior[ic]), end: (pa, pb, pc), rope: rope, into: &hits)
+                                  start: trajectory.start, end: trajectory.end, rope: rope, into: &hits, work: &contactWork)
+                } else if let hit = swept, hit.crossed || rope {
+                    // The first separating side takes precedence over an end
+                    // manifold, which may already be on the opposite side.
+                    hits.append(hit)
                 } else if rope {
-                    if let hit = Self.linkHit(collider, h: h, skin: skin, from: prior[ia], prior[ib], to: pa, pb) {
+                    if let hit = Self.linkHit(collider, h: h, skin: skin, from: prior[ia], prior[ib],
+                                              to: pa, pb, work: &contactWork) {
                         hits.append(hit)
                     }
                 } else {
@@ -204,6 +219,9 @@ extension DeformableSolver {
                         skin: skin, maxPen: maxPen,
                         into: &hits
                     )
+                    // A sweep starting inside the skin has only one witness.
+                    // Prefer the resting face's distinct supporting features.
+                    if hits.isEmpty, let swept { hits.append(swept) }
                 }
                 guard !hits.isEmpty else { return }
 
@@ -212,15 +230,17 @@ extension DeformableSolver {
                 let wc = weight[ic]
                 for hit in hits {
                     let curTri = x[ia] * hit.u + x[ib] * hit.v + x[ic] * hit.w
-                    let depth = hit.depth - ((curTri - hit.onTriangle) * hit.normal).sum()
+                    let before = collider.mass.map { frame.masses[$0].sweepShift - collider.appliedShift } ?? .zero
+                    let depth = hit.depth - ((curTri - hit.onTriangle - before) * hit.normal).sum()
                     guard depth > 1e-7 else { continue }
                     // Avoid double-counting non-crossing exact vertex contacts already handled by `collide`.
-                    let maxBary = max(hit.u, max(hit.v, hit.w))
-                    if !hit.crossed && maxBary > 1.0 - 1e-4 { continue }
+                    let vertexHit = (hit.u > 0.9999 && hitA) || (hit.v > 0.9999 && hitB) || (hit.w > 0.9999 && hitC)
+                    if vertexHit { continue }
 
                     let wTri = hit.u * hit.u * wa + hit.v * hit.v * wb + hit.w * hit.w * wc
                     let contactPt = curTri
-                    let surfVel = collider.velocity(at: contactPt)
+                    let lever = hit.impactArm ?? (contactPt - body.position)
+                    let surfVel = collider.linear + collider.angular.crossed(with: lever)
                     under += surfVel
                     contacts += 1
                     if hit.u > 0.05 { touched[ia] = touched[ia] == Self.untouched || touched[ia] == slot ? slot : Self.world }
@@ -228,7 +248,7 @@ extension DeformableSolver {
                     if hit.w > 0.05 { touched[ic] = touched[ic] == Self.untouched || touched[ic] == slot ? slot : Self.world }
 
                     if let m = collider.mass, let taker {
-                        let arm = contactPt - body.position
+                        let arm = lever
                         let yield: (share: Double, step: Double) = wTri > 1e-18
                             ? taker.yield(to: wTri, slices: slices)
                             : (0, 0)
@@ -244,7 +264,8 @@ extension DeformableSolver {
                             x[ib] += liftB
                             x[ic] += liftC
                         }
-                        let left = depth * (1.0 - yield.step)
+                        let left = frame.masses[m].reconcile(depth * (1.0 - yield.step), normal: hit.normal,
+                                                            motion: collider.pathVelocity * h, skin: skin)
                         let borne = 1.0 - yield.share
                         let key = DeformableFaceKey(mass: m, triangle: ti, part: hit.part, feature: hit.feature)
                         faceStruck.append(DeformableFaceStrike(
@@ -386,6 +407,21 @@ extension DeformableSolver {
     static func closestBarycentric(_ p: D3, _ a: D3, _ b: D3, _ c: D3) -> (point: D3, u: Double, v: Double, w: Double) {
         let ab = b - a
         let ac = c - a
+        // A squashed triangle is its longest segment. In particular the
+        // Voronoi edge divisions below need two distinct endpoints.
+        let area = ab.crossed(with: ac)
+        let ab2 = (ab * ab).sum(), ac2 = (ac * ac).sum()
+        if (area * area).sum() <= 1e-24 * max(ab2, ac2) * max(ab2, ac2) {
+            let bc = c - b, bc2 = (bc * bc).sum()
+            let fromB = bc2 > max(ab2, ac2)
+            let start = fromB ? b : a
+            let axis = fromB ? bc : (ab2 >= ac2 ? ab : ac)
+            let size = (axis * axis).sum()
+            let t = size > 1e-18 ? max(0, min(1, ((p - start) * axis).sum() / size)) : 0
+            let on = start + axis * t
+            if fromB { return (on, 0, 1 - t, t) }
+            return ab2 >= ac2 ? (on, 1 - t, t, 0) : (on, 1 - t, 0, t)
+        }
         let ap = p - a
         let d1 = (ab * ap).sum()
         let d2 = (ac * ap).sum()

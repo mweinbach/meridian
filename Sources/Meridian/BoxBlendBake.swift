@@ -43,7 +43,7 @@ struct BoxBlendBake {
     /// Texels on a side that keep the projection's density over `area`, given
     /// the share of the layout that charts cover.
     static func resolution(_ material: Material, blend: BoxBlend, area: Float, coverage: Float = 0.4) -> Int {
-        let maps = [material.albedo, material.normalMap, material.orm, material.emissionMap].compactMap { $0 }
+        let maps = material.projectionMaps.compactMap { $0 }
         let density = maps.map { map in
             max(Float(map.levels[0].width) * (blend.u * blend.u).sum().squareRoot(),
                 Float(map.levels[0].height) * (blend.v * blend.v).sum().squareRoot())
@@ -54,7 +54,7 @@ struct BoxBlendBake {
     /// Texels on a side that keep the density of the mesh's own maps over
     /// `area`, given the share of the layout that charts cover.
     static func resolution(_ material: Material, mesh: Mesh, area: Float, coverage: Float = 0.4) -> Int {
-        let maps = [material.albedo, material.normalMap, material.orm, material.emissionMap].compactMap { $0 }
+        let maps = material.projectionMaps.compactMap { $0 }
         let gradient = gradients(mesh)
         let density = maps.map { map in
             max(Float(map.levels[0].width) * gradient.u, Float(map.levels[0].height) * gradient.v)
@@ -197,6 +197,8 @@ struct BoxBlendBake {
         }
         material.orm = put(m.orm, "orm") { taps, _, map in taps.sample(map) }
         material.emissionMap = put(m.emissionMap, "emission") { taps, _, map in taps.sample(map) }
+        material.opacityMap = put(m.opacityMap, "opacity") { taps, _, map in taps.sample(map) }
+        material.transmissionMap = put(m.transmissionMap, "transmission") { taps, _, map in taps.sample(map) }
         var vertices = mesh.vertices
         if forked || m.forked {
             for i in vertices.indices { vertices[i].liquid = .zero }
@@ -679,7 +681,7 @@ final class BoxBlendBakeCache: @unchecked Sendable {
     private func key(_ draw: Draw, _ request: BoxBlendBake.Request) -> Key {
         let m = draw.material
         return Key(mesh: ObjectIdentifier(draw.mesh), scale: draw.scale,
-                   maps: [m.albedo, m.normalMap, m.orm, m.emissionMap].map { $0.map(ObjectIdentifier.init) }, request: request)
+                   maps: m.projectionMaps.map { $0.map(ObjectIdentifier.init) }, request: request)
     }
 
     /// The bake for this draw: from the cache, or made now.
@@ -708,7 +710,7 @@ final class BoxBlendBakeCache: @unchecked Sendable {
         if entries[key] != nil { return nil }
         trim()
         let m = draw.material
-        entries[key] = Entry(mesh: draw.mesh, sources: [m.albedo, m.normalMap, m.orm, m.emissionMap], result: nil, used: clock)
+        entries[key] = Entry(mesh: draw.mesh, sources: m.projectionMaps, result: nil, used: clock)
         DispatchQueue.global(qos: .utility).async {
             let result = BoxBlendBake.make(draw, request)
             self.lock.lock()
@@ -731,7 +733,7 @@ final class BoxBlendBakeCache: @unchecked Sendable {
     private func store(_ key: Key, _ draw: Draw, _ result: Result?) {
         if entries[key] == nil { trim() }
         let m = draw.material
-        entries[key] = Entry(mesh: draw.mesh, sources: [m.albedo, m.normalMap, m.orm, m.emissionMap], result: .some(result), used: clock)
+        entries[key] = Entry(mesh: draw.mesh, sources: m.projectionMaps, result: .some(result), used: clock)
     }
 
     /// Under the lock: room for one more, dropping the longest unused
@@ -749,6 +751,8 @@ final class BoxBlendBakeCache: @unchecked Sendable {
         material.normalMap = found.draw.material.normalMap
         material.orm = found.draw.material.orm
         material.emissionMap = found.draw.material.emissionMap
+        material.opacityMap = found.draw.material.opacityMap
+        material.transmissionMap = found.draw.material.transmissionMap
         material.boxBlend = nil
         material.forked = false
         var placed = Draw(mesh: found.draw.mesh, material: material, offset: draw.offset, yaw: draw.yaw)
@@ -756,6 +760,10 @@ final class BoxBlendBakeCache: @unchecked Sendable {
         placed.object = draw.object
         return (placed, found.maps)
     }
+}
+
+private extension Material {
+    var projectionMaps: [Texture2D?] { [albedo, normalMap, orm, emissionMap, opacityMap, transmissionMap] }
 }
 
 @_spi(MeridianShaders) public extension RenderScene {

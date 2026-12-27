@@ -104,9 +104,10 @@ extension Catalog {
         "wireRadius": "optional visible connection radius in meters", "wireColor": "linear RGB for the connection"
     ])
     static let cameraKey = Operation("Director camera key.", required: ["tick", "position"], [
+        "pinholeSensorHeightMM": "physical gate metadata in mm for a camera without an aperture",
         "tick": "60 Hz time from the start", "position": "world position or local offset in meters from anchor",
         "orthographicHeight": "vertical span in metres for parallel projection",
-        "yaw": "radians", "pitch": "radians", "fovY": "vertical field of view in radians",
+        "yaw": "radians", "pitch": "radians", "roll": "bank in radians, shortest arc", "fovY": "vertical field of view in radians",
         "anchor": "entity to follow", "target": "look at this entity", "aimOffset": "world offset from target",
         "interpolation": "outgoing segment, default linear", "lens": "thin lens or omit for a pinhole"
     ])
@@ -172,7 +173,8 @@ extension Catalog {
         "stiffness": "shape recovery 0...1", "damping": "velocity loss 0...1", "gravity": "multiplier 0...4",
         "windResponse": "wind multiplier 0...4", "capsules": "up to 16 local collision capsules",
         "collisions": "contact with terrain and solid props, default false",
-        "clothCollisions": "contact with solved garments and sheets, default false"
+        "clothCollisions": "contact with solved garments and sheets, default false",
+        "contactResponse": "optional moving contact settings for capsules and enabled world or cloth collisions"
     ])
     static let clothInput = Operation("Simulate a nonsolid plane with 3 to 32 segments per side.", [
         "pins": "top seam, left seam, two upper corners, or full border",
@@ -240,6 +242,7 @@ extension Arguments {
                         try validate(shoal, operation: Catalog.shoal, at: "\(nested)[\(i)]")
                     }
                 case "lens": try validate(item, operation: Catalog.lens, at: nested)
+                case "contactResponse" where item != .null: try validate(item, operation: Catalog.contactResponse, at: nested)
                 case "shots":
                     for (i, entry) in try args.array(name).enumerated() { try validate(entry, operation: Catalog.shot, at: "shots[\(i)]") }
                 case "tracks", "channels",

@@ -9,6 +9,10 @@ extension GeometrySocket {
         case .points: .cyan
         case .selection: .orange
         case .number: .purple
+        case .field: .indigo
+        case .color: .pink
+        case .mask: .yellow
+        case .motion: .blue
         }
     }
 }

@@ -6,7 +6,7 @@ extension RenderQueue {
     /// Queue an item, first expanding `shot: "*"` into one item per shot of its sequence or edit.
     @discardableResult func enqueueAll(_ item: RenderJobItem, from game: Game, base: URL,
                                       assetRoot: URL? = nil, copyAssets: Bool = false) throws -> [RenderEntry] {
-        let items = item.shot == "*" ? try RenderJob(items: [item]).expandingShots { _ in game }.items : [item]
+        let items = try RenderJob(items: [item]).expandingShots { _ in game }.items
         // Validate every item before queueing any, so a bad shot leaves the queue unchanged.
         for each in items { _ = try each.plan().length(in: game) }
         return try items.map { try enqueue($0, from: game, base: base, assetRoot: assetRoot, copyAssets: copyAssets) }
@@ -29,7 +29,8 @@ extension RenderQueue {
         let lutRoot = Compositor.jobAssetRoot(scene: plan.item.scene, base: base)
         let frameRange = try plan.editClosedFrameRange(totalFrames: plan.frames(ticks: player.duration))
         try await AppleEditMovie.export(player, base: scene, to: target, frames: frames(plan, raster: raster), settings: plan.settings,
-                                        fps: plan.fps, shutter: plan.shutter, hud: plan.hud, audio: plan.audio, codec: plan.codec,
+                                        fps: plan.fps, fpsDenominator: plan.pictureRate.denominator,
+                                        shutter: plan.shutter, hud: plan.hud, audio: plan.audio, codec: plan.codec,
                                         transform: editTransform, hdr: plan.hdr, animatic: plan.animatic,
                                         grade: plan.item.grade, assetRoot: lutRoot, frameRange: frameRange,
                                         progress: movieProgress(plan, progress))

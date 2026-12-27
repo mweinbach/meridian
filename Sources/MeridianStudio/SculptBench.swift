@@ -78,6 +78,7 @@ enum SculptHandle: Equatable {
     var gesture: SculptGesture?
     /// The surface a filter or transform preview started from, while one shows.
     var preview: Sculpt?
+    var detailRecovery: MultiresRecovery?
     /// The pointer in pixels and the surface point under it, in the object's space.
     var cursor: V2?
     var hover: (point: V3, normal: V3)?

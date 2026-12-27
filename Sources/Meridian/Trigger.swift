@@ -89,6 +89,8 @@ public struct TriggerAction: Codable, Equatable, Sendable {
         try slide?.validate(in: entities)
     }
 
+    var entityTargets: [String] { [show, hide, slide?.target].compactMap { $0 } }
+
     func renaming(_ old: String, to new: String) -> Self {
         var next = self
         if show == old { next.show = new }
@@ -135,9 +137,7 @@ public struct TriggerBinding: Codable, Equatable, Sendable {
     }
 
     func references(_ ids: Set<String>) -> Bool {
-        [enter, exit].compactMap { $0 }.contains {
-            [$0.show, $0.hide, $0.slide?.target].compactMap { $0 }.contains(where: ids.contains)
-        }
+        [enter, exit].compactMap { $0 }.contains { $0.entityTargets.contains(where: ids.contains) }
     }
 
     public func renaming(_ old: String, to new: String) -> Self {
@@ -159,6 +159,7 @@ extension Game {
     public func setTrigger(_ binding: TriggerBinding?, on volume: String) throws {
         try binding?.validate(volume, in: entities, shots: cutscenes, assets: assets)
         let old = triggers[volume]
+        if old?.enter != binding?.enter || old?.exit != binding?.exit { worldPager = nil }
         if old?.enter?.slide?.target != binding?.enter?.slide?.target ||
             old?.exit?.slide?.target != binding?.exit?.slide?.target { invalidateOcean() }
         triggers[volume] = binding
@@ -186,7 +187,6 @@ extension Game {
     }
 
     private func startSlide(_ slide: Slide) {
-        guard !isKeyframed(slide.target) else { return }
         guard let start = entities[slide.target]?.position else { return }
         if start == slide.to { stopSlide(slide.target); return }
         invalidateOceanFrame()
@@ -199,20 +199,34 @@ extension Game {
     }
 
     func advanceTriggers() {
-        guard !triggers.isEmpty, playback == nil else { return }
-        let overlapping = Set(playerTriggers)
+        guard !triggers.isEmpty || !logic.isEmpty, playback == nil else { return }
+        let needsCrossings = !triggers.isEmpty || logic.values.contains(where: \.requiresTrigger)
+        let overlapping = needsCrossings ? Set(playerTriggers) : []
         // Stable scene-ID order resolves simultaneous crossings. The first
         // sequence owns the director while all other actions still run.
         for id in triggers.keys.sorted() {
             guard let action = triggers[id]?.cross(overlapping.contains(id)) else { continue }
-            if let hide = action.hide { setVisibility(hide, hidden: true) }
-            if let show = action.show { setVisibility(show, hidden: false) }
-            if let slide = action.slide { startSlide(slide) }
-            if let key = action.sound, let origin = worldEntity(id)?.position {
-                let sound = SoundEmitter(clip: key, referenceDistance: 2, loop: false, doppler: false, startTick: tick)
-                enqueueSound(sound, at: origin)
-            }
-            if let name = action.cutscene, playback == nil { beginPlayback(name) }
+            performTrigger(action, from: id)
         }
+        if !logic.isEmpty { advanceLogic(overlapping) }
+    }
+
+    @discardableResult func performTrigger(_ action: TriggerAction, from id: String) -> String {
+        var result = ""
+        if let hide = action.hide { setVisibility(hide, hidden: true) }
+        if let show = action.show { setVisibility(show, hidden: false) }
+        if let slide = action.slide {
+            if isKeyframed(slide.target) { result = "slide blocked by animation" }
+            else { startSlide(slide) }
+        }
+        if let key = action.sound, let origin = worldEntity(id)?.position {
+            let sound = SoundEmitter(clip: key, referenceDistance: 2, loop: false, doppler: false, startTick: tick)
+            enqueueSound(sound, at: origin)
+        }
+        if let name = action.cutscene {
+            guard playback == nil else { return "sequence busy" }
+            beginPlayback(name)
+        }
+        return result
     }
 }

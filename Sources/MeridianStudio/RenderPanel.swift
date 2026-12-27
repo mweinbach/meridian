@@ -66,13 +66,15 @@ struct RenderPanel: View {
                             Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(Ink.gold)
                                 .fixedSize(horizontal: false, vertical: true)
                         } else if let frames = form.frameCount(in: editor.game) {
-                            Text("\(frames) frames · \(form.width)×\(form.height) · \(form.fps) fps").foregroundStyle(Ink.muted)
+                            Text("\(frames) frames · \(form.width)×\(form.height) · \(form.pictureRate.description) fps").foregroundStyle(Ink.muted)
                         }
                         Spacer()
                         Button("Add to queue") { enqueue(form) }.keyboardShortcut(.defaultAction)
                             .disabled(form.problem != nil || editor.playing)
                             .help(editor.playing ? "Stop the preview to render the authored scene" : "Render in the background")
                     }.padding(.horizontal, 14).padding(.vertical, 10)
+                    Divider()
+                    RenderFarmControls(queue: queue)
                     if !queue.entries.isEmpty {
                         Divider()
                         Text("Queue").panelHeading().padding(.horizontal, 14).padding(.top, 10)
@@ -133,6 +135,12 @@ struct RenderRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             ProgressView(value: entry.fraction).tint(tint)
+            if let history = entry.temporal, entry.status == .done, history.historyBytes > 0 {
+                let tested = history.reusedPixels + history.rejectedPixels
+                let reused = tested == 0 ? "no adjacent poses" : "\(100 * history.reusedPixels / tested)% reuse"
+                Text("Temporal · \(reused) · \(history.resets) resets · \(history.warmupFrames) warmups")
+                    .font(.caption).foregroundStyle(Ink.muted)
+            }
             HStack {
                 Text(status).foregroundStyle(Ink.muted).lineLimit(2)
                 Spacer()

@@ -67,6 +67,50 @@ final class EditPassTests: XCTestCase {
         try ImageLayers(exr: Data(contentsOf: root.appendingPathComponent(name)))
     }
 
+    private func streamedStage() throws -> Game {
+        let game = try stage()
+        var marker = Entity(id: "marker", position: D3(0, 1, -1), scale: V3(repeating: 0.5))
+        marker.streamed = true
+        try game.upsert(marker)
+        try game.setWorldStreaming(WorldStreaming())
+        return game
+    }
+
+    func testFirstOfflineEditFrameKeepsStreamedPropInObjectPass() throws {
+        let root = try folder(), game = try streamedStage()
+        var item = job("streamed.####.exr")
+        item.frameRange = [1, 1]
+        let plan = try item.plan()
+
+        let preview = try EditPlayer(game, edit: "cut")
+        _ = try preview.picture(probe, settings: plan.settings, display: true, fresh: false)
+        XCTAssertEqual(try preview.game(clip: 0).worldPager?.manifest.cells.count, 1)
+
+        let export = try EditPlayer(game, edit: "cut")
+        _ = try RenderEdit.run(plan, player: export, game: game, base: root, renderer: probe)
+        let passes = try read("streamed.0001.exr", in: root).extractCompositeInputs().passes
+        XCTAssertEqual(passes.coverage(of: "marker")[center], 1)
+        XCTAssertEqual(passes.depth[center], 0.75, accuracy: 0.01)
+    }
+
+    #if os(macOS)
+    @MainActor func testMovieUsesAuthoredGeometryAcrossDissolve() async throws {
+        guard #available(macOS 26, *) else { throw XCTSkip("Movie encoding requires macOS 26") }
+        let root = try folder(), game = try streamedStage()
+        let player = try EditPlayer(game, edit: "cut")
+        let software = try FrameRenderer.portable(.software, samples: 1, bounces: 1)
+        let frames = FrameRenderer(name: "streaming", indirect: false) { scene, settings, seed in
+            XCTAssertNil(scene.worldFrame)
+            XCTAssertTrue(scene.allDraws.contains { $0.object == ObjectMatte.id("marker") })
+            return try software.render(scene, settings, seed)
+        }
+        let report = try await AppleEditMovie.export(player, base: game, to: root.appendingPathComponent("cut.mov"),
+                                                    frames: frames, settings: RenderSettings(width: 32, height: 18),
+                                                    fps: 30, audio: false)
+        XCTAssertEqual(report.frames, player.duration / 2)
+    }
+    #endif
+
     func testPreviewAndSteppedShutterMixMasksAndWriteLayeredEXR() throws {
         let root = try folder()
         let far = CompositeMask(objects: ["far"], depth: CompositeDepthMask(near: 4, far: 6))

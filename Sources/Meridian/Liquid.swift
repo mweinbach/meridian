@@ -31,6 +31,11 @@ public enum LiquidBudget: String, Codable, CaseIterable, Sendable {
     public var cells: Int { self == .realTime ? 131_072 : 1_048_576 }
 }
 
+/// Pressure backend, independent of the allocation and integration budgets.
+public enum LiquidBackend: String, Codable, CaseIterable, Sendable {
+    case cpu, metal
+}
+
 /// A closed simulation domain in local metres, centred on the entity.
 /// Fill coordinates are fractions from the negative corner to the positive
 /// corner. Velocities are in m/s and acceleration is in m/s², all local.
@@ -42,6 +47,11 @@ public struct LiquidSettings: Codable, Equatable, Sendable {
     public var budget: LiquidBudget {
         get { authoredBudget ?? .realTime }
         set { authoredBudget = newValue == .realTime ? nil : newValue }
+    }
+    private var authoredBackend: LiquidBackend?
+    public var backend: LiquidBackend {
+        get { authoredBackend ?? .cpu }
+        set { authoredBackend = newValue == .cpu ? nil : newValue }
     }
     public var fillMin, fillMax: V3
     public var initialVelocity: V3
@@ -65,6 +75,10 @@ public struct LiquidSettings: Codable, Equatable, Sendable {
     /// Optical strength of air entrained by breaking flow, from 0 to 1.
     /// Omitted for clear liquid. This does not affect the pressure solve.
     public var aeration: Float?
+    /// Strength of transported impact foam and secondary spray tracers.
+    public var spray: Float?
+    /// Locally refine the reconstructed free surface without reseeding.
+    public var refineSurface: Bool?
     public var iterations, substeps: Int
     /// Controls scene collider contacts. The domain always confines the fluid.
     public var collisions: Bool
@@ -75,6 +89,7 @@ public struct LiquidSettings: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case size, spacing, fillMin, fillMax, initialVelocity, gravityOverride = "gravity", authoredBudget = "budget"
         case density, surfaceTension, viscosity, dynamicViscosity, aeration, iterations, substeps, collisions, twoWay, jet
+        case authoredBackend = "backend", spray, refineSurface
     }
 
     public init(size: V3 = V3(2.4, 1.44, 1.2), spacing: Float = 0.12,
@@ -83,7 +98,8 @@ public struct LiquidSettings: Codable, Equatable, Sendable {
                 viscosity: Float = 0.04, iterations: Int = 3, substeps: Int = 2,
                 collisions: Bool = true, jet: LiquidJet? = nil, aeration: Float? = nil,
                 density: Float? = nil, twoWay: Bool = true, surfaceTension: Float? = nil,
-                dynamicViscosity: Double? = nil, budget: LiquidBudget = .realTime) {
+                dynamicViscosity: Double? = nil, budget: LiquidBudget = .realTime,
+                backend: LiquidBackend = .cpu, spray: Float? = nil, refineSurface: Bool? = nil) {
         self.size = size
         self.spacing = spacing
         self.fillMin = fillMin
@@ -101,6 +117,9 @@ public struct LiquidSettings: Codable, Equatable, Sendable {
         self.twoWay = twoWay
         self.jet = jet
         self.budget = budget
+        self.backend = backend
+        self.spray = spray
+        self.refineSurface = refineSurface
     }
 
     public init(from decoder: Decoder) throws {
@@ -109,6 +128,9 @@ public struct LiquidSettings: Codable, Equatable, Sendable {
         size = try c.decodeIfPresent(V3.self, forKey: .size) ?? size
         spacing = try c.decodeIfPresent(Float.self, forKey: .spacing) ?? spacing
         budget = try c.decodeIfPresent(LiquidBudget.self, forKey: .authoredBudget) ?? .realTime
+        backend = try c.decodeIfPresent(LiquidBackend.self, forKey: .authoredBackend) ?? .cpu
+        spray = try c.decodeIfPresent(Float.self, forKey: .spray)
+        refineSurface = try c.decodeIfPresent(Bool.self, forKey: .refineSurface)
         fillMin = try c.decodeIfPresent(V3.self, forKey: .fillMin) ?? fillMin
         fillMax = try c.decodeIfPresent(V3.self, forKey: .fillMax) ?? fillMax
         initialVelocity = try c.decodeIfPresent(V3.self, forKey: .initialVelocity) ?? initialVelocity
@@ -185,6 +207,7 @@ public struct LiquidSettings: Codable, Equatable, Sendable {
         guard (0...1000).contains(dynamicViscosity ?? 0) else { return "liquid dynamicViscosity must be 0...1000 Pa·s" }
         guard (0...1).contains(viscosity) else { return "liquid viscosity must be 0...1" }
         guard (0...1).contains(aeration ?? 0) else { return "liquid aeration must be 0...1" }
+        guard (0...1).contains(spray ?? 0) else { return "liquid spray must be 0...1" }
         guard (0...1).contains(surfaceTension ?? 0) else { return "liquid surfaceTension must be 0...1 N/m" }
         if let jet {
             let turbulence = jet.turbulence ?? 0
@@ -208,7 +231,8 @@ public struct LiquidSettings: Codable, Equatable, Sendable {
         guard (1...budget.particles).contains(particleCount), length(initialVelocity) <= 100,
               length(gravity) <= 100, (1...20_000).contains(massDensity),
               (0...1000).contains(dynamicViscosity ?? 0),
-              (0...1).contains(viscosity), (0...1).contains(aeration ?? 0), (0...1).contains(surfaceTension ?? 0),
+              (0...1).contains(viscosity), (0...1).contains(aeration ?? 0), (0...1).contains(spray ?? 0),
+              (0...1).contains(surfaceTension ?? 0),
               (1...32).contains(iterations), (1...96).contains(substeps) else { return false }
         guard let jet else { return true }
         let turbulence = jet.turbulence ?? 0
@@ -236,6 +260,21 @@ public struct LiquidState: Codable, Equatable, Sendable {
     /// Kinetic energy converted into heat by dynamic viscosity in the
     /// last completed tick, in joules. It cannot power spray or sound.
     public private(set) var viscousHeat: Double?
+    public private(set) var spray: LiquidSpray?
+    /// Work on this machine in the last completed tick. Checkpoints store
+    /// the physical result and optical history, never device work or timing.
+    public private(set) var performance: LiquidPerformance?
+
+    private enum CodingKeys: String, CodingKey {
+        case positions, velocities, nozzlePhase, inNozzle, nozzleSequence, dissipation, viscousHeat, spray
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.positions == rhs.positions && lhs.velocities == rhs.velocities &&
+        lhs.nozzlePhase == rhs.nozzlePhase && lhs.inNozzle == rhs.inNozzle &&
+        lhs.nozzleSequence == rhs.nozzleSequence && lhs.dissipation == rhs.dissipation &&
+        lhs.viscousHeat == rhs.viscousHeat && lhs.spray == rhs.spray
+    }
 
     public init(settings: LiquidSettings) {
         guard settings.isValid else { return }
@@ -263,6 +302,7 @@ public struct LiquidState: Codable, Equatable, Sendable {
         if nozzleSequence != nil && nozzlePhase == nil { return false }
         if let dissipation, !dissipation.valid(for: settings) { return false }
         if let viscousHeat, !viscousHeat.isFinite || viscousHeat < 0 { return false }
+        if let spray, !spray.valid(for: settings) { return false }
         if let inNozzle, nozzlePhase == nil || !positions.indices.contains(inNozzle) { return false }
         let limit = (settings.size - settings.spacing) * 0.5
         return positions.indices.allSatisfy { i in
@@ -306,10 +346,14 @@ public struct LiquidState: Codable, Equatable, Sendable {
         guard valid(for: settings), length(acceleration) <= 1_000 else { return }
         if settings.jet?.nozzleRadius == nil { resetNozzle() }
         var solver = LiquidSolver(settings, velocityIterations: velocityIterations)
+        solver.spray = (settings.spray ?? 0) > 0 ? (spray ?? LiquidSpray()) : nil
+        spray = nil
         solver.advance(positions: &positions, velocities: &velocities,
                        obstacles: settings.collisions ? obstacles : [], acceleration: acceleration,
                        nozzlePhase: &nozzlePhase, inNozzle: &inNozzle, nozzleSequence: &nozzleSequence, bodies: &bodies)
         dissipation = solver.dissipation
         viscousHeat = solver.viscousHeat > 0 ? solver.viscousHeat : nil
+        spray = solver.spray
+        performance = solver.performance
     }
 }

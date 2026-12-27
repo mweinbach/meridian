@@ -4,6 +4,43 @@ import XCTest
 @testable import MeridianStudio
 
 final class MultiresStudioTests: XCTestCase {
+    @MainActor func testMultiresRecoveryPreviewCancelApplyUndoAndRedo() throws {
+        let (editor, _, name) = try multiresEditor()
+        let original = try XCTUnwrap(editor.game.multires(name)).key
+        editor.changeSculptMode(store: false) { $0.multires.topologyCheckpoint = "source" }
+        XCTAssertTrue(try editor.applySculpt(name, label: "Convert", .subdivide(1)))
+        let plain = try XCTUnwrap(editor.game.sculpt(name))
+        let steps = editor.history.undo.count
+        var options = MultiresRecoveryOptions()
+        options.maxDistance = 0.5
+        try editor.previewSculptRecovery(checkpoint: "source", options: options)
+        XCTAssertEqual(editor.history.undo.count, steps)
+        XCTAssertEqual(editor.game.sculpt(name)?.key, plain.key)
+        XCTAssertNil(editor.game.multires(name))
+        let bench = try XCTUnwrap(editor.sculptBench)
+        XCTAssertNotNil(bench.preview)
+        XCTAssertTrue(bench.tints.mask)
+        let preview = try XCTUnwrap(bench.detailRecovery)
+        XCTAssertTrue(preview.report.canApply)
+        XCTAssertEqual(bench.shown.vertexCount, preview.report.projected + preview.report.missed)
+        editor.endSculptPreview(apply: false)
+        XCTAssertNil(bench.detailRecovery)
+        XCTAssertEqual(bench.shown.key, plain.key)
+        XCTAssertEqual(editor.history.undo.count, steps)
+        try editor.previewSculptRecovery(checkpoint: "source", options: options)
+        try editor.applySculptRecovery()
+        XCTAssertNil(bench.preview)
+        XCTAssertEqual(editor.history.undo.count, steps + 1)
+        XCTAssertEqual(editor.game.multires(name)?.key, preview.multires.key)
+        editor.undo()
+        XCTAssertNil(editor.game.multires(name))
+        XCTAssertEqual(editor.game.sculpt(name)?.key, plain.key)
+        editor.redo()
+        XCTAssertEqual(editor.game.multires(name)?.key, preview.multires.key)
+        editor.restoreSculptCheckpoint("source")
+        XCTAssertEqual(editor.game.multires(name)?.key, original)
+    }
+
     @MainActor private func multiresEditor(levels: Int = 2) throws -> (editor: Editor, view: ViewRays, name: String) {
         let editor = try Editor(url: nil, audioEnabled: false)
         try editor.newScene(.blank)

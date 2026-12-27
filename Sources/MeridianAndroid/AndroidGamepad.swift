@@ -12,6 +12,9 @@ extension GamepadController {
             let key: GamepadState.Buttons
             switch AKeyEvent_getKeyCode(event) {
             case Int32(AKEYCODE_BUTTON_A): key = .jump
+            case Int32(AKEYCODE_DPAD_UP), Int32(AKEYCODE_DPAD_LEFT): key = .previous
+            case Int32(AKEYCODE_DPAD_DOWN), Int32(AKEYCODE_DPAD_RIGHT): key = .next
+            case Int32(AKEYCODE_BUTTON_START), Int32(AKEYCODE_TAB): key = .menu
             case Int32(AKEYCODE_BUTTON_B): key = .respawn
             case Int32(AKEYCODE_BUTTON_X): key = .interact
             case Int32(AKEYCODE_BUTTON_Y): key = .view

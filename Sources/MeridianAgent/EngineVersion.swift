@@ -1,5 +1,4 @@
-/// The version this build reports to agents and packages carry. The plugin
-/// manifests under plugins/meridian hold the same number.
-public enum EngineVersion {
-    public static let current = "2.1.0"
-}
+import Meridian
+
+/// Keep the agent API in sync with the standalone players and CLI.
+public typealias EngineVersion = MeridianVersion

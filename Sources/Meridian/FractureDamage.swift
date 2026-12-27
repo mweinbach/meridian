@@ -3,7 +3,7 @@ import Foundation
 public struct DamageReport: Codable, Sendable, Equatable {
     /// Number of rigid bodies created, including blocks that lost their support.
     public var released: Int
-    /// IDs of walls that changed, including those that only cracked.
+    /// Changed walls and endpoints of bonds that received a damage pulse.
     public var affected: [String]
 
     public init(released: Int = 0, affected: [String] = []) {
@@ -92,7 +92,10 @@ extension Game {
             throw SceneError.invalidEntity("damage", reason: "needs a point within 1e13 m of the origin, radius above 0 and at most 1e9 m, and energy above 0 and at most 1e6 J")
         }
         let ids = entities.compactMap { $0.value.fracture == nil ? nil : $0.key }.sorted()
-        return try apply(FractureHit(point: point, radius: radius, energy: energy), to: ids)
+        var report = try apply(FractureHit(point: point, radius: radius, energy: energy), to: ids)
+        let struck = strikeBonds(at: point, radius: radius, energy: Double(energy))
+        if !struck.isEmpty { report.affected = struck.union(report.affected).sorted() }
+        return report
     }
 
     /// Ignore support forces and low-speed bounces. Work in the contact frame

@@ -102,10 +102,14 @@ struct WaveformCacheKey: Hashable {
 struct CameraMoveDraft: Equatable {
     var kind = CameraMove.Kind.dolly
     var distance = 1.0, height = 1.0, degrees = 45.0
+    var rail = [D3(1, 1, 4), D3(2, 1, 3), D3(3, 1, 2)]
+    var offset: D3 = .zero
+    var rollAmplitude = 0.0
     var target: String?
     var damping = 0.0
     var amplitude = 0.5, frequency = 2.0
     var seed: UInt64 = 1
+    var step: Int?
     var linear = false
     /// Range in sequence ticks; nil uses the active shot, else the whole sequence.
     var from: Int?, to: Int?
@@ -113,14 +117,20 @@ struct CameraMoveDraft: Equatable {
     func move(from start: Int, to end: Int, camera: String?) -> CameraMove {
         var move = CameraMove(kind: kind, from: start, to: end)
         move.camera = camera
+        move.step = step
         switch kind {
         case .dolly: move.distance = distance
         case .crane: move.height = height; move.target = target
+        case .rail: move.rail = rail; move.target = target
+        case .bank: move.degrees = degrees
         case .orbit: move.degrees = degrees; move.target = target
         case .lookAt, .follow: move.target = target; move.damping = damping > 0 ? damping : nil
-        case .shake: move.amplitude = amplitude; move.frequency = frequency; move.seed = seed
+        case .shake:
+            move.amplitude = amplitude; move.frequency = frequency; move.seed = seed
+            move.rollAmplitude = rollAmplitude
         case .focusPull: move.target = target
         }
+        if move.target != nil && offset != .zero { move.offset = offset }
         if linear { move.easing = .linear }
         return move
     }

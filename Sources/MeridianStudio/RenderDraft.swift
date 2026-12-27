@@ -17,17 +17,23 @@ struct RenderDraft: Equatable {
     /// nil renders to the end of the sequence.
     var frames: Int?
     var width = 1920, height = 1080
-    var fps = 30
+    var pictureRate = PictureRate(30)
+    var fps: Int {
+        get { pictureRate.numerator }
+        set { pictureRate = PictureRate(newValue) }
+    }
     var shutter = 0.0
     var renderer = RenderJobRenderer.metal
     var samples = 64, bounces = 3
     var denoise = false
+    var temporalDenoise: Float = 0
     var noiseThreshold: Float? = nil
     var minSamples: Int? = nil
     var passes = Set<RenderPass>()
     var output = Output.mov
     var codec = MovieCodec.h264
-    var transform = DisplayTransform.filmic
+    /// An explicit choice overrides the saved view. Follow it by default.
+    var transform: DisplayTransform?
     var compression = EXRCompression.zip
     var exrLayout = EXRLayout.scanline
     var folder: URL
@@ -38,7 +44,7 @@ struct RenderDraft: Equatable {
     var cut = RenderCut()
     var timing = RenderTiming()
 
-    var rate: FrameRate { FrameRate(fps: fps) }
+    var rate: FrameRate { FrameRate(pictureRate) }
     var movie: Bool { output == .mov || output == .mp4 }
     var supportsPasses: Bool { !movie && !(cut.whole && (cut.animatic || cut.contactSheet)) }
 
@@ -63,13 +69,14 @@ struct RenderDraft: Equatable {
         item.ticks = frames.map { Int(rate.tick(frame: Double($0))) } ?? (sequence == nil ? Int(rate.tick(frame: 1)) : nil)
         item.width = width
         item.height = height
-        item.fps = fps
+        item.pictureRate = pictureRate
         item.shutter = shutter == 0 ? nil : shutter
         item.renderer = renderer
         if renderer.traces {
             item.samples = samples
             item.bounces = bounces
             item.denoise = denoise ? true : nil
+            item.temporalDenoise = temporalDenoise == 0 ? nil : temporalDenoise
             item.noiseThreshold = noiseThreshold
             item.minSamples = noiseThreshold == nil ? nil : minSamples
         }
@@ -100,13 +107,17 @@ struct RenderDraft: Equatable {
     /// Length in frames the job renders, given the chosen sequence.
     func frameCount(in game: Game) -> Int? {
         if cut.contactSheet && cut.whole { return 1 }
+        if let sequence, let scene = game.cutscenes[sequence], let shot = cut.shot, let take = scene.shot(named: shot) {
+            let media = rate.grid.padded(take, handles: rate.grid.tick(cut.handles), duration: scene.duration)
+            return rate.grid.length(media) ?? pictureRate.covering(media.count)
+        }
         if let ticks = cut.ticks(sequence: sequence, in: game, rate: rate) {
-            return rate.grid.boundary(ticks) ?? (ticks * fps + 59) / 60
+            return rate.grid.boundary(ticks) ?? pictureRate.covering(ticks)
         }
         if let frames, cut.source == .range { return frames }
         guard let name = sequence, let shot = game.cutscenes[name] else { return nil }
         let ticks = shot.duration - Int(rate.tick(frame: Double(startFrame)))
-        return ticks > 0 ? Int((Double(ticks) * Double(fps) / 60).rounded(.up)) : 0
+        return ticks > 0 ? pictureRate.covering(ticks) : 0
     }
 }
 #endif

@@ -24,7 +24,7 @@ final class GroomCommandTests: XCTestCase {
         return try XCTUnwrap(JSONDecoder().decode(JSON.self, from: reply.response).at("/result"), file: file, line: line)
     }
 
-    func testWearableContactsSceneCommands() throws {
+    private func runContactExample(_ name: String) throws {
         let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
         let relative = "Examples/Models"
@@ -34,9 +34,27 @@ final class GroomCommandTests: XCTestCase {
             try FileManager.default.copyItem(at: repo.appendingPathComponent(relative).appendingPathComponent(name),
                                              to: models.appendingPathComponent(name))
         }
-        let commands = try String(contentsOf: repo.appendingPathComponent("Examples/WearableContacts.jsonl"),
+        let commands = try String(contentsOf: repo.appendingPathComponent("Examples/\(name).jsonl"),
                                   encoding: .utf8)
         for command in commands.split(separator: "\n") { try run(String(command)) }
+    }
+
+    func testLayeredWearablesSceneAndInvalidContactKey() throws {
+        try runContactExample("LayeredWearables")
+        let coat = try XCTUnwrap(session.game.entities["Coat"]?.garment)
+        XCTAssertEqual(coat.contactResponse?.clearance, 0.003)
+        XCTAssertEqual(session.game.entities["Scarf"]?.garment?.contactResponse?.impulseLimit, 0.01)
+        XCTAssertEqual(session.game.entities["Locks"]?.hair?.contactResponse?.friction, 0.7)
+        XCTAssertNotNil(session.game.wearableContacts(for: "Coat"))
+        XCTAssertNotNil(session.game.wearableContacts(for: "Locks"))
+        let bad = #"{"op":"put","name":"Locks","hair":{"contactResponse":{"friktion":1}}}"#
+        let reply = try session.execute(Data(bad.utf8))
+        XCTAssertFalse(reply.ok)
+        XCTAssertEqual(session.game.tick, 12)
+    }
+
+    func testWearableContactsSceneCommands() throws {
+        try runContactExample("WearableContacts")
         let coat = try XCTUnwrap(session.game.entities["Walker"]?.garment)
         XCTAssertEqual(coat.openSeam, 0)
         XCTAssertTrue(coat.collisions && coat.selfCollision)

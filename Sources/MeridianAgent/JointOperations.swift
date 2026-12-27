@@ -12,6 +12,7 @@ struct JointReport: Encodable {
     let joints: [String: JointState]
     let couplings: [String: CouplingState]
     let broken: [String]
+    let unsupportedFragments: [String]
 }
 
 private extension Arguments {
@@ -57,7 +58,7 @@ extension AgentSession {
             }
             let worst = named == nil ? game.jointError : (joints[named!]?.error ?? 0, joints[named!]?.angularError ?? 0)
             return JointReport(tick: game.tick, error: worst.0, angularError: worst.1, joints: joints, couplings: couplings,
-                               broken: game.brokenJoints)
+                               broken: game.brokenJoints, unsupportedFragments: game.unsupportedFragments)
         case "ragdoll": return try ragdoll(a)
         default:
             let name = try a.string("model")
@@ -69,6 +70,13 @@ extension AgentSession {
 
     private func bodyJoint(_ a: Arguments) throws -> any Encodable {
         let name = try a.string("name"), given = a.given(besides: "name")
+        if given.contains("cutBond") || given.contains("resetBond") {
+            guard given.count == 1 else { throw Fault("cutBond or resetBond takes only name") }
+            guard let key = given.first, try a.bool(key, default: false) else { throw Fault("Use true for cutBond or resetBond") }
+            if key == "cutBond" { try game.cutBond(named: name) }
+            else { try game.resetBond(named: name) }
+            return changed(game.jointState(named: name))
+        }
         if try a.bool("remove", default: false) {
             guard given == ["remove"] else { throw Fault("remove takes only name") }
             guard game.bodyJoints[name] != nil else { throw Fault("No joint named \(name)", code: "notFound") }
@@ -112,6 +120,7 @@ extension AgentSession {
         if let drive = a.fields["drive"] { joint.drive = drive == .null ? nil : try Catalog.decodeJoint(drive, at: "drive") }
         joint.breakForce = try a.nullable("breakForce", keeping: joint.breakForce)
         joint.breakTorque = try a.nullable("breakTorque", keeping: joint.breakTorque)
+        joint.bond = try a.fluidPatch("bond", joint.bond, schema: Catalog.bondMaterial)
         joint.collideConnected = try a.bool("collideConnected", default: joint.collideConnected)
         try game.setBodyJoint(joint, named: name)
         return changed(BodyJointInfo(name: name, joint: joint, state: game.jointState(named: name)))
@@ -214,13 +223,43 @@ extension AgentSession {
             else { throw Fault("sequence names the clock of weightKeys and powerKeys; give one of them") }
             guard game.cutscenes[clock] != nil else { throw Fault("No sequence named \(clock)", code: "notFound") }
         }
-        if let description { try game.buildRagdoll(id, description) }
+        var balance = description == nil ? game.ragdolls[id]?.balance : nil
+        if let field = a.fields["balance"] {
+            switch field {
+            case .null: balance = nil
+            case .object(let table):
+                let patch = Arguments(fields: table)
+                var config = balance ?? Ragdoll.Balance()
+                if table["feet"] != nil {
+                    config.feet = try patch.array("feet").map {
+                        guard case .string(let name) = $0 else { throw Fault("balance.feet needs joint names") }
+                        return name
+                    }
+                }
+                config.fallSpeed = try patch.double("fallSpeed", default: config.fallSpeed, in: 0.2...10)
+                config.settleTicks = try patch.integer("settleTicks", default: config.settleTicks)
+                config.riseTicks = try patch.integer("riseTicks", default: config.riseTicks)
+                if let recovery = table["recovery"] {
+                    config.recovery = try Ragdoll.Balance.Recovery.named(recovery, "balance.recovery")
+                }
+                balance = config
+            default: throw Fault("balance takes an object or null")
+            }
+        }
+        let hit: Ragdoll.Hit? = try a.fields["hit"].flatMap { value in
+            guard value != .null else { return nil }
+            guard description == nil else { throw Fault("hit applies to an existing ragdoll; build it first") }
+            return try Catalog.decodeJoint(value, at: "hit")
+        }
+        if let description { try game.buildRagdoll(id, description, balance: balance) }
         try game.updateRagdoll(id) { ragdoll in
             ragdoll.weight = weight ?? ragdoll.weight
             ragdoll.power = power ?? ragdoll.power
             ragdoll.mode = mode ?? ragdoll.mode
             ragdoll.drive = drive ?? ragdoll.drive
             ragdoll.follow = follow ?? ragdoll.follow
+            ragdoll.balance = balance
+            if a.fields["hit"] != nil { ragdoll.hit = hit }
             for entry in modes {
                 if let index = ragdoll.bones.firstIndex(where: { $0.joint == entry.joint }) { ragdoll.bones[index].mode = entry.mode }
             }

@@ -7,35 +7,63 @@ extension CompositeGraph {
                   threads: Int?, imageRoot: URL?, resolveLUT: (String) throws -> CubeLUT) throws -> HDRFrame {
         let width = beauty.width, height = beauty.height, count = beauty.pixels.count
         let order = activeNodes
-        var remaining = [String: Int]()
-        for node in order {
-            for input in node.liveInputs { remaining[input, default: 0] += 1 }
-        }
+        var lifetime = CompositeGraphLifetime(order)
+        let space = stack.workingSpace ?? .rec709
+        let workingBeauty = order.contains { $0.kind == .beauty || $0.kind == .stack }
+            ? beauty.decoded(from: .linearRec709, into: space) : beauty
+        var dataNodes = Set<String>()
         var images = [String: HDRFrame]()
         func frame(_ pixels: [V3]) -> HDRFrame { HDRFrame(width: width, height: height, pixels: pixels) }
         func apply(_ grade: CompositeStack, _ source: HDRFrame) throws -> HDRFrame {
-            try Compositor.apply(grade, to: source, passes: passes, frameIndex: frameIndex, threads: threads,
-                                 resolveLUT: resolveLUT)
+            try Compositor.gradeLinear(grade, to: source, passes: passes, editMasks: [:], frameIndex: frameIndex,
+                                       threads: threads, space: space, resolveLUT: resolveLUT)
         }
         func render(_ node: CompositeNode) throws -> HDRFrame {
             // Validation guarantees the required sockets and parameters for each kind.
             switch node.kind {
-            case .beauty: return beauty
+            case .beauty: return workingBeauty
             case .stack:
                 var legacy = stack
                 legacy.graph = nil
-                return try apply(legacy, beauty)
+                return try apply(legacy, workingBeauty)
             case .image:
                 guard let imageRoot else { throw CompositeError("graph.\(node.id): image requires an asset root") }
-                return try Compositor.loadImage(node.path!, root: imageRoot)
+                let plate = try Compositor.loadImage(node.path!, root: imageRoot)
+                let linear: HDRFrame
+                if let bake = node.ocio {
+                    let lut = try bake.processor(resolve: resolveLUT)
+                    linear = plate.mappedColor { bake.outputSpace.convert(lut.sample($0), to: space) }
+                } else {
+                    linear = plate.decoded(from: node.inputColor ?? .linearRec709, into: space)
+                }
+                return try linear.resampled(to: RenderSettings(width: width, height: height))
+            case .plate:
+                guard let imageRoot else { throw CompositeError("graph.\(node.id): plate requires an asset root") }
+                return try node.plate!.image(at: frameIndex, root: imageRoot)
+                    .decoded(from: .linearRec709, into: space)
                     .resampled(to: RenderSettings(width: width, height: height))
+            case .track:
+                return node.track!.warp(images[node.input!]!, at: frameIndex)
+            case .roto:
+                dataNodes.insert(node.id)
+                return frame(node.roto!.matte(width: width, height: height, frame: frameIndex, threads: threads))
+            case .key:
+                return node.key!.composite(background: images[node.input!], foreground: images[node.foreground!]!,
+                                           mask: node.factor.flatMap { images[$0] })
             case .pass:
                 guard let passes, passes.width == width, passes.height == height,
                       let pixels = passes.compositePixels(node.pass!), pixels.count == count else {
                     throw CompositeError("graph.\(node.id) requires the \(node.pass!.rawValue) pass at \(width)x\(height)")
                 }
-                return frame(pixels)
+                switch node.pass! {
+                case .albedo, .emission, .diffuse, .specular, .indirect:
+                    return frame(pixels).decoded(from: .linearRec709, into: space)
+                default:
+                    dataNodes.insert(node.id)
+                    return frame(pixels)
+                }
             case .mask:
+                dataNodes.insert(node.id)
                 let needed = node.requiredPasses
                 guard needed.isEmpty || (passes?.width == width && passes?.height == height &&
                     (!needed.contains(.depth) || passes?.depth.count == count) &&
@@ -57,21 +85,23 @@ extension CompositeGraph {
                 if node.opacity == 0 { return images[node.input!]! }
                 let base = images[node.input!]!.pixels, over = images[node.foreground!]!.pixels
                 let factor = node.factor.flatMap { images[$0]?.pixels }
+                let weights = node.factor.map(dataNodes.contains) == true ? SceneColorSpace.rec709.luma : space.luma
                 let opacity = node.opacity ?? 1, mode = node.blend ?? .normal
                 return frame(base.indices.map { i in
-                    let weight = factor.map { min(1, max(0, CompositeOps.luminance($0[i]))) } ?? 1
+                    let weight = factor.map { min(1, max(0, CompositeOps.luminance($0[i], weights: weights))) } ?? 1
                     return CompositeOps.mixMasked(base: base[i], effect: over[i], mode: mode, weight: opacity * weight)
                 })
             }
         }
         for node in order {
+            if let input = node.input, dataNodes.contains(input) { dataNodes.insert(node.id) }
             images[node.id] = try render(node)
             for input in node.liveInputs {
-                remaining[input]! -= 1
-                if remaining[input] == 0 { images[input] = nil }
+                if lifetime.consume(input) { images[input] = nil }
             }
         }
-        return images[output]!
+        let result = images[output]!
+        return dataNodes.contains(output) ? result : result.inRendererSpace(from: space)
     }
 }
 
@@ -87,7 +117,7 @@ extension Compositor {
     }
 }
 
-private extension PassFrame {
+extension PassFrame {
     func compositePixels(_ pass: RenderPass) -> [V3]? {
         func gray(_ values: [Float]) -> [V3] { values.map { V3(repeating: $0) } }
         switch pass {

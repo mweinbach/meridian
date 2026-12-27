@@ -10,7 +10,7 @@ extension DeformableSolver {
         var arm = tie.arm
         if mass.angular != .zero { arm = Quaternion(rotationVector: mass.angular * -back).rotate(arm) }
         arm += mass.turn.crossed(with: arm)
-        return (mass.body.position - mass.linear * back + mass.shift + arm, arm)
+        return (mass.body.position - mass.linear * back + mass.sweepShift + mass.shift + arm, arm)
     }
 
     /// Bring a particle and its point on a body together, each moving by
@@ -69,6 +69,9 @@ extension DeformableSolver {
     /// can be taut even when the straight distance between holders is short.
     /// No wrap history is needed to resume a saved rope.
     func routeTethers(_ frame: inout DeformableFrame) {
+        // Routing samples the saved span before the first solve. It is
+        // independent of the moving contact allowance for that slice.
+        var routeWork = DeformableContactWork()
         let skin = settings.resolvedThickness
         let margin = skin + min(0.1 * skin, 0.002)
         func particle(_ e: DeformableTether.End) -> Int {
@@ -97,8 +100,8 @@ extension DeformableSolver {
                     hits.removeAll(keepingCapacity: true)
                     if let mesh = obstacle.body.triangleSurface {
                         Self.meshHits(mesh, collider: obstacle, h: 0, skin: margin,
-                                      start: (a, b, b), end: (a, b, b), rope: true, into: &hits)
-                    } else if let hit = Self.linkHit(obstacle, h: 0, skin: margin, from: a, b, to: a, b) {
+                                      start: (a, b, b), end: (a, b, b), rope: true, into: &hits, work: &routeWork)
+                    } else if let hit = Self.linkHit(obstacle, h: 0, skin: margin, from: a, b, to: a, b, work: &routeWork) {
                         hits.append(hit)
                     }
                     for hit in hits where hit.depth > (best?.hit.depth ?? 0) { best = (hit, j) }
@@ -132,7 +135,7 @@ extension DeformableSolver {
             var p = guide.point
             if let m = collider.mass {
                 let mass = frame.masses[m]
-                p += mass.shift + mass.turn.crossed(with: p - mass.body.position)
+                p += mass.sweepShift + mass.shift + mass.turn.crossed(with: p - mass.body.position)
             }
             points.append(p)
         }

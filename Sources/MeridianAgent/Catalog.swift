@@ -81,8 +81,11 @@ struct Catalog: Encodable {
     static func brush(_ description: String, center: String) -> Operation {
         Operation(description, required: [center, "radius", "mode", "value"], [
             center: "[x,z] world coordinates, each within ±1e13", "radius": "meters in 0.5...256",
-            "mode": "raise | flatten | smooth | clear", "value": "raise: signed meters ±100; flatten: absolute elevation ±1024; smooth: blend 0...1; clear: fraction of vegetation removed 0...1",
-            "falloff": "outer fraction feathered in 0...1, default 0.5; 0 is a hard disk"
+            "mode": "raise | flatten | smooth | clear | paint | exclude | road | river",
+            "value": "raise: signed meters ±100; flatten: absolute elevation ±1024; smooth/clear/paint/exclude: blend 0...1; road/river: absolute Y at first control",
+            "falloff": "outer fraction feathered in 0...1, default 0.5; 0 is a hard disk",
+            "knots": "road/river only: 1...64 subsequent [x,y,z] controls after the first at center XZ and value Y. Radius 2...32 is half-width including banks; falloff 0.15...0.8",
+            "biome": "paint only: {kind: woodland|meadow|marsh|natural, seed, altitude, moisture, maxSlope, density}. Natural restores the base mix"
         ])
     }
     static let edit = brush("One saved terrain brush stroke.", center: "center")
@@ -98,6 +101,8 @@ struct Catalog: Encodable {
     let spotCone = Catalog.cone
     let triggerBinding = Catalog.triggerInput
     let triggerAction = Catalog.triggerAction
+    let logicGraph = Catalog.logicGraph
+    let logicNode = Catalog.logicNode
     let slide = Catalog.slideInput
     let missionStep = Catalog.step
     let terrainEdit = Catalog.edit
@@ -153,9 +158,18 @@ struct Catalog: Encodable {
             "xz": "[x,z] world coordinates"
         ]),
         "terrainPoint": Operation("Find a world [x,y,z] on terrain beneath a screen point, or null on a miss. Use x and z with sculpt.", Catalog.screen),
+        "terrainHabitat": Operation("Read terrain height, slope in degrees, moisture, exclusion and biome weights.", required: ["xz"], [
+            "xz": "[x,z] world coordinates"
+        ]),
+        "placeStreet": Operation("Bake solid editable lots and exclusion stamps along a road or river. Returns the new root names. Skips steep, flooded and reserved sites.", required: ["route", "name"], [
+            "route": "zero-based /terrainEdits index of a road or river", "name": "new entity prefix",
+            "source": "optional registered mesh/model facing +Z, default modular shopfronts",
+            "side": "left, right or both (default) facing downstream", "seed": "integer 0...2147483647",
+            "spacing": "station spacing 6...128 m, default 12", "setback": "clearance beyond the shoulder 0...64 m, default 2"
+        ]),
         "sculpt": Catalog.brush("Apply one terrain stroke and return the saved terrainEdit. Inspect /terrainEdits for history.", center: "xz"),
         "replaceTerrainEdits": Operation("Replace the full stroke history for undo or replay. Returns the new count.", required: ["edits"], [
-            "edits": "up to \(TerrainEdit.maximumCount) terrainEdit objects as in /terrainEdits, with center [x,z]; [] clears"
+            "edits": "terrainEdit objects as in /terrainEdits, with center [x,z]. Up to \(TerrainEdit.maximumCount) stamps and path controls combined. [] clears"
         ]),
         "camera": Operation("Patch the fly camera. Returns the complete camera.", [
             "lens": "thin lens object or null for a pinhole",
@@ -241,6 +255,7 @@ struct Catalog: Encodable {
         "shape": Operation("Build a reusable mesh in meters. Use its name as put.mesh. Saved scenes include the recipe.", required: ["name", "kind"], [
             "name": "mesh key", "kind": (ShapeRecipe.kinds + ["mesh", "geometry"]).joined(separator: " | "),
             "geometry": Catalog.geometryGuide,
+            "sketch": Catalog.sketchGuide,
             "edits": "optional " + Catalog.polyEditGuide,
             "source": "mesh kind only: cube, sphere, an OBJ mesh asset key, a model, or another shape whose polygons the edits start from",
             "model": "mesh kind alias for source when extracting from a registered glTF/GLB model asset",
@@ -268,6 +283,9 @@ struct Catalog: Encodable {
         "shapeEdits": Catalog.shapeEdits,
         "geometryInfo": Catalog.geometryInfo,
         "geometryEdit": Catalog.geometryEdit,
+        "sketchInfo": Catalog.sketchInfo,
+        "sketchEdit": Catalog.sketchEdit,
+        "exportSTL": Catalog.exportSTL,
         "shapeTopology": Catalog.shapeTopology,
         "uvLayout": Catalog.uvLayout,
         "exportOBJ": Operation("Write local geometry of a mesh, generated shape or one model part to OBJ.", required: ["name", "path"], [
@@ -299,9 +317,10 @@ struct Catalog: Encodable {
             "hidden": "boolean; hide this subtree", "solid": "boolean; enable collision with full dimensions given by scale",
             "fracture": "fracture object to reset a stationary solid root cube as a wall (no body, pitch or roll), or null to clear",
             "body": "dynamic (no parent) | kinematic | trigger | null to clear; implies collision",
-            "collider": "body shape: box (default, or sphere when a new body is put on the sphere mesh) | sphere (diameter is smallest scale component) | capsule | cylinder (length along colliderAxis, diameter the smaller of the other two) | hull (convex hull of the entity's mesh) | decomposed (convex parts of a concave mesh, for a dynamic body) | mesh (the mesh's own triangles, kinematic only); inspect body.shape and colliderReport",
+            "collider": "body shape: box (default, or sphere when a new body is put on the sphere mesh) | sphere (diameter is smallest scale component) | capsule | cylinder (length along colliderAxis, diameter the smaller of the other two) | hull (convex hull of the entity's mesh) | decomposed (approximate convex parts) | concave (closed solid with fit limits and source inertia, including dynamic bodies) | mesh (triangle sheet, kinematic only); inspect body.shape and colliderReport",
             "colliderAxis": Catalog.colliderFields["colliderAxis"]!, "hullVertices": Catalog.colliderFields["hullVertices"]!,
             "colliderParts": Catalog.colliderFields["colliderParts"]!, "twoSided": Catalog.colliderFields["twoSided"]!,
+            "colliderQuality": Catalog.colliderFields["colliderQuality"]!,
             "angularVelocity": "body [x,y,z] in world radians/s, right-handed",
             "mass": "body mass in 0.001...1e6, default 1", "restitution": "body bounce in 0...1, default 0.15",
             "buoyancy": "dynamic body maximum lift relative to its weight, 0...20. At 2 it floats half submerged. Null disables.",
@@ -350,6 +369,10 @@ struct Catalog: Encodable {
         "trigger": Operation("Set actions on a trigger body. Clear the binding with null.", required: ["name", "binding"], [
             "name": "trigger volume ID", "binding": "enter, exit and once settings or null"
         ]),
+        "logic": Operation("Validate and replace a named gameplay graph on an entity. Resets only this component. Inspect /logic and /logicTrace during play.", required: ["name", "graph"], [
+            "name": "Owner entity ID. Player events require body trigger",
+            "graph": "logicGraph or null to detach the component"
+        ]),
         "slide": Operation("Move a kinematic root to a world point. A null destination stops it.", required: ["name", "to"], [
             "name": "object ID", "to": "world position or null", "duration": "duration in ticks, default 60"
         ]),
@@ -386,7 +409,7 @@ struct Catalog: Encodable {
         "constraint": Operation("Connect two bodies or tether a body to a world point. Inspect /joints and /brokenJoints.", required: ["name", "link"], [
             "name": "unique joint name", "link": "distanceJoint object or null to disconnect"
         ]),
-        "damage": Operation("Damage walls around a world point. Returns affected IDs and count released as dynamic debris.", required: ["position", "radius", "energy"],
+        "damage": Operation("Damage walls and stage local progressive bond pulses around a world point. Returns affected IDs and count released as debris. Step to redistribute bond loads, then inspect jointReport.", required: ["position", "radius", "energy"],
                             Catalog.damageFields.merging(["position": "[x,y,z] world coordinates"]) { _, new in new }),
         "impact": Operation("Damage at the visible surface under a screen point. Default radius 1, energy 2. Returns affected IDs and count released; a miss affects nothing.",
                             Catalog.damageFields.merging(Catalog.screen) { _, new in new }),
@@ -397,11 +420,16 @@ struct Catalog: Encodable {
             "name": "entity ID", "parent": "parent ID or null to detach"
         ]),
         "remove": Operation("Delete a subtree after clearing any mission, joint and cutscene references.", required: ["name"], ["name": "entity ID"]),
+        "setHUD": Operation("Replace the game overlay atomically. Read it back with inspect /hud. Null restores the built-in HUD.", required: ["layout"], [
+            "layout": "null or {margin:24,scale:1,widgets:[{id,kind,size:[w,h],anchor,offset:[x,y],visibility,color:[r,g,b,a],text,binding,texture,choices:[{title,action}]}]}. Required widget fields id, kind and size. Kinds panel, label, image (registered texture), progress, prompt and menu (1...8 choices)."
+        ]),
+        "hudInput": Operation("Send one navigation edge to the visible menu. Returns its focused zero-based choice, or null when closed. Does not advance the simulation.",
+                              required: ["command"], ["command": "previous | next | accept | cancel | toggle"]),
         "mission": Operation("Replace the mission and reset progress. Returns missionStatus, or null when cleared.", required: ["steps"], [
             "title": "nonblank mission name, up to \(Mission.maximumTitleLength) characters; required for nonempty steps",
             "steps": "ordered array of up to \(Mission.maximumSteps) missionStep objects; [] clears the mission"
         ]),
-        "interact": Operation("Skip a skippable cutscene or complete the current manual objective. Returns updated missionStatus."),
+        "interact": Operation("Skip a skippable cutscene, or queue interact on overlapping gameplay graphs and attempt the current manual objective. Returns missionStatus. Step to fire queued nodes."),
         "respawn": Operation("Return to the latest checkpoint or mission start without losing progress. Returns missionStatus."),
         "restartMission": Operation("Restore mission visibility and starting pose, and reset progress without rewinding the world. Returns missionStatus."),
         "step": Operation("Apply constant input at 60 Hz. Returns tick, camera, viewMode, player, missionStatus, playerTriggers and latest body contacts {a,b,normal,point,impulse,trigger}. Normal points from b to a; empty b means terrain. Point is world-space; impulse is normal magnitude, zero for triggers.", [
@@ -457,6 +485,7 @@ struct Catalog: Encodable {
             "configuration": "debug (default) | release", "filter": "suite or suite/test name"
         ])
     ].merging(Catalog.projectCommands) { a, _ in a }
+        .merging(Catalog.questCommands) { a, _ in a }
         .merging(Catalog.mechanicalCommands) { a, _ in a }
         .merging(Catalog.materialCommands) { a, _ in a }
         .merging(Catalog.usdCommands) { a, _ in a }
@@ -469,9 +498,11 @@ struct Catalog: Encodable {
         .merging(Catalog.curveCommands) { a, _ in a }
         .merging(Catalog.driverCommands) { a, _ in a }
         .merging(Catalog.collectionCommands) { a, _ in a }
+        .merging(Catalog.autonomyCommands) { a, _ in a }
         .merging(Catalog.splineCommands) { a, _ in a }
         .merging(Catalog.colliderCommands) { a, _ in a }
         .merging(Catalog.poseCommands) { a, _ in a }
+        .merging(Catalog.locomotionCommands) { a, _ in a }
         .merging(Catalog.motionPathCommands) { a, _ in a }
         .merging(Catalog.shotCommands) { a, _ in a }
         .merging(Catalog.modifierCommands) { a, _ in a }

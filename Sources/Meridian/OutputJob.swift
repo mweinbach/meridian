@@ -53,8 +53,8 @@ extension RenderJob {
             if let key = item.allKeys.first(where: { $0.stringValue == "fps" }), (try? item.decode(Int.self, forKey: key)) == nil {
                 let found = (try? item.decode(Double.self, forKey: key)).map { "\($0)" }
                     ?? (try? item.decode(String.self, forKey: key)).map { "\"\($0)\"" } ?? "another value"
-                throw RenderJobError("items[\(items.count)].fps: expected 24, 25, 30 or 60, found \(found). Frames sit on the 60 Hz tick clock, "
-                                     + "which NTSC rates such as 24000/1001 do not divide; render at 24, 30 or 60 and retime in the editor")
+                throw RenderJobError("items[\(items.count)].fps: expected an integer numerator, found \(found). "
+                                     + "For 24000/1001 use fps 24000 and fpsDenominator 1001.")
             }
             // JSONDecoder reports a fraction in an integer field without its path, so name it here.
             for key in item.allKeys where whole.contains(key.stringValue) {
@@ -87,7 +87,8 @@ extension RenderJob {
         "pixelType": EXRPixelType.allCases.map(\.rawValue), "subTick": SubTickMode.allCases.map(\.rawValue),
         "shutterCurve": ShutterCurve.allCases.map(\.rawValue), "masteringPrimaries": MasteringPrimaries.allCases.map(\.rawValue),
         "passes": RenderPass.allCases.map(\.rawValue), "exrLayout": EXRLayout.allCases.map(\.rawValue),
-        "passPolicy": PassPolicy.allCases.map(\.rawValue)
+        "passPolicy": PassPolicy.allCases.map(\.rawValue),
+        "transport": RayTransport.allCases.map(\.rawValue)
     ]
 }
 
@@ -102,6 +103,11 @@ public enum RenderJobRenderer: String, Codable, CaseIterable, Sendable {
     case cpuPath
 
     public var traces: Bool { self == .metalPath || self == .cpuPath }
+
+    /// The Metal kernel tracks one absorbing solid and a separate water flag.
+    public func supports(_ transport: RayTransport) -> Bool {
+        transport == .standard || self == .cpuPath
+    }
 }
 
 /// Movie codecs. HEVC is 10-bit Main10; both ProRes flavours are 10-bit or deeper.
@@ -125,10 +131,23 @@ public struct RenderJobItem: Codable, Sendable, Equatable {
     public var width, height: Int?
     public var scale, exposure: Float?
     public var fps: Int?
+    public var fpsDenominator: Int?
+    public var pictureRate: PictureRate {
+        get { PictureRate(fps ?? 30, denominator: fpsDenominator ?? 1) }
+        set {
+            fps = newValue.numerator
+            fpsDenominator = newValue.denominator == 1 ? nil : newValue.denominator
+        }
+    }
     public var shutter: Double?
     public var renderer: RenderJobRenderer?
+    /// Omitted in existing jobs. Nested transport is an offline CPU option.
+    public var transport: RayTransport?
     public var samples, bounces: Int?
     public var denoise: Bool?
+    /// Motion-compensated beauty history for path-traced PNG sequences and movies.
+    /// Zero (the default) keeps every pose independent. One uses the full confidence-weighted blend.
+    public var temporalDenoise: Float?
     /// Cap on the bounced light a path sample adds past its first blurry surface. Omit for the unbiased image.
     public var clamp: Float?
     /// Relative standard error threshold (`0.0001...1.0`) for deterministic adaptive sampling (path tracers only).
@@ -212,6 +231,7 @@ public struct RenderJobPlan: Sendable, Equatable {
     public let format: Format
     public let settings: RenderSettings
     public let fps, startTick, samples, bounces, matteSamples, firstFrame: Int
+    public var pictureRate: PictureRate { item.pictureRate }
     public let ticks: Int?
     public let shutter: Double
     public let renderer: RenderJobRenderer
@@ -250,9 +270,11 @@ public struct RenderJobPlan: Sendable, Equatable {
             settings = try RenderSettings(width: width, height: height, scale: item.scale ?? 1, exposure: item.exposure ?? 0)
         } catch { throw RenderJobError(error.localizedDescription) }
         fps = item.fps ?? 30
-        try check([24, 25, 30, 60].contains(fps), "fps must be 24, 25, 30 or 60")
+        let rate = item.pictureRate
+        try check(item.fpsDenominator == nil || item.fps != nil, "fpsDenominator needs an explicit fps numerator")
+        try check(rate.supported, "fps must be one of \(PictureRate.options). Use fps and fpsDenominator for fractions.")
         shutter = item.shutter ?? 0
-        do { if !Self.samplesTime(item) { try MovieShutter.validate(shutter, fps: fps) } }
+        do { if !Self.samplesTime(item) { try MovieShutter.validate(shutter, fps: fps, fpsDenominator: rate.denominator) } }
         catch { throw RenderJobError(String(describing: error)) }
         try Self.checkTiming(item, format: format)
         startTick = item.startTick ?? 0
@@ -266,6 +288,7 @@ public struct RenderJobPlan: Sendable, Equatable {
         contactSheet = item.contactSheet ?? false
         defaultTransform = item.transform == nil
         renderer = item.renderer ?? .metal
+        try check(renderer.supports(item.transport ?? .standard), "offline transport requires the cpuPath renderer")
         samples = item.samples ?? 64
         bounces = item.bounces ?? 3
         denoise = item.denoise ?? false
@@ -289,6 +312,20 @@ public struct RenderJobPlan: Sendable, Equatable {
             }
         }
         try check(!denoise || renderer == .metalPath, "denoise needs the metalPath renderer")
+        if let strength = item.temporalDenoise {
+            try check((0...1).contains(strength), "temporalDenoise must be 0...1")
+            if strength > 0 {
+                try check(renderer.traces, "temporalDenoise needs the metalPath or cpuPath renderer")
+                try check(format != .exr, "temporalDenoise only filters PNG or movie beauty. EXR stays scene-linear and independent")
+                try check((item.edit == nil || item.shot == "*") && !animatic && !contactSheet,
+                          "temporalDenoise needs a sequence or a shot. Render edit shots separately with shot *")
+                try check(shutter == 0 || item.shutterSamples != nil,
+                          "temporalDenoise with an open shutter needs explicit shutterSamples")
+                try check(item.hud != true, "temporalDenoise does not combine with the whole-tick movie HUD")
+                try check(settings.renderWidth * settings.renderHeight <= TemporalDenoiser.maximumPixels,
+                          "temporalDenoise supports at most \(TemporalDenoiser.maximumPixels) internal pixels. Reduce size or scale")
+            }
+        }
         passes = Array(Set(item.passes ?? [])).sorted()
         try check(passes.count == item.passes?.count ?? 0, "passes must not repeat")
         passFiles = item.passFiles ?? (format == .png && !passes.isEmpty)
@@ -365,8 +402,16 @@ public struct RenderJobPlan: Sendable, Equatable {
     }
 
     /// Frames for a clip of this many ticks at this plan's rate.
-    public func frames(ticks: Int) -> Int {
-        MovieShutter(ticks: ticks, fps: fps, degrees: shutter, frameAligned: item.edit != nil || item.shot != nil).frames
+    public func frames(ticks: Int) -> Int { frames(ticks: ticks, origin: 0) }
+
+    /// Supply the shot's absolute first tick to keep the phase of its handles.
+    public func frames(ticks: Int, origin: Int) -> Int {
+        schedule(ticks: ticks, origin: origin).frames
+    }
+
+    func schedule(ticks: Int, origin: Int = 0) -> MovieShutter {
+        MovieShutter(ticks: ticks, fps: fps, fpsDenominator: pictureRate.denominator, degrees: animatic ? 0 : shutter,
+                     frameAligned: item.edit != nil || item.shot != nil || animatic, origin: item.shot == nil ? 0 : origin)
     }
 }
 
@@ -396,25 +441,31 @@ extension RenderJobPlan {
         if item.contactSheet == true {
             try check(format == .png, "a contact sheet is one .png")
             try check(item.edit != nil || item.sequence != nil, "contactSheet needs an edit or a sequence")
-            try check(item.shot == nil && item.animatic == nil && item.shutter == nil && item.fps == nil,
+            try check(item.shot == nil && item.animatic == nil && item.shutter == nil && item.fps == nil && item.fpsDenominator == nil,
                       "a contact sheet takes one frame per shot; omit shot, animatic, fps and shutter")
         }
     }
 
     /// The ticks a shot render covers: the shot plus handles, inside the sequence.
     public func range(of shot: Shot, in sequence: Cutscene) -> Range<Int> {
-        EditFrameGrid(fps).padded(shot, handles: handles, duration: sequence.duration)
+        EditFrameGrid(pictureRate).padded(shot, handles: handles, duration: sequence.duration)
     }
 
     /// Shots and grades select their own transform unless the item names one.
     /// Precedence: job transform > job grade > shot transform > shot grade > scene grade > default.
     public func transform(for shot: Shot?, environment: SceneEnvironment? = nil) -> DisplayTransform {
         guard defaultTransform, format != .exr else { return transform }
-        let gradeTransform = grade(for: shot, environment: environment)?.transform
-        let preferred = item.grade != nil ? (gradeTransform ?? shot?.transform) : (shot?.transform ?? gradeTransform)
-        guard let preferred else { return transform }
-        if format == .png { return preferred.isSDR ? preferred : .filmic }
-        return !preferred.isHDR || codec.supportsHDR ? preferred : transform
+        let chosen = DisplayTransform.selected(shot: shot?.transform, grade: grade(for: shot, environment: environment),
+                                               jobGrade: item.grade != nil)
+        return deliveryView(chosen)
+    }
+
+    /// Never let an inherited linear view reach an integer encoder. HDR needs
+    /// a deep codec and cannot include the SDR-only game HUD.
+    func deliveryView(_ selected: DisplayTransform) -> DisplayTransform {
+        if selected == .linear { return .filmic }
+        if selected.isHDR && (format != .movie || !codec.supportsHDR || hud) { return .filmic }
+        return selected
     }
 
     /// Winning enabled grade for this item, shot and scene (job > shot > scene).

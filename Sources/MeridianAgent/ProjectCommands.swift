@@ -3,22 +3,27 @@ import Meridian
 
 extension Catalog {
     static let projectCommands: [String: Operation] = [
-        "libraryEntities": Operation("List the object IDs in a saved library scene or nested Meridian project.", required: ["source"], [
-            "source": "project-relative .scene.json, project directory or manifest"
+        "libraryEntities": Operation("List source entity IDs or collection names in a Meridian library.", required: ["source"], [
+            "source": "project-relative .scene.json, project directory or manifest",
+            "scope": "hierarchy (default) or entity lists IDs, collection lists collection names"
         ]),
-        "linkAsset": Operation("Link an entity and its dependencies from a saved Meridian scene. Edits to the instance stay local. Save to persist.", required: ["source", "entity", "name"], [
+        "linkAsset": Operation("Link a reusable hierarchy, collection or single entity from a Meridian library. Save to persist.", required: ["source", "entity", "name"], [
             "source": "project-relative library scene or nested project",
-            "entity": "library entity ID", "name": "new local entity ID"
+            "entity": "source entity ID or collection name", "name": "new local instance name",
+            "scope": "hierarchy (default), collection or entity",
+            "bindings": "map external source IDs to existing local entity IDs"
         ]),
-        "assetLinks": Operation("Report source revisions, dependencies, local overrides, missing sources, cycles and conflicts without changing the scene.", [
+        "assetLinks": Operation("Inspect source revisions, member IDs, bindings, dependencies, local overrides and removedOverrides. Detect missing sources, cycles and conflicts without changing the scene.", [
             "name": "local instance name, omit for every link"
         ]),
-        "refreshAsset": Operation("Apply the latest source revision, keeping local overrides. Fails on locally changed geometry.", required: ["name"], [
-            "name": "linked local instance"
+        "refreshAsset": Operation("Refresh one instance and its nested libraries, keeping local overrides.", required: ["name"], [
+            "name": "linked local instance",
+            "discardRemoved": "array of removed source IDs whose local overrides may be discarded, default none"
         ]),
         "relinkAsset": Operation("Point an instance at a replacement source and refresh it without changing its identity.", required: ["name", "source"], [
             "name": "linked local instance", "source": "project-relative replacement library scene or nested project",
-            "entity": "new source entity ID, defaults to the previous one"
+            "entity": "new source object or collection, defaults to the previous one",
+            "bindings": "replacement map of external source IDs to existing local entity IDs"
         ]),
         "makeAssetUnique": Operation("Detach a linked instance, keeping its private files, scene assets and overrides. Works offline.", required: ["name"], [
             "name": "linked local instance"
@@ -82,7 +87,7 @@ extension AgentSession {
         guard case .string(let name) = fields["op"] else { throw Fault("Command \(line) has no op") }
         guard let definition = catalog.operations[name] else { throw Fault("Unknown op \(name) at \(line)") }
         let controls = ["build", "test", "createProject", "linkProject", "configureProject", "editScene", "writeScript"]
-        let external = ["linkAsset", "refreshAsset", "relinkAsset", "runScript", "importAsset", "packageScene", "save", "load", "render", "previewAsset", "sound", "exportOBJ", "exportSmokeVDB", "renderMovie", "movieReport",
+        let external = ["linkAsset", "refreshAsset", "relinkAsset", "runScript", "importAsset", "packageScene", "save", "load", "render", "previewAsset", "sound", "exportOBJ", "exportSTL", "exportSmokeVDB", "exportSmokeVDBSequence", "renderMovie", "movieReport",
                         "renderJob", "exportUSD", "importUSD", "importFBX", "exportFBX", "importAlembic", "exportAlembic", "generateEnvironment", "captureEnvironment"]
         guard Catalog.workCommands[name] == nil, !controls.contains(name),
               script || (!external.contains(name) && Catalog.authoringCommands[name] == nil) else {

@@ -39,7 +39,7 @@ extension Editor {
 
     func show(_ mix: (frame: HDRFrame, settings: RenderSettings)?, transform: DisplayTransform = .filmic) {
         let image = mix.map { picture in
-            let rgb = (transform.isSDR ? transform : .filmic).rgb8(picture.frame, settings: picture.settings)
+            let rgb = transform.preview.rgb8(picture.frame, settings: picture.settings)
             return CompositorOperations.cgImage(rgb: rgb, width: picture.settings.width, height: picture.settings.height)
         }
         layer?.contents = image

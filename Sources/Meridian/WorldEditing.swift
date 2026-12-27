@@ -28,8 +28,8 @@ public enum WorldEditError: LocalizedError, Equatable {
     public var errorDescription: String {
         switch self {
         case .noTerrain: return "Sculpting requires a scene with terrain."
-        case .invalidBrush: return "Invalid terrain brush position, radius, falloff or value."
-        case .historyFull: return "The terrain layer accepts at most \(TerrainEdit.maximumCount) edits."
+        case .invalidBrush: return "Invalid terrain brush, biome settings or route controls."
+        case .historyFull: return "The terrain layer accepts at most \(TerrainEdit.maximumCount) stamps and path controls combined."
         case .invalidImpact: return "Invalid impact coordinates, radius or energy."
         }
     }
@@ -41,20 +41,22 @@ extension Game {
     /// Replace an entire brush layer as one edit. Invalid histories never alter the live terrain.
     public func replaceTerrainEdits(_ edits: [TerrainEdit]) throws {
         guard let terrain else { throw WorldEditError.noTerrain }
-        guard edits.count <= TerrainEdit.maximumCount else { throw WorldEditError.historyFull }
+        guard TerrainEdit.count(in: edits) <= TerrainEdit.maximumCount else { throw WorldEditError.historyFull }
         guard edits.allSatisfy(\.isValid) else { throw WorldEditError.invalidBrush }
-        if edits != terrain.edits {
-            if terrain.replaceEdits(edits), environment.ocean?.hasCoastalSurface == true { invalidateOcean() }
-            rainField = nil
-            wakePhysics()
-        }
+        if edits != terrain.edits { installTerrainLayer(edits, on: terrain) }
     }
 
     public func sculpt(_ edit: TerrainEdit) throws {
         guard let terrain else { throw WorldEditError.noTerrain }
-        guard terrain.edits.count < TerrainEdit.maximumCount else { throw WorldEditError.historyFull }
+        guard TerrainEdit.count(in: terrain.edits) + (edit.knots?.count ?? 0) < TerrainEdit.maximumCount else { throw WorldEditError.historyFull }
         guard edit.isValid else { throw WorldEditError.invalidBrush }
-        if terrain.replaceEdits(terrain.edits + [edit]), environment.ocean?.hasCoastalSurface == true { invalidateOcean() }
+        installTerrainLayer(terrain.edits + [edit], on: terrain)
+    }
+
+    private func installTerrainLayer(_ layer: [TerrainEdit], on terrain: TerrainStream) {
+        // Scenery-only edits don't change sleeping contacts or water beds.
+        guard terrain.replaceEdits(layer) else { return }
+        if environment.ocean?.hasCoastalSurface == true { invalidateOcean() }
         rainField = nil
         wakePhysics()
     }
@@ -141,7 +143,11 @@ extension Game {
         guard DamageReport.valid(radius: radius, energy: energy), let ray = viewCamera.clippedRay(uv, aspect) else {
             throw WorldEditError.invalidImpact
         }
-        guard hasFractures, let hit = surfaceHit(uv: uv, aspect: aspect), entities[hit.id]?.fracture != nil else {
+        guard hasFractures, let hit = surfaceHit(uv: uv, aspect: aspect),
+              entities[hit.id]?.fracture != nil || mechanisms.bondNames.contains(where: {
+                  guard let link = mechanisms.joints[$0], !link.separated else { return false }
+                  return link.a == hit.id || link.b == hit.id
+              }) else {
             return DamageReport()
         }
         if let terrain {

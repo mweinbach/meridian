@@ -20,32 +20,106 @@ extension SceneAsset {
     /// Copies an asset and local glTF dependencies, never siblings that are not
     /// referenced by the model. Existing assets must be identical (Save As).
     public static func copy(from source: URL, to destination: URL) throws {
-        let files = FileManager.default
-        func transfer(_ from: URL, _ to: URL) throws {
-            guard try from.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
-                throw SceneError.invalidAsset(from.path)
-            }
-            if files.fileExists(atPath: to.path) {
-                guard files.contentsEqual(atPath: from.path, andPath: to.path) else {
-                    throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: to.path])
-                }
-                return
-            }
-            try files.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try files.copyItem(at: from, to: to)
+        var transfer = SceneFileTransfer()
+        try transfer.includeAsset(from: source, to: destination)
+        try transfer.copy()
+    }
+}
+
+/// Preflight every named input before publishing a scene. Multiple materials,
+/// glTFs and grades can name the very same file.
+package struct SceneFileTransfer {
+    package enum Purpose {
+        case saveAs(paintMaps: [String: String])
+        case deployment
+        case render(RenderJobPlan)
+    }
+
+    private var files: [(source: URL, target: URL)] = []
+    private var sources: [URL: URL] = [:]
+
+    package init() {}
+
+    package mutating func include(_ source: URL, to target: URL) throws {
+        guard try source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+            throw SceneError.invalidAsset(source.path)
         }
+        let existing = sources[target] ?? target
+        if sources[target] != nil || FileManager.default.fileExists(atPath: target.path) {
+            guard source == existing || FileManager.default.contentsEqual(atPath: source.path, andPath: existing.path) else {
+                throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: target.path])
+            }
+            return
+        }
+        sources[target] = source
+        files.append((source, target))
+    }
+
+    fileprivate mutating func includeAsset(from source: URL, to destination: URL) throws {
         let folder = source.deletingLastPathComponent()
-        _ = try resolve(source.lastPathComponent, root: folder)
-        for path in try dependencies(of: source) {
-            let input = try resolve(path, root: folder)
-            let output = try resolve(path, root: destination.deletingLastPathComponent())
-            try transfer(input, output)
+        _ = try SceneAsset.resolve(source.lastPathComponent, root: folder)
+        for path in try SceneAsset.dependencies(of: source) {
+            let input = try SceneAsset.resolve(path, root: folder)
+            let output = try SceneAsset.resolve(path, root: destination.deletingLastPathComponent())
+            try include(input, to: output)
         }
-        try transfer(source, destination)
+        try include(source, to: destination)
+    }
+
+    /// Sculpts are written from memory. Paint documents may already have
+    /// scheduled their registered maps under a different texture folder.
+    package mutating func include(_ game: Game, from root: URL, to destination: URL, for purpose: Purpose) throws {
+        var paths: Set<String>
+        var remapped = [String: String]()
+        switch purpose {
+        case .saveAs(let maps):
+            remapped = maps
+            paths = game.compositePaths()
+            // Carry editable drafts when available. A long-disconnected,
+            // missing plate must not prevent a copy of a working project.
+            for path in game.compositePaths(includeDisabled: true).subtracting(paths).sorted() {
+                let source = try SceneAsset.resolve(path, root: root)
+                if FileManager.default.fileExists(atPath: source.path) { paths.insert(path) }
+            }
+        case .deployment:
+            paths = game.compositePaths()
+        case .render(let plan):
+            paths = try game.compositePaths(for: plan)
+        }
+        for (key, asset) in game.meridianAssets where asset.kind != "sculpt" && remapped[key] == nil {
+            paths.insert(asset.path)
+        }
+        for path in paths.sorted() {
+            try includeAsset(from: SceneAsset.resolve(path, root: root),
+                             to: SceneAsset.resolve(path, root: destination))
+        }
+    }
+
+    /// Keep pre-existing files on failure, including identical inputs.
+    package func copy(_ save: () throws -> Void = {}) throws {
+        var copied: [URL] = []
+        do {
+            for (source, target) in files {
+                try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try FileManager.default.copyItem(at: source, to: target)
+                copied.append(target)
+            }
+            try save()
+        } catch {
+            for file in copied.reversed() { try? FileManager.default.removeItem(at: file) }
+            throw error
+        }
     }
 }
 
 extension Game {
+    /// After a successful Save As the live decoded library still belongs to
+    /// this Game, but subsequent render receipts must read the new files.
+    package func relocateAssetRoots(to root: URL) {
+        for key in meridianAssets.keys { assets.fileRoots[key] = root }
+        relocateCopiedVideos(to: root)
+    }
+
     /// Build a self-contained project directory for desktop or APK deployment. Stage
     /// beside the destination and publish only if every named resource was copied.
     public static func bundle(scene: URL, to destination: URL, maxTexture: Int? = nil) throws {
@@ -70,10 +144,9 @@ extension Game {
         let stage = destination.deletingLastPathComponent().appendingPathComponent(UUID().uuidString, isDirectory: true)
         try manager.createDirectory(at: stage, withIntermediateDirectories: true)
         defer { try? manager.removeItem(at: stage) }
-        for asset in meridianAssets.values where asset.kind != "sculpt" {
-            try SceneAsset.copy(from: SceneAsset.resolve(asset.path, root: root),
-                                to: SceneAsset.resolve(asset.path, root: stage))
-        }
+        var transfer = SceneFileTransfer()
+        try transfer.include(self, from: root, to: stage, for: .deployment)
+        try transfer.copy()
         try writeSculpts(assetRoot: stage)
         if let maxTexture {
             var cook = SurfaceCook(limit: maxTexture)
@@ -85,7 +158,10 @@ extension Game {
         var files: [String] = []
         for case let path as String in entries {
             let url = stage.appendingPathComponent(path)
-            if try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true { files.append(path) }
+            if try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true {
+                // Directory enumeration uses native separators. The resource index travels with the bundle.
+                files.append(path.replacingOccurrences(of: "\\", with: "/"))
+            }
         }
         try JSONEncoder().encode(files.sorted()).write(to: stage.appendingPathComponent("resources.json"), options: .withoutOverwriting)
         // Deployment uses the resolved meshes, materials and cached files.

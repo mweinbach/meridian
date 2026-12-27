@@ -132,6 +132,15 @@ struct ClothMotion: Codable, Sendable {
     private var angles = V3.zero
     private(set) var scale = V3(repeating: 1)
 
+    /// The prior Verlet sample covers only the final fabric substep. Capture
+    /// the whole tick for guide sweeps, rebasing in double precision first.
+    func wearableStart(at entity: Entity, radius: Float) -> [V3]? {
+        guard let origin, scale == entity.scale, !particles.isEmpty else { return nil }
+        let shift = V3(origin - entity.position)
+        guard length(shift) <= max(1, 2 * radius) else { return nil }
+        return particles.map { $0.point + shift }
+    }
+
     /// A director cut changes the anchor in zero physical time. Carry both
     /// Verlet samples with it, preserving folds, velocity and absorbed water.
     mutating func placeAfterCut(_ entity: Entity) {

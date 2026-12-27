@@ -19,7 +19,8 @@ extension Game {
         guard (1...USDImportOptions.maximumSamples).contains(options.maxSamples) else {
             throw USDError("maxSamples must be 1...\(USDImportOptions.maximumSamples)")
         }
-        let source = try USDSource(url: url, convertBinary: options.convertBinary)
+        let source = try USDSource(url: url, convertBinary: options.convertBinary,
+                                   animatePoints: options.sequence != nil, maxSamples: options.maxSamples)
         let plan = try USDImportPlan(source: source, game: self, options: options)
         var written: [URL] = []
         func write(_ data: Data, _ path: String) throws {
@@ -79,6 +80,13 @@ struct USDImportPlan {
     var placed: [String: (position: D3, basis: Basis, scale: D3)] = [:]
     var lookNames: [String: String?] = [:]
     var meshKeys: [String: String] = [:]
+    private struct PrototypeBake: Hashable {
+        let path: String
+        let matrix: [Double]
+        let uv: SIMD2<Double>
+    }
+    private var sharedMeshes: [PrototypeBake: String] = [:]
+    private var nextSuffix: [String: Int] = [:]
     var meshNames = USDNames()
     var ids: Set<String>
     var skelKeys: Set<String>
@@ -148,6 +156,7 @@ struct USDImportPlan {
             var owner = parent
             // An entity hides everything under it, so a mesh that is hidden on its own stays apart from its siblings.
             let folds = meshes.count == 1 && !["Scope", "PointInstancer"].contains(prim.type) && !source.resets(meshes[0])
+                && !meshes[0].attributes.contains(where: { $0.key.hasPrefix("xformOp:") && !$0.value.samples.isEmpty })
                 && (kept.count == 1 || meshes[0].attributes["visibility"]?.everReads("invisible") != true)
             if folds {
                 worlds[meshes[0].path] = try source.local(meshes[0]).then(world)
@@ -207,18 +216,37 @@ struct USDImportPlan {
             report.warnings.append("\(prim.path): transform outside the world limits skipped")
             return nil
         }
-        let bake = meshWorld.then(inverse)
-        let geometry = try USDImportMesh.obj(mesh, source: source, bake: bake)
-        if geometry.skipped > 0 { report.warnings.append("\(mesh.path): skipped \(geometry.skipped) degenerate faces") }
+        var bake = meshWorld.then(inverse)
+        // Eliminate round-off from cancelling the point's world pose. A
+        // sheared or mirrored copy still requires its own baked geometry.
+        if mesh.prototypePath != nil {
+            let residual = world.then(inverse)
+            let unit = source.metersPerUnit
+            let uniform = USDAffine(x: D3(unit, 0, 0), y: D3(0, unit, 0), z: D3(0, 0, unit), t: .zero)
+            if zip(residual.values.prefix(9), uniform.values).allSatisfy({ abs($0 - $1) < unit * 1e-10 }) {
+                if mesh === prim { bake = uniform }
+                else { bake = try source.local(mesh).then(uniform) }
+            }
+        }
+        let prototype = mesh.prototypePath.map { PrototypeBake(path: $0, matrix: bake.values, uv: source.uvScale(mesh)) }
         let key: String
-        if let existing = meshKeys[geometry.obj] { key = existing } else {
-            let stem = meshNames.unique(prim.name)
-            key = options.name + "/" + stem
-            meshKeys[geometry.obj] = key
-            meshes.append(MeshFile(key: key, path: "\(options.modelFolder)/\(options.name)/\(stem).obj", obj: geometry.obj))
+        if let prototype, let existing = sharedMeshes[prototype] {
+            key = existing
+        } else {
+            let geometry = try USDImportMesh.obj(mesh, source: source, bake: bake)
+            if geometry.skipped > 0 { report.warnings.append("\(mesh.path): skipped \(geometry.skipped) degenerate faces") }
+            let asset: String
+            if let existing = meshKeys[geometry.obj] { asset = existing } else {
+                let stem = meshNames.unique(prim.name)
+                asset = options.name + "/" + stem
+                meshKeys[geometry.obj] = asset
+                meshes.append(MeshFile(key: asset, path: "\(options.modelFolder)/\(options.name)/\(stem).obj", obj: geometry.obj))
+            }
+            key = try polygonShape(mesh, key: asset, geometry: geometry.obj, bake: bake)
+            if let prototype { sharedMeshes[prototype] = key }
         }
         let id = uniqueID(prim)
-        var e = Entity(id: id, mesh: try polygonShape(mesh, key: key, geometry: geometry.obj, bake: bake), position: position, scale: V3(scale))
+        var e = Entity(id: id, mesh: key, position: position, scale: V3(scale))
         e.parent = parent
         frames[id] = prim.path
         if mesh !== prim { folded[id] = mesh.path }
@@ -253,9 +281,14 @@ struct USDImportPlan {
     mutating func uniqueID(_ prim: USDPrim) -> String {
         var id = (prim.metadata["customData"].flatMap { if case .dictionary(let d) = $0 { d["meridianId"]?.text } else { nil } }) ?? prim.name
         if id.isEmpty || id.count > 160 { id = prim.name }
-        var n = 2
         let base = id
-        while ids.contains(id) { id = "\(base)_\(n)"; n += 1 }
+        var n = nextSuffix[base] ?? 2
+        while ids.contains(id) {
+            let suffix = "_\(n)"
+            id = String(base.prefix(160 - suffix.count)) + suffix
+            n += 1
+        }
+        nextSuffix[base] = n
         ids.insert(id)
         return id
     }
@@ -278,6 +311,7 @@ struct USDImportPlan {
     mutating func materialLook(_ path: String, game: Game) -> String? { look(path, game: game) }
 
     private mutating func look(_ path: String, game: Game) -> String? {
+        let path = source.layer.index[path]?.prototypePath ?? path
         if let name = lookNames[path] { return name }
         guard let prim = source.layer.index[path] else { return nil }
         var material = USDImportMaterial.material(prim, source: source, textures: &textures, warnings: &report.warnings)

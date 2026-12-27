@@ -447,7 +447,12 @@ public final class DirectMetalRenderer {
             for i in 0..<ShaderGraph.maxTextures { table.setTexture(white.gpuResourceID, index: 27 + i) }
         }
         if target == nil && !exitOnly { table.setTexture(white.gpuResourceID, index: 0) }
-        for draw in draws where draw.mesh.indexCount > 0 {
+        var index = 0
+        while index < draws.count {
+            let run = Draw.geometryRun(in: draws, from: index)
+            let draw = draws[index]
+            index = run.upperBound
+            guard draw.mesh.indexCount > 0 else { continue }
             if target != nil && layer != draw.metalLayer {
                 layer = draw.metalLayer
                 variant = 0
@@ -493,6 +498,9 @@ public final class DirectMetalRenderer {
             let own = target == nil ? 0 : lit?.set.own(draw) ?? 0
             table.setAddress(frame.store(ObjectUniforms(draw, strandGrade: strandGrade, behindGlass: paneGuide != nil,
                                                         own: own)), index: 2)
+            // ObjectUniforms occupies exactly one 256-byte arena slot. The
+            // argument table points to the first record of this contiguous run.
+            for i in run.dropFirst() { _ = frame.store(ObjectUniforms(draws[i])) }
             let material = draw.material
             if target == nil && !exitOnly {
                 if material.alphaCutoff > 0, let albedo = material.albedo {
@@ -529,7 +537,7 @@ public final class DirectMetalRenderer {
                     table.setTexture(try texture(material.opacityMap, frame: frame), index: 18)
                 }
             }
-            Self.submit(draw, mesh, to: encoder)
+            Self.submit(draw, mesh, to: encoder, instances: run.count)
         }
         // MetalFX owns its internal stages. Order the input store before all its work.
         if beforeScale { encoder.barrier(afterStages: .fragment, beforeQueueStages: .all) }
@@ -592,13 +600,14 @@ public final class DirectMetalRenderer {
     /// Draws the whole mesh, or the runs of a live mesh the view can see.
     /// `each` is told the first triangle of a run before it is drawn.
     private static func submit(_ draw: Draw, _ mesh: MetalMesh, to encoder: any MTL4RenderCommandEncoder,
-                               each: (Int) -> Void = { _ in }) {
+                               instances: Int = 1, each: (Int) -> Void = { _ in }) {
         for span in draw.spans ?? [0..<draw.mesh.indexCount] {
             let offset = span.lowerBound * MemoryLayout<UInt32>.stride
             each(span.lowerBound / 3)
             encoder.drawIndexedPrimitives(primitiveType: .triangle, indexCount: span.count, indexType: .uint32,
                                           indexBuffer: mesh.indices.gpuAddress + MTLGPUAddress(offset),
-                                          indexBufferLength: mesh.indices.length - offset)
+                                          indexBufferLength: mesh.indices.length - offset,
+                                          instanceCount: instances, baseVertex: 0, baseInstance: 0)
         }
     }
 
@@ -970,7 +979,8 @@ public final class DirectMetalRenderer {
         let plan = MetalFrame(scene, width: settings.renderWidth, height: settings.renderHeight, shadowCache: shadowCache)
         let enabled = scene.bloomEnabled
         let req = grade.activeRequiredPasses
-        let reference = try grade?.referenceGuides(scene, width: settings.renderWidth, height: settings.renderHeight, device: device)
+        let reference = try grade?.referenceGuides(scene, width: metalFX ? settings.width : settings.renderWidth,
+                                                   height: metalFX ? settings.height : settings.renderHeight, device: device)
         let needsDepth = reference == nil && req.contains(.depth)
         let needsObject = reference == nil && req.contains(.object)
         let extraObjectDraws = needsObject
@@ -995,6 +1005,7 @@ public final class DirectMetalRenderer {
                              exposure: settings.exposure, headroom: headroom,
                              transform: transform, grade: grade, depth: depthInput, objectID: reference?.objects ?? encoded.objectID,
                              maskGrid: reference == nil ? metalMaskGrid(settings.renderWidth, settings.renderHeight) : 0,
+                             passes: reference?.passes ?? [:],
                              frameIndex: frameIndex, assetRoot: assetRoot,
                              draw: { try fullscreen($0, frame: frame, drawable: target.drawable?.texture) },
                              drawComposite: { try self.runComposite($0, frame: frame) })

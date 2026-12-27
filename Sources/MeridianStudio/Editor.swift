@@ -124,10 +124,14 @@ enum StudioError: LocalizedError {
         }
     }
     @Published var pickingDestination = false { didSet { viewport?.refreshGuides() } }
+    @Published var agentGuides = false { didSet { viewport?.refreshGuides() } }
     @Published var destination: D3? { didSet { viewport?.refreshGuides() } }
     @Published var basinProbe = V2(0.25, 0.5) { didSet { viewport?.refreshGuides() } }
     @Published var tool: Tool = .move { didSet { invalidate() } }
     @Published var brush = TerrainBrush() { didSet { viewport?.refreshGuides() } }
+    @Published var gradeDraft = GradeDraft() {
+        didSet { if tool == .sculpt && brush.action == .path { viewport?.refreshGuides() } }
+    }
     private var stroke: TerrainStroke?
     @Published var impactRadius = 1.12
     @Published var impactEnergy: Float = 2.5
@@ -271,6 +275,7 @@ enum StudioError: LocalizedError {
     @Published var collapsed = Set<String>()
     @Published var stats = ""
     @Published var textureUsage: TextureResidency?
+    @Published var worldFrame: WorldFrame?
     @Published var message: String?
     @Published private(set) var sceneName: String
     var testingPhysics: Bool { physicsOrigin != nil }
@@ -315,6 +320,7 @@ enum StudioError: LocalizedError {
         if playing { beforePlay = nil; viewport?.setPlaying(false) }
         finishGesture()
         game = next
+        gradeDraft = GradeDraft()
         destination = nil
         pickingDestination = false
         opening = next.playback
@@ -347,8 +353,7 @@ enum StudioError: LocalizedError {
         if next.viewMode != .fly { mode = next.viewMode }
         else if next.mission != nil { mode = .thirdPerson }
         showingMission = url != nil && next.mission != nil
-        missionStep = next.mission?.completedCount ?? 0
-        if next.mission?.finished == true { missionStep -= 1 }
+        missionStep = next.mission?.displayIndex ?? 0
         document = url
         documentBytes = url.flatMap { try? Data(contentsOf: $0) }
         self.root = root
@@ -1084,6 +1089,7 @@ enum StudioError: LocalizedError {
     }
 
     func meshSize(_ key: String) -> Float {
+        if let surface = game.geometryStorage(key) { return surface.radius }
         if let mesh = game.mesh(key) { return mesh.radius }
         return game.model(key)?.parts.lazy.map(\.mesh.radius).max() ?? 1
     }
@@ -1228,6 +1234,12 @@ enum StudioError: LocalizedError {
                 let next = binding.renaming(id, to: replacement)
                 if name == id || next != binding { try game.setTrigger(next, on: name == id ? replacement : name) }
             }
+            try game.renameAgentReferences(from: id, to: replacement)
+            for (owner, component) in game.logic {
+                let next = component.graph.renaming(id, to: replacement)
+                if owner == id { try game.setLogic(nil, on: owner) }
+                if owner == id || next != component.graph { try game.setLogic(next, on: owner == id ? replacement : owner) }
+            }
             if let route = game.routes[id], route.status == .moving, let end = route.path.points.last {
                 try game.navigate(replacement, to: end, speed: route.speed, yawOffset: route.yawOffset,
                                   walkClip: route.walkClip, idleClip: route.idleClip)
@@ -1237,7 +1249,7 @@ enum StudioError: LocalizedError {
                 try game.setAvatar(avatar)
             }
             game.renameEntityInCollections(id, to: replacement)
-            game.moveAssetLink(from: id, to: replacement)
+            try game.moveAssetLink(from: id, to: replacement)
             guard game.remove(id) else { throw SceneError.invalidEntity(id, reason: "is still used by the avatar, the mission, a trigger, a joint, a deformable pin, a sequence, a loop, a pose constraint or a camera focus; remove that use first") }
             if let mission {
                 var steps = mission.steps
@@ -1245,7 +1257,7 @@ enum StudioError: LocalizedError {
                     if steps[i].target == id { steps[i].target = replacement }
                     if steps[i].reveal == id { steps[i].reveal = replacement }
                 }
-                try game.setMission(title: mission.title, steps: steps)
+                try game.setMission(title: mission.title, steps: steps, quest: mission.quest)
             }
             let members = picked
             if selection == .entity(id) { choose(.entity(replacement)) }

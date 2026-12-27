@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "seed": 9,
+  "tick": 0,
+  "remainder": 0,
+  "terrain": false,
+  "meridianAssets": {},
+  "camera": {"position":[1000000000004,2,0],"yaw":0,"pitch":0,"fovY":1.05,"near":0.1,"far":500},
+  "worldStreaming": {
+    "cellSize":16, "detailDistance":24, "range":56, "hysteresis":4,
+    "cpuBytes":1048576, "gpuBytes":1048576, "maxPending":2
+  },
+  "entities": [
+    {"id":"A1","streamed":true,"mesh":"sphere","position":[1000000000001,1,-8],"scale":[1,1,1],"yaw":0,"velocity":[0,0,0],"spin":0,"color":[0.25,0.72,0.72],"emission":[0,0,0],"metallic":0,"roughness":0.7},
+    {"id":"A2","streamed":true,"mesh":"sphere","position":[1000000000007,1,-8],"scale":[1,1,1],"yaw":0,"velocity":[0,0,0],"spin":0,"color":[0.25,0.72,0.72],"emission":[0,0,0],"metallic":0,"roughness":0.7},
+    {"id":"B1","streamed":true,"mesh":"cube","position":[1000000000001,2,-24],"scale":[1,4,2],"yaw":0,"velocity":[0,0,0],"spin":0,"color":[0.9,0.55,0.18],"emission":[0,0,0],"metallic":0,"roughness":0.7},
+    {"id":"B2","streamed":true,"mesh":"cube","position":[1000000000007,2,-24],"scale":[1,4,2],"yaw":0,"velocity":[0,0,0],"spin":0,"color":[0.9,0.55,0.18],"emission":[0,0,0],"metallic":0,"roughness":0.7},
+    {"id":"C1","streamed":true,"mesh":"sphere","position":[1000000000001,1,-40],"scale":[1,1,1],"yaw":0,"velocity":[0,0,0],"spin":0,"color":[0.25,0.72,0.72],"emission":[0,0,0],"metallic":0,"roughness":0.7},
+    {"id":"C2","streamed":true,"mesh":"sphere","position":[1000000000007,1,-40],"scale":[1,1,1],"yaw":0,"velocity":[0,0,0],"spin":0,"color":[0.25,0.72,0.72],"emission":[0,0,0],"metallic":0,"roughness":0.7},
+    {"id":"D1","streamed":true,"mesh":"cube","position":[1000000000001,2,-56],"scale":[1,4,2],"yaw":0,"velocity":[0,0,0],"spin":0,"color":[0.9,0.55,0.18],"emission":[0,0,0],"metallic":0,"roughness":0.7},
+    {"id":"D2","streamed":true,"mesh":"cube","position":[1000000000007,2,-56],"scale":[1,4,2],"yaw":0,"velocity":[0,0,0],"spin":0,"color":[0.9,0.55,0.18],"emission":[0,0,0],"metallic":0,"roughness":0.7},
+    {"id":"E1","streamed":true,"mesh":"sphere","position":[1000000000001,1,-72],"scale":[1,1,1],"yaw":0,"velocity":[0,0,0],"spin":0,"color":[0.25,0.72,0.72],"emission":[0,0,0],"metallic":0,"roughness":0.7},
+    {"id":"E2","streamed":true,"mesh":"sphere","position":[1000000000007,1,-72],"scale":[1,1,1],"yaw":0,"velocity":[0,0,0],"spin":0,"color":[0.25,0.72,0.72],"emission":[0,0,0],"metallic":0,"roughness":0.7},
+    {"id":"F1","streamed":true,"mesh":"cube","position":[1000000000001,2,-88],"scale":[1,4,2],"yaw":0,"velocity":[0,0,0],"spin":0,"color":[0.9,0.55,0.18],"emission":[0,0,0],"metallic":0,"roughness":0.7},
+    {"id":"F2","streamed":true,"mesh":"cube","position":[1000000000007,2,-88],"scale":[1,4,2],"yaw":0,"velocity":[0,0,0],"spin":0,"color":[0.9,0.55,0.18],"emission":[0,0,0],"metallic":0,"roughness":0.7}
+  ]
+}

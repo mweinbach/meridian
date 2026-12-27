@@ -6,7 +6,7 @@ import Foundation
 /// decomposition is built from the entity's own mesh. See Docs/Colliders.md.
 public struct Body: Codable, Sendable, Equatable {
     public enum Kind: String, Codable, Sendable, CaseIterable { case dynamic, kinematic, trigger }
-    public enum Shape: String, Codable, Sendable, CaseIterable { case box, sphere, capsule, cylinder, hull, mesh, decomposed }
+    public enum Shape: String, Codable, Sendable, CaseIterable { case box, sphere, capsule, cylinder, hull, mesh, decomposed, concave }
     public var kind: Kind
     public var mass, restitution, friction, gravity: Float
     /// Dynamic angular velocity in right-handed world radians/s, independent of `Entity.spin`.
@@ -150,10 +150,9 @@ public struct Body: Codable, Sendable, Equatable {
             guard !collider.isEmpty else { return "collider options are empty; omit them" }
             if let reason = collider.fault(for: shape) { return reason }
         }
-        // A concave surface has no inside for a moving body to be pushed
-        // out of, and no volume to sense with. Decompose it instead.
+        // The triangle sheet remains distinct from a fitted concave solid.
         guard shape != .mesh || kind == .kinematic else {
-            return "a mesh collider suits only a kinematic body; use hull or decomposed for a \(kind.rawValue) body"
+            return "a mesh collider suits only a kinematic body; use concave for a closed solid, or hull or decomposed for a \(kind.rawValue) body"
         }
         return nil
     }

@@ -32,10 +32,11 @@ extension Game {
                                   presets: environmentPresets)
             try Self.validateColliderControls(cutscene.tracks ?? [], ragdolls: ragdolls)
             try validateEdits(replacing: name, with: cutscene)
-        } else if edits.values.contains(where: { $0.pictureClips.contains { $0.sequence == name } }) {
+        } else if edits.values.contains(where: { $0.usesSequence(name) }) {
             throw TrackError("An edit uses sequence \(name); remove its clips first")
         } else if mission?.steps.contains(where: { $0.cutscene == name }) == true ||
-                    triggers.values.contains(where: { $0.enter?.cutscene == name || $0.exit?.cutscene == name }) {
+                    triggers.values.contains(where: { $0.enter?.cutscene == name || $0.exit?.cutscene == name }) ||
+                    logic.values.contains(where: { $0.graph.nodes.contains { $0.action?.cutscene == name } }) {
             throw SceneError.invalidAsset(name)
         }
         if playback?.name == name { stopCutscene() }
@@ -203,8 +204,15 @@ extension Game {
         let end = b.camera(in: self)
         eye.position += (end.position - eye.position) * Double(t)
         eye.yaw = interpolateAngle(eye.yaw, end.yaw, t)
+        if eye.roll != nil || end.roll != nil {
+            eye.roll = interpolateAngle(eye.roll ?? 0, end.roll ?? 0, t)
+        }
         eye.pitch += (end.pitch - eye.pitch) * t
         eye.fovY += (end.fovY - eye.fovY) * t
+        if eye.pinholeSensorHeightMM != nil || end.pinholeSensorHeightMM != nil {
+            let a = eye.pinholeSensorHeightMM ?? CameraRig.defaultSensorHeightMM
+            eye.pinholeSensorHeightMM = a + ((end.pinholeSensorHeightMM ?? CameraRig.defaultSensorHeightMM) - a) * t
+        }
         if let height = eye.orthographicHeight, let next = end.orthographicHeight {
             eye.orthographicHeight = height + (next - height) * t
         }

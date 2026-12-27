@@ -4,6 +4,40 @@ Meridian includes a portable, deterministic scene-linear HDR compositor and two 
 
 When no grade is set (or `enabled` is `false`) and `transform` is left at `filmic`, output bytes match prior versions bit for bit. All saved fields are optional and omitted when `nil`.
 
+## Managed colour and plates
+
+In Studio, open **Look & Grade** and choose **Working** on the scene, shot, clip or master. In Nodes, select an EXR image and set **Input** to the encoding of its actual RGB samples. Leave the viewport override at **Default** and Render at **Follow grade**. Save, then refresh Preview. For an EXR plate and rendered CG, a grade can be as small as
+
+```json
+{
+  "workingSpace": "acescg",
+  "transform": "agx",
+  "graph": {
+    "nodes": [
+      {"id":"cg", "kind":"stack"},
+      {"id":"sky", "kind":"image", "path":"Plates/sky.exr", "inputColor":"acescct"},
+      {"id":"mix", "kind":"blend", "input":"cg", "foreground":"sky", "opacity":0.25}
+    ],
+    "output":"mix"
+  }
+}
+```
+
+1. Renderer beauty, decoded video, edit mixing and interchange use **linear Rec.709 D65**. The EXR image node defaults to that encoding. Set an explicit input only for samples still in source encoding. Decode occurs once, **before** resampling. Swift decoders can use `HDRFrame.decoded(from:into:)` on full-range RGB. For the main EXR beauty, `compositeFrame` accepts `inputColor` alongside `input`. It leaves auxiliary channels unchanged and rejects input overrides on live CG.
+2. Input choices include `linearRec709`, `linearRec2020`, `linearP3D65`, `acescg`, `aces2065_1`, `acescct`, `acescc`, `logC3EI800` (AWG3), `sRGB`, `displayP3`, `rec709` (camera OETF), `gamma24`, `pq` and `hlg`. PQ maps 203 nits to scene 1, HLG maps 75% code to scene 1. Both expect normalized Rec.2020 RGB. Expand video range and reconstruct RGB upstream. A transfer inverse cannot undo a display look or recover clipped highlights.
+3. Beauty, plates and RGB passes enter the linear `rec709` (default), `acescg`, `rec2020` or `p3D65` working space. AP0 → AP1 shares ACES white. AP1 ↔ D65 includes Bradford adaptation. A stack, graph layers and blends operate there, including working-space luminance, creative LUT domains and saturation. Masks, depth, positions, normals and other data bypass colour conversion. Negative and above-white RGB survive matrix conversion. Individual looks and LUT domains can clip. ACEScg is a working space. Meridian's Filmic fit, AgX and HDR views do not implement the complete ACES output transform.
+4. A completed colour grade returns to linear Rec.709, so the next clip mix or master never inherits a baked view. An explicitly managed beauty EXR includes D65/Rec.709 `chromaticities`, `meridian:sceneSpace`, `meridian:workingSpace` and any pinned processor digests. Passes stay in their native units. Delivery exposure and display encoding apply once at the integer output. EXR omits both. The saved grade and the render dependency manifest identify the source plate, encoding and processor.
+
+Preview and delivery use the same view selection rule below. Viewport overrides last for the session only. On an SDR screen the PQ/HLG preview shows encoded signal values, unsuitable for judging absolute display luminance. For delivery use an HDR-capable 10-bit codec without HUD. Incompatible inherited HDR or linear views use Filmic for SDR delivery. Invalid explicit job views are rejected. Studio Quick Export uses the scene's SDR view. Use the render queue for a shot, an edit or HDR. SDR PNG carries sRGB for AgX or gamma 2.4 and Rec.709 chromaticities for Filmic Rec.709. Default Filmic PNG keeps the historical bytes. HDR movies use Rec.2020 with PQ or HLG. Mastering primaries describe the grading monitor separately.
+
+### Offline OpenColorIO import
+
+Bake **one input-to-scene-linear** processor from your own known OCIO config into an Iridas/Resolve 3D `.cube`. Keep the file inside the workspace. Use a domain covering all expected RGB codes, including any negative or over-range codes. Meridian supports a single 2–65³ table, red fastest, tetrahedral interpolation, `DOMAIN_MIN/MAX` or `LUT_3D_INPUT_RANGE`. Values outside the domain clamp to the nearest face. A finite grid approximates the original processor. Check reference patches from your config, especially near black.
+
+Select the plate and expand **Import OpenColorIO bake**. Enter the config name/version, the input and output names in that config and the actual **linear** output primaries. Import the cube to replace the built-in input decoder. The grade stores the workspace path, declarations and a canonical SHA-256 over the grid, domain and RGB samples. A missing or changed bake stops the active graph with a restore/reimport diagnostic. An inactive branch never opens the bake. Saved names document the user's bake, they cannot prove its source config.
+
+The portable evaluator needs no OCIO library or runtime config. It cannot open a live `.ocio` file, select a display, execute a shaper or infer a processor from metadata. A camera IDT must output scene-linear RGB. Keep display-referred LUTs out of scene-linear grading. `OCIOBake.importing` pins a cube in Swift. `inspectLUT` supplies its canonical `sha256` when authoring a graph in JSON. Provide the image's `ocio` object **instead of** `inputColor`, with fields `path`, `config`, `input`, `output`, `outputSpace` and `digest`. `gradeReport` includes the stored processor, capabilities and resolved signal.
+
 ## View transforms
 
 `DisplayTransform` converts exposed scene-linear Rec.709 radiance into an encoded signal:
@@ -19,6 +53,14 @@ When no grade is set (or `enabled` is `false`) and `transform` is left at `filmi
 | `linear` | Rec.709 / linear | EXR only; scene-linear passthrough |
 
 PNG outputs accept the four SDR transforms (`filmic`, `filmicRec709`, `agx`, `agxPunchy`). EXR outputs always store scene-linear values.
+
+## Moving looks between projects
+
+Keep compositor images (`.exr`) and 3D LUTs (`.cube`) at their saved relative paths under the project root, even when the scene is several folders deep. A standalone copy or unpacked game uses the directory containing the scene. Neither input needs a registration in the asset library.
+
+* **Studio Save As** copies the scene and preset looks, shots, edit masters, clips and independent video tracks. It also carries available files for disabled layers, bypassed stacks and disconnected nodes. Missing draft files can stay offline. Missing enabled inputs and different destination files stop the transfer. Identical files can be reused.
+* **Game packages** include enabled inputs for every stored look. Muted branches and disconnected drafts stay out of the resource list.
+* **Studio's render queue** copies the selected shot's active inputs from a temporary project into its private snapshot. Saved projects keep their files in place. Retrying a job checks the selected media against its recorded contents. Frames and caches still go to the job's output and cache paths.
 
 ## Precedence
 
@@ -101,6 +143,10 @@ The **stack** node runs the original exposure and ordered layers on the beauty i
 | --- | --- | --- |
 | `beauty`, `stack` | none | Original beauty or the exposed and graded layer stack |
 | `image` | path | Workspace-relative OpenEXR with scene-linear R/G/B, resampled to frame size |
+| `plate` | plate | Ordered workspace EXRs, one per grade frame with held ends |
+| `track` | input, track | Match move, stabilize or corner-pin from saved point observations |
+| `roto` | roto | Grayscale animated closed spline with feather and inversion |
+| `key` | input, foreground, factor?, key | Scene-linear green or blue screen over the input, matte or despilled RGB |
 | `pass` | pass | A render pass such as albedo, emission, normal, depth, AO or direct diffuse. Scalars replicate to RGB. Vector pairs use R/G with B at zero. |
 | `mask` | mask | A grayscale matte using the same object coverage, depth, invert and feather controls as a layer. Use this for object IDs. |
 | `layer` | input, layer | Apply one existing CompositeLayer object, including its optional blend and mask, to any branch |
@@ -109,6 +155,8 @@ The **stack** node runs the original exposure and ordered layers on the beauty i
 | `blend` | input, foreground, factor?, blend?, opacity? | Blend foreground over input. Opacity (default 1) is multiplied by the connected factor's luminance clamped to 0...1. Modes are normal, add, multiply, screen and overlay. |
 
 An existing EXR can supply the beauty and complete auxiliary channels to compositeFrame. A missing requested pass reports the node that needs it. Graphs request their passes through the same grade as layers. Job output includes only the passes explicitly selected for export.
+
+See [Tracked footage](TrackedFootage.md) for Studio authoring, loss correction, the moving plate fixture and backend requirements.
 
 ### Example of a branching grade
 
@@ -168,7 +216,11 @@ The clip and master **Edit in Look & Grade** buttons select the clip and edit di
 
 Choose **Create graph from stack**, click a node, then use **Add** to branch from it. Select **Blend** and choose the base, foreground and optional factor from the socket pickers. **Output** selects the final result. The graph draws its connections and disables choices that would introduce a cycle. Disconnect consumers and change output before deleting a source. Removing the graph keeps the original stack and supports undo.
 
-Studio's single-view scene and shot graph preview uses a raster beauty at up to 1024 pixels on the long edge and the portable compositor. This caps the size of interactive HDR buffers. The edit viewport uses the edit player. The sequential Metal layer encoder remains the path for grades without graphs. Use the inspector comparison or a render job for path-traced output checks. Quad View and direct Metal presentation do not evaluate arbitrary graph branches.
+With **Live grade** on, scene and shot graphs run after the raster or progressive path-traced beauty, before the view transform. Switch to **Rendered** to watch the same graph as samples accumulate. In **Quad View**, each raster camera evaluates its own graph and guides. The overlay receives one finished SDR image per pane. The edit viewport still uses the edit player for mixed frames. Offline jobs keep the portable HDR evaluator and their requested resolution.
+
+The Metal encoder follows the same connected sockets as export. Each shared branch runs once. A texture becomes available for another branch after its last consumer is encoded, including repeated factor sockets and bypasses. Mask and layer nodes share object coverage, depth, feather, curves and LUTs with the layer stack. Auxiliary passes without native guides use one portable pass trace and upload per frame. EXR plates are cached at the working size. There are no intermediate GPU readbacks.
+
+Studio estimates memory from the live branches, render scale, guides, plates and layer scratch. The graph preview gets up to 192 MiB or one twelfth of the device’s recommended working set, divided among visible panes. A resize recalculates the render grid. On devices missing a required texture capability or a shared Quad View surface, Studio reports **CPU graph preview (raster)** with the reason and limits the portable evaluation to 1024 pixels on the long edge. Import and validation errors are reported separately.
 
 In Meridian Studio, click the **Look & Grade** button (filters icon) in the top toolbar next to the Shots, Edit and Render buttons. Every edit routes through `Editor.edit` with full undo/redo:
 

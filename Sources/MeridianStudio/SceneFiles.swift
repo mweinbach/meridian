@@ -130,19 +130,15 @@ extension Editor {
         }
         let folder = project?.root ?? (projectPrefix(for: destination) == nil ? destination.deletingLastPathComponent() : root)
         let moving = folder.standardizedFileURL != root.standardizedFileURL
-        let transfer = moving ? try paintTransfer(to: folder, project: project) : PaintDocumentTransfer()
+        var transfer = moving ? try paintTransfer(to: folder, project: project) : PaintDocumentTransfer()
         let oldPaths = game.meridianAssets.filter { transfer.maps[$0.key] != nil }.mapValues(\.path)
         if moving {
-            for (key, asset) in game.meridianAssets where asset.kind != "sculpt" && transfer.maps[key] == nil {
-                let source = try SceneAsset.resolve(asset.path, root: root)
-                let target = try SceneAsset.resolve(asset.path, root: folder)
-                try SceneAsset.copy(from: source, to: target)
-            }
+            try transfer.files.include(game, from: root, to: folder, for: .saveAs(paintMaps: transfer.maps))
         }
         game.relocatePaintMaps(transfer.maps)
         do {
             let data = try game.save(startingWith: opening)
-            try transfer.copy {
+            try transfer.files.copy {
                 try game.writeSculpts(assetRoot: folder)
                 try data.write(to: destination, options: .atomic)
             }
@@ -151,6 +147,7 @@ extension Editor {
             throw error
         }
         if moving {
+            game.relocateAssetRoots(to: folder)
             updateHistory { $0.followCopy(to: folder, assets: game.meridianAssets) }
             for open in paintBook.open {
                 guard let path = transfer.folders[open.name] else { continue }
@@ -162,7 +159,8 @@ extension Editor {
         savePaintCaches(missingOnly: moving)
     }
 
-    func importPanel(kind: String = "mesh", motionOnly: Bool = false, assign: Bool = true) {
+    func importPanel(kind: String = "mesh", motionOnly: Bool = false, assign: Bool = true,
+                     relinkVideo: String? = nil, replace: Bool = false) {
         guard !playing else { return }
         let geometry = kind == "mesh"
         let panel = NSOpenPanel()
@@ -171,17 +169,19 @@ extension Editor {
         panel.allowedContentTypes = types.compactMap { UTType(filenameExtension: $0) }
         panel.title = kind == "environment" ? "Import HDR or EXR panorama" : kind == "audio" ? "Import WAV audio" : motionOnly ? "Import animated glTF" : geometry ? "Import OBJ, glTF or groom" : "Import \(kind.uppercased()) map"
         if kind == "video" { panel.title = "Import MOV or MP4 footage" }
+        if let relinkVideo { panel.title = (replace ? "Replace footage for " : "Relink original for ") + relinkVideo }
         guard panel.runModal() == .OK, let source = panel.url else { return }
-        importAsset(source, kind: kind, motionOnly: motionOnly, assign: assign)
+        importAsset(source, kind: kind, motionOnly: motionOnly, assign: assign, relinkVideo: relinkVideo, replace: replace)
     }
 
-    func importAsset(_ source: URL, kind: String, motionOnly: Bool = false, assign: Bool = true) {
+    func importAsset(_ source: URL, kind: String, motionOnly: Bool = false, assign: Bool = true,
+                     relinkVideo: String? = nil, replace: Bool = false) {
         guard !playing else { return }
         let geometry = kind == "mesh"
         let isGroom = geometry && source.lastPathComponent.lowercased().hasSuffix(".groom.json")
         let type = isGroom ? "groom" : geometry && source.pathExtension.lowercased() != "obj" ? "model" : kind
         let stem = source.deletingPathExtension().lastPathComponent
-        let key = name(stem, asset: true)
+        let key = relinkVideo ?? name(stem, asset: true)
         do {
             let folder: String
             if let project = try? GameProject(opening: root) {
@@ -199,7 +199,13 @@ extension Editor {
             }
             try SceneAsset.copy(from: source, to: destination)
             edit { game in
-                try game.register(SceneAsset(kind: type, path: relative), as: key, assetRoot: root)
+                if let relinkVideo {
+                    try game.relinkVideo(relinkVideo, to: relative, root: root, allowReplacement: replace)
+                } else {
+                    let asset = kind == "video" ? try SceneAsset.video(path: relative, root: root)
+                                                : SceneAsset(kind: type, path: relative)
+                    try game.register(asset, as: key, assetRoot: root)
+                }
                 if motionOnly {
                     guard let model = game.model(key), !model.animations.isEmpty, !model.jointNames.isEmpty else {
                         throw StudioError.message("Choose a skinned glTF with at least one animation clip.")
@@ -229,7 +235,7 @@ extension Editor {
     }
 
     @available(macOS 26, *)
-    func exportMovie(_ renderer: AppleRenderer, height: Int, fps: Int) {
+    func exportMovie(_ renderer: AppleRenderer, height: Int, fps: Int, fpsDenominator: Int = 1) {
         focusViewport()
         finishGesture()
         guard !playing, exportTask == nil, let sequence else { return }
@@ -237,12 +243,19 @@ extension Editor {
         panel.title = "Export sequence"
         panel.allowedContentTypes = [.mpeg4Movie, .quickTimeMovie]
         panel.nameFieldStringValue = sequenceName.replacingOccurrences(of: "/", with: "-") + ".mp4"
-        let selection = MovieShutterSelection(fps: fps)
+        let selection = MovieShutterSelection(fps: fps, fpsDenominator: fpsDenominator)
         let accessory = NSHostingView(rootView: MovieShutterControl(selection: selection))
         accessory.setFrameSize(accessory.fittingSize)
         panel.accessoryView = accessory
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let name = sequenceName, source = game, exposure = exposure, shutter = selection.degrees
+        let grade = Compositor.activeGrade(item: nil, shot: nil, environment: source.environment.grade)
+        let view = DisplayTransform.selected(grade: grade)
+        guard view.isSDR else {
+            report(StudioError.message("Quick Export uses an SDR movie. Choose Render Queue for HDR or linear EXR."))
+            return
+        }
+        let assetRoot = root
         exportProgress = 0
         exportTask = Task {
             defer { exportProgress = nil; exportTask = nil }
@@ -250,7 +263,8 @@ extension Editor {
                 let settings = try RenderSettings(width: height * 16 / 9, height: height,
                                                   scale: renderer.metalFX ? 0.75 : 1, exposure: exposure)
                 try await AppleMovie.export(source, to: url, renderer: renderer, settings: settings,
-                                            ticks: sequence.duration, fps: fps, shutter: shutter) { tick, game in
+                                            ticks: sequence.duration, fps: fps, fpsDenominator: fpsDenominator, shutter: shutter,
+                                            transform: view, assetRoot: assetRoot) { tick, game in
                     if tick == 0 { try game.playCutscene(name) }
                     if tick.isMultiple(of: 12) { self.exportProgress = Double(tick) / Double(sequence.duration) }
                     return Input()

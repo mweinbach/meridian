@@ -1,6 +1,6 @@
 import Foundation
 #if os(Windows)
-import WinSDK
+import CWindowsFiles
 #elseif canImport(Android)
 import Android
 #elseif canImport(Glibc)
@@ -14,9 +14,8 @@ extension FileManager {
     func install(_ file: URL, at url: URL) throws {
         #if os(Windows)
         let source = Array(file.path.utf16) + [0], target = Array(url.path.utf16) + [0]
-        guard MoveFileExW(source, target, DWORD(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) else {
-            throw NSError(domain: "Win32", code: Int(GetLastError()))
-        }
+        let error = meridian_install_file(source, target)
+        guard error == 0 else { throw NSError(domain: "Win32", code: Int(error)) }
         #else
         guard rename(file.path, url.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         #endif

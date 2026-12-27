@@ -55,6 +55,8 @@ struct DeformableCollider {
     let exempt: [Bool]?
     /// Radius about the body's position that holds the whole shape.
     let reach: Double
+    var appliedShift = D3.zero
+    var sweepVelocity = D3.zero
 
     init(id: String, body: RigidBody, motion: RigidMotion, friction: Double, mass: Int?, exempt: [Bool]?) {
         self.id = id
@@ -71,11 +73,16 @@ struct DeformableCollider {
 
     /// Move to where the collider was `back` seconds before the tick ended.
     mutating func place(_ back: Double, masses: [DeformableMass]) {
-        if linear != .zero { body.position = end - linear * back }
+        if let mass {
+            appliedShift = masses[mass].sweepShift
+            sweepVelocity = appliedShift == .zero ? .zero : masses[mass].kick
+        }
+        body.position = end - linear * back + appliedShift
         if angular != .zero { body.orient(endOrientation.turned(by: angular * -back)) }
     }
 
     func velocity(at point: D3) -> D3 { linear + angular.crossed(with: point - body.position) }
+    var pathVelocity: D3 { linear + sweepVelocity }
 }
 
 extension RigidBody {
@@ -130,6 +137,7 @@ extension DeformableSolver {
     /// each other's speed, friction included, is settled once the substep's
     /// speeds are known.
     mutating func collide(_ frame: inout DeformableFrame, h: Double) {
+        contactWork.remaining = min(131_072, max(4096, 32 * x.count))
         let skin = settings.resolvedThickness, own = settings.resolvedFriction, n = x.count
         let trackFaces = (rig.kind == .rope || !triangles.isEmpty) && !frame.colliders.isEmpty
         if trackFaces && faceColliderStamp.count != n {
@@ -146,18 +154,18 @@ extension DeformableSolver {
             baseGen = faceColliderGen
             faceColliderGen &+= need
         }
-        let indexed = n >= 1024 && frame.colliders.count >= 4
+        let indexed = n >= 1024 && (frame.colliders.count >= 4 || n >= 4096)
         if indexed { particleTree.update(prior, x) }
         var candidates = [Int]()
         for c in frame.colliders.indices {
             let collider = frame.colliders[c], body = collider.body
-            let mu = (own * collider.friction).squareRoot(), carried = collider.linear * h
+            let mu = (own * collider.friction).squareRoot(), carried = collider.pathVelocity * h
             let near = collider.reach + skin, surface = body.triangleSurface
             let taker = collider.mass.map { frame.masses[$0] }
             let stamp = (baseGen &+ UInt32(c) &+ 1) == 0 ? 1 : (baseGen &+ UInt32(c) &+ 1)
             if indexed {
                 candidates.removeAll(keepingCapacity: true)
-                let pad = D3(repeating: skin + h * collider.angular.norm * collider.reach)
+                let pad = D3(repeating: skin + min(2, h * collider.angular.norm) * collider.reach)
                 let extent = body.extent + pad
                 let other = body.position - carried
                 let low = pointwiseMin(body.position, other) - extent
@@ -171,16 +179,41 @@ extension DeformableSolver {
                 guard weight[i] > 0 else { continue }
                 if let exempt = collider.exempt, i < exempt.count, exempt[i] { continue }
                 let p = x[i]
-                let start = collider.angular == .zero ? prior[i] + carried : Self.carried(prior[i], by: collider, h: h)
+                // Rotation changes the surface but never carries it outside
+                // the bounding sphere. Use the unrotated relative path here.
+                let start = prior[i] + carried
                 let move = p - start
                 let moved = move.norm, offset = p - body.position, far = near + moved
                 guard (offset * offset).sum() <= far * far else { continue }
-                let found = surface.map { body.meshTouch($0, from: start, to: p, skin: skin) }
-                    ?? rest(body, from: start, to: p, moved: moved, skin: skin)
+                let found: (D3, D3)?
+                var impactArm: D3?
+                if collider.angular != .zero && body.radius == 0 && contactWork.allow(1) > 0 {
+                    let sweep = DeformableRigidSweep(collider, h: h, start: (prior[i], prior[i], prior[i]), end: (p, p, p))
+                    let hit: FaceHit?
+                    if let surface {
+                        var patch = [FaceHit]()
+                        Self.meshHits(surface, collider: collider, h: h, skin: skin, start: sweep.start,
+                                      end: sweep.end, rope: true, into: &patch, work: &contactWork)
+                        hit = patch.max { $0.depth < $1.depth }
+                    } else {
+                        hit = sweep.hit(skin: skin, convex: false, work: &contactWork) { pose in
+                            let distance = body.surface(at: pose.a)
+                            return (D3(1, 0, 0), distance.distance, distance.normal)
+                        }
+                    }
+                    found = hit.map { (p + $0.normal * $0.depth, $0.normal) }
+                    impactArm = hit?.impactArm
+                } else {
+                    found = surface.map { body.meshTouch($0, from: start, to: p, skin: skin) }
+                        ?? rest(body, from: start, to: p, moved: moved, skin: skin)
+                }
                 guard let (hitTarget, normal) = found else { continue }
                 if trackFaces && i < faceColliderStamp.count { faceColliderStamp[i] = stamp }
                 var target = hitTarget
-                let depth = max(0, ((target - p) * normal).sum())
+                let before = collider.mass.map { frame.masses[$0].sweepShift - collider.appliedShift } ?? .zero
+                target += normal * (before * normal).sum()
+                let depth = ((target - p) * normal).sum()
+                guard depth > 0 else { continue }
                 let slot = collider.mass.map(Int32.init) ?? Self.world
                 touched[i] = touched[i] == Self.untouched || touched[i] == slot ? slot : Self.world
                 under += collider.velocity(at: target)
@@ -189,9 +222,12 @@ extension DeformableSolver {
                     let yield = taker.yield(to: weight[i], slices: Game.timeStep / h)
                     x[i] = p + (target - p) * yield.step
                     let lift = normal * ((x[i] - p) * normal).sum()
+                    let arm = impactArm ?? (target - body.position)
+                    let left = frame.masses[m].reconcile(depth * (1 - yield.step), normal: normal,
+                                                         motion: carried, skin: skin)
                     struck.append(DeformableStrike(particle: i, mass: m, normal: normal, lift: lift,
-                                                   left: depth * (1 - yield.step), borne: 1 - yield.share,
-                                                   arm: target - body.position, surface: collider.velocity(at: target),
+                                                   left: left, borne: 1 - yield.share,
+                                                   arm: arm, surface: collider.linear + collider.angular.crossed(with: arm),
                                                    friction: mu))
                     continue
                 }
