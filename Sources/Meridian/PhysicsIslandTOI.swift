@@ -629,39 +629,19 @@ extension PhysicsWorld {
                         patch.terrain(bodies[c], ground)
                         if !patch.hits.isEmpty {
                             let beforeCount = contacts.count
-                            register(c, 0, duration: duration)
+                            register(c, 0, duration: duration, hits: patch.hits[...])
                             if contacts.count > beforeCount { rollback.addedReportKeys.append(pairKey(c, 0)) }
                         }
                     }
                 }
-                for (i, j) in pairs {
-                    let isBoxBox = bodies[i].shape == nil && bodies[j].shape == nil
-                        && bodies[i].radius == 0 && bodies[j].radius == 0
-                    let canPair = changes.paired && !bodies[i].sleeping && !bodies[j].sleeping
-                        && bodies[slot(i)].inverseMass > 0 && bodies[slot(j)].inverseMass > 0
-                        && (isBoxBox || ((bodies[i].shape != nil || bodies[j].shape != nil)
-                                         && bodies[i].mesh == nil && bodies[j].mesh == nil))
-                    let canKeepFace = changes.stacked && isBoxBox
-                    let lookedUp = (canPair || canKeepFace) && !manifolds.isEmpty
-                    let prior: ArraySlice<ContactLoad> = lookedUp ? manifolds.loads(ManifoldCache.key(i, j)) : []
-                    let wasPaired = canPair && !prior.isEmpty
-                    let previousFace = canKeepFace ? prior.first.flatMap { ContactPatch.boxReferenceFace(of: $0.feature) } : nil
-                    patch.intersect(bodies[i], bodies[j], paired: wasPaired, previousFace: previousFace)
-                    guard !patch.hits.isEmpty else { continue }
-                    if (bodies[i].sleeping || bodies[j].sleeping) &&
-                        bodies[i].material.kind != .trigger && bodies[j].material.kind != .trigger {
-                        if holds, grazes(i, j, duration) { continue }
-                        if groupHasMech { mechanism.relax(&bodies) }
-                        swap(&toi.groupManifolds, &manifolds)
-                        restoreMechanisms()
-                        restoreManifolds()
-                        restorePairs()
-                        wake = bodies[slot(bodies[i].sleeping ? i : j)].id
-                        return
-                    }
-                    let beforeCount = contacts.count
-                    register(i, j, duration: duration, kept: lookedUp ? prior : nil)
-                    if contacts.count > beforeCount { rollback.addedReportKeys.append(pairKey(i, j)) }
+                findPairContacts(duration: duration, pass: .fast) { rollback.addedReportKeys.append($0) }
+                if wake != nil {
+                    if groupHasMech { mechanism.relax(&bodies) }
+                    swap(&toi.groupManifolds, &manifolds)
+                    restoreMechanisms()
+                    restoreManifolds()
+                    restorePairs()
+                    return
                 }
                 for row in constraints where row.report < rollback.contactCount {
                     if rollback.savedReportSeen.insert(row.report).inserted {
@@ -750,35 +730,14 @@ extension PhysicsWorld {
             if let ground {
                 for i in 1..<bodyCount where bodies[i].respondsToTerrain && !bodies[i].sleeping && !toi.isFast(slot(i)) {
                     patch.terrain(bodies[i], ground)
-                    if !patch.hits.isEmpty { register(i, 0, duration: dt) }
+                    if !patch.hits.isEmpty { register(i, 0, duration: dt, hits: patch.hits[...]) }
                 }
             }
-            for (i, j) in pairs {
-                let a = slot(i)
-                let b = slot(j)
-                if toi.isFast(a) || toi.isFast(b) { continue }
-                let isBoxBox = bodies[i].shape == nil && bodies[j].shape == nil
-                    && bodies[i].radius == 0 && bodies[j].radius == 0
-                let canPair = changes.paired && !bodies[i].sleeping && !bodies[j].sleeping
-                    && bodies[a].inverseMass > 0 && bodies[b].inverseMass > 0
-                    && (isBoxBox || ((bodies[i].shape != nil || bodies[j].shape != nil)
-                                     && bodies[i].mesh == nil && bodies[j].mesh == nil))
-                let canKeepFace = changes.stacked && isBoxBox
-                let lookedUp = (canPair || canKeepFace) && !manifolds.isEmpty
-                let prior: ArraySlice<ContactLoad> = lookedUp ? manifolds.loads(ManifoldCache.key(i, j)) : []
-                let wasPaired = canPair && !prior.isEmpty
-                let previousFace = canKeepFace ? prior.first.flatMap { ContactPatch.boxReferenceFace(of: $0.feature) } : nil
-                patch.intersect(bodies[i], bodies[j], paired: wasPaired, previousFace: previousFace)
-                guard !patch.hits.isEmpty else { continue }
-                if (bodies[i].sleeping || bodies[j].sleeping) &&
-                    bodies[i].material.kind != .trigger && bodies[j].material.kind != .trigger {
-                    if holds, grazes(i, j, dt) { continue }
-                    if calmHasMech { mechanism.relax(&bodies) }
-                    restoreMechanisms()
-                    wake = bodies[slot(bodies[i].sleeping ? i : j)].id
-                    return
-                }
-                register(i, j, duration: dt, kept: lookedUp ? prior : nil)
+            findPairContacts(duration: dt, pass: .calm)
+            if wake != nil {
+                if calmHasMech { mechanism.relax(&bodies) }
+                restoreMechanisms()
+                return
             }
             joints.removeAll(keepingCapacity: true)
             if !links.isEmpty {
