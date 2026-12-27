@@ -51,8 +51,8 @@ extension Game {
         return bodyIslands.first { $0.bodies.contains(owner) }
     }
 
-    /// How many threads may solve islands at once. One, the default,
-    /// solves them in order on the calling thread. The result is the same
+    /// Thread limit for collider intersections and island solving. With one,
+    /// the default, both run on the calling thread. The result is the same
     /// to the last bit for any number. It describes the machine and is not
     /// saved with the scene.
     public var physicsThreads: Int {

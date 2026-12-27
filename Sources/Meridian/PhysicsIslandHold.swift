@@ -93,9 +93,9 @@ extension PhysicsWorld {
     /// moved. That is not a touch. Taken for one, it woke the sleeper, each
     /// then fell asleep alone in its turn, and the two woke each other for
     /// ever. A body that really arrives is deeper within a substep.
-    func grazes(_ i: Int, _ j: Int, _ duration: Double) -> Bool {
+    func grazes(_ i: Int, _ j: Int, _ duration: Double, hits: ArraySlice<PhysicsHit>) -> Bool {
         let driven = bodies[slot(i)].external.linear - bodies[slot(j)].external.linear
-        return !patch.hits.contains { hit in
+        return !hits.contains { hit in
             let bias = max(0, -driven.projected(on: hit.normal))
             return hit.depth > (bias > 0 ? min(bias * duration, 0.005 * duration / bias) : 0)
         }

@@ -205,8 +205,8 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
     /// `together` iterates every island until the last has settled, as the
     /// solver did before it divided a scene into islands. `before` also
     /// leaves every body where the slice carried it and keeps jointed
-    /// bodies awake: the solver as it was, to the last bit. `threads` is how
-    /// many may solve islands at once; the result is the same for any number.
+    /// bodies awake: the solver as it was, to the last bit. `threads` limits
+    /// collider intersections and then island solving. The result is the same for any number.
     /// `turning` false sweeps by how the centres travel alone, as `before` does.
     /// `without` leaves out corrections made since, one by one.
     public func run(physics: WorldPhysics = WorldPhysics(), ticks: Int = defaultTicks, warm: Bool = true,
