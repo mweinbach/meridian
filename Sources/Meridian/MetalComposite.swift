@@ -33,6 +33,7 @@ extension CompositeStack {
     /// True when the stack is enabled and actually modifies pixels (exposure or an enabled nonzero-opacity layer).
     var hasActiveLiveGrade: Bool {
         guard isEnabled else { return false }
+        if graph != nil { return true }
         if let ev = exposure, ev != 0 { return true }
         return layers.contains { $0.isEnabled && $0.effectiveOpacity > 0 }
     }
@@ -129,10 +130,11 @@ final class MetalComposite {
     private var pipelines = [PipelineKey: any MTLRenderPipelineState]()
 
     private let dummy1D: any MTLTexture
-    private let dummyFloat2D: any MTLTexture
+    let dummyFloat2D: any MTLTexture
     private let dummyUInt2D: any MTLTexture
     private var ping: (any MTLTexture)?
     private var pong: (any MTLTexture)?
+    let graphTargets = MetalGraphTargets()
     private var auxA: (any MTLTexture)?
     private var auxB: (any MTLTexture)?
     private var linearDepthTex: (any MTLTexture)?
@@ -155,7 +157,7 @@ final class MetalComposite {
     var allocatedTextureCount: Int {
         var count = 3 // dummies
         for t in [ping, pong, auxA, auxB, linearDepthTex, maskA, maskB] where t != nil { count += 1 }
-        count += glarePool.count + curveCache.count + lutCache.count
+        count += glarePool.count + curveCache.count + lutCache.count + graphTargets.count
         return count
     }
 
@@ -246,11 +248,16 @@ final class MetalComposite {
     /// (used by `DirectFrame` before opening a Metal 4 command buffer).
     static func uniformBudget(for stack: CompositeStack?) -> Int {
         guard let stack, stack.hasActiveLiveGrade else { return 0 }
-        var total = 4 // depth linearization + stack exposure + headroom
-        for layer in stack.layers where layer.isEnabled && layer.effectiveOpacity > 0 {
-            if let mask = layer.mask, !mask.isEmpty {
-                total += (mask.feather ?? 0) > 0 ? 3 : 1
-            }
+        var total = 4 // depth linearization + legacy exposure + headroom
+        let nodes = stack.graph?.activeNodes ?? []
+        for mask in stack.liveMasks(nodes) where !mask.isEmpty {
+            total += (mask.feather ?? 0) > 0 ? 3 : 1
+        }
+        for node in nodes {
+            // Four pyramid levels down and up plus the two Gaussian passes.
+            total += node.kind == .blur ? 10 : 1
+        }
+        for layer in stack.liveLayers(nodes) {
             switch layer.kind {
             case .glare(let g):
                 switch g.mode ?? .bloom {
@@ -267,7 +274,7 @@ final class MetalComposite {
         return total
     }
 
-    private func pipeline(_ fragment: String, format: MTLPixelFormat) throws -> any MTLRenderPipelineState {
+    func pipeline(_ fragment: String, format: MTLPixelFormat) throws -> any MTLRenderPipelineState {
         let key = PipelineKey(fragment: fragment, format: format.rawValue)
         if let cached = pipelines[key] { return cached }
         let made = try compile(library, "compFullscreen", fragment, format)
@@ -402,15 +409,15 @@ final class MetalComposite {
 
     /// Allocate a fresh per-frame shared buffer when any object mask is active so
     /// in-flight GPU frames never race with subsequent CPU writes.
-    private func prepareMaskIDStorage(for stack: CompositeStack) throws {
+    private func prepareMaskIDStorage(for masks: [CompositeMask]) throws {
         var totalBytes = 0
-        for layer in stack.layers where layer.isEnabled && layer.effectiveOpacity > 0 {
-            guard let mask = layer.mask else { continue }
+        for mask in masks {
             let count = (mask.objects?.count ?? 0) + (mask.exclude?.count ?? 0)
             if count > 0 { totalBytes += ((count * 4) + 255) & ~255 }
         }
         if totalBytes > 0 {
-            guard let made = device.makeBuffer(length: totalBytes, options: .storageModeShared) else {
+            guard totalBytes <= device.maxBufferLength,
+                  let made = device.makeBuffer(length: totalBytes, options: .storageModeShared) else {
                 throw MetalFailure("Cannot allocate composite mask ID buffer")
             }
             frameIDBuffer = made
@@ -423,27 +430,28 @@ final class MetalComposite {
     /// Apply `stack` to `source` in scene-linear HDR and return the graded texture.
     func apply(_ stack: CompositeStack, to source: any MTLTexture,
                depth: MetalCompositeDepth?, objectID: (any MTLTexture)?, maskGrid: Int = 1,
-               frameIndex: Int, assetRoot: URL?,
+               frameIndex: Int, assetRoot: URL?, passes: [RenderPass: any MTLTexture] = [:],
                draw: (Pass) throws -> Void) throws -> any MTLTexture {
         lastError = nil
         guard stack.hasActiveLiveGrade else { return source }
-        if (try? stack.validate()) == nil {
-            do { try stack.validate() } catch {
-                lastError = error.localizedDescription
-                return source
-            }
+        do { try stack.validate() } catch {
+            lastError = error.localizedDescription
+            if stack.graph != nil { throw error }
+            return source
         }
         let width = source.width
         let height = source.height
         beginCaches()
         defer { sweepCaches() }
-        try prepareMaskIDStorage(for: stack)
+        let order = stack.graph?.activeNodes ?? []
+        try prepareMaskIDStorage(for: stack.liveMasks(order))
 
         let needed = stack.requiredPasses
         var linearDepth: (any MTLTexture)? = nil
         if needed.contains(.depth), let depth {
             switch depth {
             case .linear(let tex):
+                linearDepthTex = nil
                 linearDepth = tex
             case .raster(let dTex, let inv):
                 let dst = try ensure(&linearDepthTex, format: .r32Float, width: dTex.width, height: dTex.height)
@@ -461,42 +469,23 @@ final class MetalComposite {
         } else {
             linearDepthTex = nil
         }
-
-        let texA = try ensure(&ping, format: .rgba16Float, width: width, height: height)
-        let texB = try ensure(&pong, format: .rgba16Float, width: width, height: height)
-        var current: any MTLTexture = source
-        var writeToA = true
-        func nextTarget() -> any MTLTexture {
-            let t = writeToA ? texA : texB
-            writeToA.toggle()
-            return t
+        if stack.graph != nil {
+            if needed.contains(.depth), linearDepth == nil { throw CompositeError("Missing graph depth input") }
+            if needed.contains(.object), objectID == nil { throw CompositeError("Missing graph object coverage") }
         }
 
-        if let ev = stack.exposure, ev != 0 {
-            let gain = exp2f(ev)
-            let dst = nextTarget()
-            var u = Uniforms()
-            u.u0 = V4(gain, gain, gain, 0)
-            u.u7 = V4(1, 0, 0, 0)
-            try draw(Pass(pipeline: try pipeline("compExposure", format: .rgba16Float),
-                          target: dst, textures: [(current, 0), (dummyFloat2D, 1)], uniforms: u))
-            current = dst
-        }
-
-        var usedGlare = Set<String>()
+        let scratch = Scratch()
         var usedMask = false
         var usedMaskFeather = false
-        var usedAuxA = false
-        var usedAuxB = false
-
-        for layer in stack.layers {
-            guard layer.isEnabled else { continue }
-            let opacity = layer.effectiveOpacity
-            guard opacity > 0 else { continue }
-            let blend = layer.effectiveBlend
-
-            var maskTex: (any MTLTexture)? = nil
-            if let mask = layer.mask, !mask.isEmpty {
+        defer {
+            if !usedMask { maskA = nil }
+            if !usedMaskFeather { maskB = nil }
+            if !scratch.usedAuxA { auxA = nil }
+            if !scratch.usedAuxB { auxB = nil }
+            for key in Array(glarePool.keys) where !scratch.glare.contains(key) { glarePool.removeValue(forKey: key) }
+        }
+        func matte(_ mask: CompositeMask?) throws -> (any MTLTexture)? {
+            if let mask, !mask.isEmpty {
                 let inc = mask.objects.map { Array(Set($0.map(ObjectMatte.id))).sorted() } ?? []
                 let exc = mask.exclude.map { Array(Set($0.map(ObjectMatte.id))).sorted() } ?? []
                 let hasDepth = mask.depth != nil && linearDepth != nil
@@ -525,8 +514,63 @@ final class MetalComposite {
                     bu.i0.y = 1
                     try draw(Pass(pipeline: pso, target: mA, textures: [(mB, 0)], uniforms: bu))
                 }
-                maskTex = mA
+                return mA
             }
+            return nil
+        }
+
+        func grade(_ layers: CompositeStack, _ image: any MTLTexture) throws -> any MTLTexture {
+            try applyLayers(layers, to: image, linearDepth: linearDepth, frameIndex: frameIndex,
+                            assetRoot: assetRoot, scratch: scratch, matte: matte, draw: draw)
+        }
+        guard let graph = stack.graph else {
+            graphTargets.clear()
+            return try grade(stack, source)
+        }
+        ping = nil
+        pong = nil
+        return try encodeGraph(graph, order: order, stack: stack, beauty: source, depth: linearDepth,
+                               passes: passes, assetRoot: assetRoot, grade: grade, matte: matte,
+                               blur: { texture, radius, destination in
+                                   _ = try self.blurRGBFast(texture, width: width, height: height, radius: radius,
+                                                            tag: "graph", used: &scratch.glare, output: destination, draw: draw)
+                               }, draw: draw)
+    }
+
+    /// Scratch is shared by all layer and stack nodes in one evaluation.
+    private final class Scratch {
+        var glare = Set<String>()
+        var usedAuxA = false
+        var usedAuxB = false
+    }
+
+    private func applyLayers(_ stack: CompositeStack, to source: any MTLTexture,
+                             linearDepth: (any MTLTexture)?, frameIndex: Int, assetRoot: URL?,
+                             scratch: Scratch, matte: (CompositeMask?) throws -> (any MTLTexture)?,
+                             draw: (Pass) throws -> Void) throws -> any MTLTexture {
+        let width = source.width, height = source.height
+        var current = source
+        func nextTarget() throws -> any MTLTexture {
+            if graphTargets.encoding { return try graphTargets.target(like: source, avoiding: current) }
+            if current === ping { return try ensure(&pong, format: .rgba16Float, width: width, height: height) }
+            return try ensure(&ping, format: .rgba16Float, width: width, height: height)
+        }
+
+        if let ev = stack.exposure, ev != 0 {
+            let gain = exp2f(ev)
+            let dst = try nextTarget()
+            var u = Uniforms()
+            u.u0 = V4(gain, gain, gain, 0)
+            u.u7 = V4(1, 0, 0, 0)
+            try draw(Pass(pipeline: try pipeline("compExposure", format: .rgba16Float),
+                          target: dst, textures: [(current, 0), (dummyFloat2D, 1)], uniforms: u))
+            current = dst
+        }
+
+        for layer in stack.layers where layer.isEnabled && layer.effectiveOpacity > 0 {
+            let opacity = layer.effectiveOpacity
+            let blend = layer.effectiveBlend
+            let maskTex = try matte(layer.mask)
 
             func stamp(_ u: inout Uniforms) {
                 u.u7 = V4(opacity, maskTex != nil ? 1 : 0, 0, 0)
@@ -549,7 +593,7 @@ final class MetalComposite {
                     let invLum: Float = 1 / (0.2126 * wr + 0.7152 * wg + 0.0722 * wb)
                     gain = V3(wr * invLum * evGain, wg * invLum * evGain, wb * invLum * evGain)
                 }
-                let dst = nextTarget()
+                let dst = try nextTarget()
                 var u = Uniforms()
                 u.u0 = V4(gain.x, gain.y, gain.z, 0)
                 stamp(&u)
@@ -565,7 +609,7 @@ final class MetalComposite {
                 if slope == V3(repeating: 1) && offset == .zero && power == V3(repeating: 1) && sat == 1 && blend == .normal {
                     continue
                 }
-                let dst = nextTarget()
+                let dst = try nextTarget()
                 var u = Uniforms()
                 u.u0 = V4(slope.x, slope.y, slope.z, sat)
                 u.u1 = V4(offset.x, offset.y, offset.z, 0)
@@ -582,7 +626,7 @@ final class MetalComposite {
                 let whites = g.whites ?? 0, blacks = g.blacks ?? 0
                 let hasBands = highlights != 0 || shadows != 0 || whites != 0 || blacks != 0
                 if contrast == 1 && !hasBands && blend == .normal { continue }
-                let dst = nextTarget()
+                let dst = try nextTarget()
                 var u = Uniforms()
                 u.u0 = V4(contrast, pivot, 1 / pivot, 0)
                 u.u1 = V4(highlights, shadows, whites, blacks)
@@ -595,7 +639,7 @@ final class MetalComposite {
             case .hueSaturation(let g):
                 let hue = g.hue ?? 0, sat = g.saturation ?? 1, val = g.value ?? 1
                 if hue == 0 && sat == 1 && val == 1 && blend == .normal { continue }
-                let dst = nextTarget()
+                let dst = try nextTarget()
                 var u = Uniforms()
                 u.u0 = V4(hue / 360.0, sat, val, 0)
                 stamp(&u)
@@ -609,7 +653,7 @@ final class MetalComposite {
                 let gTex = try curveTexture(g.green)
                 let bTex = try curveTexture(g.blue)
                 if mTex == nil && rTex == nil && gTex == nil && bTex == nil && blend == .normal { continue }
-                let dst = nextTarget()
+                let dst = try nextTarget()
                 var u = Uniforms()
                 u.u0 = V4(CurvesGrade.logEpsilon, 1 / CurvesGrade.logEpsilon,
                           CurvesGrade.logSpanEV, 1 / CurvesGrade.logSpanEV)
@@ -627,7 +671,7 @@ final class MetalComposite {
                 let intensity = g.intensity ?? 1
                 if intensity <= 0 && blend == .normal { continue }
                 guard let lut = resolveLUT(g.path, assetRoot: assetRoot) else { continue }
-                let dst = nextTarget()
+                let dst = try nextTarget()
                 let invSpan = V3(1 / (lut.domainMax.x - lut.domainMin.x),
                                  1 / (lut.domainMax.y - lut.domainMin.y),
                                  1 / (lut.domainMax.z - lut.domainMin.z))
@@ -649,7 +693,7 @@ final class MetalComposite {
                 let threshold = g.threshold ?? 1.0
                 let softKnee = g.softKnee ?? 0.5
                 let radius = g.radius ?? 16.0
-                let bright = try glareTarget("bright", width: width, height: height, used: &usedGlare)
+                let bright = try glareTarget("bright", width: width, height: height, used: &scratch.glare)
                 var bu = Uniforms()
                 bu.u0 = V4(threshold, threshold * softKnee, 0, 0)
                 try draw(Pass(pipeline: try pipeline("compGlareBright", format: .rgba16Float),
@@ -659,17 +703,17 @@ final class MetalComposite {
                 switch glareMode {
                 case .bloom:
                     glow = try blurRGBFast(bright, width: width, height: height, radius: radius,
-                                           tag: "bloom", used: &usedGlare, draw: draw)
+                                           tag: "bloom", used: &scratch.glare, draw: draw)
                 case .fogGlow:
                     let scales: [Float] = [0.5, 1.0, 2.0, 4.0]
                     var outs = [any MTLTexture]()
                     for (si, sc) in scales.enumerated() {
                         let out = try blurRGBFast(bright, width: width, height: height,
                                                   radius: max(1, radius * sc),
-                                                  tag: "fog\(si)", used: &usedGlare, draw: draw)
+                                                  tag: "fog\(si)", used: &scratch.glare, draw: draw)
                         outs.append(out)
                     }
-                    let combined = try glareTarget("fogOut", width: width, height: height, used: &usedGlare)
+                    let combined = try glareTarget("fogOut", width: width, height: height, used: &scratch.glare)
                     var fu = Uniforms()
                     fu.u0 = V4(0.40, 0.30, 0.20, 0.10)
                     try draw(Pass(pipeline: try pipeline("compFogCombine", format: .rgba16Float),
@@ -684,7 +728,7 @@ final class MetalComposite {
                     var cw = width, ch = height, cr = radius
                     if width * height > 256 * 256 && radius > 20 && width >= 64 && height >= 64 {
                         let nw = width >> 1, nh = height >> 1
-                        let down = try glareTarget("streakDown", width: nw, height: nh, used: &usedGlare)
+                        let down = try glareTarget("streakDown", width: nw, height: nh, used: &scratch.glare)
                         try draw(Pass(pipeline: try pipeline("compDownsample2x", format: .rgba16Float),
                                       target: down, textures: [(bright, 0)], uniforms: Uniforms()))
                         srcTex = down; cw = nw; ch = nh; cr = radius * 0.5
@@ -698,7 +742,7 @@ final class MetalComposite {
                         wCur *= fade
                     }
                     let norm: Float = 1 / max(1, wSum * Float(streakCount) * 0.35)
-                    let streakOut = try glareTarget("streakOut", width: cw, height: ch, used: &usedGlare)
+                    let streakOut = try glareTarget("streakOut", width: cw, height: ch, used: &scratch.glare)
                     var su = Uniforms()
                     su.u0 = V4(stridePx, fade, angleDeg * (.pi / 180), (2 * .pi) / Float(streakCount))
                     su.u1 = V4(norm, 0, 0, 0)
@@ -707,7 +751,7 @@ final class MetalComposite {
                                   target: streakOut, textures: [(srcTex, 0)], uniforms: su))
                     glow = streakOut
                 }
-                let dst = nextTarget()
+                let dst = try nextTarget()
                 var cu = Uniforms()
                 cu.u0 = V4(mixVal, 0, 0, 0)
                 stamp(&cu)
@@ -726,7 +770,7 @@ final class MetalComposite {
                 case .quadratic: falloff = 1
                 case .inverseQuadratic: falloff = 2
                 }
-                let dst = nextTarget()
+                let dst = try nextTarget()
                 var u = Uniforms()
                 u.u0 = V4(g.start ?? 0, 1 / (g.depth ?? 100), intensity, 0)
                 u.u1 = V4(color.x, color.y, color.z, 0)
@@ -752,7 +796,7 @@ final class MetalComposite {
                 var working = current
                 if ca > 0 && (width > 1 || height > 1) {
                     let a = try ensure(&auxA, format: .rgba16Float, width: width, height: height)
-                    usedAuxA = true
+                    scratch.usedAuxA = true
                     var u = Uniforms()
                     u.u0 = V4(ca, cx, cy, 0)
                     u.u1 = V4(invCx, invCy, 1 / Float(width), 1 / Float(height))
@@ -764,10 +808,10 @@ final class MetalComposite {
                     let targetTex: any MTLTexture
                     if working === auxA {
                         targetTex = try ensure(&auxB, format: .rgba16Float, width: width, height: height)
-                        usedAuxB = true
+                        scratch.usedAuxB = true
                     } else {
                         targetTex = try ensure(&auxA, format: .rgba16Float, width: width, height: height)
-                        usedAuxA = true
+                        scratch.usedAuxA = true
                     }
                     var u = Uniforms()
                     u.u0 = V4(sharpen, 0, 0, 0)
@@ -778,7 +822,7 @@ final class MetalComposite {
                 let seedA: UInt64 = UInt64(grainSeed) &* 0x9E37_79B9_7F4A_7C15
                 let seedB: UInt64 = UInt64(bitPattern: Int64(frameIndex)) &+ 0xBF58_476D_1CE4_E5B9
                 let frameSeed = Self.mix64(seedA ^ (seedB &* 0x94D0_49BB_1331_11EB))
-                let dst = nextTarget()
+                let dst = try nextTarget()
                 var u = Uniforms()
                 u.u0 = V4(vignette, 1 / roundness, roundness, grain)
                 u.u1 = V4(cx, cy, invCx, invCy)
@@ -792,16 +836,11 @@ final class MetalComposite {
             }
         }
 
-        if !usedMask { maskA = nil }
-        if !usedMaskFeather { maskB = nil }
-        if !usedAuxA { auxA = nil }
-        if !usedAuxB { auxB = nil }
-        for key in Array(glarePool.keys) where !usedGlare.contains(key) { glarePool.removeValue(forKey: key) }
         return current
     }
 
     private func blurRGBFast(_ src: any MTLTexture, width: Int, height: Int, radius: Float,
-                             tag: String, used: inout Set<String>,
+                             tag: String, used: inout Set<String>, output: (any MTLTexture)? = nil,
                              draw: (Pass) throws -> Void) throws -> any MTLTexture {
         var cur = src
         var cw = width, ch = height, cr = radius
@@ -822,7 +861,7 @@ final class MetalComposite {
         bu.i0 = SIMD4<UInt32>(UInt32(halfR), 0, 0, 0)
         let tempH = try glareTarget("blurH", width: cw, height: ch, used: &used)
         let outName = chain.isEmpty ? "blurOut_\(tag)" : "blurV"
-        let tempV = try glareTarget(outName, width: cw, height: ch, used: &used)
+        let tempV = try (chain.isEmpty ? output : nil) ?? glareTarget(outName, width: cw, height: ch, used: &used)
         let blurPSO = try pipeline("compBlurRGB", format: .rgba16Float)
         try draw(Pass(pipeline: blurPSO, target: tempH, textures: [(cur, 0)], uniforms: bu))
         bu.i0.y = 1
@@ -832,7 +871,7 @@ final class MetalComposite {
         for (idx, (tw, th)) in chain.reversed().enumerated() {
             let isLast = idx == chain.count - 1
             let name = isLast ? "blurOut_\(tag)" : "up\(idx)"
-            let up = try glareTarget(name, width: tw, height: th, used: &used)
+            let up = try (isLast ? output : nil) ?? glareTarget(name, width: tw, height: th, used: &used)
             try draw(Pass(pipeline: upPSO, target: up, textures: [(cur, 0)], uniforms: Uniforms()))
             cur = up
         }

@@ -761,7 +761,7 @@ public final class MetalRayRenderer {
             displaySource = try compositeEngine!.apply(
                 activeGrade, to: displaySource, depth: depthInput, objectID: reference?.objects ?? rayObjectIDTex,
                 maskGrid: reference == nil ? grid : 0,
-                frameIndex: frameIndex, assetRoot: assetRoot
+                frameIndex: frameIndex, assetRoot: assetRoot, passes: reference?.passes ?? [:]
             ) { pass in
                 let desc = MTLRenderPassDescriptor()
                 desc.colorAttachments[0].texture = pass.target
