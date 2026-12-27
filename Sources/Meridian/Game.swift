@@ -621,6 +621,9 @@ public final class Game {
             for asset in references.meridianAssets.values {
                 let path = try SceneAsset.resolve(asset.path, root: folder)
                 if FileManager.default.fileExists(atPath: path.path) { continue }
+                // An intentionally offline original must not move the scene's
+                // asset root away from its local preview cache.
+                if let link = asset.videoLink, link.hasLocalProxy(in: folder) { continue }
                 // A project scene in Examples/ can refer to Examples/Models
                 // even when opened from Finder. Only infer the parent when
                 // every reference is explicitly rooted in this same folder.

@@ -159,7 +159,8 @@ extension Editor {
         savePaintCaches(missingOnly: moving)
     }
 
-    func importPanel(kind: String = "mesh", motionOnly: Bool = false, assign: Bool = true) {
+    func importPanel(kind: String = "mesh", motionOnly: Bool = false, assign: Bool = true,
+                     relinkVideo: String? = nil, replace: Bool = false) {
         guard !playing else { return }
         let geometry = kind == "mesh"
         let panel = NSOpenPanel()
@@ -168,17 +169,19 @@ extension Editor {
         panel.allowedContentTypes = types.compactMap { UTType(filenameExtension: $0) }
         panel.title = kind == "environment" ? "Import HDR or EXR panorama" : kind == "audio" ? "Import WAV audio" : motionOnly ? "Import animated glTF" : geometry ? "Import OBJ, glTF or groom" : "Import \(kind.uppercased()) map"
         if kind == "video" { panel.title = "Import MOV or MP4 footage" }
+        if let relinkVideo { panel.title = (replace ? "Replace footage for " : "Relink original for ") + relinkVideo }
         guard panel.runModal() == .OK, let source = panel.url else { return }
-        importAsset(source, kind: kind, motionOnly: motionOnly, assign: assign)
+        importAsset(source, kind: kind, motionOnly: motionOnly, assign: assign, relinkVideo: relinkVideo, replace: replace)
     }
 
-    func importAsset(_ source: URL, kind: String, motionOnly: Bool = false, assign: Bool = true) {
+    func importAsset(_ source: URL, kind: String, motionOnly: Bool = false, assign: Bool = true,
+                     relinkVideo: String? = nil, replace: Bool = false) {
         guard !playing else { return }
         let geometry = kind == "mesh"
         let isGroom = geometry && source.lastPathComponent.lowercased().hasSuffix(".groom.json")
         let type = isGroom ? "groom" : geometry && source.pathExtension.lowercased() != "obj" ? "model" : kind
         let stem = source.deletingPathExtension().lastPathComponent
-        let key = name(stem, asset: true)
+        let key = relinkVideo ?? name(stem, asset: true)
         do {
             let folder: String
             if let project = try? GameProject(opening: root) {
@@ -196,7 +199,13 @@ extension Editor {
             }
             try SceneAsset.copy(from: source, to: destination)
             edit { game in
-                try game.register(SceneAsset(kind: type, path: relative), as: key, assetRoot: root)
+                if let relinkVideo {
+                    try game.relinkVideo(relinkVideo, to: relative, root: root, allowReplacement: replace)
+                } else {
+                    let asset = kind == "video" ? try SceneAsset.video(path: relative, root: root)
+                                                : SceneAsset(kind: type, path: relative)
+                    try game.register(asset, as: key, assetRoot: root)
+                }
                 if motionOnly {
                     guard let model = game.model(key), !model.animations.isEmpty, !model.jointNames.isEmpty else {
                         throw StudioError.message("Choose a skinned glTF with at least one animation clip.")

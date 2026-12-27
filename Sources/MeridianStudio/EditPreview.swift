@@ -59,7 +59,7 @@ import Meridian
     /// One tick of playback: its sound, then the step. Looping wraps to a
     /// player prepared during the last clip.
     func advance(looping: Bool) throws -> [Float] {
-        let samples = try player.sound()
+        let samples = try player.withVideoPreviews { try player.sound() }
         try player.step()
         if player.finished && looping {
             player = try wrap ?? EditPlayer(base, edit: cut)
@@ -92,8 +92,10 @@ import Meridian
     /// and active grades, as an edit render mixes it. `view` frames each clip's camera.
     func picture(_ renderer: FrameRenderer, settings: RenderSettings, assetRoot: URL? = nil,
                  view: (Camera) -> Camera = { $0 }) throws -> HDRFrame {
-        try player.picture(renderer, settings: settings, display: true, fresh: false,
-                           frameIndex: tick, assetRoot: assetRoot, view: view)
+        try player.withVideoPreviews {
+            try player.picture(renderer, settings: settings, display: true, fresh: false,
+                               frameIndex: tick, assetRoot: assetRoot, view: view)
+        }
     }
 }
 #endif

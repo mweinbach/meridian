@@ -117,6 +117,7 @@ extension Game {
     /// this Game, but subsequent render receipts must read the new files.
     package func relocateAssetRoots(to root: URL) {
         for key in meridianAssets.keys { assets.fileRoots[key] = root }
+        relocateCopiedVideos(to: root)
     }
 
     /// Build a self-contained project directory for desktop or APK deployment. Stage

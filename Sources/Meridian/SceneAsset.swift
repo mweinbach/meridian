@@ -10,6 +10,8 @@ public struct SceneAsset: Codable, Sendable, Equatable {
     public let physicalMaterial: String?
     /// How a generated environment was made, so it can be made again at another size.
     public let recipe: EnvironmentRecipe?
+    /// Optional source identity and preview preferences for linked movies.
+    public internal(set) var videoLink: VideoLink?
 
     public init(kind: String, path: String, surface: FootstepSurface? = nil, physicalMaterial: String? = nil,
                 recipe: EnvironmentRecipe? = nil) {
@@ -136,6 +138,7 @@ struct Assets {
     mutating func register(_ asset: SceneAsset, as key: String, root: URL, preparedModel: Model? = nil,
                            preparedMesh: Mesh? = nil) throws {
         guard !key.isEmpty, Self.primitives[key] == nil, shapes[key] == nil,
+              asset.videoLink == nil || asset.kind == "video",
               asset.surface == nil || asset.kind == "texture",
               asset.physicalMaterial == nil || asset.kind == "texture",
               asset.recipe == nil || (asset.kind == "environment" && (try? asset.recipe?.validate()) != nil),
@@ -156,7 +159,8 @@ struct Assets {
             meshes[key] = groom.full.mesh
         case "video":
             guard meshes[key] == nil, models[key] == nil, textures[key] == nil else { throw SceneError.invalidAsset(key) }
-            videos[key] = try VideoMedia(url, key: key, path: asset.path)
+            videos[key] = try VideoMedia(url, key: key, path: asset.path, link: asset.videoLink, root: root,
+                                         previous: videos[key])
         case "audio":
             guard meshes[key] == nil, models[key] == nil, textures[key] == nil else { throw SceneError.invalidAsset(key) }
             sounds[key] = try AudioClip(wave: Data(contentsOf: url, options: .mappedIfSafe))
