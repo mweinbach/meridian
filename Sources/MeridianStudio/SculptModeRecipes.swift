@@ -57,7 +57,7 @@ struct SculptFormTreeSection: View {
                 }
             }
         }.controlSize(.small)
-        SculptRecipeText(source: Binding(get: { tree }, set: change), label: "Form node tree JSON")
+        SculptRecipeText(source: Binding(get: { tree }, set: { change($0) }), label: "Form node tree JSON")
         sculptNote("Choose a shape below to combine with this tree, or paste a FormNode. Child positions are local. The gizmo places the whole tree.")
     }
 
