@@ -8,6 +8,8 @@ public struct FrameRenderer {
     public let indirect: Bool
     public let samples, bounces: Int?
     public let render: (RenderScene, RenderSettings, UInt32) throws -> HDRFrame
+    /// The job enables count readback only for adaptive temporal captures.
+    package var sampleSource: (any TemporalSampleSource)?
     /// Path tracers: render with a given sample count, so a motion-blurred
     /// frame spreads its samples across the shutter's time strata.
     public var traced: ((RenderScene, RenderSettings, UInt32, Int) throws -> HDRFrame)? = nil
@@ -47,6 +49,7 @@ public struct FrameRenderer {
                 try tracer.render($0, settings: $1, samples: samples, bounces: bounces, seed: $2,
                                   noiseThreshold: noiseThreshold, minSamples: minSamples)
             }
+            frames.sampleSource = tracer
             frames.traced = {
                 try tracer.render($0, settings: $1, samples: $3, bounces: bounces, seed: $2,
                                   noiseThreshold: noiseThreshold,
@@ -100,6 +103,7 @@ public struct RenderItemReport: Codable, Sendable {
     public var passPolicy: PassPolicy? = nil
     public var passSamples: Int? = nil
     public var cache: String? = nil
+    public var temporal: TemporalDenoiseReport? = nil
     /// Light levels measured from a movie's frames, in cd/m².
     public var maxCLL: Int? = nil
     public var maxFALL: Int? = nil

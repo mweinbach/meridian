@@ -29,6 +29,7 @@ public enum AppleTimedMovie {
         // The soundtrack's simulation is copied before the picture source starts stepping.
         let listener = plan.audio ? try soundGame(plan, game: game) : nil
         let source = try RenderTimed.source(plan, game: game, ticks: ticks, base: base)
+        let pictures = try TimedBeauty(plan, source: source, game: game, renderer: frames, settings: plan.settings)
         var mixer = GameSound()
         let sound: ((Int) throws -> [Float])? = listener.map { listener in
             { _ in
@@ -37,7 +38,8 @@ public enum AppleTimedMovie {
                 return mixer.render(frames: 800)
             }
         }
-        return try await write(plan, to: url, settings: settings, transform: transform, ticks: ticks, sound: sound, picture: { frame in
+        var report = try await write(plan, to: url, settings: settings, transform: transform, ticks: ticks, sound: sound, picture: { frame in
+            let extra = try pictures.prepare(frame, tracedPasses: [])
             var passData: PassFrame?
             let sampling = plan.passSampling(grade: activeGrade)
             var guides: PassSamples?
@@ -55,7 +57,7 @@ public enum AppleTimedMovie {
                 passData = passTracer.render(now, previous: nil, width: plan.settings.width, height: plan.settings.height,
                                              passes: neededPasses, matteSamples: plan.matteSamples, names: entityNames)
             }
-            let made = try RenderTimed.frame(plan, source: source, game: game, frame: frame, renderer: frames, settings: plan.settings, each: each)
+            let made = try pictures.frame(frame, each: each)
             passData = guides?.frame(names: entityNames) ?? passData
             let image: HDRFrame
             if let activeGrade {
@@ -64,8 +66,10 @@ public enum AppleTimedMovie {
             } else {
                 image = made.image
             }
-            return (image, made.renders, made.renders)
+            return (image, made.renders + extra, made.renders)
         }, progress: progress)
+        report.temporal = pictures.temporal?.report
+        return report
     }
 
     /// An edit: its clips mixed at every shutter sample, with the edit's own soundtrack.

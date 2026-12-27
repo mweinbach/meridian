@@ -22,6 +22,7 @@ struct RenderDraft: Equatable {
     var renderer = RenderJobRenderer.metal
     var samples = 64, bounces = 3
     var denoise = false
+    var temporalDenoise: Float = 0
     var noiseThreshold: Float? = nil
     var minSamples: Int? = nil
     var passes = Set<RenderPass>()
@@ -70,6 +71,7 @@ struct RenderDraft: Equatable {
             item.samples = samples
             item.bounces = bounces
             item.denoise = denoise ? true : nil
+            item.temporalDenoise = temporalDenoise == 0 ? nil : temporalDenoise
             item.noiseThreshold = noiseThreshold
             item.minSamples = noiseThreshold == nil ? nil : minSamples
         }

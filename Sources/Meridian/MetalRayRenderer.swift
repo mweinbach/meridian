@@ -455,7 +455,7 @@ public final class MetalRayRenderer {
                                from: start, samples: min(samples - start, batch), bounces: bounces,
                                y: y, rows: count, seed: seed, in: command)
                     let last = y + count == height && start + batch >= samples
-                    if last { try filter?.filter(image, samples: samples, camera: scene.camera, in: command) }
+                    if last { try filter?.filter(image, samples: samples, camera: scene.camera, adaptive: adaptiveBuffer, in: command) }
                     if last && !device.hasUnifiedMemory {
                         if let blit = command.makeBlitCommandEncoder() {
                             if output.storageMode == .managed { blit.synchronize(resource: output) }
@@ -731,7 +731,7 @@ public final class MetalRayRenderer {
                        adaptive: adaptive, adaptiveBuffer: liveAdaptiveBuffer,
                        hasLightLinking: scene.hasLightLinking,
                        from: start, samples: 1, bounces: bounces, y: 0, rows: height, in: command)
-            try liveFilter?.filter(history, samples: start + 1, camera: scene.camera, in: command)
+            try liveFilter?.filter(history, samples: start + 1, camera: scene.camera, adaptive: liveAdaptiveBuffer, in: command)
         }
         var displaySource: any MTLTexture = liveFilter?.output ?? history
         if let activeGrade = grade, activeGrade.hasActiveLiveGrade {

@@ -107,6 +107,18 @@ struct RenderForm: View {
                         }
                     }
                     if draft.renderer == .metalPath { Toggle("Denoise", isOn: $draft.denoise) }
+                    row("Temporal denoise") {
+                        Picker("", selection: $draft.temporalDenoise) {
+                            Text("Off").tag(Float(0))
+                            Text("Half").tag(Float(0.5))
+                            Text("Full").tag(Float(1))
+                        }.labelsHidden().frame(width: 110)
+                            .help("Reuse the previous pose on matching surfaces. PNG sequences and movies only.")
+                    }
+                    if draft.temporalDenoise > 0 {
+                        Text("Seeks trace one earlier frame. Cuts start fresh. Pass files stay unfiltered.")
+                            .font(.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
             GroupPanel("Output", "square.and.arrow.down") {

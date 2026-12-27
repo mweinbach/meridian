@@ -14,13 +14,21 @@ final class MetalRayDenoise {
     }
 
     let integrate: any MTLComputePipelineState
-    private let prepare, wavelet: any MTLComputePipelineState
+    private let prepare, adaptivePrepare, wavelet: any MTLComputePipelineState
 
     init(_ library: any MTLLibrary) throws {
-        guard let prepare = library.makeFunction(name: "pathPrepare"), let wavelet = library.makeFunction(name: "pathWavelet")
+        guard let wavelet = library.makeFunction(name: "pathWavelet")
         else { throw MetalFailure("Missing Metal path denoising kernels") }
         integrate = try Self.integrator(library, guided: true)
-        self.prepare = try library.device.makeComputePipelineState(function: prepare)
+        func variance(adaptive: Bool) throws -> any MTLComputePipelineState {
+            let constants = MTLFunctionConstantValues()
+            var enabled = adaptive
+            constants.setConstantValue(&enabled, type: .bool, index: 2)
+            let function = try library.makeFunction(name: "pathPrepare", constantValues: constants)
+            return try library.device.makeComputePipelineState(function: function)
+        }
+        prepare = try variance(adaptive: false)
+        adaptivePrepare = try variance(adaptive: true)
         self.wavelet = try library.device.makeComputePipelineState(function: wavelet)
     }
 
@@ -54,18 +62,20 @@ final class MetalRayDenoise {
             encoder.setTexture(material, index: 2)
         }
 
-        func filter(_ raw: any MTLTexture, samples: Int, camera: Camera, in command: any MTLCommandBuffer) throws {
+        func filter(_ raw: any MTLTexture, samples: Int, camera: Camera, adaptive: (any MTLBuffer)?,
+                    in command: any MTLCommandBuffer) throws {
             let pixelSize = 2 * camera.verticalExtent / Float(raw.height)
             // Serial compute passes provide texture dependencies between levels.
             // Three dyadic steps give a 15×15 footprint with just 27 wavelet taps.
             func pass(_ step: Int, from source: any MTLTexture, to target: any MTLTexture) throws {
                 guard let encoder = command.makeComputeCommandEncoder() else { throw MetalFailure("Cannot encode path denoising") }
-                let pipeline = step == 0 ? program.prepare : program.wavelet
+                let pipeline = step == 0 ? (adaptive == nil ? program.prepare : program.adaptivePrepare) : program.wavelet
                 encoder.label = step == 0 ? "Estimate path variance" : "À trous stride \(step)"
                 encoder.setComputePipelineState(pipeline)
                 encoder.setTexture(source, index: 0)
                 bind(encoder)
                 encoder.setTexture(target, index: 3)
+                if step == 0, let adaptive { encoder.setBuffer(adaptive, offset: 0, index: 1) }
                 var params = V4(pixelSize, Float(samples), Float(step), step == 4 ? 1 : 0)
                 // Encode parallel views with the same last-pass bit and a negative sign.
                 if camera.isOrthographic { params.w = -1 - params.w }
@@ -123,6 +133,7 @@ kernel void pathPrepare(texture2d<float, access::read> raw [[texture(0)]],
                         texture2d<uint, access::read> geometry [[texture(1)]],
                         texture2d<float, access::read> material [[texture(2)]],
                         texture2d<float, access::write> outImage [[texture(3)]],
+                        device const PathAdaptiveState *counts [[buffer(1), function_constant(pathAdaptive)]],
                         constant float4 &params [[buffer(0)]], uint2 p [[thread_position_in_grid]]) {
     PathGuide a = readGuide(geometry, material, p);
     float4 original = raw.read(p);
@@ -130,7 +141,9 @@ kernel void pathPrepare(texture2d<float, access::read> raw [[texture(0)]],
         outImage.write(original, p);
         return;
     }
-    float samples = params.y;
+    // A converged pixel may have stopped many batches ago. Each moment
+    // needs the count at its own pixel, including taps around the center.
+    float samples = pathAdaptive ? float(counts[p.y * raw.get_width() + p.x].count) : params.y;
     float4 center = illumination(original, a.material.rgb, samples);
     float2 scale = float2(params.x, -params.x);
     int2 size(raw.get_width(), raw.get_height());
@@ -144,7 +157,8 @@ kernel void pathPrepare(texture2d<float, access::read> raw [[texture(0)]],
         PathGuide b = readGuide(geometry, material, uint2(q));
         float w = guideWeight(a, b, rayAtCenter, float2(i, j) * scale, params.x, ortho);
         if (w < 0.001f) continue;
-        float4 tap = illumination(raw.read(uint2(q)), b.material.rgb, samples);
+        float n = pathAdaptive ? float(counts[uint(q.y) * raw.get_width() + uint(q.x)].count) : params.y;
+        float4 tap = illumination(raw.read(uint2(q)), b.material.rgb, n);
         float y = pathLuma(tap.rgb);
         stats += w * float3(y, y * y, tap.a);
         weights += w;
